@@ -12,7 +12,7 @@
     "dev": "vite dev",
     "build": "vite build",
     "preview": "bun run build && wrangler dev",
-    "check:fast": "bun run sync && bun -p 'require(\"./.github/workflows/fast.yml\").jobs.fast.strategy.matrix.check.join(\" \")' | xargs bun run --parallel --no-exit-on-error",
+    "check:fast": "bun run sync && bun scripts/run-checks.ts fast --parallel",
     "check:code": "bun run --bun --parallel --no-exit-on-error lint:code lint:design format:check test:unit",
     "check:thorough": "bun run build && bun run --parallel --no-exit-on-error test:browser test:format deploy:check",
     "sync": "bun --bun svelte-kit sync",
