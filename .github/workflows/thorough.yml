@@ -26,10 +26,12 @@ jobs:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
           restore-keys: bun-${{ runner.os }}-
+      - id: playwright
+        run: jq -r '"version=" + .devDependencies["@playwright/test"]' package.json >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: browser-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          key: chromium-${{ runner.os }}-${{ steps.playwright.outputs.version }}
       - name: Install
         run: time bun install --frozen-lockfile --ignore-scripts
       - name: Download Chromium
