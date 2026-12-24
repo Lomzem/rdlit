@@ -4,7 +4,7 @@ import { ESLint } from "eslint";
 
 const eslint = new ESLint({
   cwd: resolve(import.meta.dirname, ".."),
-  ruleFilter: ({ ruleId }) => ruleId.startsWith("rdlit/"),
+  ruleFilter: ({ ruleId }) => !ruleId.startsWith("shadcn/"),
 });
 
 async function lintSource(file: string, source: string) {
@@ -23,6 +23,7 @@ const TEXT = "rdlit/no-explanatory-text";
 const SUBTITLE = "rdlit/no-subtitle";
 const THIN = "rdlit/thin-route";
 const BOUNDARY = "rdlit/feature-boundary";
+const SYNTAX = "no-restricted-syntax";
 const PLACEMENT = "rdlit/feature-placement";
 
 test.each([
@@ -117,4 +118,58 @@ test.each([
   ["try", "<button onclick={() => { try { f(); } catch {} }}>Save</button>", "rdlit/no-try"],
 ])("rejects %s in a markup handler", async (_name, markup, rule) => {
   expect(await lint(FEATURE, markup)).toEqual([rule]);
+});
+
+const TYPESCRIPT = "let { register } = $props();";
+const nest = (levels: number, open: string, close: string) =>
+  `${open.repeat(levels)}f();${close.repeat(levels)}`;
+const onclick = (body: string) => `<button onclick={() => { ${body} }}>Save</button>`;
+
+test.each([
+  ["$derived", "let width = $derived(msb - lsb);"],
+  ["a check for an effect", "const tracks = $effect.tracking();"],
+])("passes %s", async (_name, script) => {
+  expect(await lint(FEATURE, "<b {@attach setup}>x</b>", script)).toEqual([]);
+  expect(await lintSource("src/features/probe/probe.svelte.ts", script)).toEqual([]);
+});
+
+test.each(["$effect", "$effect.pre", "$effect.root"])("rejects %s", async (rune) => {
+  const script = `${rune}(() => save(name));`;
+  expect(await lint(FEATURE, "", script)).toEqual([SYNTAX]);
+  expect(await lintSource("src/features/probe/probe.svelte.ts", script)).toEqual([SYNTAX]);
+  expect(await lintSource("src/features/probe/probe.svelte.js", script)).toEqual([SYNTAX]);
+});
+
+test.each([
+  ["a type assertion", "{(register as Register).name}"],
+  ["one ternary", '{dirty ? "Save" : "Close"}'],
+  ["three nested statements", onclick(nest(3, "if (a) {", "}"))],
+  ["three nested callbacks", onclick(nest(3, "run(() => {", "});"))],
+  ["three nested blocks", "{#if a}{#each b as c}{#key c}{c}{/key}{/each}{/if}"],
+  [
+    "a long else-if chain",
+    "{#if a}{a}{:else if b}{b}{:else if c}{c}{:else if d}{d}{:else if e}{e}{/if}",
+  ],
+])("markup passes %s", async (_name, markup) => {
+  expect(await lint(FEATURE, markup, TYPESCRIPT)).toEqual([]);
+});
+
+test.each([
+  ["any", "{(register as any).name}", SYNTAX],
+  ["a nested ternary", '{a ? "Save" : b ? "Close" : "Open"}', "no-nested-ternary"],
+  ["a nested ternary in a handler", onclick("f(a ? 1 : b ? 2 : 3);"), "no-nested-ternary"],
+  ["four nested statements", onclick(nest(4, "if (a) {", "}")), "max-depth"],
+  ["four nested callbacks", onclick(nest(4, "run(() => {", "});")), "max-nested-callbacks"],
+  [
+    "four nested blocks",
+    "{#snippet a()}{#await b then c}{#each c as d}{#key d}{d}{/key}{/each}{/await}{/snippet}",
+    SYNTAX,
+  ],
+  [
+    "four nested blocks of one kind",
+    "{#if a}{:else}{#if b}{#if c}{#if d}{d}{/if}{/if}{/if}{/if}",
+    SYNTAX,
+  ],
+])("markup rejects %s", async (_name, markup, rule) => {
+  expect(await lint(FEATURE, markup, TYPESCRIPT)).toEqual([rule]);
 });
