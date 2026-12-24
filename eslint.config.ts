@@ -7,7 +7,7 @@ import rdlit from "./tools/eslint-rdlit-plugin.ts";
 export default defineConfig([
   {
     files: ["src/**/*.svelte", "src/**/*.ts"],
-    plugins: { shadcn },
+    plugins: { rdlit, shadcn },
     linterOptions: { noInlineConfig: true },
     settings: {
       shadcn: { componentImports: ["^#features/", "^\\./.*\\.svelte$"] },
@@ -27,8 +27,13 @@ export default defineConfig([
     languageOptions: { parser: svelteParser, parserOptions: { parser: tsParser } },
   },
   {
+    files: ["src/**/*.svelte"],
+    rules: {
+      "rdlit/feature-boundary": "error",
+    },
+  },
+  {
     files: ["src/{features,routes}/**/*.svelte"],
-    plugins: { rdlit },
     rules: { "rdlit/no-explanatory-text": "error", "rdlit/no-subtitle": "error" },
   },
   { files: ["src/routes/**/*.svelte"], rules: { "rdlit/thin-route": "error" } },

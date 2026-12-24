@@ -7,10 +7,14 @@ const eslint = new ESLint({
   ruleFilter: ({ ruleId }) => ruleId.startsWith("rdlit/"),
 });
 
-async function lint(file: string, markup: string, script = "") {
-  const source = script ? `<script lang="ts">\n${script}\n</script>\n${markup}` : markup;
+async function lintSource(file: string, source: string) {
   const [result] = await eslint.lintText(source, { filePath: file });
   return result?.messages.map(({ ruleId }) => ruleId);
+}
+
+function lint(file: string, markup: string, script = "") {
+  const source = script ? `<script lang="ts">\n${script}\n</script>\n${markup}` : markup;
+  return lintSource(file, source);
 }
 
 const FEATURE = "src/features/probe/probe.svelte";
@@ -18,6 +22,7 @@ const PAGE = "src/routes/+page.svelte";
 const TEXT = "rdlit/no-explanatory-text";
 const SUBTITLE = "rdlit/no-subtitle";
 const THIN = "rdlit/thin-route";
+const BOUNDARY = "rdlit/feature-boundary";
 
 test.each([
   ["a heading", "<h2>Registers</h2>"],
@@ -71,4 +76,20 @@ test("a route may only render features", async () => {
   expect(await lint(PAGE, "<Workspace {open} />", `${imports}\nlet open = $state(true);`)).toEqual([
     THIN,
   ]);
+});
+
+test.each([
+  ["an entry", "", '{#await import("#features/a") then a}{a}{/await}'],
+  ["its own Worker", 'new Worker(new URL("./uart.worker.ts", import.meta.url));', ""],
+])("a component may load %s", async (_name, script, markup) => {
+  expect(await lint(FEATURE, markup, script)).toEqual([]);
+});
+
+test.each([
+  ["an import", 'import { a } from "../a/internal.ts";', ""],
+  ["a type import", 'type A = import("../a/internal.ts").A;', ""],
+  ["import() in markup", "", '{#await import("../a/internal.ts") then a}{a}{/await}'],
+  ["new URL in markup", "", '<img src={new URL("../a/a.svg", import.meta.url).href} />'],
+])("a component may not reach into a feature with %s", async (_name, script, markup) => {
+  expect(await lint(FEATURE, markup, script)).toEqual([BOUNDARY]);
 });

@@ -7,14 +7,17 @@ import { Schema } from "effect";
 const root = resolve(import.meta.dirname, "..");
 const boundary = "rdlit(feature-boundary)";
 const placement = "rdlit(feature-placement)";
-const svelte = (script: string) => `<script lang="ts">\n${script}\n</script>\n`;
 
 const fixtures: [file: string, source: string, ...rules: string[]][] = [
   ["src/features/a/index.ts", 'export { a } from "./internal.ts";'],
   ["src/features/b/alias.ts", 'export { a } from "#features/a";'],
   ["src/features/b/relative.ts", 'export { a } from "../a/index.ts";'],
   ["src/features/b/shared.ts", 'export { cn } from "#lib/utils.ts";'],
-  ["src/routes/+page.svelte", svelte('import { a } from "#features/a";')],
+  ["src/features/b/worker.ts", 'new Worker(new URL("./uart.worker.ts", import.meta.url));'],
+  ["src/features/b/address.ts", 'new URL("../a/internal.ts", location.href);'],
+  ["src/features/b/glob-own.ts", 'import.meta.glob(["./parts/**/*.ts", "!../a/**"]);'],
+  ["src/features/b/glob-entries.ts", 'import.meta.glob("../*/index.ts");'],
+  ["src/features/b/glob-shared.ts", 'import.meta.glob("/src/lib/**/*.ts");'],
 
   ["src/features/b/static.ts", 'import { a } from "../a/internal.ts";', boundary],
   ["src/features/b/deep-alias.ts", 'import { a } from "#features/a/internal.ts";', boundary],
@@ -23,8 +26,16 @@ const fixtures: [file: string, source: string, ...rules: string[]][] = [
   ["src/features/b/all.ts", 'export * from "../a/internal.ts";', boundary],
   ["src/features/b/dynamic.ts", 'export const a = import("../a/internal.ts");', boundary],
   ["src/features/b/type.ts", 'export type A = import("../a/internal.ts").A;', boundary],
-  ["src/features/b/bad.svelte", svelte('import { a } from "../a/internal.ts";'), boundary],
-  ["src/routes/deep/+page.svelte", svelte('import "#features/a/a.svelte";'), boundary],
+  ["src/features/b/template.ts", "export const a = import(`../a/internal.ts`);", boundary],
+  ["src/features/b/url.ts", 'new URL("../a/internal.ts", import.meta.url);', boundary],
+  ["src/features/b/url-bare.ts", 'new URL("x/../../a/internal.ts", import.meta.url);', boundary],
+  ["src/features/b/glob.ts", 'import.meta.glob("../a/*.ts");', boundary],
+  ["src/features/b/glob-any.ts", 'import.meta.glob("../*/internal.ts");', boundary],
+  ["src/features/b/glob-list.ts", 'import.meta.glob(["./*.ts", "/src/**/*.ts"]);', boundary],
+  ["src/features/b/glob-root.ts", 'import.meta.glob("/**/*.ts");', boundary],
+  ["src/features/b/old-alias.ts", 'export * from "$lib/../features/a/internal.ts";', boundary],
+  ["src/features/b/lib-alias.ts", 'export * from "#lib/../features/a/internal.ts";', boundary],
+  ["src/features/b/own-alias.ts", 'export * from "#features/b/../a/internal.ts";', boundary],
   ["tests/deep.ts", 'import { a } from "../src/features/a/internal.ts";', boundary],
   ["src/lib/upward.ts", 'export { a } from "#features/a";', boundary],
 

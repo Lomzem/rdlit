@@ -1,5 +1,6 @@
 import type { ESLint, Rule } from "eslint";
 import type { AST } from "svelte-eslint-parser";
+import code from "./oxlint-rdlit-plugin.ts";
 
 type Markup =
   | AST.SvelteProgram["body"][number]
@@ -215,6 +216,7 @@ const thinRoute = svelteRule((program, report) => {
 
 export default {
   rules: {
+    "feature-boundary": code.rules["feature-boundary"],
     "no-explanatory-text": noExplanatoryText,
     "no-subtitle": noSubtitle,
     "thin-route": thinRoute,
