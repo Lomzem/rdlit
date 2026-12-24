@@ -1,0 +1,12 @@
+# Each page also carries a hash-based script policy that Kit writes (vite.config.ts).
+# Browsers enforce both policies. frame-ancestors works only in this header.
+/*
+  Content-Security-Policy: object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: require-corp
+  Cross-Origin-Resource-Policy: same-origin
+  Referrer-Policy: no-referrer
+  X-Content-Type-Options: nosniff
+
+/_app/immutable/*
+  Cache-Control: public, max-age=31536000, immutable
