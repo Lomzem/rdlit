@@ -3,10 +3,14 @@ import { fileURLToPath } from "node:url";
 import type { Context, ESTree, Plugin, Visitor } from "@oxlint/plugins";
 
 const src = fileURLToPath(new URL("../src/", import.meta.url));
-const SOURCE_DIRECTORIES = ["features", "lib", "routes"];
+const BEFORE_ANY_DIRECTIVE = { line: 1, column: 0 };
+const ROUTE_FILE = /^routes\/(?:.*\/)?\+[^/]+$/u;
+const SHARED_FILE = /^lib\/(?:(?:hooks|ui)\/.+|[^/]+)$/u;
+const APP_FILE = /^(?:app\.d|hooks(?:\.client)?|service-worker)\.ts$/u;
+const FEATURE_FILE = /^features\/[^/]+\/.+$/u;
+const LEGAL_FILES = [FEATURE_FILE, ROUTE_FILE, SHARED_FILE, APP_FILE];
 
-/** The path below src/ that an import names, or undefined for a package. */
-function target(filename: string, specifier: string): string[] | undefined {
+function pathBelowSrc(filename: string, specifier: string): string[] | undefined {
   if (specifier.startsWith(".")) {
     return relative(src, resolve(dirname(filename), specifier)).split(sep);
   }
@@ -20,7 +24,7 @@ function featureBoundary(context: Context): Visitor {
 
   function check(node: ESTree.Expression | null) {
     if (node?.type !== "Literal" || typeof node.value !== "string") return;
-    const [targetArea, dependency, ...inside] = target(filename, node.value) ?? [];
+    const [targetArea, dependency, ...inside] = pathBelowSrc(filename, node.value) ?? [];
     if (targetArea !== "features" || dependency === feature) return;
     if (area === "lib") {
       context.report({ node, message: "src/lib is shared code and cannot import a feature." });
@@ -30,15 +34,6 @@ function featureBoundary(context: Context): Visitor {
   }
 
   return {
-    Program(node) {
-      const misplaced =
-        area === "features"
-          ? feature === undefined
-          : area !== ".." && owner !== undefined && !SOURCE_DIRECTORIES.includes(area);
-      if (misplaced) {
-        context.report({ node, message: "Move this file to src/features/<feature>/." });
-      }
-    },
     ImportDeclaration: ({ source }) => check(source),
     ImportExpression: ({ source }) => check(source),
     ExportNamedDeclaration: ({ source }) => check(source),
@@ -47,10 +42,21 @@ function featureBoundary(context: Context): Visitor {
   };
 }
 
+function featurePlacement(context: Context): Visitor {
+  const file = relative(src, resolve(context.cwd, context.filename)).split(sep).join("/");
+  return {
+    Program(node) {
+      if (file.startsWith("../") || LEGAL_FILES.some((legal) => legal.test(file))) return;
+      context.report({ node, message: "Move this file to src/features/<feature>/." });
+    },
+  };
+}
+
 export default {
   meta: { name: "rdlit" },
   rules: {
     "feature-boundary": { create: featureBoundary },
+    "feature-placement": { create: featurePlacement },
     "no-try": {
       create: (context) => ({
         TryStatement(node) {
@@ -70,9 +76,8 @@ export default {
         Program() {
           for (const { value, loc } of context.sourceCode.getAllComments()) {
             if (!/(?:oxlint|eslint)-disable/u.test(value)) continue;
-            // Reported before any comment, so that a disable comment cannot hide the report.
             context.report({
-              loc: { line: 1, column: 0 },
+              loc: BEFORE_ANY_DIRECTIVE,
               message: `Remove the disable comment on line ${loc.start.line} and fix the violation.`,
             });
           }

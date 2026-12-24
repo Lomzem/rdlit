@@ -1,20 +1,8 @@
 ## Project Rules
 
-- Explanatory text, prose, or copy are **banned** from the UI.
-- Subtitles and subheadings are **banned** from the UI.
-- You **must** structure the project to have one directory per feature.
-- You **must** structure the project to have **deep modules**.
-
-## Layout
-
-- `src/features/<feature>/`: one feature. Other code imports it only as `#features/<feature>`, which is its `index.ts`.
-- `src/lib/`: shared code. It cannot import a feature. `bunx shadcn-svelte add <name>` writes to `src/lib/ui/`.
-- `src/routes/`: pages that render features.
-
-## Commands
-
-- `bun run check:fast`: run after each change. It needs less than 10 s.
-- `bun run check:thorough`: run before each push. It needs less than 60 s, and `bun run browser` once before it.
-- `bun run format`: fix the format.
-
-Fix each lint violation. Disable comments are banned.
+| Rule                                                                  | Enforced by                                                         | Needs judgment                                              |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------- | ----------------------------------------------------------- |
+| Explanatory text, prose, or copy are **banned** from the UI.          | `rdlit/no-explanatory-text`                                         | Text that comes from TypeScript or a variable               |
+| Subtitles and subheadings are **banned** from the UI.                 | `rdlit/no-subtitle`                                                 | A label or heading that works as a subtitle                 |
+| You **must** structure the project to have one directory per feature. | `rdlit/feature-placement`, `rdlit/thin-route`                       | Whether code in `src/lib` is shared or belongs to a feature |
+| You **must** structure the project to have **deep modules**.          | `rdlit/feature-boundary`: `index.ts` is the only entry to a feature | Whether that entry is small for what it hides               |

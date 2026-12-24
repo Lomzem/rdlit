@@ -6,12 +6,11 @@ import { Schema } from "effect";
 
 const root = resolve(import.meta.dirname, "..");
 const boundary = "rdlit(feature-boundary)";
+const placement = "rdlit(feature-placement)";
 const svelte = (script: string) => `<script lang="ts">\n${script}\n</script>\n`;
 
-/** Each file, its source, and the rdlit rules that must report it. */
 const fixtures: [file: string, source: string, ...rules: string[]][] = [
   ["src/features/a/index.ts", 'export { a } from "./internal.ts";'],
-  ["src/features/a/internal.ts", "export const a = 1;"],
   ["src/features/b/alias.ts", 'export { a } from "#features/a";'],
   ["src/features/b/relative.ts", 'export { a } from "../a/index.ts";'],
   ["src/features/b/shared.ts", 'export { cn } from "#lib/utils.ts";'],
@@ -28,8 +27,14 @@ const fixtures: [file: string, source: string, ...rules: string[]][] = [
   ["src/routes/deep/+page.svelte", svelte('import "#features/a/a.svelte";'), boundary],
   ["tests/deep.ts", 'import { a } from "../src/features/a/internal.ts";', boundary],
   ["src/lib/upward.ts", 'export { a } from "#features/a";', boundary],
-  ["src/features/flat.ts", "export const flat = 1;", boundary],
-  ["src/helpers/stray.ts", "export const stray = 1;", boundary],
+
+  ["src/app.d.ts", "export {};"],
+  ["src/lib/ui/button/index.ts", "export const button = 1;"],
+  ["src/features/flat.ts", "export const flat = 1;", placement],
+  ["src/helpers/stray.ts", "export const stray = 1;", placement],
+  ["src/editor.ts", "export const editor = 1;", placement],
+  ["src/lib/editor/parse.ts", "export const parse = 1;", placement],
+  ["src/routes/editor.ts", "export const editor = 1;", placement],
 
   ["src/features/c/try.ts", "try { f(); } catch { g(); }", "rdlit(no-try)"],
   ["src/features/c/throw.ts", "throw new Error();", "rdlit(no-throw)"],
@@ -63,8 +68,11 @@ beforeAll(async () => {
   await Bun.write(join(workspace, "tsconfig.json"), "{}");
   await Promise.all(fixtures.map(([file, source]) => Bun.write(join(workspace, file), source)));
 
-  const oxlint = join(root, "node_modules/.bin/oxlint");
-  const run = Bun.spawnSync([oxlint, "--format=json"], { cwd: workspace });
+  const PATH = `${join(root, "node_modules/.bin")}:${process.env.PATH}`;
+  const run = Bun.spawnSync(["oxlint", "--format=json"], {
+    cwd: workspace,
+    env: { ...process.env, PATH },
+  });
   for (const { filename, code } of parseReport(run.stdout.toString()).diagnostics) {
     if (code.startsWith("rdlit(")) {
       reported.set(filename, [...(reported.get(filename) ?? []), code]);

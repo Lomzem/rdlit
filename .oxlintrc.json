@@ -26,6 +26,7 @@
     "typescript/no-unsafe-type-assertion": "error",
     "typescript/switch-exhaustiveness-check": "error",
     "rdlit/feature-boundary": "error",
+    "rdlit/feature-placement": "error",
     "rdlit/no-disable-comment": "error",
     "rdlit/no-try": "error"
   },

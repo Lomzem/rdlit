@@ -2,6 +2,7 @@ import { plugin as shadcn } from "@shadcn/lint";
 import tsParser from "@typescript-eslint/parser";
 import { defineConfig } from "eslint/config";
 import svelteParser from "svelte-eslint-parser";
+import rdlit from "./tools/eslint-rdlit-plugin.ts";
 
 export default defineConfig([
   {
@@ -26,7 +27,13 @@ export default defineConfig([
     languageOptions: { parser: svelteParser, parserOptions: { parser: tsParser } },
   },
   {
-    // The components own their styles, so they can set what pages cannot.
+    files: ["src/{features,routes}/**/*.svelte"],
+    plugins: { rdlit },
+    rules: { "rdlit/no-explanatory-text": "error", "rdlit/no-subtitle": "error" },
+  },
+  { files: ["src/routes/**/*.svelte"], rules: { "rdlit/thin-route": "error" } },
+  {
+    // https://github.com/shadcn-ui/lint/blob/main/docs/rules/no-restyle.md#setup
     files: ["src/lib/ui/**"],
     rules: { "shadcn/no-restyle": "off", "shadcn/no-arbitrary-values": "off" },
   },
