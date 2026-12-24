@@ -1,0 +1,36 @@
+name: Thorough checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  thorough:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.bun/install/cache
+            ~/.cache/ms-playwright
+          key: browser-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+      # The two limits add up to 60 s. The browser download between them does not count.
+      - name: Install within 10 s
+        run: bun scripts/within.ts 10 bun install --frozen-lockfile
+      - name: Download Chromium
+        run: bun run browser
+      - name: Check within 50 s
+        run: bun scripts/within.ts 50 bun run check:thorough
