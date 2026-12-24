@@ -8,4 +8,4 @@ const inTime = seconds <= Number(secondsAllowed);
 console.log(
   `Command time: ${seconds.toFixed(2)} s. Limit: ${secondsAllowed} s.${inTime ? "" : " Too slow."}`,
 );
-process.exitCode = exitCode || (inTime ? 0 : 1);
+process.exitCode = exitCode === 0 && !inTime ? 1 : (exitCode ?? 1);
