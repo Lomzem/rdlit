@@ -30,13 +30,16 @@ export default defineConfig([
     files: ["src/**/*.svelte"],
     rules: {
       "rdlit/feature-boundary": "error",
+      "rdlit/feature-placement": "error",
+      "rdlit/no-throw": "error",
+      "rdlit/no-try": "error",
     },
   },
   {
     files: ["src/{features,routes}/**/*.svelte"],
     rules: { "rdlit/no-explanatory-text": "error", "rdlit/no-subtitle": "error" },
   },
-  { files: ["src/routes/**/*.svelte"], rules: { "rdlit/thin-route": "error" } },
+  { files: ["src/routes/**/*.{svelte,ts}"], rules: { "rdlit/thin-route": "error" } },
   {
     // https://github.com/shadcn-ui/lint/blob/main/docs/rules/no-restyle.md#setup
     files: ["src/lib/ui/**"],

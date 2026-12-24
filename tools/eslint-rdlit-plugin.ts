@@ -1,4 +1,5 @@
 import type { ESLint, Rule } from "eslint";
+import type { Program } from "estree";
 import type { AST } from "svelte-eslint-parser";
 import code from "./oxlint-rdlit-plugin.ts";
 
@@ -11,6 +12,7 @@ type Markup =
   | AST.SvelteAwaitCatchBlock;
 type Expression = AST.SvelteMustacheTag["expression"];
 type Attribute = AST.SvelteStartTag["attributes"][number];
+type ModuleStatement = Program["body"][number];
 type Report = (node: Pick<Markup | Attribute, "loc">, message: string) => void;
 
 const MAX_LABEL_WORDS = 4;
@@ -19,6 +21,9 @@ const TEXT_ATTRIBUTES = new Set(["label", "placeholder", "title"]);
 const NON_TEXT_PROP = /^(?:alt|aria-.*|data-.*|href|id|src|style|.*class.*)$/iu;
 const DESCRIPTION = /description$/iu;
 const SUBTITLE = /(?:subtitle|subheading|tagline)$/iu;
+
+// https://svelte.dev/docs/kit/page-options
+const PAGE_OPTIONS = new Set(["prerender", "ssr", "csr", "trailingSlash", "config"]);
 
 const REMOVE_TEXT = "Name the action in a label, heading, or button, or hide it with sr-only.";
 const REMOVE_SUBTITLE = "Keep only the title.";
@@ -185,6 +190,21 @@ const noSubtitle = svelteRule((program, report) => {
   });
 });
 
+function isPageOption(statement: ModuleStatement) {
+  if (statement.type !== "ExportNamedDeclaration") return false;
+  const { declaration } = statement;
+  return (
+    declaration?.type === "VariableDeclaration" &&
+    declaration.declarations.every(
+      ({ id, init }) =>
+        id.type === "Identifier" &&
+        (id.name === "entries" ||
+          (PAGE_OPTIONS.has(id.name) &&
+            (init?.type === "Literal" || init?.type === "ObjectExpression"))),
+    )
+  );
+}
+
 function isPropsDeclaration(statement: ReturnType<typeof scriptStatements>[number]) {
   return (
     statement.type === "VariableDeclaration" &&
@@ -197,7 +217,7 @@ function isPropsDeclaration(statement: ReturnType<typeof scriptStatements>[numbe
   );
 }
 
-const thinRoute = svelteRule((program, report) => {
+const thinRouteComponent = svelteRule((program, report) => {
   for (const statement of scriptStatements(program)) {
     if (statement.type !== "ImportDeclaration" && !isPropsDeclaration(statement)) {
       report({ loc: statement.loc ?? program.loc }, `Put this logic ${TO_FEATURE}`);
@@ -214,9 +234,26 @@ const thinRoute = svelteRule((program, report) => {
   );
 });
 
+const thinRoute: Rule.RuleModule = {
+  create: (context) =>
+    /\.[jt]s$/u.test(context.filename)
+      ? {
+          Program({ body }) {
+            for (const node of body) {
+              if (isPageOption(node)) continue;
+              context.report({ node, message: `Export only page options. Put this ${TO_FEATURE}` });
+            }
+          },
+        }
+      : thinRouteComponent.create(context),
+};
+
 export default {
   rules: {
     "feature-boundary": code.rules["feature-boundary"],
+    "feature-placement": code.rules["feature-placement"],
+    "no-throw": code.rules["no-throw"],
+    "no-try": code.rules["no-try"],
     "no-explanatory-text": noExplanatoryText,
     "no-subtitle": noSubtitle,
     "thin-route": thinRoute,

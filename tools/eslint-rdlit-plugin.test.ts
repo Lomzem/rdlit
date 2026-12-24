@@ -23,6 +23,7 @@ const TEXT = "rdlit/no-explanatory-text";
 const SUBTITLE = "rdlit/no-subtitle";
 const THIN = "rdlit/thin-route";
 const BOUNDARY = "rdlit/feature-boundary";
+const PLACEMENT = "rdlit/feature-placement";
 
 test.each([
   ["a heading", "<h2>Registers</h2>"],
@@ -79,6 +80,18 @@ test("a route may only render features", async () => {
 });
 
 test.each([
+  ["page options", "export const ssr = false;\nexport const config = { a: 1 };", []],
+  ["prerender entries", 'export const entries = () => [{ name: "uart" }];', []],
+  ["a load function", "export const load = () => ({ name });", [THIN]],
+  ["a page option from a call", "export const ssr = isServer();", [THIN]],
+  ["a helper", "function parse() {}", [THIN]],
+])("a route module with %s", async (_name, source, rules) => {
+  for (const file of ["src/routes/+page.ts", "src/routes/+layout.ts"]) {
+    expect(await lintSource(file, source)).toEqual(rules);
+  }
+});
+
+test.each([
   ["an entry", "", '{#await import("#features/a") then a}{a}{/await}'],
   ["its own Worker", 'new Worker(new URL("./uart.worker.ts", import.meta.url));', ""],
 ])("a component may load %s", async (_name, script, markup) => {
@@ -92,4 +105,16 @@ test.each([
   ["new URL in markup", "", '<img src={new URL("../a/a.svg", import.meta.url).href} />'],
 ])("a component may not reach into a feature with %s", async (_name, script, markup) => {
   expect(await lint(FEATURE, markup, script)).toEqual([BOUNDARY]);
+});
+
+test("a component without a script belongs to a feature", async () => {
+  expect(await lint("src/helpers/stray.svelte", "<b>x</b>")).toEqual([PLACEMENT]);
+  expect(await lint("src/lib/ui/badge.svelte", "<b>x</b>")).toEqual([]);
+});
+
+test.each([
+  ["throw", "<button onclick={() => { throw error; }}>Save</button>", "rdlit/no-throw"],
+  ["try", "<button onclick={() => { try { f(); } catch {} }}>Save</button>", "rdlit/no-try"],
+])("rejects %s in a markup handler", async (_name, markup, rule) => {
+  expect(await lint(FEATURE, markup)).toEqual([rule]);
 });
