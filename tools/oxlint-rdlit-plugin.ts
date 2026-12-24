@@ -79,7 +79,7 @@ function featurePlacement(context: Context) {
   return {
     Program(node: ESTree.Program) {
       if (file.startsWith("../")) return;
-      if (file.endsWith("js")) {
+      if (/(?:js|[jt]sx)$/u.test(file)) {
         context.report({ node, message: "Rename this file to .ts." });
       } else if (!LEGAL_FILES.some((legal) => legal.test(file))) {
         context.report({ node, message: "Move this file to src/features/<feature>/." });
