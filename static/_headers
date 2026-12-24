@@ -1,0 +1,11 @@
+# Kit writes the rest of the policy into each page. Browsers ignore frame-ancestors there:
+# https://www.w3.org/TR/CSP3/#meta-element
+/*
+  Content-Security-Policy: frame-ancestors 'none'
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Resource-Policy: same-origin
+  Referrer-Policy: no-referrer
+  X-Content-Type-Options: nosniff
+
+/_app/immutable/*
+  Cache-Control: public, max-age=86400

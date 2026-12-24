@@ -1,0 +1,6 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": { "types": ["$app/types"] },
+  "include": ["."],
+  "exclude": ["**/*.test.ts"]
+}

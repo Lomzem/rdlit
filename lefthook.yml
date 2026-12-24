@@ -1,0 +1,11 @@
+pre-commit:
+  parallel: true
+  jobs:
+    - name: format
+      run: node_modules/.bin/oxfmt --check --no-error-on-unmatched-pattern {staged_files}
+    - name: oxlint
+      glob: "*.{ts,js,mjs,svelte}"
+      run: node_modules/.bin/oxlint --no-error-on-unmatched-pattern {staged_files}
+    - name: design
+      glob: "src/**/*.{svelte,ts}"
+      run: node_modules/.bin/eslint --max-warnings 0 {staged_files}

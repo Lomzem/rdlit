@@ -1,0 +1,35 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "oxc", "import", "promise"],
+  "jsPlugins": [{ "name": "rdlit", "specifier": "./tools/oxlint-rdlit-plugin.ts" }],
+  "options": { "typeAware": true, "denyWarnings": true },
+  "categories": { "correctness": "error", "suspicious": "error" },
+  "env": { "builtin": true },
+  "rules": {
+    "max-depth": ["error", 3],
+    "max-nested-callbacks": ["error", 3],
+    "max-lines-per-function": [
+      "error",
+      { "max": 100, "skipBlankLines": true, "skipComments": true }
+    ],
+    "no-nested-ternary": "error",
+    "unicorn/require-post-message-target-origin": "off",
+    "import/no-cycle": "error",
+    "import/no-unassigned-import": ["error", { "allow": ["**/*.css"] }],
+    "typescript/no-explicit-any": "error",
+    "typescript/ban-ts-comment": "error",
+    "typescript/no-non-null-assertion": "error",
+    "typescript/no-unsafe-assignment": "error",
+    "typescript/no-unsafe-argument": "error",
+    "typescript/no-unsafe-call": "error",
+    "typescript/no-unsafe-member-access": "error",
+    "typescript/no-unsafe-return": "error",
+    "typescript/no-unsafe-type-assertion": "error",
+    "typescript/switch-exhaustiveness-check": "error",
+    "rdlit/feature-boundary": "error",
+    "rdlit/feature-placement": "error",
+    "rdlit/no-disable-comment": "error",
+    "rdlit/no-try": "error"
+  },
+  "overrides": [{ "files": ["src/**"], "rules": { "rdlit/no-throw": "error" } }]
+}

@@ -1,0 +1,11 @@
+{
+  "extends": "$app/tsconfig",
+  "compilerOptions": {
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "types": ["$app/types", "bun"]
+  },
+  "include": ["src/**/*.test.ts", "scripts", "tests", "tools", "*.config.ts"]
+}

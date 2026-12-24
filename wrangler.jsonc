@@ -1,0 +1,16 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "rdlit",
+  "compatibility_date": "2026-12-24",
+  "assets": {
+    "directory": "./build",
+    "not_found_handling": "404-page",
+  },
+  "routes": [{ "pattern": "rdlit.lomzem.dev", "custom_domain": true }],
+  // A second origin would split what users store in the browser:
+  // https://developer.mozilla.org/en-US/docs/Web/Security/Same-origin_policy#cross-origin_data_storage_access
+  "workers_dev": false,
+  "preview_urls": true,
+  "previews": {},
+  "send_metrics": false,
+}
