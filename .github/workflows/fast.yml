@@ -18,11 +18,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # svelte-check cannot load its TypeScript mapper on the Bun runtime.
-          - check: typecheck
-          - check: check:code
-            runtime: --bun
+        # `bun run check:fast` runs this list too.
+        check: [typecheck, "check:code"]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -38,4 +35,4 @@ jobs:
       - name: Install
         run: time bun install --frozen-lockfile --ignore-scripts
       - name: Check within 10 s
-        run: bun scripts/within.ts 10 bash -c "bun run --bun sync && bun run ${{ matrix.runtime }} ${{ matrix.check }}"
+        run: bun scripts/within.ts 10 bash -c "bun run sync && bun run ${{ matrix.check }}"

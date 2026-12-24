@@ -8,14 +8,14 @@
     "#lib/*": "./src/lib/*"
   },
   "scripts": {
-    "prepare": "svelte-kit sync && lefthook install",
+    "prepare": "bun run sync && lefthook install",
     "dev": "vite dev",
     "build": "vite build",
     "preview": "bun run build && wrangler dev",
-    "check:fast": "bun run sync && bun run --parallel --no-exit-on-error typecheck check:code",
-    "check:code": "bun run --parallel --no-exit-on-error lint:code lint:design format:check test:unit",
+    "check:fast": "bun run sync && bun -p 'require(\"./.github/workflows/fast.yml\").jobs.fast.strategy.matrix.check.join(\" \")' | xargs bun run --parallel --no-exit-on-error",
+    "check:code": "bun run --bun --parallel --no-exit-on-error lint:code lint:design format:check test:unit",
     "check:thorough": "bun run build && bun run --parallel --no-exit-on-error test:browser deploy:check",
-    "sync": "svelte-kit sync",
+    "sync": "bun --bun svelte-kit sync",
     "typecheck": "svelte-check --tsgo --tsconfig ./src/tsconfig.svelte.json --fail-on-warnings && tsc -p tsconfig.svelte.json --runExternalCode",
     "lint:code": "oxlint",
     "lint:design": "eslint src --max-warnings 0",
