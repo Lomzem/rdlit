@@ -1,0 +1,146 @@
+import { Effect } from "effect";
+import { Cancelled, FileError, type FileReason } from "./errors.ts";
+
+const BOM = "\uFEFF";
+const REASONS: Readonly<Record<string, FileReason>> = {
+  NotAllowedError: "denied",
+  SecurityError: "denied",
+  NotFoundError: "missing",
+};
+
+export interface DiskText {
+  readonly content: string;
+  readonly bom: boolean;
+  readonly hash: string;
+}
+
+/** The size and time of the file whose content was read. */
+interface Stamp {
+  readonly size: number;
+  readonly lastModified: number;
+}
+
+function nameOf(cause: unknown) {
+  return cause instanceof Error || cause instanceof DOMException ? cause.name : "";
+}
+
+function fileError(cause: unknown) {
+  return new FileError({ reason: REASONS[nameOf(cause)] ?? "failed" });
+}
+
+function attempt<A>(run: () => Promise<A>) {
+  return Effect.tryPromise({ try: run, catch: fileError });
+}
+
+function hashOf(bytes: Uint8Array<ArrayBuffer>) {
+  return attempt(() => crypto.subtle.digest("SHA-256", bytes)).pipe(
+    Effect.map((digest) => new Uint8Array(digest).toHex()),
+  );
+}
+
+export const encode = Effect.fnUntraced(function* (content: string, bom: boolean) {
+  if (!content.isWellFormed()) return yield* new FileError({ reason: "not-encodable" });
+  const bytes = new TextEncoder().encode(bom ? BOM + content : content);
+  return { bytes, hash: yield* hashOf(bytes) };
+});
+
+export const readText = Effect.fnUntraced(function* (file: File) {
+  const bytes = new Uint8Array(yield* attempt(() => file.arrayBuffer()));
+  const text = yield* Effect.try({
+    try: () => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
+    catch: () => new FileError({ reason: "not-utf8" }),
+  });
+  const bom = text.startsWith(BOM);
+  const hash = yield* hashOf(bytes);
+  return { content: bom ? text.slice(1) : text, bom, hash } satisfies DiskText;
+});
+
+export const readHandle = Effect.fnUntraced(function* (handle: FileSystemFileHandle) {
+  const file = yield* attempt(() => handle.getFile());
+  const { size, lastModified } = file;
+  return { ...(yield* readText(file)), stamp: { size, lastModified } };
+});
+
+export function mayRead(handle: FileSystemFileHandle) {
+  return attempt(async () => (await handle.queryPermission?.({ mode: "read" })) ?? "granted").pipe(
+    Effect.map((state) => state === "granted"),
+    Effect.orElseSucceed(() => false),
+  );
+}
+
+export const requireWrite = Effect.fnUntraced(function* (handle: FileSystemFileHandle) {
+  const mode = "readwrite";
+  const state = yield* attempt(
+    async () => (await handle.requestPermission?.({ mode })) ?? "granted",
+  );
+  if (state === "granted") return;
+  yield* new FileError({ reason: "denied" });
+});
+
+/**
+ * Replaces the file unless its stamp differs from `expected`. Returns whether it did. The browser
+ * has no atomic compare and replace, so a write by another program during `close` is lost.
+ */
+export const replaceFile = Effect.fnUntraced(function* (
+  handle: FileSystemFileHandle,
+  bytes: Uint8Array<ArrayBuffer>,
+  expected: Stamp,
+) {
+  const stream = yield* attempt(() => handle.createWritable());
+  const abort = Effect.ignore(attempt(() => stream.abort()));
+  return yield* Effect.gen(function* () {
+    yield* attempt(() => stream.write(bytes));
+    const { size, lastModified } = yield* attempt(() => handle.getFile());
+    if (size !== expected.size || lastModified !== expected.lastModified) {
+      yield* abort;
+      return false;
+    }
+    yield* attempt(() => stream.close());
+    return true;
+  }).pipe(Effect.tapError(() => abort));
+});
+
+function picked<A>(run: () => Promise<A>) {
+  return Effect.tryPromise({
+    try: run,
+    catch: (cause) => (nameOf(cause) === "AbortError" ? new Cancelled() : fileError(cause)),
+  });
+}
+
+const pickWithInput = Effect.callback<File, Cancelled>((resume) => {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.addEventListener("cancel", () => resume(Effect.fail(new Cancelled())));
+  input.addEventListener("change", () => {
+    const file = input.files?.[0];
+    resume(file ? Effect.succeed(file) : Effect.fail(new Cancelled()));
+  });
+  input.click();
+});
+
+/** Asks the user for a file. Call it from a click or a key press. */
+export const pick: Effect.Effect<FileSystemFileHandle | File, Cancelled | FileError> = Effect.gen(
+  function* () {
+    if (!("showOpenFilePicker" in globalThis)) return yield* pickWithInput;
+    const [handle] = yield* picked(() => showOpenFilePicker());
+    return handle;
+  },
+);
+
+/** A handle that the user chose, or nothing where the browser can only download. */
+export function pickTarget(suggestedName: string) {
+  return "showSaveFilePicker" in globalThis
+    ? picked(() => showSaveFilePicker({ suggestedName }))
+    : Effect.succeed(undefined);
+}
+
+export function download(bytes: Uint8Array<ArrayBuffer>, name: string) {
+  return Effect.sync(() => {
+    const url = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  });
+}
