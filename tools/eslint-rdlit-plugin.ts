@@ -48,7 +48,9 @@ function countWords(text: string) {
 }
 
 function wordsInExpression(expression: Expression): number {
-  if (expression.type === "Literal") return countWords(String(expression.value));
+  if (expression.type === "Literal") {
+    return typeof expression.value === "string" ? countWords(expression.value) : 0;
+  }
   if (expression.type === "TemplateLiteral") {
     return expression.quasis.reduce((sum, { value }) => sum + countWords(value.raw), 0);
   }

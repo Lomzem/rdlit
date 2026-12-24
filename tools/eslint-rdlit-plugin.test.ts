@@ -41,6 +41,8 @@ test.each([
   ["an identifier", '<RegisterField value="uart_tx_ctrl_reg_field" />'],
   ["a view box", '<Icon viewBox="0 0 24 24" />'],
   ["a description from data", "<Field description={desc} />"],
+  ["no description", "<Field description={null} />"],
+  ["a description turned off", "<Field description={false} />"],
   [
     "a shortcut",
     "<button>Open the next file <kbd>Ctrl Shift O</kbd></button><kbd>Ctrl Shift Alt Page Down</kbd>",
