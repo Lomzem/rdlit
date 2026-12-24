@@ -43,7 +43,7 @@ test("the page refuses an injected script", async ({ page }) => {
 
 test("another site cannot frame the page", async ({ page, baseURL }) => {
   await page.setContent(`<iframe src="${baseURL}"></iframe>`);
-  expect(page.frames()[1]?.url()).toBe("chrome-error://chromewebdata/");
+  await expect.poll(() => page.frames()[1]?.url()).toBe("chrome-error://chromewebdata/");
 });
 
 test("a second visit loads the hashed assets from the browser cache", async ({ page }) => {
