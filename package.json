@@ -58,5 +58,6 @@
     "vite": "8.4.6",
     "wrangler": "4.177.0"
   },
-  "packageManager": "bun@1.5.0"
+  "packageManager": "bun@1.5.0",
+  "trustedDependencies": []
 }
