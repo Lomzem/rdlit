@@ -13,6 +13,7 @@
       { "max": 100, "skipBlankLines": true, "skipComments": true }
     ],
     "no-nested-ternary": "error",
+    "unicorn/require-post-message-target-origin": "off",
     "import/no-cycle": "error",
     "import/no-unassigned-import": ["error", { "allow": ["**/*.css"] }],
     "typescript/no-explicit-any": "error",
