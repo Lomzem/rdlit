@@ -16,9 +16,8 @@ type ModuleStatement = Program["body"][number];
 type Report = (node: Pick<Markup | Attribute, "loc">, message: string) => void;
 
 const MAX_LABEL_WORDS = 4;
-const INLINE = new Set(["a", "abbr", "b", "code", "em", "i", "kbd", "mark", "span", "strong", "u"]);
-const TEXT_ATTRIBUTES = new Set(["label", "placeholder", "title"]);
-const NON_TEXT_PROP = /^(?:alt|aria-.*|data-.*|href|id|src|style|.*class.*)$/iu;
+const INLINE = new Set(["a", "abbr", "b", "code", "em", "i", "mark", "span", "strong", "u"]);
+const TEXT_ATTRIBUTE = /^(?:label|title|placeholder|alt|text|aria-label|.*description)$/iu;
 const DESCRIPTION = /description$/iu;
 const SUBTITLE = /(?:subtitle|subheading|tagline)$/iu;
 
@@ -85,6 +84,10 @@ function isHidden({ startTag }: AST.SvelteElement) {
   );
 }
 
+function holdsNoLabel(element: AST.SvelteElement) {
+  return isHidden(element) || nameOf(element) === "kbd";
+}
+
 function scriptStatements(program: AST.SvelteProgram) {
   return program.body.flatMap((node) => (node.type === "SvelteScriptElement" ? node.body : []));
 }
@@ -143,11 +146,9 @@ function checkAttributes(element: AST.SvelteElement, report: Report) {
   for (const attribute of element.startTag.attributes) {
     if (attribute.type !== "SvelteAttribute") continue;
     const { name } = attribute.key;
-    const showsText =
-      element.kind === "component" ? !NON_TEXT_PROP.test(name) : TEXT_ATTRIBUTES.has(name);
-    if (!showsText) continue;
+    if (!TEXT_ATTRIBUTE.test(name)) continue;
     const words = attribute.value.reduce((sum, part) => sum + wordsIn(part), 0);
-    if (DESCRIPTION.test(name) || words > MAX_LABEL_WORDS) {
+    if (words > (DESCRIPTION.test(name) ? 0 : MAX_LABEL_WORDS)) {
       report(attribute, `"${name}" shows explanatory text. ${REMOVE_TEXT}`);
     }
   }
@@ -156,7 +157,7 @@ function checkAttributes(element: AST.SvelteElement, report: Report) {
 const noExplanatoryText = svelteRule((program, report) => {
   const imported = importedNames(program);
   checkText(program.body, report);
-  visit(program.body, isHidden, (node) => {
+  visit(program.body, holdsNoLabel, (node) => {
     checkText(childrenOf(node), report);
     if (node.type !== "SvelteElement") return;
     checkAttributes(node, report);
