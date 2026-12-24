@@ -25,5 +25,6 @@ jobs:
         with:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
       - name: Install and check within 10 s
         run: bun scripts/within.ts 10 bash -c "bun install --frozen-lockfile && bun run check:fast"
