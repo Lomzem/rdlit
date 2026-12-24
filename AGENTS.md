@@ -1,0 +1,6 @@
+## Project Rules
+
+- Explanatory text, prose, or copy are **banned** from the UI.
+- Subtitles and subheadings are **banned** from the UI.
+- You **must** structure the project to have one directory per feature.
+- You **must** structure the project to have **deep modules**.
