@@ -7,7 +7,7 @@ import rdlit from "./tools/eslint-rdlit-plugin.ts";
 const NO_EFFECT =
   "Use $derived for computed state, an event handler to react to the user, or {@attach} to set up and clean up the DOM or a library.";
 const BLOCK =
-  ":matches(SvelteIfBlock[elseif=false], SvelteEachBlock, SvelteAwaitBlock, SvelteKeyBlock, SvelteSnippetBlock)";
+  ":matches(SvelteIfBlock[elseif=false], SvelteEachBlock, SvelteAwaitBlock, SvelteKeyBlock)";
 
 export default defineConfig([
   {

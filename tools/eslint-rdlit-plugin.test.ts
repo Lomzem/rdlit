@@ -163,7 +163,10 @@ test.each([
   ["one ternary", '{dirty ? "Save" : "Close"}'],
   ["three nested statements", onclick(nest(3, "if (a) {", "}"))],
   ["three nested callbacks", onclick(nest(3, "run(() => {", "});"))],
-  ["three nested blocks", "{#if a}{#each b as c}{#key c}{c}{/key}{/each}{/if}"],
+  [
+    "three nested blocks in a snippet",
+    "{#snippet row()}{#if a}{#each b as c}{#key c}{c}{/key}{/each}{/if}{/snippet}",
+  ],
   [
     "a long else-if chain",
     "{#if a}{a}{:else if b}{b}{:else if c}{c}{:else if d}{d}{:else if e}{e}{/if}",
@@ -180,7 +183,7 @@ test.each([
   ["four nested callbacks", onclick(nest(4, "run(() => {", "});")), "max-nested-callbacks"],
   [
     "four nested blocks",
-    "{#snippet a()}{#await b then c}{#each c as d}{#key d}{d}{/key}{/each}{/await}{/snippet}",
+    "{#if a}{#await b then c}{#each c as d}{#key d}{d}{/key}{/each}{/await}{/if}",
     SYNTAX,
   ],
   [
