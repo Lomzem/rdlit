@@ -51,6 +51,7 @@ test.each([
     "a hidden description",
     '<Dialog.Description class="sr-only">Choose the file that you want to open</Dialog.Description>',
   ],
+  ["a tooltip with its keys", '<button title="Format file (Ctrl+Shift+F)">x</button>'],
   ["a component class", '<Button class="mt-1 mr-2 mb-3 ml-4 w-full">Save</Button>'],
   ["headings of separate sections", "<h1>rdlit</h1><section><h2>Registers</h2></section>"],
 ])("passes %s", async (_name, markup) => {

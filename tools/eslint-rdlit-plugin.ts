@@ -16,6 +16,7 @@ type ModuleStatement = Program["body"][number];
 type Report = (node: Pick<Markup | Attribute, "loc">, message: string) => void;
 
 const MAX_LABEL_WORDS = 4;
+const KEYS_IN_BRACKETS = /\([^\s()]+\+[^\s()]+\)/gu;
 const INLINE = new Set(["a", "abbr", "b", "code", "em", "i", "mark", "span", "strong", "u"]);
 const TEXT_ATTRIBUTE = /^(?:label|title|placeholder|alt|text|aria-label|.*description)$/iu;
 const DESCRIPTION = /description$/iu;
@@ -44,7 +45,7 @@ function childrenOf(node: Markup): Markup[] {
 }
 
 function countWords(text: string) {
-  return text.match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu)?.length ?? 0;
+  return text.replace(KEYS_IN_BRACKETS, "").match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu)?.length ?? 0;
 }
 
 function wordsInExpression(expression: Expression): number {
