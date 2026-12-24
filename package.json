@@ -30,6 +30,7 @@
     "measure:format": "bun run build:format && bun tests/format/measure.ts",
     "test:documents": "playwright test -c tests/documents/playwright.config.ts --project=chromium documents.spec faults",
     "test:replay": "playwright test -c tests/documents/playwright.config.ts --project=chromium replay",
+    "verify:formal": "bun run --sequential --no-exit-on-error verify:journal verify:progress verify:disk test:replay",
     "verify:journal": "bun scripts/verify-formal.ts Journal",
     "verify:progress": "bun scripts/verify-formal.ts JournalProgress",
     "verify:disk": "bun scripts/verify-formal.ts Disk",
