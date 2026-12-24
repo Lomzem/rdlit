@@ -1,0 +1,56 @@
+import { expect, test, type Page } from "@playwright/test";
+import { Schema } from "effect";
+import { diskStep, DiskState, journalStep, JournalState, movesOf } from "./moves.ts";
+import { tracesOf } from "./traces.ts";
+
+const SHARDS = [1, 2, 3, 4];
+
+const MODELS = [
+  {
+    model: "Journal",
+    actions: 17,
+    options: { count: 25, depth: 45 },
+    prepare: (trace: readonly unknown[]) => {
+      const states = Schema.decodeUnknownSync(Schema.Array(JournalState))(trace);
+      const steps = states.map(journalStep);
+      const moves = movesOf(steps);
+      return {
+        steps,
+        replay: (page: Page) => page.evaluate((all) => rdlit.replayJournal(all), moves),
+      };
+    },
+  },
+  {
+    model: "Disk",
+    actions: 8,
+    options: { count: 50, depth: 30 },
+    prepare: (trace: readonly unknown[]) => {
+      const states = Schema.decodeUnknownSync(Schema.Array(DiskState))(trace);
+      const steps = states.map(diskStep);
+      const moves = movesOf(steps);
+      return {
+        steps,
+        replay: (page: Page) => page.evaluate((all) => rdlit.replayDisk(all), moves),
+      };
+    },
+  },
+];
+
+for (const { model, options, actions, prepare } of MODELS) {
+  for (const shard of SHARDS) {
+    test(`the module follows the ${model} model, part ${shard}`, async ({ page }) => {
+      test.setTimeout(60_000);
+      const traces = await tracesOf(model, { seed: shard, ...options });
+      await page.goto("/");
+      const taken = new Set<string>();
+      for (const [index, trace] of traces.entries()) {
+        const { steps, replay } = prepare(trace.slice(1));
+        for (const { action } of steps) taken.add(action);
+        const failure = await replay(page).catch((error: unknown) => String(error));
+        const told = steps.map(({ action }) => action).join(" ");
+        expect(failure, `trace ${index}: ${told}`).toBeUndefined();
+      }
+      expect(taken.size).toBe(actions);
+    });
+  }
+}

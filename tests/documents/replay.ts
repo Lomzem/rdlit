@@ -1,0 +1,257 @@
+import type { DocumentId } from "#features/documents";
+import type { Conflict, Session } from "./harness.ts";
+import type { DiskStep, JournalStep, Move } from "./moves.ts";
+
+const BIG = "#".repeat(4 * 1024 * 1024);
+const LIMIT = 10_000;
+const LONGER_THAN_A_TIMESTAMP = 3;
+
+async function until(what: string, reached: () => unknown) {
+  const deadline = performance.now() + LIMIT;
+  while (!reached()) {
+    if (performance.now() > deadline) throw new Error(`Timed out: ${what}`);
+    await new Promise((resolve) => setTimeout(resolve));
+  }
+}
+
+/** Fails with the place in the trace when a call of the module does not end. */
+function ended<T>(what: string, call: Promise<T>) {
+  const late = new Promise<never>((_, reject) => {
+    setTimeout(() => reject(new Error(`Timed out: ${what}`)), LIMIT);
+  });
+  return Promise.race([call, late]);
+}
+
+function agree(at: string, actual: unknown, wanted: unknown) {
+  const [has, model] = [JSON.stringify(actual), JSON.stringify(wanted)];
+  if (has !== model) throw new Error(`${at}: the module has ${has}, the model ${model}`);
+}
+
+function hasHarness(inside: Window | null): inside is Window & typeof globalThis {
+  return inside !== null && "rdlit" in inside;
+}
+
+/** Each tab is a frame, and removing the frame is a crash. */
+async function openFrame() {
+  const frame = document.createElement("iframe");
+  frame.src = "/";
+  document.body.append(frame);
+  await until("a loaded frame", () => hasHarness(frame.contentWindow));
+  const inside = frame.contentWindow;
+  if (!hasHarness(inside)) throw new Error("The frame went away");
+  return { frame, inside: inside.rdlit };
+}
+
+class JournalTab {
+  readonly #frame: HTMLIFrameElement;
+  readonly #gate: typeof rdlit.gate;
+  readonly #session: Promise<Session>;
+  #opened: Session | undefined;
+  #before: string | undefined;
+  #shown: string[] = [];
+  #reads = 0;
+  answer: Promise<string> | undefined;
+
+  private constructor(frame: HTMLIFrameElement, inside: typeof rdlit, id: DocumentId) {
+    this.#frame = frame;
+    this.#gate = inside.gate;
+    this.#session = inside.open(id).then((session) => this.#follow(session));
+  }
+
+  static async open(id: DocumentId) {
+    const { frame, inside } = await openFrame();
+    inside.gate.holdTransactions();
+    inside.gate.holdNews();
+    return new JournalTab(frame, inside, id);
+  }
+
+  #follow(session: Session) {
+    session.subscribe(({ view }) => this.#shown.push(view.storage.state));
+    this.#opened = session;
+    return session;
+  }
+
+  view() {
+    if (!this.#opened) return undefined;
+    const { access, storage, storedRevision, canUndo, canRedo } = this.#opened.view();
+    const text = this.#opened.text().replaceAll(BIG, "").split(";").filter(Boolean).join(",");
+    return { access, storage: storage.state, storedRevision, text, canUndo, canRedo };
+  }
+
+  startMove() {
+    this.#before = this.view()?.storage;
+    this.#shown = [];
+    this.#reads = this.#gate.endedReads();
+  }
+
+  /** The states that the tab showed during the move and that the model does not have. */
+  unexpected(allowed: readonly (string | undefined)[]) {
+    return this.#shown.filter((shown) => shown !== this.#before && !allowed.includes(shown));
+  }
+
+  crash() {
+    this.#frame.remove();
+  }
+
+  async perform(action: string, entry: number): Promise<unknown> {
+    const gate = this.#gate;
+    switch (action) {
+      case "Begin":
+        return until("a transaction", () => gate.heldTransaction());
+      case "Commit":
+        return agree("Commit", await gate.heldTransaction()?.commit(), "durable");
+      case "Fail":
+        return agree("Fail", await gate.heldTransaction()?.refuse(), "aborted");
+      case "Ack":
+        return gate.heldTransaction()?.acknowledge();
+      case "Follow":
+        await until("news", () => gate.deliverNews());
+        return until("a read", () => gate.endedReads() > this.#reads);
+      case "Hear":
+      case "Release":
+      case "Grant":
+        return undefined;
+      default:
+        return this.#act(await this.#session, action, entry);
+    }
+  }
+
+  #act(session: Session, action: string, entry: number) {
+    const end = session.text().length;
+    switch (action) {
+      case "EditInGroup":
+        return session.insert(end, `${entry};`, "group");
+      case "EditBig":
+        return session.insert(end, `${BIG}${entry};`);
+      case "Undo":
+        return session.undo();
+      case "Redo":
+        return session.redo();
+      case "Ask":
+        this.answer = session.takeOver();
+        return undefined;
+      default:
+        throw new Error(`Unknown action ${action}`);
+    }
+  }
+}
+
+function describe({ first, prompt }: Move<JournalStep>, index: number) {
+  const steps = [first, ...prompt].map(({ action, name }) => `${action}(${name})`);
+  return `move ${index} ${steps.join(" ")}`;
+}
+
+async function checkAnswers(
+  at: string,
+  { first, prompt, last }: Move<JournalStep>,
+  waiting: readonly string[],
+  tabs: ReadonlyMap<string, JournalTab>,
+) {
+  for (const name of waiting.filter((other) => !last.waiting.includes(other))) {
+    if (first.action === "Crash" && first.name === name) continue;
+    const granted = prompt.some((step) => step.action === "Grant" && step.name === name);
+    const answer = await ended(at, tabs.get(name)?.answer ?? Promise.resolve(undefined));
+    agree(`${at}: answer to ${name}`, answer, granted ? "ok" : "TakeOverRefused:quota");
+  }
+}
+
+export async function replayJournal(moves: readonly Move<JournalStep>[]) {
+  const created = await rdlit.open({ newFile: "replay.rdl" });
+  const { id } = created.view();
+  await created.close();
+  const tabs = new Map<string, JournalTab>();
+
+  async function perform({ action, name, entry }: JournalStep) {
+    if (action === "Fill" || action === "Free") return;
+    if (action === "Open") tabs.set(name, await JournalTab.open(id));
+    else if (action === "Crash") {
+      tabs.get(name)?.crash();
+      tabs.delete(name);
+    } else await tabs.get(name)?.perform(action, entry);
+  }
+
+  let waiting: readonly string[] = [];
+  for (const [index, move] of moves.entries()) {
+    const at = describe(move, index);
+    const steps = [move.first, ...move.prompt];
+    for (const tab of tabs.values()) tab.startMove();
+    for (const step of steps) await ended(at, perform(step));
+    for (const name of ["a", "b"] as const) {
+      const tab = tabs.get(name);
+      const wanted = move.last.expected[name];
+      const reached = () => JSON.stringify(tab?.view()) === JSON.stringify(wanted);
+      await until(at, reached).catch(() => agree(at, tab?.view(), wanted));
+      const allowed = steps.map((step) => step.expected[name]?.storage);
+      agree(`${at}: states of ${name}`, tab?.unexpected(allowed) ?? [], []);
+    }
+    await checkAnswers(at, move, waiting, tabs);
+    ({ waiting } = move.last);
+  }
+  for (const tab of tabs.values()) tab.crash();
+}
+
+const HELD_AT = { ready: "opening", written: "closed" } as const;
+
+export async function replayDisk(moves: readonly Move<DiskStep>[]) {
+  const name = `${crypto.randomUUID()}.rdl`;
+  const handle = await rdlit.fileOnDisk(name, "T0");
+
+  async function openTab() {
+    const { frame, inside } = await openFrame();
+    inside.gate.holdFileWrites();
+    // A handle belongs to the frame that made it.
+    const session = await inside.open(await inside.fileOnDisk(name));
+    return { frame, gate: inside.gate, session };
+  }
+  let tab = await openTab();
+  let saving: ReturnType<Session["save"]> | undefined;
+  let conflict: Conflict | undefined;
+
+  async function perform({ action, newest }: DiskStep) {
+    const { frame, gate, session } = tab;
+    switch (action) {
+      case "Edit":
+        session.edit([{ from: 0, to: session.text().length, insert: newest }]);
+        return session.flush();
+      case "External":
+        await new Promise((resolve) => setTimeout(resolve, LONGER_THAN_A_TIMESTAMP));
+        return rdlit.writeOutside(handle, newest);
+      case "Save":
+      case "Accept":
+        saving = session.save(action === "Accept" ? conflict : undefined);
+        return undefined;
+      case "Replace":
+      case "Record":
+        return gate.heldFileStep()?.go();
+      case "Reopen":
+        frame.remove();
+        saving = undefined;
+        tab = await openTab();
+        return undefined;
+      default:
+        throw new Error(`Unknown action ${action}`);
+    }
+  }
+
+  async function checkSave(at: string, { at: stop, outcome }: DiskStep) {
+    if (stop === "ready" || stop === "written") {
+      await until(at, () => tab.gate.heldFileStep()?.at === HELD_AT[stop]);
+    } else if (saving) {
+      const saved = await ended(at, saving);
+      saving = undefined;
+      ({ conflict } = saved);
+      agree(at, conflict ? `Conflict ${conflict.theirs}` : saved.outcome, outcome);
+    }
+  }
+
+  for (const [index, { first, last }] of moves.entries()) {
+    const at = `move ${index} ${first.action}`;
+    await ended(at, perform(first));
+    await checkSave(at, last);
+    const { session } = tab;
+    const file = new TextDecoder().decode(await rdlit.bytesOf(handle));
+    const { edited } = session.view();
+    agree(at, { text: session.text(), base: session.base(), edited, file }, last.expected);
+  }
+  tab.frame.remove();
+}

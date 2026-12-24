@@ -14,6 +14,21 @@ concurrency:
 
 jobs:
   thorough:
+    name: ${{ matrix.check }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # `bun run check:thorough` runs this list too.
+        check:
+          - check:app
+          - test:format
+          - test:documents
+          - test:replay
+          - verify:journal
+          - verify:progress
+          - verify:disk
+    env:
+      BROWSER: ${{ !startsWith(matrix.check, 'verify:') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -30,11 +45,17 @@ jobs:
         run: jq -r '"version=" + .devDependencies["@playwright/test"]' package.json >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
+          path: ~/.cache/tla2tools
+          key: tlc-${{ hashFiles('scripts/tlc.ts') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: env.BROWSER == 'true'
+        with:
           path: ~/.cache/ms-playwright
           key: browsers-${{ runner.os }}-${{ steps.playwright.outputs.version }}
       - name: Install
         run: time bun install --frozen-lockfile --ignore-scripts
       - name: Download browsers
+        if: env.BROWSER == 'true'
         run: time bun run browser
       - name: Check within 60 s
-        run: bun scripts/within.ts 60 bun run check:thorough
+        run: bun scripts/within.ts 60 bun run ${{ matrix.check }}

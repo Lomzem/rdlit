@@ -1,0 +1,110 @@
+import { Effect, Exit, Result, Scope } from "effect";
+import * as documents from "#features/documents";
+import * as gate from "./gate.ts";
+import { replayDisk, replayJournal } from "./replay.ts";
+
+export async function open(source: documents.Source) {
+  const scope = Scope.makeUnsafe();
+  const document = await Effect.runPromise(Scope.provide(documents.open(source), scope));
+  return { ...calls(document), close: () => Effect.runPromise(Scope.close(scope, Exit.void)) };
+}
+
+function calls(document: documents.Document) {
+  const { view, text, base, subscribe } = document;
+  return {
+    view,
+    text,
+    base,
+    subscribe,
+    edit: (changes: readonly documents.Change[], group?: string) =>
+      outcomeNow(document.edit(changes, group)),
+    insert: (from: number, insert: string, group?: string) =>
+      outcomeNow(document.edit([{ from, to: from, insert }], group)),
+    undo: () => outcomeNow(document.undo),
+    redo: () => outcomeNow(document.redo),
+    flush: () => outcome(document.flush),
+    takeOver: () => outcome(document.takeOver),
+    save: async (accepted?: Conflict) => {
+      const result = await Effect.runPromise(Effect.result(document.save(accepted)));
+      const conflict =
+        Result.isFailure(result) && result.failure instanceof documents.Conflict
+          ? result.failure
+          : undefined;
+      return { outcome: Result.isSuccess(result) ? result.success : nameOf(result), conflict };
+    },
+  };
+}
+export type Conflict = documents.Conflict;
+export type Session = Awaited<ReturnType<typeof open>>;
+
+/** "ok", or the tag and reason of the failure. */
+function nameOf(result: Result.Result<unknown, { _tag: string; reason?: string }>) {
+  if (Result.isSuccess(result)) return "ok";
+  const { _tag, reason } = result.failure;
+  return reason ? `${_tag}:${reason}` : _tag;
+}
+
+export function outcomeNow<A, E extends { _tag: string }>(effect: Effect.Effect<A, E>) {
+  return nameOf(Effect.runSync(Effect.result(effect)));
+}
+
+export async function outcome<A, E extends { _tag: string }>(effect: Effect.Effect<A, E>) {
+  return nameOf(await Effect.runPromise(Effect.result(effect)));
+}
+
+/** A real handle in the private file system, which no picker has to grant. */
+export async function fileOnDisk(name: string, content?: string | Uint8Array<ArrayBuffer>) {
+  const root = await navigator.storage.getDirectory();
+  const handle = await root.getFileHandle(name, { create: true });
+  if (content !== undefined) await writeOutside(handle, content);
+  return handle;
+}
+
+export async function writeOutside(
+  handle: FileSystemFileHandle,
+  content: string | Uint8Array<ArrayBuffer>,
+) {
+  const stream = await handle.createWritable();
+  await stream.write(content);
+  await stream.close();
+}
+
+export async function bytesOf(handle: FileSystemFileHandle) {
+  return new Uint8Array(await (await handle.getFile()).arrayBuffer());
+}
+
+export function until(session: Session, reached: (view: documents.View) => boolean) {
+  return new Promise<void>((resolve) => {
+    if (reached(session.view())) {
+      resolve();
+      return;
+    }
+    const stop = session.subscribe(({ view }) => {
+      if (!reached(view)) return;
+      stop();
+      resolve();
+    });
+  });
+}
+
+const harness = {
+  gate,
+  replayDisk,
+  replayJournal,
+  open,
+  fileOnDisk,
+  writeOutside,
+  bytesOf,
+  until,
+  pick: () => Effect.runPromise(documents.pick),
+  recent: () => Effect.runPromise(documents.recent),
+  remove: (id: documents.DocumentId) => outcome(documents.remove(id)),
+  openOutcome: (source: documents.Source) => outcome(Effect.scoped(documents.open(source))),
+};
+
+declare global {
+  var rdlit: typeof harness;
+  var shared: Session;
+  var followed: string;
+}
+globalThis.rdlit = harness;
