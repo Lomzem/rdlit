@@ -237,7 +237,7 @@ const thinRouteComponent = svelteRule((program, report) => {
 
 const thinRoute: Rule.RuleModule = {
   create: (context) =>
-    /\.[jt]s$/u.test(context.filename)
+    context.filename.endsWith(".ts")
       ? {
           Program({ body }) {
             for (const node of body) {

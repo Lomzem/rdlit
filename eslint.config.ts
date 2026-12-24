@@ -11,7 +11,7 @@ const BLOCK =
 
 export default defineConfig([
   {
-    files: ["src/**/*.svelte", "src/**/*.ts", "src/**/*.svelte.js"],
+    files: ["src/**/*.svelte", "src/**/*.ts"],
     plugins: { rdlit, shadcn },
     linterOptions: { noInlineConfig: true },
     settings: {
@@ -46,7 +46,7 @@ export default defineConfig([
     rules: { "rdlit/no-explanatory-text": "error", "rdlit/no-subtitle": "error" },
   },
   {
-    files: ["src/**/*.svelte", "src/**/*.svelte.{js,ts}"],
+    files: ["src/**/*.svelte", "src/**/*.svelte.ts"],
     rules: {
       "max-depth": ["error", 3],
       "max-nested-callbacks": ["error", 3],

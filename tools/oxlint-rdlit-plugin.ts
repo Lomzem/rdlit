@@ -53,7 +53,7 @@ function featureBoundary(context: Context) {
     if (targetArea !== "features" || dependency === feature) return;
     if (area === "lib") {
       context.report({ node, message: "src/lib is shared code and cannot import a feature." });
-    } else if (!/^(?:index\.[jt]s)?$/u.test(inside.join("/"))) {
+    } else if (!/^(?:index\.ts)?$/u.test(inside.join("/"))) {
       context.report({ node, message: `Import from "#features/${dependency}" instead.` });
     }
   }
@@ -79,8 +79,12 @@ function featurePlacement(context: Context) {
   const file = below(resolve(context.cwd, context.filename)).join("/");
   return {
     Program(node: ESTree.Program) {
-      if (file.startsWith("../") || LEGAL_FILES.some((legal) => legal.test(file))) return;
-      context.report({ node, message: "Move this file to src/features/<feature>/." });
+      if (file.startsWith("../")) return;
+      if (file.endsWith("js")) {
+        context.report({ node, message: "Rename this file to .ts." });
+      } else if (!LEGAL_FILES.some((legal) => legal.test(file))) {
+        context.report({ node, message: "Move this file to src/features/<feature>/." });
+      }
     },
   };
 }

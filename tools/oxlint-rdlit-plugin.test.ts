@@ -39,6 +39,8 @@ const fixtures: [file: string, source: string, ...rules: string[]][] = [
   ["src/editor.ts", "export const editor = 1;", placement],
   ["src/lib/editor/parse.ts", "export const parse = 1;", placement],
   ["src/routes/editor.ts", "export const editor = 1;", placement],
+  ["src/routes/+page.js", "export const load = 1;", placement],
+  ["src/features/c/state.svelte.js", "export const state = 1;", placement],
 
   ["src/features/c/try.ts", "try { f(); } catch { g(); }", "rdlit(no-try)"],
   ["src/features/c/throw.ts", "throw new Error();", "rdlit(no-throw)"],

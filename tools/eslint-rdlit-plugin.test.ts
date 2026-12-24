@@ -156,7 +156,6 @@ test.each(["$effect", "$effect.pre", "$effect.root"])("rejects %s", async (rune)
   const script = `${rune}(() => save(name));`;
   expect(await lint(FEATURE, "", script)).toEqual([SYNTAX]);
   expect(await lintSource("src/features/probe/probe.svelte.ts", script)).toEqual([SYNTAX]);
-  expect(await lintSource("src/features/probe/probe.svelte.js", script)).toEqual([SYNTAX]);
 });
 
 test.each([
