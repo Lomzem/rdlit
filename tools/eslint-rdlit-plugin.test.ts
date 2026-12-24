@@ -52,6 +52,8 @@ test.each([
     '<Dialog.Description class="sr-only">Choose the file that you want to open</Dialog.Description>',
   ],
   ["a tooltip with its keys", '<button title="Format file (Ctrl+Shift+F)">x</button>'],
+  ["a tooltip with one key", '<button title="Go to next error (F8)">x</button>'],
+  ["a tooltip with key symbols", '<button title="Go to next error (⌘⇧F)">x</button>'],
   ["a component class", '<Button class="mt-1 mr-2 mb-3 ml-4 w-full">Save</Button>'],
   ["headings of separate sections", "<h1>rdlit</h1><section><h2>Registers</h2></section>"],
 ])("passes %s", async (_name, markup) => {
@@ -65,6 +67,12 @@ test.each([
   ["a sentence in a block", "{#if empty}Select a register to edit{:else}{name}{/if}", TEXT],
   ["a sentence in an expression", '<div>{empty ? "Select a register to edit" : name}</div>', TEXT],
   ["a sentence in a tooltip", '<button title="Select a register to edit">Edit</button>', TEXT],
+  [
+    "a sentence with words in brackets",
+    '<button title="Go to the next error (press the key)">x</button>',
+    TEXT,
+  ],
+  ["a label with a note in brackets", '<label title="Reset value of field (hex)">x</label>', TEXT],
   ["a sentence in a component prop", '<Empty text="Select a register to edit" />', TEXT],
   ["a sentence for a screen reader", '<img alt="Select a register to edit" />', TEXT],
   ["a sentence in a label", '<nav aria-label="Select a register to edit"></nav>', TEXT],

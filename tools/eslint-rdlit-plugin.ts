@@ -16,7 +16,7 @@ type ModuleStatement = Program["body"][number];
 type Report = (node: Pick<Markup | Attribute, "loc">, message: string) => void;
 
 const MAX_LABEL_WORDS = 4;
-const KEYS_IN_BRACKETS = /\([^\s()]+\+[^\s()]+\)/gu;
+const KEYS_IN_BRACKETS = /\([^\s()\p{Ll}][^\s()]*\)/gu;
 const INLINE = new Set(["a", "abbr", "b", "code", "em", "i", "mark", "span", "strong", "u"]);
 const TEXT_ATTRIBUTE = /^(?:label|title|placeholder|alt|text|aria-label|.*description)$/iu;
 const DESCRIPTION = /description$/iu;
