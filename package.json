@@ -13,7 +13,7 @@
     "build": "vite build",
     "preview": "bun run build && wrangler dev",
     "check:fast": "bun run --parallel --no-exit-on-error typecheck lint:code lint:design format:check test:unit",
-    "check:thorough": "bun run build && bun run --parallel --no-exit-on-error test:browser deploy:check",
+    "check:thorough": "bun run browser && bun run build && bun run --parallel --no-exit-on-error test:browser deploy:check",
     "typecheck": "svelte-kit sync && svelte-check --tsgo --tsconfig ./tsconfig.svelte.json --fail-on-warnings",
     "lint:code": "oxlint",
     "lint:design": "eslint src --max-warnings 0",

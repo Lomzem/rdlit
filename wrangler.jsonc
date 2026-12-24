@@ -7,7 +7,8 @@
     "not_found_handling": "404-page",
   },
   "routes": [{ "pattern": "rdlit.lomzem.dev", "custom_domain": true }],
-  // One production origin, because browser storage belongs to an origin.
+  // A second origin would split what users store in the browser:
+  // https://developer.mozilla.org/en-US/docs/Web/Security/Same-origin_policy#cross-origin_data_storage_access
   "workers_dev": false,
   "preview_urls": true,
   "previews": {},

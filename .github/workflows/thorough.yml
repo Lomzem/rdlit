@@ -30,10 +30,9 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: browser-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-      # The two limits add up to 60 s. The browser download between them does not count.
-      - name: Install within 10 s
+      - name: Install within 10 s of the 60 s limit
         run: bun scripts/within.ts 10 bun install --frozen-lockfile
       - name: Download Chromium
         run: bun run browser
-      - name: Check within 50 s
+      - name: Check within the other 50 s
         run: bun scripts/within.ts 50 bun run check:thorough
