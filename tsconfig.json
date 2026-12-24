@@ -7,5 +7,5 @@
     "noFallthroughCasesInSwitch": true,
     "types": ["$app/types", "bun"]
   },
-  "include": ["src", "scripts", "tests", "tools", "*.config.ts"]
+  "include": ["src/**/*.test.ts", "scripts", "tests", "tools", "*.config.ts"]
 }
