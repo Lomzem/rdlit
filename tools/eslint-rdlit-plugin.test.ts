@@ -63,6 +63,12 @@ test.each([
   expect(await lint(FEATURE, markup)).toEqual([rule]);
 });
 
+test("rejects a sentence in a shared component", async () => {
+  const markup = "<div>Select a register to edit</div>";
+  expect(await lint("src/lib/empty.svelte", markup)).toEqual([TEXT]);
+  expect(await lint("src/lib/ui/empty.svelte", markup)).toEqual([]);
+});
+
 test("rejects a description part under another name", async () => {
   const script = 'import { Description as Note } from "#lib/ui/card/index.ts";';
   expect(await lint(FEATURE, "<Note>Registers</Note>", script)).toEqual([TEXT]);

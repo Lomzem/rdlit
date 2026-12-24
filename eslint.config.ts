@@ -41,7 +41,8 @@ export default defineConfig([
     },
   },
   {
-    files: ["src/{features,routes}/**/*.svelte"],
+    files: ["src/**/*.svelte"],
+    ignores: ["src/lib/ui/**"],
     rules: { "rdlit/no-explanatory-text": "error", "rdlit/no-subtitle": "error" },
   },
   {
