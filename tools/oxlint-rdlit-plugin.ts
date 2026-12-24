@@ -17,8 +17,7 @@ const FEATURE_FILE = /^features\/[^/]+\/.+$/u;
 const LEGAL_FILES = [FEATURE_FILE, ROUTE_FILE, SHARED_FILE, APP_FILE];
 
 function pathBelowSrc(filename: string, specifier: string): string[] {
-  const alias = /^[#$](?=(?:features|lib)\/)/u;
-  if (alias.test(specifier)) return below(resolve(src, specifier.replace(alias, "")));
+  if (/^#(?:features|lib)\//u.test(specifier)) return below(resolve(src, specifier.slice(1)));
   return specifier.startsWith(".") ? below(resolve(dirname(filename), specifier)) : [];
 }
 

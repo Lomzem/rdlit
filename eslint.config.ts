@@ -4,8 +4,14 @@ import { defineConfig } from "eslint/config";
 import svelteParser from "svelte-eslint-parser";
 import rdlit from "./tools/eslint-rdlit-plugin.ts";
 
-const NO_EFFECT =
-  "Use $derived for computed state, an event handler to react to the user, or {@attach} to set up and clean up the DOM or a library.";
+const NO_EFFECT = [
+  "[callee.name='$effect']",
+  "[callee.object.name='$effect'][callee.property.name=/^(pre|root)$/]",
+].map((callee) => ({
+  selector: `CallExpression${callee}`,
+  message:
+    "Use $derived for computed state, an event handler to react to the user, or {@attach} to set up and clean up the DOM or a library.",
+}));
 const BLOCK =
   ":matches(SvelteIfBlock[elseif=false], SvelteEachBlock, SvelteAwaitBlock, SvelteKeyBlock)";
 
@@ -46,19 +52,18 @@ export default defineConfig([
     rules: { "rdlit/no-explanatory-text": "error", "rdlit/no-subtitle": "error" },
   },
   {
-    files: ["src/**/*.svelte", "src/**/*.svelte.ts"],
+    files: ["src/**/*.svelte.ts"],
+    rules: { "no-restricted-syntax": ["error", ...NO_EFFECT] },
+  },
+  {
+    files: ["src/**/*.svelte"],
     rules: {
       "max-depth": ["error", 3],
       "max-nested-callbacks": ["error", 3],
       "no-nested-ternary": "error",
       "no-restricted-syntax": [
         "error",
-        { selector: "CallExpression[callee.name='$effect']", message: NO_EFFECT },
-        {
-          selector:
-            "CallExpression[callee.object.name='$effect'][callee.property.name=/^(pre|root)$/]",
-          message: NO_EFFECT,
-        },
+        ...NO_EFFECT,
         { selector: "TSAnyKeyword", message: "Use unknown or the real type." },
         {
           selector: Array.from({ length: 4 }, () => BLOCK).join(" "),

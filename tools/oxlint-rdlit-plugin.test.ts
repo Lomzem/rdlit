@@ -26,7 +26,6 @@ const fixtures: [file: string, source: string, ...rules: string[]][] = [
   ["src/features/b/template.ts", "export const a = import(`../a/internal.ts`);", boundary],
   ["src/features/b/glob.ts", 'import.meta.glob("./parts/*.ts");', boundary],
   ["src/features/b/url.ts", 'new URL("../a/internal.ts", import.meta.url);', boundary],
-  ["src/features/b/old-alias.ts", 'export * from "$lib/../features/a/internal.ts";', boundary],
   ["src/features/b/lib-alias.ts", 'export * from "#lib/../features/a/internal.ts";', boundary],
   ["src/features/b/own-alias.ts", 'export * from "#features/b/../a/internal.ts";', boundary],
   ["tests/deep.ts", 'import { a } from "../src/features/a/internal.ts";', boundary],

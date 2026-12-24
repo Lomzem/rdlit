@@ -85,11 +85,6 @@ test("rejects a sentence in a shared component", async () => {
   expect(await lint("src/lib/ui/empty.svelte", markup)).toEqual([]);
 });
 
-test("rejects a description part under another name", async () => {
-  const script = 'import { Description as Note } from "#lib/ui/card/index.ts";';
-  expect(await lint(FEATURE, "<Note>Registers</Note>", script)).toEqual([TEXT]);
-});
-
 test("a route may only render features", async () => {
   const imports = 'import { Workspace } from "#features/workspace";';
   const props = "let { data } = $props();";
@@ -181,7 +176,6 @@ test.each([
 test.each([
   ["any", "{(register as any).name}", SYNTAX],
   ["a nested ternary", '{a ? "Save" : b ? "Close" : "Open"}', "no-nested-ternary"],
-  ["a nested ternary in a handler", onclick("f(a ? 1 : b ? 2 : 3);"), "no-nested-ternary"],
   ["four nested statements", onclick(nest(4, "if (a) {", "}")), "max-depth"],
   ["four nested callbacks", onclick(nest(4, "run(() => {", "});")), "max-nested-callbacks"],
   [

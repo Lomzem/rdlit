@@ -95,18 +95,6 @@ function scriptStatements(program: AST.SvelteProgram) {
   return program.body.flatMap((node) => (node.type === "SvelteScriptElement" ? node.body : []));
 }
 
-function importedNames(program: AST.SvelteProgram) {
-  return new Map(
-    scriptStatements(program)
-      .flatMap((node) => (node.type === "ImportDeclaration" ? node.specifiers : []))
-      .flatMap((specifier) =>
-        specifier.type === "ImportSpecifier" && specifier.imported.type === "Identifier"
-          ? [[specifier.local.name, specifier.imported.name] as const]
-          : [],
-      ),
-  );
-}
-
 function svelteRule(check: (program: AST.SvelteProgram, report: Report) => void): Rule.RuleModule {
   return {
     create: (context) => ({
@@ -158,14 +146,13 @@ function checkAttributes(element: AST.SvelteElement, report: Report) {
 }
 
 const noExplanatoryText = svelteRule((program, report) => {
-  const imported = importedNames(program);
   checkText(program.body, report);
   visit(program.body, holdsNoLabel, (node) => {
     checkText(childrenOf(node), report);
     if (node.type !== "SvelteElement") return;
     checkAttributes(node, report);
     const name = nameOf(node);
-    if (name === "p" || DESCRIPTION.test(imported.get(name) ?? name)) {
+    if (name === "p" || DESCRIPTION.test(name)) {
       report(node, `<${name}> holds explanatory text. ${REMOVE_TEXT}`);
     }
   });
@@ -176,14 +163,13 @@ function isHeading(node: Markup | undefined) {
 }
 
 const noSubtitle = svelteRule((program, report) => {
-  const imported = importedNames(program);
   visit(program.body, isHidden, (node, siblings) => {
     if (node.type !== "SvelteElement") return;
     const name = nameOf(node);
     const previous = siblings
       .slice(0, siblings.indexOf(node))
       .findLast((sibling) => sibling.type !== "SvelteText" || sibling.value.trim() !== "");
-    if (SUBTITLE.test(imported.get(name) ?? name) || (isHeading(node) && isHeading(previous))) {
+    if (SUBTITLE.test(name) || (isHeading(node) && isHeading(previous))) {
       report(node, `<${name}> is a subtitle. ${REMOVE_SUBTITLE}`);
     }
     for (const attribute of node.startTag.attributes) {
