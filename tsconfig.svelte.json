@@ -1,0 +1,5 @@
+{
+  // Separate from tsconfig.json because Oxlint rejects a project with content mappers.
+  "extends": "./tsconfig.json",
+  "contentMappers": [{ "package": "@sveltejs/ts-content-mapper" }]
+}

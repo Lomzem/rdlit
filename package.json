@@ -1,0 +1,62 @@
+{
+  "name": "rdlit",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#features/*": "./src/features/*/index.ts",
+    "#lib/*": "./src/lib/*"
+  },
+  "scripts": {
+    "prepare": "svelte-kit sync && lefthook install",
+    "dev": "vite dev",
+    "build": "vite build",
+    "preview": "bun run build && wrangler dev",
+    "check:fast": "bun run --parallel --no-exit-on-error typecheck lint:code lint:design format:check test:unit",
+    "check:thorough": "bun run build && bun run --parallel --no-exit-on-error test:browser deploy:check",
+    "typecheck": "svelte-kit sync && svelte-check --tsgo --tsconfig ./tsconfig.svelte.json --fail-on-warnings",
+    "lint:code": "oxlint",
+    "lint:design": "eslint src --max-warnings 0",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "test:unit": "bun test src scripts tools",
+    "test:browser": "playwright test",
+    "browser": "playwright install chromium --no-shell",
+    "deploy:check": "wrangler deploy --dry-run"
+  },
+  "dependencies": {
+    "@ui-sdk/core": "0.1.0-beta.26",
+    "@ui-sdk/svelte": "0.1.0-beta.26",
+    "cn": "0.5.2",
+    "effect": "4.2.2"
+  },
+  "devDependencies": {
+    "@antithesishq/bombadil": "0.9.0",
+    "@oxlint/plugins": "1.99.0",
+    "@playwright/test": "1.66.1",
+    "@shadcn/lint": "0.2.5",
+    "@sveltejs/adapter-static": "4.0.2",
+    "@sveltejs/kit": "3.7.0",
+    "@sveltejs/ts-content-mapper": "0.2.2",
+    "@sveltejs/vite-plugin-svelte": "7.4.0",
+    "@tailwindcss/vite": "4.3.5",
+    "@types/bun": "1.5.0",
+    "@typescript-eslint/parser": "8.77.0",
+    "@typescript/native": "npm:typescript@7.1.2",
+    "eslint": "10.17.0",
+    "lefthook": "2.3.3",
+    "oxfmt": "0.84.0",
+    "oxlint": "1.99.0",
+    "oxlint-tsgolint": "7.1.2000",
+    "shadcn-svelte": "1.8.2",
+    "svelte": "5.63.0",
+    "svelte-check": "4.8.2",
+    "svelte-eslint-parser": "1.13.0",
+    "tailwindcss": "4.3.5",
+    "tw-animate-css": "1.5.0",
+    "typescript": "npm:@typescript/typescript6@6.0.2",
+    "vite": "8.4.6",
+    "wrangler": "4.177.0"
+  },
+  "packageManager": "bun@1.5.0"
+}
