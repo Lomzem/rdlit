@@ -4,8 +4,6 @@ import { chromium, expect, test } from "@playwright/test";
 
 const SECONDS = 10;
 
-// Instrumentation rewrites inline scripts, which breaks the hashes in the page's CSP,
-// so Bombadil instruments script files only.
 const OPTIONS = `--headless --no-sandbox --no-screenshots --instrument-javascript files
   --exit-on-violation --time-limit ${SECONDS}s`.split(/\s+/u);
 

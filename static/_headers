@@ -1,7 +1,7 @@
-# Each page also carries a hash-based script policy that Kit writes (vite.config.ts).
-# Browsers enforce both policies. frame-ancestors works only in this header.
+# Kit writes the rest of the policy into each page. Browsers ignore frame-ancestors there:
+# https://www.w3.org/TR/CSP3/#meta-element
 /*
-  Content-Security-Policy: object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  Content-Security-Policy: frame-ancestors 'none'
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Embedder-Policy: require-corp
   Cross-Origin-Resource-Policy: same-origin

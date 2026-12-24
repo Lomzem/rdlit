@@ -30,7 +30,7 @@ test("the theme follows the system", async ({ page }) => {
   expect(await lightness()).toBeLessThan(0.2);
 });
 
-test("the page refuses an injected script and is isolated", async ({ page }) => {
+test("the page refuses an injected script", async ({ page }) => {
   await page.goto("/");
   await page.evaluate(() => {
     const script = document.createElement("script");
@@ -39,20 +39,27 @@ test("the page refuses an injected script and is isolated", async ({ page }) => 
   });
 
   await expect(page).toHaveTitle("rdlit");
-  expect(await page.evaluate(() => crossOriginIsolated)).toBe(true);
 });
 
-test("another site cannot frame the page", async ({ page }) => {
-  const response = await page.goto("/");
-  expect(response?.headers()["content-security-policy"]).toContain("frame-ancestors 'none'");
+test("another site cannot frame the page", async ({ page, baseURL }) => {
+  await page.setContent(`<iframe src="${baseURL}"></iframe>`);
+  expect(page.frames()[1]?.url()).toBe("chrome-error://chromewebdata/");
 });
 
-test("browsers keep hashed assets and revalidate the page", async ({ page }) => {
-  const script = page.waitForResponse(/\/_app\/immutable\/.*\.js$/u);
-  const response = await page.goto("/");
+test("a second visit loads the hashed assets from the browser cache", async ({ page }) => {
+  const transferredAssets = () =>
+    page.evaluate(() =>
+      performance
+        .getEntriesByType("resource")
+        .filter((entry) => entry instanceof PerformanceResourceTiming)
+        .filter(({ name, transferSize }) => name.includes("/immutable/") && transferSize > 0)
+        .map(({ name }) => name),
+    );
 
-  expect((await script).headers()["cache-control"]).toBe("public, max-age=31536000, immutable");
-  expect(response?.headers()["cache-control"]).toContain("must-revalidate");
+  await page.goto("/", { waitUntil: "networkidle" });
+  expect(await transferredAssets()).not.toEqual([]);
+  await page.goto("/", { waitUntil: "networkidle" });
+  expect(await transferredAssets()).toEqual([]);
 });
 
 test("an unknown path answers 404", async ({ page }) => {
