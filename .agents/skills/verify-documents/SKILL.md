@@ -13,7 +13,7 @@ From the repository root, run `bun run verify:formal`. It takes about 70 seconds
 2. For each rule, TLC checks a mutant of the model and must find a violation. A line `FAIL ... catches the mutant` means that the rule can no longer fail.
 3. Chromium replays random behaviors of both models against the real module, and compares what the module shows after each step.
 
-It needs Java 11 or newer, on `PATH` or named by `JAVA`, and Chromium from `bun run browser`. `scripts/tlc.ts` downloads TLC 1.7.4 and checks its digest. The parts also run alone: `verify:journal`, `verify:progress`, `verify:disk`, and `test:replay`.
+It needs Java 11 or newer, on `PATH` or named by `JAVA`, and Chromium from `bun run browser`. `scripts/tlc.ts` downloads TLC 1.7.4 and checks its digest. The parts also run alone: `verify:journal`, `verify:progress`, `verify:disk`, `replay:journal`, and `replay:disk`.
 
 Read each TLC result with /statechart. On a violation, tell the shortest path in the words of the app. For example: tab A sends an edit to IndexedDB and shows "saved" before the transaction completes. The tab crashes, and the edit is gone.
 

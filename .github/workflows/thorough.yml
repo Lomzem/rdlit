@@ -23,7 +23,8 @@ jobs:
           - check:app
           - test:format
           - test:documents
-          - test:replay
+          - replay:journal
+          - replay:disk
           - verify:journal
           - verify:progress
           - verify:disk
