@@ -1,4 +1,4 @@
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ESTree, Plugin } from "@oxlint/plugins";
 
@@ -19,7 +19,6 @@ const LEGAL_FILES = [FEATURE_FILE, ROUTE_FILE, SHARED_FILE, APP_FILE];
 function pathBelowSrc(filename: string, specifier: string): string[] {
   const alias = /^[#$](?=(?:features|lib)\/)/u;
   if (alias.test(specifier)) return below(resolve(src, specifier.replace(alias, "")));
-  if (specifier.startsWith("/")) return below(join(src, "..", specifier));
   return specifier.startsWith(".") ? below(resolve(dirname(filename), specifier)) : [];
 }
 
@@ -42,28 +41,20 @@ function isImportMeta(node: ESTree.Node | undefined, property: string) {
   );
 }
 
-function reaches([area = "", dependency, ...inside]: string[]) {
-  if (area === "lib" || area === "routes" || dependency === undefined) return "nothing";
-  if (area === "**" || dependency === "**") return "inside";
-  if (area !== "features" && !/[*?[{]/u.test(area)) return "nothing";
-  return /^(?:index\.[jt]s)?$/u.test(inside.join("/")) ? "entry" : "inside";
-}
-
 function featureBoundary(context: Context) {
   const filename = resolve(context.cwd, context.filename);
   const [area = "", owner, ...rest] = below(filename);
   const feature = area === "features" && rest.length > 0 ? owner : undefined;
 
-  function check(node: ESTree.Node | null | undefined, toPath = (text: string) => text) {
+  function check(node: ESTree.Node | null | undefined) {
     const text = staticText(node);
     if (!node || text === undefined) return;
-    const target = pathBelowSrc(filename, toPath(text));
-    const own = target[0] === "features" && target[1] === feature;
-    const reached = own ? "nothing" : reaches(target);
-    if (area === "lib" && reached !== "nothing") {
+    const [targetArea, dependency, ...inside] = pathBelowSrc(filename, text);
+    if (targetArea !== "features" || dependency === feature) return;
+    if (area === "lib") {
       context.report({ node, message: "src/lib is shared code and cannot import a feature." });
-    } else if (reached === "inside") {
-      context.report({ node, message: 'Import from "#features/<feature>" instead.' });
+    } else if (!/^(?:index\.[jt]s)?$/u.test(inside.join("/"))) {
+      context.report({ node, message: `Import from "#features/${dependency}" instead.` });
     }
   }
 
@@ -75,14 +66,11 @@ function featureBoundary(context: Context) {
     TSImportType: ({ source }: ESTree.TSImportType) => check(source),
     NewExpression({ callee, arguments: [path, base] }: ESTree.NewExpression) {
       if (callee.type !== "Identifier" || callee.name !== "URL") return;
-      if (isImportMeta(base, "url")) check(path, (text) => text.replace(/^(?![./])/u, "./"));
+      if (isImportMeta(base, "url")) check(path);
     },
-    CallExpression({ callee, arguments: [patterns] }: ESTree.CallExpression) {
-      if (!isImportMeta(callee, "glob")) return;
-      const list = patterns?.type === "ArrayExpression" ? patterns.elements : [patterns];
-      for (const pattern of list) {
-        if (!staticText(pattern)?.startsWith("!")) check(pattern);
-      }
+    CallExpression(node: ESTree.CallExpression) {
+      if (!isImportMeta(node.callee, "glob")) return;
+      context.report({ node, message: "Import each file by name instead of import.meta.glob." });
     },
   };
 }
