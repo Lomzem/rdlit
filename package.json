@@ -16,7 +16,7 @@
     "check:code": "bun run --parallel --no-exit-on-error lint:code lint:design format:check test:unit",
     "check:thorough": "bun run build && bun run --parallel --no-exit-on-error test:browser deploy:check",
     "sync": "svelte-kit sync",
-    "typecheck": "svelte-check --tsgo --tsconfig ./src/tsconfig.svelte.json --fail-on-warnings && tsc",
+    "typecheck": "svelte-check --tsgo --tsconfig ./src/tsconfig.svelte.json --fail-on-warnings && tsc -p tsconfig.svelte.json --runExternalCode",
     "lint:code": "oxlint",
     "lint:design": "eslint src --max-warnings 0",
     "format": "oxfmt",
