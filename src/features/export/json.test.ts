@@ -26,12 +26,28 @@ const CHIP = `
     external mem { mementries = 2; memwidth = 32; reg { field {} v[8]; } entry[2]; } M @ 0x1000;
   };`;
 
+const NESTED = `addrmap top {
+  reg { field { sw = rw; } v[8] = 0; } A;
+  regfile { reg { field { sw = rw; } v[8] = 0; } B; } G;
+};`;
+
 test("the file has the values that the library gives", async () => {
   const map = mapOf(CHIP);
   const text = await toJsonFile(map).text();
   // The names of the keys keep their order too.
   expect(JSON.stringify(JSON.parse(text))).toBe(JSON.stringify(toJson(map)));
   expect(text.endsWith("}\n")).toBe(true);
+});
+
+test("each line has the indentation of its depth", async () => {
+  const lines = (await toJsonFile(mapOf(NESTED)).text()).trimEnd().split("\n");
+  let depth = 0;
+  for (const line of lines) {
+    if (/^\s*[\]}]/u.test(line)) depth -= 1;
+    expect(line.search(/\S/u)).toBe(depth * 2);
+    if (/[[{]$/u.test(line)) depth += 1;
+  }
+  expect(depth).toBe(0);
 });
 
 function register(_: unknown, index: number) {
