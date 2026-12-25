@@ -58,6 +58,11 @@ function lastViewOf(source: documents.Source) {
   return Effect.scoped(Effect.map(documents.open(source), ({ view }) => view()));
 }
 
+/** The save begins in the moment when the document is open. */
+export function openThenSave(source: documents.Source) {
+  return outcome(Effect.scoped(Effect.flatMap(documents.open(source), ({ save }) => save())));
+}
+
 /** Each step begins in the moment when the one before ends. */
 export function closeThenReopenThenRemove(source: documents.Source) {
   return Effect.runPromise(
@@ -190,6 +195,7 @@ const harness = {
   recent: () => Effect.runPromise(documents.recent),
   remove: (id: documents.DocumentId) => outcome(documents.remove(id)),
   closeThenReopenThenRemove,
+  openThenSave,
   openOutcome: (source: documents.Source) => outcome(Effect.scoped(documents.open(source))),
 };
 

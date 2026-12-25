@@ -106,11 +106,16 @@ test("a document that storage lost while it opened is stored again", async ({ pa
   await page.evaluate(async (known) => {
     rdlit.gate.loseDocumentBeforeStore(known);
     globalThis.shared = await rdlit.open(known);
+    const seen = [shared.view().storedRevision];
+    shared.subscribe(({ view }) => seen.push(view.storedRevision));
+    globalThis.shown = () => seen.join(" ");
   }, id);
   await expect
     .poll(() => page.evaluate(() => rdlit.gate.storedRow(shared.view().id)))
     .toMatchObject({ revision: 1 });
   await expect.poll(() => page.evaluate(() => shared.view().storage.state)).toBe("saved");
+  // Until then, no edit counts as stored.
+  expect(await page.evaluate(() => shown())).toMatch(/0.* 1$/u);
 });
 
 test("a storage that goes away before the document is open counts as lost", async ({ page }) => {
@@ -256,6 +261,18 @@ test("a look at a slow disk ends before another tab gives up to take over", asyn
     await new Promise((resolve) => setTimeout(resolve, 100));
   });
   expect(await reader.evaluate(() => shared.takeOver())).toBe("ok");
+});
+
+test("a save right after the opening takes the newer text of the disk first", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const file = await rdlit.fileOnDisk("first.rdl", "disk");
+    const { view, close } = await rdlit.open(file);
+    await close();
+    await rdlit.writeOutside(file, "newer");
+    rdlit.gate.allowAtOnce();
+    return { outcome: await rdlit.openThenSave(view().id), disk: await rdlit.textOf(file) };
+  });
+  expect(result).toEqual({ outcome: "ok", disk: "newer" });
 });
 
 test("a save looks again after storage lost the document meanwhile", async ({ page }) => {

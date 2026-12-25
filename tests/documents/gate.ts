@@ -679,6 +679,11 @@ export function holdPermission() {
   return point;
 }
 
+/** The browser allows each save at once, so a save has no reason to wait. */
+export function allowAtOnce() {
+  FileSystemFileHandle.prototype.requestPermission = () => Promise.resolve("granted");
+}
+
 /** Deletes the storage behind the next look at the locks, which ends when the page `noticed`. */
 export function deleteStorageAtLockQuery(noticed: () => Promise<void>) {
   const query = navigator.locks.query.bind(navigator.locks);
