@@ -2,7 +2,6 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { $ } from "bun";
 import { Schema } from "effect";
-import { workerPackages } from "./worker-packages.ts";
 
 const ENGINE = join(import.meta.dirname, "../src/features/format/engine");
 const NOTICES = join(import.meta.dirname, "../static/third-party-notices.txt");
@@ -79,7 +78,7 @@ await Bun.write(
   join(ENGINE, "engine.wasm"),
   Bun.file(join(CARGO_TARGET_DIR, TARGET, "release/engine.wasm")),
 );
-const notices = [...(await crates()), ...(await standardLibrary()), ...(await workerPackages())];
+const notices = [...(await crates()), ...(await standardLibrary())];
 await Bun.write(
   NOTICES,
   notices

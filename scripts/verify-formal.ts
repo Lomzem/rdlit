@@ -1,3 +1,4 @@
+import { readdir } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { prepareTlc, runTlc, SPEC } from "./tlc.ts";
@@ -14,7 +15,8 @@ interface Check {
 
 function checksOf(file: string, config: string): Check[] {
   const name = file.replace(".cfg", "");
-  const module = name.replace(/Progress|Repacks|Together/u, "");
+  // "DiskOwner" checks the module "Disk".
+  const [module = name] = /^[A-Z][a-z]+/u.exec(name) ?? [];
   const rules = [...config.matchAll(/^(?:INVARIANT|PROPERTY) (\w+)$/gmu)];
   const model: Check = {
     name,
@@ -43,7 +45,11 @@ function checksOf(file: string, config: string): Check[] {
 }
 
 await prepareTlc();
-const files = process.argv.slice(2).map((name) => `${name}.cfg`);
+const all = (await readdir(SPEC)).filter(
+  (file) => file.endsWith(".cfg") && !file.includes("Replay"),
+);
+const asked = process.argv.slice(2).map((name) => `${name}.cfg`);
+const files = asked.length > 0 ? asked : all;
 const checks = await Promise.all(
   files.map(async (file) => checksOf(file, await Bun.file(join(SPEC, file)).text())),
 );

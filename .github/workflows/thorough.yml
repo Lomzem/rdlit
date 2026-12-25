@@ -19,9 +19,17 @@ jobs:
       fail-fast: false
       matrix:
         # `bun run check:thorough` runs this list too.
-        check: ["check:app", "test:format", "test:base", "test:git", "verify:base"]
+        check:
+          - check:app
+          - test:format
+          - test:base
+          - test:git
+          - verify:base
+          - replay:compile
+          - verify:compile
+          - verify:settles
     env:
-      BROWSER: ${{ !contains('test:git verify:base', matrix.check) }}
+      BROWSER: ${{ matrix.check == 'check:app' || matrix.check == 'test:format' || matrix.check == 'test:base' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
