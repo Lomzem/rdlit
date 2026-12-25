@@ -99,9 +99,12 @@ test("a cut across the start of the open register keeps it open, and undo repair
   for (const key of ["ArrowUp", "Home", "ArrowLeft"]) await page.keyboard.press(`Shift+${key}`);
   await page.keyboard.press("Delete");
   await expect(page.locator(".form")).toBeVisible();
-  await expect(page.locator(".row.open.broken")).toContainText("B");
+  const name = page.getByRole("textbox", { name: "Register name" });
+  await expect(page.locator(".row.open.broken")).toBeVisible();
+  await expect(name).toHaveValue("B");
   await page.keyboard.press("Control+z");
-  await expect(page.locator(".row.open:not(.broken)")).toContainText("B");
+  await expect(page.locator(".row.open:not(.broken)")).toBeVisible();
+  await expect(name).toHaveValue("B");
   await expect(page.locator(".form")).toBeVisible();
 });
 

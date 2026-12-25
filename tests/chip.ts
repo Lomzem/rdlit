@@ -39,6 +39,11 @@ export function registerIn(page: Page, name: string) {
   return page.getByRole("button", { name: new RegExp(`^${name},`, "u") });
 }
 
+/** The box with the name of a field in the open register. */
+export function fieldIn(page: Page, name: string) {
+  return page.getByRole("textbox", { name: `${name} name`, exact: true });
+}
+
 export function editor(page: Page) {
   return page.getByRole("textbox", { name: "SystemRDL" });
 }

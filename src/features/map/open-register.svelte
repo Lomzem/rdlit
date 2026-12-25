@@ -104,6 +104,7 @@
           class={["cells entry", { selected: index === selected }]}
           role="row"
           data-row={index}
+          aria-current={index === selected || undefined}
           onfocusin={() => index !== selected && map.host.select({ node, field: index }, true)}
         >
           <FieldRow

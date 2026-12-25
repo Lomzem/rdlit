@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { chip, editor, open, registerIn, start } from "./chip.ts";
+import { chip, editor, fieldIn, open, registerIn, start } from "./chip.ts";
 
 const status = "[role=status]";
 
@@ -61,8 +61,11 @@ test("Find opens the best hit at its field, and Escape goes back to the place be
   await page.keyboard.press("/");
   await page.keyboard.type("timer_value");
   await page.keyboard.press("Enter");
-  const row = page.getByRole("row", { name: /timer_value/u });
-  await expect(row).toHaveAttribute("aria-current", "true");
+  await expect(fieldIn(page, "dma0_timer_value")).toBeFocused();
+  await expect(page.getByRole("row", { name: /timer_value/u })).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
 });
 
 test("the source and the map show the same register, and closing the source gives the place back", async ({
@@ -80,6 +83,9 @@ test("the source and the map show the same register, and closing the source give
 
   await registerIn(page, "DMA49_COUNT").click();
   await expect(editor(page)).toContainText("DMA49_COUNT");
+  // The first one leaves the field, and the second one the source.
+  await page.keyboard.press("Escape");
+  await expect(registerIn(page, "DMA49_COUNT")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(editor(page)).toHaveCount(0);
   await expect(first).toBeFocused();
@@ -177,7 +183,7 @@ test("a map that is late moves nothing, and the selection and the edit are right
 
   await expect(page.getByRole("status", { name: "Reading" })).toHaveCount(0);
   await expect(below).toHaveAttribute("aria-expanded", "true");
-  await expect(page.getByRole("table")).toContainText("dma1_ctrl_value");
+  await expect(fieldIn(page, "dma1_ctrl_value")).toBeVisible();
 });
 
 test("a crash of the Worker costs the user nothing", async ({ page }) => {
@@ -254,7 +260,7 @@ test.describe("one click opens the register under the pointer", () => {
     await opened(page, "DMA0_CLEAR");
     await clickSlowly(page, registerIn(page, "DMA0_TIMER").locator("[data-field]").first());
     await opened(page, "DMA0_TIMER");
-    await expect(page.getByRole("row", { name: /timer_value/u })).toBeFocused();
+    await expect(fieldIn(page, "dma0_timer_value")).toBeFocused();
 
     await page.reload();
     await open(page, chip(40));
