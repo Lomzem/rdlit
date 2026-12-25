@@ -273,6 +273,28 @@ test.describe("Format of a large file", () => {
     expect(await textIn(page)).toContain("\n        reg {\n                field {");
   });
 
+  test("a press of Apply counts, also if the wait shows before its release", async ({ page }) => {
+    await open(page, UNTIDY);
+    await page.keyboard.press("Control+Shift+f");
+    const panel = formatPanel(page);
+    const apply = panel.getByRole("button", { name: "Apply" });
+    await expect(apply).toBeEnabled();
+    const formatter = await holdFormatter(page);
+    await panel.getByRole("button", { name: "8", exact: true }).click();
+    await apply.hover();
+    await page.mouse.down();
+    await expect(panel).toHaveAttribute("aria-busy", "true");
+    await page.mouse.up();
+    await expect(apply).toBeDisabled();
+    // The present choice again is no new one.
+    await panel.getByRole("button", { name: "8", exact: true }).click();
+    await expect(apply).toBeDisabled();
+    expect(formatter.count()).toBe(1);
+    await formatter.release();
+    await expect(panel).toHaveCount(0);
+    expect(await textIn(page)).toContain("\n        reg {\n                field {");
+  });
+
   test("closing the panel stops the work for the chosen indentation", async ({ page }) => {
     const workers = await countWorkers(page);
     await open(page, UNTIDY);

@@ -27,6 +27,8 @@ export class Formatting {
   sample = $state.raw("");
   /** Whether the user waits for the chosen indentation. */
   isWaiting = $state(false);
+  /** Whether the text gets the layout as soon as it is there. */
+  isTaken = $state(false);
 
   constructor(text: string, part: Part, indent: Indent, changes: readonly Change[]) {
     this.#text = text;
@@ -36,9 +38,11 @@ export class Formatting {
     this.#work = Effect.runFork(Effect.result(Effect.succeed(changes)));
   }
 
-  /** The sample follows as soon as the formatter answers. */
+  /** The sample follows as soon as the formatter answers. A layout that the user took is off. */
   choose(indent: Indent) {
+    if (indent === this.indent) return;
     this.indent = indent;
+    this.isTaken = false;
     const before = this.#work;
     const wait = Effect.delay(
       Effect.sync(() => (this.isWaiting = true)),
@@ -65,7 +69,8 @@ export class Formatting {
   }
 
   /** The changes for the chosen indentation, as one edit of the text, or nothing if it stopped. */
-  get changes() {
+  take() {
+    this.isTaken = true;
     return endOf(this.#work);
   }
 }
