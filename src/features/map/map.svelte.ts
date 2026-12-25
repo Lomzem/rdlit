@@ -1,4 +1,4 @@
-import { tick } from "svelte";
+import { tick, untrack } from "svelte";
 import { addressParts, timesText, type Declaration, type Sheet } from "#features/compile";
 import type { Arranging } from "#features/arrange";
 import { propertyOf, type Box, type Editing } from "#features/edit";
@@ -77,6 +77,8 @@ export class MapState {
   #moved = $state.raw<{ readonly hits: object; readonly at: number }>();
   #elements = $state.raw<ReadonlyMap<string, number>>(new Map());
   #viewport: HTMLElement | undefined;
+  /** How many strips the selected register is kept clear of. */
+  #strips = 1;
   /** A press of the mouse gives the focus before its click, and nothing may move between them. */
   isPressed = false;
   /** A long touch chose a register, so the click after it does nothing. */
@@ -243,6 +245,17 @@ export class MapState {
     [this.width, this.height] = [innerWidth, innerHeight];
     void loadFonts().then(() => (this.#fontsLoaded = true));
     return () => (this.#viewport = undefined);
+  };
+
+  /** One more strip covers the end of the view, but the selected register there stays in view. */
+  keepAboveStrips = () => {
+    const [before, now] = [this.#strips, Math.max(1, this.stripCount)];
+    this.#strips = now;
+    if (now <= before) return;
+    untrack(() => {
+      const node = this.host.selected?.node ?? -1;
+      if (this.#isInView(node)) void this.show(node);
+    });
   };
 
   /** The name of an open register, as long as its row allows. */
@@ -458,15 +471,20 @@ export class MapState {
     return this.host.source === "below" ? this.#anchor(node) : this.reveal(node);
   }
 
-  /** A new size changes the heights of the rows, but a selected register in view stays there. */
-  async resize(width: number, height: number) {
-    const node = this.host.selected?.node ?? -1;
+  #isInView(node: number) {
     const row = this.rows?.of(node) ?? -1;
-    const isInView =
+    return (
       this.rows !== undefined &&
       row >= 0 &&
       this.rows.bottom(row) > this.scrollTop &&
-      this.rows.bodyTop(row) < this.scrollTop + this.viewHeight;
+      this.rows.bodyTop(row) < this.scrollTop + this.viewHeight
+    );
+  }
+
+  /** A new size changes the heights of the rows, but a selected register in view stays there. */
+  async resize(width: number, height: number) {
+    const node = this.host.selected?.node ?? -1;
+    const isInView = this.#isInView(node);
     [this.width, this.height] = [width, height];
     if (isInView) await this.show(node);
   }

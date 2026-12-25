@@ -60,7 +60,7 @@ export async function openRecent(page: Page, name = "chip.rdl") {
 }
 
 function stripIn(page: Page) {
-  return page.locator(".strip", { has: page.locator(".fact") });
+  return page.locator(".strip", { has: page.getByRole("status") });
 }
 
 export function expectNoStrip(page: Page) {

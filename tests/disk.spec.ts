@@ -475,14 +475,16 @@ for (const [width, height] of [
     await look(page);
     await expectStrips(page, [/Changed on disk/u]);
     const last = registerIn(page, "DMA4_LIMIT");
-    await last.focus();
+    await page.locator("main").press("End");
+    await expect(last).toBeFocused();
     await page.keyboard.press("Delete");
     await expect(strip(page)).toContainText("Delete 1 register");
     await expectStrips(page, [/Changed on disk/u]);
     await expectAboveStrips(page, strip(page));
-    const top = async () => (await strip(page).boundingBox())?.y ?? 0;
-    const box = await last.boundingBox();
-    expect((box?.y ?? Infinity) + (box?.height ?? 0)).toBeLessThanOrEqual(await top());
+    await expect(async () => {
+      const [box, over] = [await last.boundingBox(), await strip(page).boundingBox()];
+      expect((box?.y ?? Infinity) + (box?.height ?? 0)).toBeLessThanOrEqual(over?.y ?? 0);
+    }).toPass({ timeout: 3000 });
     await dropFile(page, Buffer.from([0xff, 0xfe, 0x00]), "photo.png");
     await expectStrips(page, ["photo.png · Not UTF-8"]);
     await expectAboveStrips(page, strip(page));

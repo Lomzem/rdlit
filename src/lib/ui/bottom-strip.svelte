@@ -42,6 +42,8 @@
     padding-top: 25px;
     border-top: 1px solid var(--line);
     background: var(--bg);
+    /* The marks of the rows stand left of the map. */
+    box-shadow: -24px 0 var(--bg);
     line-height: 22px;
   }
   .fact {
