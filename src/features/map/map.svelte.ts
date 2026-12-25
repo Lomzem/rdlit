@@ -125,7 +125,9 @@ export class MapState {
     const shown = Array.from({ length: end - first }, (_, index) => first + index);
     // The row with the focus stays, or the focus would go to the page.
     const kept = this.rows.of(this.host.selected?.node ?? -1);
-    return kept < 0 || (first <= kept && kept < end) ? shown : [...shown, kept];
+    if (kept < 0 || (first <= kept && kept < end)) return shown;
+    // In the order of the list, because an element that moves in the page loses the focus.
+    return kept < first ? [kept, ...shown] : [...shown, kept];
   });
 
   /** The strip names the parts of the selected register, or the bytes of a container. */

@@ -44,6 +44,65 @@ test("the arrows go from register to register, also in a map with many rows", as
   expect(await page.locator("[data-node]").count()).toBeLessThan(60);
 });
 
+/** The view, and the rows in the order of the page. */
+function placesIn(page: Page) {
+  return page.locator("#registers").evaluate((viewport) => {
+    const { top, bottom } = viewport.getBoundingClientRect();
+    const rows = [...viewport.querySelectorAll("[data-node]")].map((row) => {
+      const box = row.getBoundingClientRect();
+      return { node: Number(row.getAttribute("data-node")), top: box.top, bottom: box.bottom };
+    });
+    return { top, bottom, rows };
+  });
+}
+
+function scrollTop(page: Page) {
+  return page.locator("#registers").evaluate((viewport) => viewport.scrollTop);
+}
+
+test.describe("the focus stays on a register that leaves the view at the top", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("by PageDown", async ({ page }) => {
+    await open(page, chip(400));
+    const first = registerIn(page, "DMA0_CTRL");
+    await first.focus();
+    const height = await page.locator("#registers").evaluate((view) => view.clientHeight);
+    for (let press = 1; press <= 4; press += 1) {
+      await page.keyboard.press("PageDown");
+      await expect.poll(() => scrollTop(page)).toBeGreaterThan(press * height * 0.8);
+      await expect(first).toBeFocused();
+    }
+
+    const { top, bottom, rows } = await placesIn(page);
+    const [kept, ...shown] = rows;
+    expect(kept?.node).toBe(0);
+    expect(kept?.bottom).toBeLessThan(top);
+    expect(shown.at(0)?.top).toBeLessThanOrEqual(top);
+    expect(shown.at(-1)?.bottom).toBeGreaterThanOrEqual(bottom);
+    for (const [index, row] of shown.slice(1).entries()) {
+      expect(row.node).toBe((shown[index]?.node ?? 0) + 1);
+      expect(row.top).toBeCloseTo(shown[index]?.bottom ?? 0, 0);
+    }
+  });
+
+  test("by the wheel, while it is open", async ({ page }) => {
+    await open(page, chip(400));
+    const mask = registerIn(page, "DMA0_MASK");
+    await mask.locator(".name").click();
+    await opened(page, "DMA0_MASK");
+    await expect(mask).toBeFocused();
+    await page.mouse.move(700, 500);
+    for (let turn = 1; turn <= 9; turn += 1) {
+      await page.mouse.wheel(0, 120);
+      await expect.poll(() => scrollTop(page)).toBeGreaterThanOrEqual(turn * 120 - 1);
+    }
+    await page.mouse.wheel(0, 1500);
+    await expect.poll(() => scrollTop(page)).toBeGreaterThan(2000);
+    await expect(mask).toBeFocused();
+  });
+});
+
 test("Find opens the best hit at its field, and Escape goes back to the place before", async ({
   page,
 }) => {
