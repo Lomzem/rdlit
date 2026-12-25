@@ -6,8 +6,6 @@ const ROOT = join(import.meta.dirname, "..");
 const FONTS = join(ROOT, "src/lib/fonts");
 /** The project lists them as tools, but parts of them are in the build. The rest of what they need is not. */
 const BUILT_IN = ["svelte", "@sveltejs/kit", "devalue", "tailwindcss"];
-/** It has the same owner as this project. */
-const OWN = "@lomzem/rdl";
 const RULE = `\n${"-".repeat(80)}\n\n`;
 
 export const PACKAGE_NOTICES = join(ROOT, "static/package-notices.txt");
@@ -62,7 +60,7 @@ export async function packageNotices() {
   const notices = await Promise.all(
     [...packages].map(async ([folder, title]) => ({ title, text: await noticeIn(folder) })),
   );
-  const missing = notices.filter(({ title, text }) => !text && !title.startsWith(OWN));
+  const missing = notices.filter(({ text }) => !text);
   if (missing.length > 0) {
     throw new Error(`No licence text: ${missing.map(({ title }) => title).join(", ")}`);
   }
