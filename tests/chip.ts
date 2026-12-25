@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page } from "@playwright/test";
+import { expect, test as base, type Locator, type Page } from "@playwright/test";
 
 const NAMES = ["CTRL", "STATUS", "MASK", "CLEAR", "ENABLE", "TIMER", "COUNT", "LIMIT"];
 
@@ -19,10 +19,10 @@ export function chip(count: number) {
   return `addrmap chip {\n${registers.join("")}};\n`;
 }
 
-/** The page shows its buttons before they work. */
+/** The page shows its buttons when they work, or the last document. */
 export async function start(page: Page) {
   await page.goto("/");
-  await page.locator("#svelte-announcer").waitFor({ state: "attached" });
+  await page.getByRole("button").first().waitFor();
 }
 
 /** Drops a file on the page, which gets no handle for it. */
@@ -78,17 +78,17 @@ export function expectAboveStrips(page: Page, element: Locator) {
     const strips = await stripIn(page).all();
     const boxes = await Promise.all([...strips, element].map((each) => each.boundingBox()));
     expect(boxes.length).toBeGreaterThan(1);
-    for (const [index, box] of boxes.slice(1).entries()) {
-      expect((box?.y ?? Infinity) + (box?.height ?? 0)).toBeLessThanOrEqual(boxes[index]?.y ?? 0);
+    for (const [index, one] of boxes.slice(1).entries()) {
+      expect((one?.y ?? Infinity) + (one?.height ?? 0)).toBeLessThanOrEqual(boxes[index]?.y ?? 0);
     }
   }).toPass({ timeout: 3000 });
 }
 
 /** What the only strip at the bottom says and offers. */
 export async function expectStrip(page: Page, fact: string | RegExp, actions: readonly string[]) {
-  const strip = stripIn(page);
-  await expect(strip.getByRole("status")).toHaveText(fact);
-  await expect(strip.getByRole("button")).toHaveText([...actions]);
+  const shown = stripIn(page);
+  await expect(shown.getByRole("status")).toHaveText(fact);
+  await expect(shown.getByRole("button")).toHaveText([...actions]);
 }
 
 export async function showRecent(page: Page) {
@@ -99,6 +99,11 @@ export async function showRecent(page: Page) {
 
 export function registerIn(page: Page, name: string) {
   return page.getByRole("button", { name: new RegExp(`^${name},`, "u") });
+}
+
+/** The box with the name of a field in the open register. */
+export function fieldIn(page: Page, name: string) {
+  return page.getByRole("textbox", { name: `${name} name`, exact: true });
 }
 
 export function editor(page: Page) {
@@ -120,4 +125,89 @@ function canClose() {
 /** The page asks before it closes as long as storage does not have the last edits. */
 export function untilStored(page: Page) {
   return expect.poll(() => page.evaluate(canClose)).toBe(true);
+}
+
+/** The whole text of the editor, which draws only the lines in view. */
+export function copyOf(page: Page) {
+  // Both events go in one task, so that a new map cannot move the caret between them.
+  return editor(page).evaluate((content: HTMLElement) => {
+    content.focus();
+    const event = { bubbles: true, cancelable: true, composed: true };
+    content.dispatchEvent(new KeyboardEvent("keydown", { ...event, key: "a", ctrlKey: true }));
+    const clipboardData = new DataTransfer();
+    content.dispatchEvent(new ClipboardEvent("copy", { ...event, clipboardData }));
+    return clipboardData.getData("text/plain");
+  });
+}
+
+/**
+ * The source takes each change of the document, but a new one starts with the whole text. Both are
+ * read in one task, so that no answer of the Worker comes between them. The lines that it draws have
+ * to be in that text too.
+ */
+export async function expectSource(page: Page) {
+  const { shown, whole, strange } = await page.evaluate(async () => {
+    const event = { bubbles: true, cancelable: true, composed: true, ctrlKey: true };
+    const { body } = document;
+    const source = () =>
+      body.querySelector(".editor")?.shadowRoot?.querySelector<HTMLElement>(".cm-content");
+    const copy = () => {
+      const clipboardData = new DataTransfer();
+      source()?.focus();
+      source()?.dispatchEvent(new KeyboardEvent("keydown", { ...event, key: "a" }));
+      source()?.dispatchEvent(new ClipboardEvent("copy", { ...event, clipboardData }));
+      return clipboardData.getData("text/plain");
+    };
+    const toggle = async (isOpen: boolean) => {
+      body.dispatchEvent(new KeyboardEvent("keydown", { ...event, key: "e" }));
+      for (let turn = 0; turn < 1000 && Boolean(source()) !== isOpen; turn += 1) {
+        await Promise.resolve();
+      }
+      return Boolean(source()) === isOpen;
+    };
+    const text = copy();
+    const lines = new Set(text.split(/\r?\n/u));
+    // A line outside the view, which the editor draws only for the caret, keeps its CR.
+    const drawn = [...(source()?.querySelectorAll(".cm-line") ?? [])].map((line) =>
+      line.textContent.replace(/\r$/u, ""),
+    );
+    const isNew = (await toggle(false)) && (await toggle(true));
+    return {
+      shown: text,
+      whole: isNew ? copy() : "The source did not open again in one task.",
+      strange: drawn.filter((line) => !lines.has(line)),
+    };
+  });
+  expect(strange).toEqual([]);
+  expect(whole).toBe(shown);
+}
+
+/** Each test that ends with an open source also checks that the source shows the document. */
+export const test = base.extend<{ readonly source: void }>({
+  source: [
+    async ({ context }, use) => {
+      await use();
+      for (const page of context.pages()) {
+        if ((await editor(page).count()) === 1) await expectSource(page);
+      }
+    },
+    { auto: true },
+  ],
+});
+
+/** The text of the file, from the source beside the map. */
+export async function textOf(page: Page) {
+  await page.keyboard.press("Control+e");
+  const lines = await editor(page).locator(".cm-line").allTextContents();
+  await page.keyboard.press("Control+e");
+  await expect(editor(page)).toHaveCount(0);
+  return lines.join("\n");
+}
+
+export function box(page: Page, name: string) {
+  return page.getByRole("textbox", { name, exact: true });
+}
+
+export function strip(page: Page) {
+  return page.locator(".foot");
 }

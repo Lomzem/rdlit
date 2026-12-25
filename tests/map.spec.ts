@@ -1,5 +1,15 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
-import { chip, editor, open, openRecent, dropFile, registerIn, start } from "./chip.ts";
+import { expect, type Locator, type Page } from "@playwright/test";
+import {
+  chip,
+  dropFile,
+  editor,
+  fieldIn,
+  open,
+  openRecent,
+  registerIn,
+  start,
+  test,
+} from "./chip.ts";
 
 const status = "[role=status]";
 
@@ -120,8 +130,11 @@ test("Find opens the best hit at its field, and Escape goes back to the place be
   await page.keyboard.press("/");
   await page.keyboard.type("timer_value");
   await page.keyboard.press("Enter");
-  const row = page.getByRole("row", { name: /timer_value/u });
-  await expect(row).toHaveAttribute("aria-current", "true");
+  await expect(fieldIn(page, "dma0_timer_value")).toBeFocused();
+  await expect(page.getByRole("row", { name: /timer_value/u })).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
 });
 
 test("the source and the map show the same register, and closing the source gives the place back", async ({
@@ -139,6 +152,9 @@ test("the source and the map show the same register, and closing the source give
 
   await registerIn(page, "DMA49_COUNT").click();
   await expect(editor(page)).toContainText("DMA49_COUNT");
+  // The first one leaves the field, and the second one the source.
+  await page.keyboard.press("Escape");
+  await expect(registerIn(page, "DMA49_COUNT")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(editor(page)).toHaveCount(0);
   await expect(first).toBeFocused();
@@ -239,7 +255,7 @@ test("a map that is late moves nothing, and the selection and the edit are right
 
   await expect(page.getByRole("status", { name: "Reading" })).toHaveCount(0);
   await expect(below).toHaveAttribute("aria-expanded", "true");
-  await expect(page.getByRole("table")).toContainText("dma1_ctrl_value");
+  await expect(fieldIn(page, "dma1_ctrl_value")).toBeVisible();
 });
 
 /** Playwright shows all pages at once. */
@@ -286,6 +302,23 @@ test("a tab that reads along takes no typing until the other one closes", async 
   await expect(undo).toBeEnabled();
   await page.keyboard.type("// mine\n");
   await expect(editor(page)).toContainText("// mine");
+});
+
+test("a tab that reads along shows the values of a register, but changes none", async ({
+  page: writer,
+  context,
+}) => {
+  await open(writer, chip(3));
+  const page = await context.newPage();
+  await openRecent(page);
+  await registerIn(page, "DMA0_CTRL").click();
+  const values = page.locator("[data-node] :is(input, select)");
+  await expect(values.first()).toBeVisible();
+  for (const value of await values.all()) await expect(value).not.toBeEditable();
+  await expect(page.getByRole("button", { name: /Field|Move|Register/u })).toHaveCount(0);
+  await page.keyboard.press("Delete");
+  await page.keyboard.press("n");
+  await expect(page.getByRole("group", { name: "Command" })).toHaveCount(0);
 });
 
 test("a tab in view writes as soon as the other one closes", async ({ page: writer, context }) => {
@@ -421,13 +454,13 @@ test.describe("one click opens the register under the pointer", () => {
     await opened(page, "DMA0_CLEAR");
     await clickSlowly(page, registerIn(page, "DMA0_TIMER").locator("[data-field]").first());
     await opened(page, "DMA0_TIMER");
-    await expect(page.getByRole("row", { name: /timer_value/u })).toBeFocused();
+    await expect(fieldIn(page, "dma0_timer_value")).toBeFocused();
 
     await page.reload();
     await open(page, chip(40));
     const { height } = page.viewportSize() ?? { height: 0 };
     await page.mouse.move(300, height - 12);
-    const name = await page.locator("[data-node]:hover button").getAttribute("id");
+    const name = await page.locator("[data-node]:hover [id^=register-]").getAttribute("id");
     await page.mouse.down();
     await page.waitForTimeout(120);
     await page.mouse.up();

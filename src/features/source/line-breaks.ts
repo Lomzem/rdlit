@@ -17,8 +17,7 @@ import {
   type DecorationSet,
   type ViewUpdate,
 } from "@codemirror/view";
-
-const CRLF = "\r\n";
+import { CRLF, lineBreakOf } from "#lib/line-break.ts";
 
 function isInside(text: Text, position: number) {
   if (position <= 0 || position >= text.length) return false;
@@ -29,10 +28,11 @@ function before(text: Text, position: number) {
   return isInside(text, position) ? position - 1 : position;
 }
 
-/** An edit inside a line break takes the whole break, and new breaks are like the others. */
+/** An edit inside a line break takes the whole break, and a new break is like the first one. */
 const wholeChanges = EditorState.transactionFilter.of((transaction) => {
   if (!transaction.docChanged) return transaction;
   const { doc } = transaction.startState;
+  const lineBreak = lineBreakOf(doc.sliceString(0, doc.line(1).to + 1, "\n"));
   const changes: ChangeSpec[] = [];
   let isWhole = true;
   transaction.changes.iterChanges((from, to, _fromB, _toB, inserted) => {
@@ -40,7 +40,7 @@ const wholeChanges = EditorState.transactionFilter.of((transaction) => {
     const change = {
       from: before(doc, from),
       to: to > from && isInside(doc, to) ? to + 1 : before(doc, to),
-      insert: text.replaceAll(/\r?\n/gu, CRLF),
+      insert: text.replaceAll(/\r?\n/gu, lineBreak),
     };
     isWhole &&= change.from === from && change.to === to && change.insert === text;
     changes.push(change);
@@ -83,7 +83,7 @@ function pastBreak(otherwise: Command, extend: boolean): Command {
   };
 }
 
-const returns = new MatchDecorator({ regexp: /\r/gu, decoration: Decoration.replace({}) });
+const returns = new MatchDecorator({ regexp: /\r$/gu, decoration: Decoration.replace({}) });
 
 const hiddenReturns = ViewPlugin.fromClass(
   class {
@@ -92,33 +92,31 @@ const hiddenReturns = ViewPlugin.fromClass(
       this.decorations = returns.createDeco(view);
     }
     update(update: ViewUpdate) {
-      this.decorations = returns.updateDeco(update, this.decorations);
+      // `updateDeco` leaves the marks where they were if the edit is outside the drawn part.
+      this.decorations = update.docChanged
+        ? returns.createDeco(update.view)
+        : returns.updateDeco(update, this.decorations);
     }
   },
   { decorations: ({ decorations }) => decorations },
 );
 
 /**
- * Offsets in the editor are offsets in the document, so a CR stays in the text of its line. In a
- * text with CRLF, the user meets each line break as one character.
+ * Offsets in the editor are offsets in the document, so a CR stays in the text of its line, but the
+ * user meets each line break as one character. This changes what the user does, and so a
+ * transaction from the document has to go past the filters.
  */
-export function lineBreaks(text: string): Extension {
-  const separator = [
-    EditorState.lineSeparator.of("\n"),
-    EditorView.clipboardInputFilter.of((pasted) => pasted.replaceAll(/\r\n?/gu, "\n")),
-  ];
-  if (!text.includes(CRLF)) return separator;
-  return [
-    separator,
-    wholeSelection,
-    wholeChanges,
-    hiddenReturns,
-    keymap.of([
-      {
-        key: "ArrowRight",
-        run: pastBreak(cursorCharRight, false),
-        shift: pastBreak(selectCharRight, true),
-      },
-    ]),
-  ];
-}
+export const lineBreaks: Extension = [
+  EditorState.lineSeparator.of("\n"),
+  EditorView.clipboardInputFilter.of((pasted) => pasted.replaceAll(/\r\n?/gu, "\n")),
+  wholeSelection,
+  wholeChanges,
+  hiddenReturns,
+  keymap.of([
+    {
+      key: "ArrowRight",
+      run: pastBreak(cursorCharRight, false),
+      shift: pastBreak(selectCharRight, true),
+    },
+  ]),
+];

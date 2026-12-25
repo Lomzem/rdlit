@@ -1,8 +1,8 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test as base, type Page } from "@playwright/test";
-import { chip, fileIn, start } from "../chip.ts";
+import type { Page } from "@playwright/test";
+import { chip, fileIn, start, test as base } from "../chip.ts";
 
 export const TEXT = chip(3);
 

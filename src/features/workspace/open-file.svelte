@@ -3,6 +3,7 @@
   import { ComparisonPanel, FileStrip } from "#features/files";
   import FileMenu from "./file-menu.svelte";
   import { keysOf } from "./keys.ts";
+  import LeaveGuard from "./leave-guard.svelte";
   import Notice from "./notice.svelte";
   import type { Session } from "./session.svelte.ts";
   import SourcePane from "./source-pane.svelte";
@@ -19,7 +20,7 @@
   const showsSource = $derived(session.source !== "closed");
   const keydown = $derived(keysOf(session));
   /** How many strips cover the end of the page, with the one of the map. */
-  const strips = $derived(session.strips.length || Number(map.showsStrip));
+  const strips = $derived(map.stripCount);
 
   /** The register, field or Find box keeps the focus, so that closing the source gives it back. */
   function keepFocus(event: PointerEvent) {
@@ -28,6 +29,7 @@
 </script>
 
 <svelte:window onkeydown={keydown} onfocus={() => session.files.look()} />
+{#if session.hasUnsaved}<LeaveGuard />{/if}
 <svelte:document
   onvisibilitychange={() => {
     session.takeFree();
@@ -57,9 +59,9 @@
     <button
       title="Undo · Ctrl Z"
       aria-label="Undo"
-      disabled={!session.view.canUndo}
+      disabled={!session.canUndo}
       onpointerdown={keepFocus}
-      onclick={() => session.document.undo()}
+      onclick={() => session.undo()}
     >
       <svg viewBox="0 0 24 24"><path d="M9 5 3 11l6 6M4 11h10q7 0 7 8" /></svg>
     </button>

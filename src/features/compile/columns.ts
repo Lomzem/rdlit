@@ -1,12 +1,9 @@
 import type { Note } from "./differences.ts";
+import type { Hint } from "./hints.ts";
 
 /** What a row of the map stands for. The numbers are the values in `Columns.kind`. */
 export const KINDS = ["reg", "regfile", "addrmap", "mem"] as const;
 export type Kind = (typeof KINDS)[number];
-
-/** How software reaches a field. The numbers are the values in `Columns.fieldAccess`. */
-export const ACCESSES = ["readWrite", "read", "write", "clear", "none"] as const;
-export type Access = (typeof ACCESSES)[number];
 
 /**
  * A whole map in a few buffers, so the Worker can transfer it and the page creates objects only for
@@ -32,6 +29,7 @@ export interface Columns {
   readonly shiftedNode: Uint32Array;
   /** What else it does with some fields. */
   readonly notes: readonly Note[];
+  readonly hints: readonly Hint[];
   readonly count: Uint32Array;
   /** `[8]`, or empty for one instance. */
   readonly dimensionsId: Uint32Array;
@@ -46,6 +44,15 @@ export interface Columns {
   readonly flat: Uint8Array;
   /** The fields of node `n` start at `fieldStart[n]` and end at `fieldStart[n + 1]`. */
   readonly fieldStart: Uint32Array;
+  /** The properties that the text sets: name, value, name, value, with `SEPARATOR` between them. */
+  readonly nodeSettingsId: Uint32Array;
+  /** The properties that a register has beside its type, as `fieldOwnId` has them. */
+  readonly nodeOwnId: Uint32Array;
+  /** How many assignments from outside go with a node or a field when the user deletes it. */
+  readonly nodeAssigned: Uint32Array;
+  readonly fieldAssigned: Uint32Array;
+  /** The name of a type that stands alone. Empty for an inline one. */
+  readonly typeNameId: Uint32Array;
 
   readonly fieldNameId: Uint32Array;
   /** Both count from the least significant bit, also in a register with `msb0`. */
@@ -56,6 +63,13 @@ export interface Columns {
   readonly hardwareId: Uint32Array;
   /** Decimal digits, or empty without a known reset. */
   readonly resetId: Uint32Array;
+  readonly fieldSettingsId: Uint32Array;
+  readonly fieldTypeNameId: Uint32Array;
+  /**
+   * The properties that are not in the type: `reset` for a value at the instance, and `reset@120` for
+   * an assignment to it that starts at this place of the text. `SEPARATOR` stands between them.
+   */
+  readonly fieldOwnId: Uint32Array;
   /** The signal or the field that gives the reset, or empty. */
   readonly resetSourceId: Uint32Array;
   /** The enum of the field plus one, or 0. */
@@ -79,6 +93,7 @@ export interface Columns {
   readonly fieldFrom: Uint32Array;
   readonly fieldTo: Uint32Array;
   readonly fieldTypeFrom: Uint32Array;
+  readonly fieldTypeTo: Uint32Array;
 
   /**
    * One entry for each register, in the order of the addresses: name, folder, address digits, then
@@ -91,6 +106,7 @@ export interface Columns {
 }
 
 export const BREAK = "\n";
+export const SEPARATOR = "\0";
 
 export function packed(text: string) {
   return text.toLowerCase().replaceAll(/[\s_/]/gu, "");

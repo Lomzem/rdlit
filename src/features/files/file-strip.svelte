@@ -37,7 +37,7 @@
     {" "}{#if time}<time datetime={time.toISOString()}>{timeOf(time)}</time>{/if}
   {/snippet}
   {#snippet actions()}
-    {#each acts as act (act)}
+    {#each new Set(acts) as act (act)}
       <button disabled={isWaiting && act === "take-over"} onclick={() => onact?.(act)}>
         {LABELS[act]}
       </button>

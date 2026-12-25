@@ -9,7 +9,7 @@ import {
 } from "@codemirror/view";
 import { changeSetOf, changesOf, type Editable } from "#features/documents";
 import { lineBreaks } from "./line-breaks.ts";
-import { problemMarks, showProblems, type Problem } from "./marks.ts";
+import { hintMarks, problemMarks, showHints, showProblems, type Problem } from "./marks.ts";
 import { theme } from "./theme.ts";
 
 const NEW_STEP_AFTER = 1_000;
@@ -34,6 +34,8 @@ export interface Editor {
   readonly focus: () => void;
   readonly moveTo: (position: number) => void;
   readonly mark: (problems: readonly Problem[]) => void;
+  /** Underlines what is unusual. */
+  readonly hint: (places: readonly Problem[]) => void;
   readonly destroy: () => void;
 }
 
@@ -65,12 +67,22 @@ function caretOf({ doc, selection }: EditorState): Caret {
   return { position, line: line.number, column: position - line.from + 1 };
 }
 
+/** A document that takes no edits would not know what the user typed. */
+function takenChanges({ document, onrefuse }: EditorOptions) {
+  return EditorState.changeFilter.of((change) => {
+    if (!change.docChanged || change.annotation(fromDocument) === true) return true;
+    if (document.view().access === "write") return true;
+    onrefuse();
+    return false;
+  });
+}
+
 /**
  * An editor for a document. The root is a shadow root, because the policy of the page refuses the
  * style elements that the editor makes in a page.
  */
 export function startEditor(host: HTMLElement, options: EditorOptions): Editor {
-  const { document, position, oncaret, onrefuse } = options;
+  const { document, position, oncaret } = options;
   const root = host.shadowRoot ?? host.attachShadow({ mode: "open" });
   const text = document.text();
   const stepOf = startSteps();
@@ -95,14 +107,6 @@ export function startEditor(host: HTMLElement, options: EditorOptions): Editor {
     });
   }
 
-  /** A document that takes no edits would not know what the user typed. */
-  function takes(change: Transaction) {
-    if (!change.docChanged || change.annotation(fromDocument) === true) return true;
-    if (document.view().access === "write") return true;
-    onrefuse();
-    return false;
-  }
-
   function listen(update: ViewUpdate) {
     const isUser = !update.transactions.some((entry) => entry.annotation(fromDocument));
     if (update.docChanged && isUser) {
@@ -120,10 +124,11 @@ export function startEditor(host: HTMLElement, options: EditorOptions): Editor {
       doc: text,
       selection: { anchor: position },
       extensions: [
-        EditorState.changeFilter.of(takes),
-        lineBreaks(text),
+        takenChanges(options),
+        lineBreaks,
         lineNumbers(),
         highlightActiveLineGutter(),
+        hintMarks,
         problemMarks,
         theme,
         EditorView.lineWrapping,
@@ -151,6 +156,8 @@ export function startEditor(host: HTMLElement, options: EditorOptions): Editor {
     view.dispatch({
       changes: changeSetOf(changes, view.state.doc.length),
       annotations: fromDocument.of(true),
+      // A filter would make a transaction without the annotation, which counts as typing.
+      filter: false,
     });
     // The caret of a tab that reads along stays where its user put it.
     if (access !== "write") return;
@@ -175,6 +182,7 @@ export function startEditor(host: HTMLElement, options: EditorOptions): Editor {
       if (!isVisible) scrollTo(target);
     },
     mark: (problems) => view.dispatch({ effects: showProblems.of(problems) }),
+    hint: (places) => view.dispatch({ effects: showHints.of(places) }),
     destroy: () => {
       unsubscribe();
       view.destroy();

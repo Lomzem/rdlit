@@ -1,0 +1,497 @@
+import {
+  literal,
+  type Analysis,
+  type AssignmentNode,
+  type ComponentNode,
+  type ComponentSpec,
+  type EditCommand,
+  type Instance,
+  type InstanceNode,
+  type Project,
+  type SyntaxNode,
+} from "@lomzem/rdl";
+import { hexOf } from "#lib/hex.ts";
+import { EFFECT_PROPERTIES, softwareOf } from "./access.ts";
+import type { Bits, Span } from "./sheet.ts";
+
+/** Where the text declares a register or a field that the map shows. */
+export interface Declared {
+  readonly own: Span;
+  /** The same place as `own`, or the named type. */
+  readonly type: Span;
+  /** The register or container with it. A field of a named type stays when that goes away. */
+  readonly user: Span;
+  readonly name: string;
+  /** The path of what is around it. Two uses of a type have the same text, but not the same path. */
+  readonly around: string;
+}
+
+export type PropertyValue =
+  | bigint
+  | true
+  | { readonly text: string }
+  /** A word of the language, for example `rclr`. */
+  | { readonly word: string };
+
+/** One change, in the terms of the map. The numbers in `at` are places in the current text. */
+export type MapEdit =
+  | { readonly kind: "name"; readonly at: Declared; readonly name: string }
+  /** The address of a register inside its container. */
+  | { readonly kind: "offset"; readonly at: Declared; readonly offset: bigint }
+  | {
+      readonly kind: "bits";
+      readonly at: Declared;
+      /** Both have the numbers of the text, so `msb` is the smaller one with `msb0`. */
+      readonly from: Bits;
+      readonly to: Bits;
+    }
+  | { readonly kind: "reset"; readonly at: Declared; readonly value: bigint | undefined }
+  | {
+      readonly kind: "software";
+      readonly at: Declared;
+      readonly from: string;
+      readonly to: string;
+    }
+  | {
+      readonly kind: "property";
+      readonly at: Declared;
+      readonly property: string;
+      readonly value: PropertyValue | undefined;
+    }
+  | { readonly kind: "folder"; readonly at: Declared; readonly path: readonly string[] }
+  | { readonly kind: "delete"; readonly at: Declared }
+  | {
+      readonly kind: "addField";
+      readonly at: Declared;
+      readonly name: string;
+      readonly bit: number;
+    }
+  | {
+      readonly kind: "addRegister";
+      /** The register before the new one, which gives it its folder. A file without any has none. */
+      readonly at: Declared | undefined;
+      readonly name: string;
+      readonly offset: bigint;
+    };
+
+/** The commands for an edit, or a short reason against it. */
+type Translated = readonly EditCommand[] | string;
+
+const STALE = "Source changed";
+const NOT_WRITTEN = "Not in source";
+export const FOLDER = "doc_group";
+
+function isAt(node: SyntaxNode, { from, to }: Span) {
+  return node.range.start === from && node.range.end === to;
+}
+
+/** The last node that starts at a place or before it. */
+function lastUpTo(nodes: readonly SyntaxNode[], place: number) {
+  let [low, high] = [0, nodes.length];
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if ((nodes[middle]?.range.start ?? 0) <= place) low = middle + 1;
+    else high = middle;
+  }
+  return nodes[low - 1];
+}
+
+/** The nodes that contain a place, from the outer one to the inner one. */
+function pathTo(nodes: readonly SyntaxNode[], span: Span): readonly SyntaxNode[] {
+  const around = lastUpTo(nodes, span.from);
+  if (!around || around.range.end < span.to) return [];
+  return [around, ...(isAt(around, span) ? [] : pathTo(around.children, span))];
+}
+
+function isComponent(node: SyntaxNode | undefined): node is ComponentNode {
+  return node?.kind === "component";
+}
+
+interface Found {
+  readonly instance: InstanceNode;
+  readonly component: ComponentNode | undefined;
+}
+
+/** The text can be newer than the map, so the declaration may have changed its form. */
+function findIn(nodes: readonly SyntaxNode[], { own, type, name }: Declared): Found | undefined {
+  const component = pathTo(nodes, type).findLast(
+    (node): node is ComponentNode => isComponent(node) && isAt(node, type),
+  );
+  if (component && own.from === type.from) {
+    const [only, ...others] = component.instances;
+    const instance =
+      others.length === 0 ? only : component.instances.find((one) => one.name === name);
+    return instance && { instance, component };
+  }
+  const instance = pathTo(nodes, own).at(-1);
+  return instance?.kind === "instance" && isAt(instance, own) ? { instance, component } : undefined;
+}
+
+/** A number in the notation of the one that it replaces, with the same groups of digits. */
+function numberLike(before: string, value: bigint) {
+  const size = before.split("_").at(-1)?.length ?? 0;
+  const grouped = (digits: string) =>
+    before.includes("_")
+      ? digits.replaceAll(/\w(?=\w)/gu, (digit, at: number) =>
+          (digits.length - at - 1) % size === 0 ? `${digit}_` : digit,
+        )
+      : digits;
+  if (/^[\d_]+$/u.test(before)) return grouped(value.toString());
+  const [, prefix = "", digits = ""] = /^(0x|\d+'h)([\da-f_]+)$/iu.exec(before) ?? [];
+  const width = /^\d+/u.exec(prefix)?.[0];
+  const isTooWide = width !== undefined && prefix !== "0x" && value >> BigInt(width) > 0n;
+  if (!prefix || isTooWide) return hexOf(value);
+  const written = value.toString(16);
+  const cased = /[a-f]/u.test(digits) ? written : written.toUpperCase();
+  const least = digits.startsWith("0") ? digits.replaceAll("_", "").length : 0;
+  return prefix + grouped(cased.padStart(least, "0"));
+}
+
+function expressionOf(value: PropertyValue, before = "") {
+  if (value === true) return undefined;
+  if (typeof value === "bigint") return numberLike(before, value);
+  return "text" in value ? literal(value.text) : value.word;
+}
+
+function ownOf({ body }: ComponentNode, name: string) {
+  return body.find(
+    (node): node is AssignmentNode =>
+      node.kind === "assignment" && !node.default && node.property === name,
+  );
+}
+
+function property(target: ComponentNode, name: string, value: PropertyValue | undefined) {
+  if (value === undefined) return { kind: "removeProperty", target, property: name } as const;
+  const expression = expressionOf(value, ownOf(target, name)?.expression?.text);
+  return { kind: "setProperty", target, property: name, expression } as const;
+}
+
+function bitCommands(target: InstanceNode, from: Bits, to: Bits): Translated {
+  const { bitRange, bitWidth } = target;
+  if (bitRange) {
+    return (["msb", "lsb"] as const).flatMap((slot) =>
+      from[slot] === to[slot]
+        ? []
+        : [{ kind: "replaceExpression", target, slot, expression: String(to[slot]) } as const],
+    );
+  }
+  // The language counts such a field from the bit with the smallest number.
+  if (!bitWidth || Math.min(from.msb, from.lsb) !== Math.min(to.msb, to.lsb)) {
+    return "Range not in source";
+  }
+  const width = String(Math.abs(to.msb - to.lsb) + 1);
+  return [{ kind: "replaceExpression", target, slot: { dimension: 0 }, expression: width }];
+}
+
+/** One declaration that an edit changes, with the instance of it that the user sees. */
+interface Target extends Found {
+  readonly nodes: readonly SyntaxNode[];
+  /** Missing in a preview, which has no other declarations. */
+  readonly shown: Instance | undefined;
+  /** All instances that the declaration makes. */
+  readonly same: readonly Instance[];
+}
+
+function propertyCommands(
+  { nodes, component, shown }: Target,
+  name: string,
+  value: PropertyValue | undefined,
+): Translated {
+  const override = overrideOf(nodes, shown, name);
+  if (!override) return component ? [property(component, name, value)] : NOT_WRITTEN;
+  if (value === undefined) return [{ kind: "delete", target: override }];
+  const expression = expressionOf(value, override.expression?.text) ?? "true";
+  return [{ kind: "replaceExpression", target: override, expression }];
+}
+
+function resetCommands(target: Target, value: bigint | undefined): Translated {
+  const { reset } = target.instance;
+  if (!reset || overrideOf(target.nodes, target.shown, "reset")) {
+    return propertyCommands(target, "reset", value);
+  }
+  // The library has no command for that.
+  if (value === undefined) return "Cannot be removed";
+  const expression = numberLike(reset.text, value);
+  return [{ kind: "replaceExpression", target: target.instance, expression }];
+}
+
+type Effect = keyof typeof EFFECT_PROPERTIES;
+
+/**
+ * An effect belongs to the access, so it goes where the text sets the access. If that is outside the
+ * type, the other uses of the type keep their access.
+ */
+function outsideEffect(
+  { nodes, same }: Target,
+  assignments: readonly AssignmentNode[],
+  name: Effect,
+  expression: string,
+): readonly EditCommand[] {
+  const effects = assignments.filter(({ property: own }) => own !== "sw");
+  const there = effects.find(({ property: own }) => own === name);
+  const deletions = effects
+    .filter((one) => one !== there)
+    .map((target) => ({ kind: "delete", target }) as const);
+  if (there) return [...deletions, { kind: "replaceExpression", target: there, expression }];
+  // An assignment inside a type is for each use of that type.
+  const uses = same.filter((instance) =>
+    assignments.some((one) => overrideOf(nodes, instance, one.property) === one),
+  );
+  return [
+    ...deletions,
+    ...uses.map(
+      (target) => ({ kind: "setInstanceProperty", target, property: name, expression }) as const,
+    ),
+  ];
+}
+
+function effectCommands(target: Target, name: Effect, word: string | undefined): Translated {
+  const { component, nodes, shown } = target;
+  const properties = EFFECT_PROPERTIES[name];
+  const outside = ["sw", ...properties].flatMap((own) => overrideOf(nodes, shown, own) ?? []);
+  if (word !== undefined && outside.length > 0) return outsideEffect(target, outside, name, word);
+  const old = properties.filter(
+    (own) =>
+      (word === undefined || own !== name) &&
+      (outside.some((one) => one.property === own) || (component && ownOf(component, own))),
+  );
+  return joined([
+    ...old.map((own) => propertyCommands(target, own, undefined)),
+    word === undefined ? [] : propertyCommands(target, name, { word }),
+  ]);
+}
+
+function softwareCommands(target: Target, from: string, to: string): Translated {
+  const [before, after] = [softwareOf(from), softwareOf(to)];
+  const effects = (["onwrite", "onread"] as const).filter((name) => before[name] !== after[name]);
+  return joined([
+    before.sw === after.sw ? [] : propertyCommands(target, "sw", { word: after.sw }),
+    ...effects.map((name) => effectCommands(target, name, after[name])),
+  ]);
+}
+
+/** All commands, or the first reason against them. */
+function joined(parts: readonly Translated[]): Translated {
+  const refusal = parts.find((part) => typeof part === "string");
+  return refusal ?? parts.flatMap((part) => (typeof part === "string" ? [] : part));
+}
+
+/** The property that names a folder belongs to the tools, not to the language. */
+function folderDeclaration(
+  nodes: readonly SyntaxNode[],
+  documentId: string,
+): readonly EditCommand[] {
+  if (nodes.some((node) => node.kind === "property" && node.name === FOLDER)) return [];
+  const declared = {
+    name: FOLDER,
+    type: "string[]",
+    components: ["reg"],
+    origin: "rdlit",
+  } as const;
+  return [{ kind: "declareProperty", documentId, property: declared }];
+}
+
+function folderOf(register: Instance | undefined) {
+  const folder = register?.properties[FOLDER];
+  if (folder?.state !== "known" || folder.value.kind !== "array") return [];
+  return folder.value.elements.flatMap((part) => (part.kind === "string" ? [part.value] : []));
+}
+
+/**
+ * One use of a named type gets its folder at that use, so the other uses keep theirs. An assignment
+ * from outside wins over all others.
+ */
+function folderCommands(target: Target, path: readonly string[]): Translated {
+  const { nodes, component, shown } = target;
+  const isInline = component?.anonymous === true && component.instances.length === 1;
+  const override = overrideOf(nodes, shown, FOLDER);
+  if (path.length === 0) {
+    const own = isInline && ownOf(component, FOLDER);
+    return [
+      ...(override ? [{ kind: "delete", target: override } as const] : []),
+      ...(own ? [property(component, FOLDER, undefined)] : []),
+    ];
+  }
+  const expression = literal(path);
+  if (override) return [{ kind: "replaceExpression", target: override, expression }];
+  if (isInline) return [{ kind: "setProperty", target: component, property: FOLDER, expression }];
+  if (!shown) return STALE;
+  return [{ kind: "setInstanceProperty", target: shown, property: FOLDER, expression }];
+}
+
+/** The instances that some parts of the text make, by the start of the part. */
+function instancesAt(analysis: Analysis | undefined, starts: ReadonlySet<number>) {
+  const found = new Map<number, Instance[]>();
+  if (!analysis || analysis.status === "failed" || starts.size === 0) return found;
+  for (const instance of analysis.map.walk()) {
+    const start = instance.source?.range.start ?? -1;
+    if (!starts.has(start)) continue;
+    const same = found.get(start);
+    if (same) same.push(instance);
+    else found.set(start, [instance]);
+  }
+  return found;
+}
+
+/** The library starts a path with the file's own map, which has no row. */
+function aroundOf({ path }: Instance) {
+  return path.split(".").slice(1, -1).join(".");
+}
+
+function instanceOf(instances: readonly Instance[], at: Declared | undefined) {
+  const inside = instances.filter((instance) => aroundOf(instance) === at?.around);
+  // A macro can make several instances at one place.
+  return inside.find(({ name }) => name === at?.name) ?? inside[0];
+}
+
+/** An assignment from outside the type wins over it, so the edit changes that one. */
+function overrideOf(
+  nodes: readonly SyntaxNode[],
+  instance: Instance | undefined,
+  name: string,
+): AssignmentNode | undefined {
+  const value = instance?.properties[name];
+  if (value?.state !== "known" || value.origin !== "dynamic" || !value.provenance) return undefined;
+  const { start, end } = value.provenance.range;
+  const node = pathTo(nodes, { from: start, to: end }).at(-1);
+  return node?.kind === "assignment" ? node : undefined;
+}
+
+/**
+ * The library can only insert before a statement. That would part the statement from a comment
+ * above it, so then the new register goes to the end of its container.
+ */
+function insertRegister(
+  { nodes, comments, id, text }: Project["documents"][number],
+  { at, name, offset }: Extract<MapEdit, { kind: "addRegister" }>,
+  neighbour: Instance | undefined,
+): Translated {
+  const path = folderOf(neighbour);
+  const register: ComponentSpec = {
+    kind: "reg",
+    instance: name,
+    address: hexOf(offset),
+    ...(path.length > 0 && { properties: { [FOLDER]: literal(path) } }),
+    children: [
+      {
+        kind: "field",
+        instance: "FIELD_0",
+        range: { msb: "0", lsb: "0" },
+        properties: { sw: "rw", hw: "r", reset: "0x0" },
+      },
+    ],
+  };
+  const declarations = path.length > 0 ? folderDeclaration(nodes, id) : [];
+  if (!at) {
+    const parent = nodes.findLast(
+      (node): node is ComponentNode => isComponent(node) && node.componentKind === "addrmap",
+    );
+    if (parent) {
+      return [
+        ...declarations,
+        { kind: "insertComponent", documentId: id, parent, component: register },
+      ];
+    }
+    const component: ComponentSpec = { kind: "addrmap", name: "top", children: [register] };
+    return [...declarations, { kind: "insertComponent", documentId: id, component }];
+  }
+  const parent = pathTo(nodes, at.own).findLast(
+    (node): node is ComponentNode => isComponent(node) && !isAt(node, at.own),
+  );
+  if (!parent) return STALE;
+  const next = parent.body.find(({ range }) => range.start >= at.own.to);
+  const hasComment = comments.some(
+    ({ range }) => next && at.own.to <= range.start && range.end <= next.range.start,
+  );
+  // One of several instances in a statement is no place for another statement.
+  const isPart = next?.kind === "instance" && text[next.range.end - 1] !== ";";
+  const before = hasComment || isPart ? undefined : next;
+  return [
+    ...declarations,
+    { kind: "insertComponent", documentId: id, parent, before, component: register },
+  ];
+}
+
+function commandsFor(
+  source: Project["documents"][number],
+  edit: Exclude<MapEdit, { kind: "addRegister" | "delete" }>,
+  target: Target,
+): Translated {
+  const { instance, component } = target;
+  if (edit.kind === "name") return [{ kind: "rename", target: instance, name: edit.name }];
+  if (edit.kind === "bits") return bitCommands(instance, edit.from, edit.to);
+  if (edit.kind === "reset") return resetCommands(target, edit.value);
+  if (edit.kind === "offset") {
+    if (!instance.address) return "Address not in source";
+    const expression = numberLike(instance.address.text, edit.offset);
+    return [{ kind: "replaceExpression", target: instance, slot: "address", expression }];
+  }
+  if (edit.kind === "folder") {
+    const commands = folderCommands(target, edit.path);
+    if (typeof commands === "string" || edit.path.length === 0) return commands;
+    return [...folderDeclaration(source.nodes, source.id), ...commands];
+  }
+  if (edit.kind === "property") return propertyCommands(target, edit.property, edit.value);
+  if (edit.kind === "software") return softwareCommands(target, edit.from, edit.to);
+  if (!component) return STALE;
+  return [
+    {
+      kind: "insertComponent",
+      documentId: source.id,
+      parent: component,
+      component: {
+        kind: "field",
+        instance: edit.name,
+        range: { msb: String(edit.bit), lsb: String(edit.bit) },
+        properties: { sw: "rw", hw: "r", reset: "0x0" },
+      },
+    },
+  ];
+}
+
+/** The parts of the text that some edits are for, each once. */
+export function instancesFor(
+  { documents }: Project,
+  edits: readonly MapEdit[],
+): ReadonlyMap<InstanceNode, Declared> | string {
+  const targets = new Map<InstanceNode, Declared>();
+  for (const { at } of edits) {
+    const found = at && findIn(documents[0]?.nodes ?? [], at);
+    if (!found) return STALE;
+    targets.set(found.instance, at);
+  }
+  return targets;
+}
+
+/**
+ * The commands of the library for edits of the map, or a short reason against them. A deletion can
+ * take more than one step, so it has its own way.
+ */
+export function commandsOf(
+  project: Project,
+  edits: readonly Exclude<MapEdit, { kind: "delete" }>[],
+  analysis?: Analysis,
+): Translated {
+  const [source] = project.documents;
+  if (!source) return STALE;
+  const { nodes } = source;
+  const found = edits.map(({ at }) => at && findIn(nodes, at));
+  const starts = found.flatMap((one) => (one ? [one.instance.range.start] : []));
+  const instances = instancesAt(analysis, new Set(starts));
+  const commands = joined(
+    edits.map((edit, index) => {
+      const one = found[index];
+      const same = (one && instances.get(one.instance.range.start)) ?? [];
+      const shown = instanceOf(same, edit.at);
+      if (edit.at && !one) return STALE;
+      if (edit.kind === "addRegister") return insertRegister(source, edit, shown);
+      if (!one) return STALE;
+      return commandsFor(source, edit, { ...one, nodes, shown, same });
+    }),
+  );
+  if (typeof commands === "string") return commands;
+  const declaration = commands.find(({ kind }) => kind === "declareProperty");
+  return commands.filter(
+    (command) => command.kind !== "declareProperty" || command === declaration,
+  );
+}

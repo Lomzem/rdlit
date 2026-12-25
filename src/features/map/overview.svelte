@@ -38,6 +38,19 @@
     return [...places.values()];
   });
 
+  /** The registers that change with the value that has the focus. */
+  const uses = $derived.by(() => {
+    const nodes = new Set(map.shared?.uses.map(({ node }) => node));
+    if (nodes.size < 2) return "";
+    const lines = new Set(
+      [...nodes]
+        .map((node) => rows.of(node))
+        .filter((row) => row >= 0)
+        .map((row) => Math.round((row / rows.length) * map.viewHeight)),
+    );
+    return [...lines].map((y) => `M0 ${y}h32v3h-32z`).join("");
+  });
+
   /** One path for each colour. Hundreds of samples would else be thousands of elements. */
   const paths = $derived.by(() => {
     const drawn = { track: "", bit: "", read: "" };
@@ -63,6 +76,7 @@
     <path class="track" d={paths.track} />
     <path class="bit" d={paths.bit} />
     <path class="read" d={paths.read} />
+    <path class="use" d={uses} />
   </svg>
   {#each signs as top (top)}<span class="other" style:--top={top}>≠</span>{/each}
   <span class="view" style:--top={view.top} style:--height={view.height}></span>
@@ -93,6 +107,11 @@
   .read {
     --fill: var(--read);
     --stroke: var(--read-edge);
+  }
+  .use {
+    --fill: var(--focus);
+    --stroke: var(--focus);
+    opacity: 0.7;
   }
   .other {
     position: absolute;

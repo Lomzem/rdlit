@@ -264,6 +264,52 @@ test("a tab opens a file again only when its own save ended", async ({ page }) =
   });
 });
 
+test("another program that empties the file before it writes makes no conflict", async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
+    const file = await rdlit.fileOnDisk("steps.rdl", "disk");
+    const document = await rdlit.open(file);
+    await document.flush();
+    const told: unknown[] = [];
+    // The page draws only what is left at the end of a task.
+    const draw = () => {
+      const { edited, conflict } = document.view();
+      if (edited || conflict) told.push({ edited, conflict });
+    };
+    document.subscribe(() => setTimeout(draw));
+    await rdlit.writeOutside(file, "");
+    document.look();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await rdlit.writeOutside(file, "newer");
+    await rdlit.until(document, () => document.text() === "newer");
+    return told;
+  });
+  expect(result).toEqual([]);
+});
+
+test("a look at a file that a save as left behind holds up nothing", async ({ page }) => {
+  const isQuick = await page.evaluate(async () => {
+    const file = await rdlit.fileOnDisk("behind.rdl", "disk");
+    const next = await rdlit.fileOnDisk("ahead.rdl", "");
+    const document = await rdlit.open(file);
+    await document.flush();
+    const read = rdlit.gate.holdFileText();
+    document.look();
+    await read.reached;
+    globalThis.showSaveFilePicker = () => Promise.resolve(next);
+    await document.save("elsewhere");
+    rdlit.gate.stopDisk("behind.rdl");
+    read.release();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    document.insert(0, "mine ");
+    const start = performance.now();
+    await document.save();
+    return performance.now() - start < 1000;
+  });
+  expect(isQuick).toBe(true);
+});
+
 test("an empty text is saved once its file is empty too", async ({ page }) => {
   const result = await page.evaluate(async () => {
     const file = await rdlit.fileOnDisk("empty.rdl", "text");

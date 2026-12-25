@@ -7,19 +7,18 @@ import {
   type Document,
   type View,
 } from "#features/documents";
+import { SLOW } from "#lib/slow.ts";
 import { Comparison } from "./comparison.svelte.ts";
 import {
   answerOf,
   factOf,
+  tells,
   type Act,
   type Attempt,
   type Cause,
-  type Reason,
+  type Fact,
   type TakeOver,
 } from "./facts.ts";
-
-/** What ends sooner shows nothing. */
-const SLOW = 250;
 
 type Saving = Effect.Effect<
   "written" | "copied" | "downloaded",
@@ -35,7 +34,7 @@ export class FileWork {
   #isRecovered = $state(false);
   #isSlow = $state(false);
   #retry: () => void = () => this.save();
-  /** How often a reading tab refused to type, so that the page can show each time. */
+  /** How often the strip already had the reason for a refusal, so that the page can show each time. */
   refusals = $state(0);
   /** Nothing while the user compares nothing. */
   comparison = $state.raw<Comparison>();
@@ -83,7 +82,7 @@ export class FileWork {
   /** A reading tab shows why it saves nothing, and a conflict needs a choice first. */
   save() {
     if (this.#view.access !== "write") this.refuse();
-    else if (this.#view.conflict) this.compare();
+    else if (this.#view.conflict) void this.compare();
     else void this.#run(() => this.#document.save());
   }
 
@@ -93,12 +92,16 @@ export class FileWork {
 
   /** Another tab writes, so this one takes no typing. */
   refuse() {
+    this.#showAgain();
+  }
+
+  #showAgain() {
     this.refusals += 1;
   }
 
-  /** Another file did not open, and this one stays. A save that still runs has its own answer. */
-  tellUnopened(name: string, reason: Reason) {
-    if (this.#attempt.is !== "saving") this.#attempt = { is: "unopened", name, reason };
+  /** Tells what came of another command. A save that still runs has its own answer. */
+  tell(fact: Fact) {
+    if (this.#attempt.is !== "saving") this.#attempt = { is: "told", fact };
   }
 
   look() {
@@ -115,9 +118,9 @@ export class FileWork {
       retry: this.#retry,
       "take-over": () => this.#write(),
       compare: () => this.compare(),
-      reload: () => this.#goOnWith(this.#view.conflict?.theirs),
+      reload: () => this.#goOnWith(() => this.#view.conflict?.theirs),
       copy: () => this.#run(() => Effect.as(this.#document.saveCopy, "downloaded" as const)),
-      discard: () => this.#goOnWith(this.#document.base()),
+      discard: () => this.#goOnWith(() => this.#document.base()),
       keep: () => (this.#isRecovered = false),
       read: () => this.read(),
       elsewhere: () => this.saveElsewhere(),
@@ -132,7 +135,11 @@ export class FileWork {
   }
 
   /** Shows the other version of the file beside the text. */
-  compare() {
+  async compare() {
+    if (await this.settleDraft()) this.#compare();
+  }
+
+  #compare() {
     this.closeComparison();
     const theirs = this.#theirs;
     if (theirs === undefined) return;
@@ -144,12 +151,15 @@ export class FileWork {
   #compareAgain() {
     if (!this.comparison) return;
     const { mine, theirs } = this.comparison.versions;
-    if (theirs !== this.#theirs || mine !== this.#document.text()) this.compare();
+    if (theirs !== this.#theirs || mine !== this.#document.text()) this.#compare();
   }
 
   /** Takes what the user chose from the disk. The rest stays an edit of that version. */
-  applyComparison() {
-    const changes = this.comparison?.changes;
+  async applyComparison() {
+    const { comparison } = this;
+    // With a value from the map, the text is another one, and the choices begin again.
+    if (!(await this.settleDraft()) || this.comparison !== comparison) return;
+    const changes = comparison?.changes;
     this.closeComparison();
     if (changes) this.#resolve(changes);
   }
@@ -172,7 +182,9 @@ export class FileWork {
     return true;
   }
 
-  #goOnWith(text: string | undefined) {
+  /** The step before it has each value that the user typed, so that Undo gives them back. */
+  async #goOnWith(version: () => string | undefined) {
+    const text = (await this.settleDraft()) ? version() : undefined;
     if (text === undefined) return;
     this.#resolve(difference(this.#document.text(), text));
   }
@@ -213,7 +225,10 @@ export class FileWork {
         },
         // The view shows a conflict and another writer by itself.
         onFailure: (failure): Attempt => {
-          if (failure instanceof FileError) return { is: "refused", cause: failure };
+          if (failure instanceof FileError) {
+            if (!tells(this.fact, failure)) return { is: "refused", cause: failure };
+            this.#showAgain();
+          }
           return failure instanceof InUse ? { is: "refused", cause: "in-use" } : none;
         },
       }),

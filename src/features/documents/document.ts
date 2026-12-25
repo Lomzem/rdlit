@@ -45,6 +45,8 @@ import { contentOf, difference, type Change } from "./text.ts";
 import { Updates } from "./updates.ts";
 
 const ASK_AGAIN = "250 millis";
+/** Many programs empty a file before they write it. */
+const WRITTEN = "250 millis";
 const LOOK_AGAIN = "1 second";
 const ANSWER_LIMIT = "5 seconds";
 const REFUSE_CLOSED = Effect.fail(new TakeOverRefused({ reason: "closed" }));
@@ -590,13 +592,20 @@ export class LiveDocument implements Document {
     const { news } = keeper;
     const { handle } = keeper.loaded.file;
     if (!handle) return;
-    const read = yield* Effect.result(Disk.readGranted(handle));
+    const reading = Effect.result(Disk.readGranted(handle));
+    const first = yield* reading;
+    const isHalf =
+      Result.isSuccess(first) && first.success.content === "" && !isEdited(keeper.loaded);
+    const read = isHalf ? yield* Effect.delay(reading, WRITTEN) : first;
+    const isOld = () => this.#mode !== mode || keeper.loaded.file.handle !== handle;
     const end = Effect.gen({ self: this }, function* () {
+      // An old file on a slow drive must not hold the lane.
+      if (isOld()) return;
       const found = yield* Effect.fromResult(read).pipe(
         Effect.tap((disk) => Disk.requireUnchanged(handle, disk)),
         Effect.result,
       );
-      if (this.#mode !== mode || keeper.loaded.file.handle !== handle) return;
+      if (isOld()) return;
       if (keeper.news !== news) yield* this.look;
       else if (Result.isSuccess(found)) adopt(keeper, found.success);
       else if (found.failure.reason === "changed") yield* this.look;

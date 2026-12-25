@@ -29,7 +29,7 @@
   <title>{workbench.session?.view.name ?? "rdlit"}</title>
 </svelte:head>
 
-<div class="contents" {@attach workbench.followSystem} {@attach workbench.restore}>
+<div class="contents" {@attach workbench.attach} {@attach workbench.restore}>
   {#if workbench.session}
     {#key workbench.session}
       <OpenFile {workbench} session={workbench.session} />

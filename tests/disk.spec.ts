@@ -11,7 +11,9 @@ import {
   expectStrips,
   fileIn,
   openRecent,
+  registerIn,
   showRecent,
+  strip,
   typeFirst,
   untilStored,
 } from "./chip.ts";
@@ -272,6 +274,18 @@ test("a file that is gone counts as unsaved, and Save as goes on with another", 
   expect(await readFile(join(disk, "next.rdl"), "utf8")).toBe(TEXT);
 });
 
+test("a save to a file that is gone gives one reason", async ({ page, disk }) => {
+  const path = join(disk, "chip.rdl");
+  await openOnDisk(page, path);
+  await rm(path);
+  await look(page);
+  await expectStrip(page, "File not found", ["Save as…"]);
+  await page.keyboard.press("Control+s");
+  await expect(page.locator(".strip .flash")).toBeVisible();
+  await expectStrip(page, "File not found", ["Save as…"]);
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
+});
+
 test("a refused save goes away when another tab takes over", async ({
   page: first,
   context,
@@ -444,6 +458,36 @@ for (const [width, height] of [
     await page.locator("main").press("End");
     await expect(last).toBeFocused();
     await expectAboveStrips(page, last);
+  });
+}
+
+for (const [width, height] of [
+  [1440, 900],
+  [390, 844],
+] as const) {
+  test(`a command of the map stands on one strip at ${width}×${height}`, async ({ page, disk }) => {
+    await page.setViewportSize({ width, height });
+    const path = join(disk, "chip.rdl");
+    await openOnDisk(page, path, chip(40));
+    await typeFirst(page, "// mine\n");
+    await page.keyboard.press("Control+e");
+    await writeFile(path, `// theirs\n${chip(40)}`);
+    await look(page);
+    await expectStrips(page, [/Changed on disk/u]);
+    const last = registerIn(page, "DMA4_LIMIT");
+    await last.focus();
+    await page.keyboard.press("Delete");
+    await expect(strip(page)).toContainText("Delete 1 register");
+    await expectStrips(page, [/Changed on disk/u]);
+    await expectAboveStrips(page, strip(page));
+    const top = async () => (await strip(page).boundingBox())?.y ?? 0;
+    const box = await last.boundingBox();
+    expect((box?.y ?? Infinity) + (box?.height ?? 0)).toBeLessThanOrEqual(await top());
+    await dropFile(page, Buffer.from([0xff, 0xfe, 0x00]), "photo.png");
+    await expectStrips(page, ["photo.png · Not UTF-8"]);
+    await expectAboveStrips(page, strip(page));
+    await page.keyboard.press("Escape");
+    await expectStrips(page, [/Changed on disk/u, "photo.png · Not UTF-8"]);
   });
 }
 

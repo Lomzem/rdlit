@@ -90,6 +90,30 @@ test("several choices of other lengths land where they belong", async ({ page, d
   expect(await readFile(path, "utf8")).toBe(`// mine\n${theirs}`);
 });
 
+test("a choice does not outlast the text that it was about", async ({ page, disk }) => {
+  const path = join(disk, "chip.rdl");
+  await openOnDisk(page, path);
+  await page.keyboard.press("Control+e");
+  await editor(page).press("Control+End");
+  await page.keyboard.type("// end");
+  await typeFirst(page, "/* mine */ ");
+  await writeFile(path, TEXT.replace("mode[3:1] = 0x2", "mode[3:1] = 0x3"));
+  await look(page);
+  await page.getByRole("button", { name: "Compare" }).click();
+  const mode = panelIn(page).getByRole("group", { name: "DMA0_CTRL mode Reset" });
+  await mode.getByRole("button", { name: /^Disk/u }).click();
+  await page.keyboard.press("Control+z");
+  await expect(panelIn(page)).toContainText("2 differences");
+  await expect(mode.getByRole("button", { name: /^Current/u })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await panelIn(page).getByRole("button", { name: "Apply" }).click();
+  await expectNoStrip(page);
+  await page.keyboard.press("Control+s");
+  await expect.poll(() => readFile(path, "utf8")).toBe(`${TEXT}// end`);
+});
+
 test("other line endings are one difference", async ({ page, disk }) => {
   const path = join(disk, "chip.rdl");
   await compareWith(page, path, TEXT, TEXT.replaceAll("\n", "\r\n"));
