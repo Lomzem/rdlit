@@ -43,6 +43,17 @@ interface Moving {
   readonly also?: readonly Told[];
 }
 
+/** The name and the values of an enum. */
+export interface EnumContent {
+  readonly name: string;
+  readonly members: readonly {
+    readonly name: string;
+    readonly value: bigint;
+    /** The name that it has in the text until now. A new one has none. */
+    readonly was?: string;
+  }[];
+}
+
 /** One change, in the terms of the map. The numbers in `at` are places in the current text. */
 export type MapEdit =
   | { readonly kind: "name"; readonly at: Declared; readonly name: string }
@@ -73,6 +84,13 @@ export type MapEdit =
       readonly at: Declared;
       readonly property: string;
       readonly value: PropertyValue | undefined;
+    }
+  /** Gives a field a new enum. With `from`, it changes that one, also for the other fields with it. */
+  | {
+      readonly kind: "enum";
+      readonly at: Declared;
+      readonly from?: EnumContent;
+      readonly to: EnumContent;
     }
   | { readonly kind: "folder"; readonly at: Declared; readonly path: readonly string[] }
   | (Moving & { readonly kind: "delete"; readonly at: Declared })
@@ -126,7 +144,7 @@ export interface NamedField {
 /** The commands for an edit, or a short reason against it. */
 type Translated = readonly EditCommand[] | string;
 
-const STALE = "Source changed";
+export const STALE = "Source changed";
 const NOT_WRITTEN = "Not in source";
 export const FOLDER = "doc_group";
 
@@ -146,13 +164,13 @@ function lastUpTo(nodes: readonly SyntaxNode[], place: number) {
 }
 
 /** The nodes that contain a place, from the outer one to the inner one. */
-function pathTo(nodes: readonly SyntaxNode[], span: Span): readonly SyntaxNode[] {
+export function pathTo(nodes: readonly SyntaxNode[], span: Span): readonly SyntaxNode[] {
   const around = lastUpTo(nodes, span.from);
   if (!around || around.range.end < span.to) return [];
   return [around, ...(isAt(around, span) ? [] : pathTo(around.children, span))];
 }
 
-function isComponent(node: SyntaxNode | undefined): node is ComponentNode {
+export function isComponent(node: SyntaxNode | undefined): node is ComponentNode {
   return node?.kind === "component";
 }
 
@@ -177,7 +195,7 @@ function findIn(nodes: readonly SyntaxNode[], { own, type, name }: Declared): Fo
 }
 
 /** A number in the notation of the one that it replaces, with the same groups of digits. */
-function numberLike(before: string, value: bigint) {
+export function numberLike(before: string, value: bigint) {
   const size = before.split("_").at(-1)?.length ?? 0;
   const grouped = (digits: string) =>
     before.includes("_")
@@ -512,7 +530,7 @@ function withBreaks(value: PropertyValue | undefined, lineBreak: string) {
 
 function commandsFor(
   source: Project["documents"][number],
-  edit: Exclude<MapEdit, { kind: "addRegister" | "delete" }>,
+  edit: Exclude<SimpleEdit, { kind: "addRegister" }>,
   target: Target,
 ): Translated {
   const { instance, component } = target;
@@ -574,13 +592,24 @@ export function instancesFor(
   return targets;
 }
 
-/**
- * The commands of the library for edits of the map, or a short reason against them. A deletion can
- * take more than one step, so it has its own way.
- */
+/** What the text says about a declaration, with the assignment from outside that gives its enum. */
+export function targetIn({ documents: [source] }: Project, at: Declared, analysis: Analysis) {
+  const map = analysis.status === "failed" ? undefined : analysis.map;
+  const found = source && findIn(source.nodes, at);
+  if (!found) return undefined;
+  const { start } = found.instance.range;
+  const same = instancesAt(map, new Set([start])).get(start) ?? [];
+  const target = { ...found, nodes: source.nodes, map, same, shown: instanceOf(same, at) };
+  return { ...target, override: overrideOf(target, "encode") };
+}
+
+/** An edit that the commands of the library can make at once. The other ones have their own ways. */
+export type SimpleEdit = Exclude<MapEdit, { kind: "delete" | "enum" }>;
+
+/** The commands of the library for edits of the map, or a short reason against them. */
 export function commandsOf(
   project: Project,
-  edits: readonly Exclude<MapEdit, { kind: "delete" }>[],
+  edits: readonly SimpleEdit[],
   analysis?: Analysis,
 ): Translated {
   const [source] = project.documents;

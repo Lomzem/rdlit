@@ -71,15 +71,16 @@ export function shownFields(count: number) {
   return Math.max(LEAST_ROWS, Math.min(MOST_ROWS, count));
 }
 
-/** The rows of a form for properties. */
-export const PANEL_ROWS = 3;
+/** The rows of the properties. An enum has one for its name, its values, and one for its actions. */
+export function panelRows(values: number) {
+  return values === 0 ? 3 : Math.min(MOST_ROWS, values) + 2;
+}
 
 interface Form {
   readonly fields: number;
   readonly words: number;
   /** The lines of the declaration. */
   readonly lines: number;
-  /** The rows for properties, if they show. */
   readonly panel: number;
 }
 
@@ -89,11 +90,10 @@ export function phoneDeclaration(lines: number) {
 }
 
 /** The height of the open register below its bar. */
-export function formHeight(frame: Frame, { fields, words, lines, panel: panelRows }: Form) {
-  const panel = panelRows * frame.fieldRow;
+export function formHeight(frame: Frame, { fields, words, lines, panel }: Form) {
   if (frame.phone) {
-    return 8 + 30 + frame.fieldRow * fields + panel + 44 + phoneDeclaration(lines);
+    return 8 + 30 + frame.fieldRow * (fields + panel) + 44 + phoneDeclaration(lines);
   }
   const rows = (shownFields(fields) + (words - 1) + 2) * frame.fieldRow;
-  return 12 + rows + panel + (frame.stacked ? rows + 4 : 0);
+  return 12 + rows + panel * frame.fieldRow + (frame.stacked ? rows + 4 : 0);
 }

@@ -1,4 +1,5 @@
 export { Editing, type EditHost } from "./editing.svelte.ts";
+export type { EnumBox } from "./enum-draft.ts";
 export { addressText, parseName, parseNumber, type Parsed } from "./numbers.ts";
 export { bitsIn, pathOf, propertyOf, type Box, type BoxKey, type Register } from "./register.ts";
 export { distanceFor, placeFor, conflictIn, obstacleIn } from "./reach.ts";

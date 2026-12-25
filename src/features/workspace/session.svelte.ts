@@ -419,7 +419,7 @@ export class Session implements MapHost {
   /** Takes back the newest of these: the draft, an edit that waits, a step of the text. */
   undo() {
     this.arranging.forget();
-    if (!this.editing.cancel() && !this.#compiler.dropLast()) this.document.undo();
+    if (!this.editing.undo() && !this.#compiler.dropLast()) this.document.undo();
   }
 
   /** A draft has no later step, and a step of the text would change what is behind it. */

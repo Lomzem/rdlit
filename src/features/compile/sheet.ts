@@ -1,5 +1,6 @@
 import { ACCESSES, EFFECT_PROPERTIES, softwareOf, type Access } from "./access.ts";
 import { digitsOf, KINDS, SEPARATOR, type Columns, type Kind } from "./columns.ts";
+import { visibleIn, type DeclaredEnum } from "./enum-scope.ts";
 import { FITS, PLACED, type Rule } from "./layout.ts";
 import { textAt } from "./strings.ts";
 
@@ -510,6 +511,42 @@ export class Sheet {
       name: this.#string(memberNameId[from + member]),
       value: BigInt(this.#string(memberValueId[from + member])),
     }));
+  }
+
+  /** The names of all enums in the text. */
+  get enumNames(): readonly string[] {
+    return this.#columns.enums.map(({ name }) => name);
+  }
+
+  /** The names of the enums that a field can have. */
+  enumsFor(field: Declaration): readonly string[] {
+    return [...visibleIn(this.#columns.enums, this.#encodeSpan(this.#fieldPlace(field))).keys()];
+  }
+
+  /** All fields with the same enum as this one, because one definition is for all of them. */
+  withSameEnum(from: Declaration): readonly Declaration[] {
+    const { enumeration, enums } = this.#columns;
+    const own = this.#fieldPlace(from);
+    const name = this.settings(from).get("encode") ?? "";
+    const same = enums.filter((one) => one.name === name);
+    const declared = (place: number): DeclaredEnum | undefined =>
+      visibleIn(same, this.#encodeSpan(place)).get(name);
+    const wanted = declared(own);
+    return sameAs(enumeration, own)
+      .filter((place) => declared(place) === wanted)
+      .map((place) => this.#fieldAt(place));
+  }
+
+  #fieldPlace({ node, field }: Declaration) {
+    return (this.#columns.fieldStart[node] ?? 0) + field;
+  }
+
+  /** The part of the text that gives a field its enum: its type, or an assignment from outside. */
+  #encodeSpan(place: number): Span {
+    const { fieldOwnId, fieldTypeFrom, fieldTypeTo } = this.#columns;
+    const outside = this.#ownPlace(fieldOwnId, place, "encode")?.split("@")[1];
+    if (outside !== undefined) return { from: Number(outside), to: Number(outside) };
+    return { from: fieldTypeFrom[place] ?? 0, to: fieldTypeTo[place] ?? 0 };
   }
 
   /** Where the text makes this register or container. */

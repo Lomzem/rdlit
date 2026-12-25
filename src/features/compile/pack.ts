@@ -11,6 +11,7 @@ import { accessOf, ACCESSES, codeOf } from "./access.ts";
 import { BREAK, digitsOf, KINDS, packed, type Columns } from "./columns.ts";
 import { assignedNames } from "./deletions.ts";
 import { notesOf } from "./differences.ts";
+import { enumsIn } from "./enums.ts";
 import { hintsOf } from "./hints.ts";
 import { FITS, levelOf, PLACED, stepOf } from "./layout.ts";
 import {
@@ -487,6 +488,7 @@ interface Facts {
   readonly diagnostics: readonly Diagnostic[];
   /** Where the text defines the map of the file, or -1. */
   readonly start: number;
+  readonly enums: Columns["enums"];
 }
 
 const NO_FACTS: Facts = {
@@ -495,12 +497,13 @@ const NO_FACTS: Facts = {
   assigned: [],
   diagnostics: [],
   start: -1,
+  enums: [],
 };
 
 /** Buffers of their own, because the page takes them away. */
 function columnsOf(packing: Packing, facts: Facts): Columns {
   const { nodes, fields, sizes, searches, nodeInstances, words } = packing;
-  const { toolPlaces, notes, assigned, diagnostics, start } = facts;
+  const { toolPlaces, notes, assigned, diagnostics, start, enums } = facts;
   return withUnseen(packing.text, {
     ...words.finish(),
     kind: new Uint8Array(nodes.get("kind")),
@@ -510,6 +513,7 @@ function columnsOf(packing: Packing, facts: Facts): Columns {
     ...sizesOf((name) => sizes[name].slice()),
     ...shiftsOf(toolPlaces, nodeInstances),
     notes,
+    enums,
     hints: hintsOf(diagnostics, {
       fields: packing.fieldInstances,
       starts: fields.get("placeFrom"),
@@ -599,6 +603,7 @@ export function packedOf(
     assigned: assignedNames(project, analysis),
     diagnostics,
     start: definition?.range.start ?? -1,
+    enums: enumsIn(project),
   };
   const text = project.documents[0]?.text ?? "";
   // The names in a map with errors can repeat, and then a place does not tell a statement.

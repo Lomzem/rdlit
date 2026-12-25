@@ -9,7 +9,8 @@ import {
 import type { Change } from "#features/documents";
 import { deletionOf } from "./deletions.ts";
 import { moved } from "./drift.ts";
-import { commandsOf, FOLDER, instancesFor, type MapEdit } from "./edits.ts";
+import { commandsOf, FOLDER, instancesFor, type MapEdit, type SimpleEdit } from "./edits.ts";
+import { enumStep } from "./enums.ts";
 import { packedOf, type Packed } from "./pack.ts";
 import { commandRefusal, errorRefusal } from "./refusals.ts";
 import { Sheet } from "./sheet.ts";
@@ -58,14 +59,16 @@ function deleted(project: Project, analysis: Analysis, edits: readonly MapEdit[]
   return prepared.ok ? made(project, prepared.value) : commandRefusal(prepared.error, edits);
 }
 
-function isDeletion(edit: MapEdit): edit is Extract<MapEdit, { kind: "delete" }> {
-  return edit.kind === "delete";
+function isSimple(edit: MapEdit): edit is SimpleEdit {
+  return edit.kind !== "delete" && edit.kind !== "enum";
 }
 
 function edited(project: Project, analysis: Analysis, edits: readonly MapEdit[]): Step | string {
-  const others = edits.filter((edit) => !isDeletion(edit));
-  if (others.length < edits.length) return deleted(project, analysis, edits);
-  const commands = commandsOf(project, others, analysis);
+  const [first] = edits;
+  if (first?.kind === "enum") return enumStep(project, analysis, first);
+  const simple = edits.filter(isSimple);
+  if (simple.length < edits.length) return deleted(project, analysis, edits);
+  const commands = commandsOf(project, simple, analysis);
   if (typeof commands === "string") return commands;
   const prepared = run(project, commands);
   return prepared.ok ? made(project, prepared.value) : commandRefusal(prepared.error, edits);
@@ -96,6 +99,14 @@ function hasEffect(edit: MapEdit, sheet: Sheet, changes: readonly Change[]) {
   if (edit.kind === "bits") {
     const bits = field && sheet.numbered(node, field);
     return bits?.msb === edit.to.msb && bits.lsb === edit.to.lsb;
+  }
+  if (edit.kind === "enum") {
+    const { name: wanted, members } = edit.to;
+    const now = sheet.members(node, index);
+    const has = (one: (typeof members)[number]) =>
+      now.some((other) => other.name === one.name && other.value === one.value);
+    const isNamed = sheet.settings(found).get("encode") === wanted;
+    return isNamed && now.length === members.length && members.every(has);
   }
   if (edit.kind === "reset") return field?.reset === edit.value;
   if (edit.kind === "software") return field?.software === edit.to;
@@ -159,10 +170,7 @@ export function change(
 
 /** What the edits make of a part of the text that stands alone. It has no other declarations. */
 export function preview(project: Project, edits: readonly MapEdit[]): readonly Change[] {
-  const commands = commandsOf(
-    project,
-    edits.filter((edit) => !isDeletion(edit)),
-  );
+  const commands = commandsOf(project, edits.filter(isSimple));
   if (typeof commands === "string") return [];
   const prepared = prepare(project, commands.map(partial));
   return prepared.ok ? changesOf(prepared.value) : [];
