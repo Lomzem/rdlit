@@ -33,7 +33,7 @@ Assumptions:
 - A strict IndexedDB transaction is atomic, and it is on disk when it completes. Web Locks grant in the order of the requests and free the lock of a dead tab.
 - No other program writes between the last check of the file and its replacement. The browser has no atomic compare and replace, so the code cannot close this gap.
 - A write by another program changes the size or the time of the file. Outside a save, the code compares the content instead.
-- When the user chooses a file in the save dialog, the choice covers the text that the file holds then. A later write by another program ends the save with `changed`. The save dialog of Chromium empties an existing file before the page gets it, as `dialog.spec.ts` shows with a real file. A refusal after the choice therefore leaves that file empty.
+- When the user chooses a file in the save dialog, the choice covers the text that the file holds then. A later write by another program ends the save with `changed`. The save dialog of Chromium empties an existing file before the page gets it, as `dialog.spec.ts` shows with a real file. If the document cannot take the file, because another tab has its document open or this document closed, the empty file still gets a copy of the text.
 - After a crash during a save, nobody knows who wrote the text of that save. The code takes it as its own.
 - While storage does not answer, no tab can know which document has a file. A save then writes the file, and the owner is settled with the first store.
 - The caller shows the conflict to the user before it passes the conflict back.

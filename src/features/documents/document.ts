@@ -112,11 +112,15 @@ export interface Document {
    * Writes the text to the file on disk. Pass a conflict to replace the version that it holds.
    * Pass "elsewhere" to let the user choose another file, which becomes the file of this document.
    * If a closed document had that file, it keeps its text and history without a file. If it is
-   * open, the save fails with `InUse`. Call it from a click or a key press.
+   * open, the file gets a copy of the text and stays with that document, or the save fails with
+   * `InUse` if the dialog left the old text in the file. Call it from a click or a key press.
    */
   readonly save: (
     choice?: Conflict | "elsewhere",
-  ) => Effect.Effect<"written" | "downloaded", ReadOnly | Conflict | FileError | InUse | Cancelled>;
+  ) => Effect.Effect<
+    "written" | "copied" | "downloaded",
+    ReadOnly | Conflict | FileError | InUse | Cancelled
+  >;
 }
 
 let askedToPersist = false;
@@ -557,8 +561,19 @@ export class LiveDocument implements Document {
     const next = { ...mine, hash };
     const chosen = yield* Disk.pickTarget(file.name);
     if (chosen) {
-      yield* this.#onDisk(this.#replaceChosen(chosen, next, bytes));
-      return "written";
+      const stamp = yield* Disk.readStamp(chosen);
+      const replace = Disk.replaceFile(chosen, bytes, stamp).pipe(
+        Effect.filterOrFail(Boolean, () => new FileError({ reason: "changed" })),
+      );
+      const refusal = yield* this.#onDisk(this.#replaceChosen(chosen, next, replace)).pipe(
+        Effect.as(undefined),
+        Effect.catchTag(["InUse", "ReadOnly"], Effect.succeed),
+      );
+      if (!refusal) return "written";
+      // The save dialog of Chromium emptied the file, so a refusal would leave it without a text.
+      if (stamp.size > 0) return yield* refusal;
+      yield* replace;
+      return "copied";
     }
     if (!this.#accepting) return yield* new ReadOnly();
     yield* Disk.download(bytes, file.name);
@@ -620,16 +635,16 @@ export class LiveDocument implements Document {
   /** The choice in the dialog covers what the file holds then, but no later version. */
   readonly #replaceChosen = Effect.fnUntraced(
     { self: this },
-    function* (chosen: FileSystemFileHandle, next: Version, bytes: Uint8Array<ArrayBuffer>) {
-      const stamp = yield* Disk.readStamp(chosen);
+    function* (
+      chosen: FileSystemFileHandle,
+      next: Version,
+      replace: Effect.Effect<boolean, FileError>,
+    ) {
       if (this.#isUnidentified) yield* Effect.ignore(this.flush);
       yield* Effect.scoped(
         Effect.gen({ self: this }, function* () {
           const claim = yield* this.#claimChosen(chosen);
           const release = Effect.sync(() => claim?.release());
-          const replace = Disk.replaceFile(chosen, bytes, stamp).pipe(
-            Effect.filterOrFail(Boolean, () => new FileError({ reason: "changed" })),
-          );
           yield* this.#write({ writing: next }, replace).pipe(Effect.onError(() => release));
           this.#isUnidentified = true;
           if (claim) this.#writer?.claim(claim);

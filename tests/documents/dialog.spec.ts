@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type Page } from "@playwright/test";
-import { test as base } from "./fixture.ts";
+import { ready, test as base } from "./fixture.ts";
 
 /** A real file, because the private file system has no dialog and no permissions. */
 const test = base.extend<{ file: string }>({
@@ -17,16 +17,18 @@ const test = base.extend<{ file: string }>({
   },
 });
 
-/** Answers every file dialog of the page with this file, or dismisses it. */
-async function answerDialogs(page: Page, file?: string) {
+/** Answers every file dialog of the page with this file, or dismisses it, but not before `after` ends. */
+async function answerDialogs(page: Page, file?: string, after: Promise<void> = Promise.resolve()) {
   const client = await page.context().newCDPSession(page);
   await client.send("Page.enable");
   await client.send("Page.setInterceptFileChooserDialog", { enabled: true, mode: "handle" });
   client.on("Page.fileChooserOpened", ({ requestId = "" }) => {
-    void client.send("Page.handleFileChooser", {
-      requestId,
-      ...(file === undefined ? { action: "cancel" } : { action: "accept", paths: [file] }),
-    });
+    void after.then(() =>
+      client.send("Page.handleFileChooser", {
+        requestId,
+        ...(file === undefined ? { action: "cancel" } : { action: "accept", paths: [file] }),
+      }),
+    );
   });
 }
 
@@ -74,4 +76,39 @@ test("a dismissed dialog changes nothing", async ({ page, file }) => {
   expect(await saveElsewhere(page)).toBe("Cancelled");
   expect(await page.evaluate(() => shared.view().savesTo)).toBe("dialog");
   expect(await readFile(file, "utf8")).toBe("their text");
+});
+
+test("the file of an open document gets a copy and stays with it", async ({ page, file }) => {
+  const other = await ready(await page.context().newPage());
+  await answerDialogs(page, file);
+  await answerDialogs(other, file);
+  await other.mouse.click(10, 10);
+  await other.evaluate(async () => {
+    globalThis.shared = await rdlit.open(await rdlit.pick());
+  });
+  await openMine(page);
+  expect(await saveElsewhere(page)).toBe("copied");
+  expect(await readFile(file, "utf8")).toBe("my text");
+  expect(await page.evaluate(() => shared.view().savesTo)).toBe("dialog");
+  const owner = await other.evaluate(async () => {
+    const { outcome } = await shared.save();
+    return { outcome, text: shared.text(), savesTo: shared.view().savesTo };
+  });
+  expect(owner).toEqual({ outcome: "Conflict", text: "their text", savesTo: "file" });
+});
+
+test("a file chosen after the document closed is not left empty", async ({ page, file }) => {
+  const closed = Promise.withResolvers<void>();
+  await answerDialogs(page, file, closed.promise);
+  await openMine(page);
+  await page.mouse.click(10, 10);
+  await page.evaluate(async () => {
+    globalThis.running = [shared.save("elsewhere")];
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await shared.close();
+  });
+  closed.resolve();
+  const outcome = await page.evaluate(async () => (await Promise.all(running))[0]);
+  expect(outcome).toMatchObject({ outcome: "copied" });
+  expect(await readFile(file, "utf8")).toBe("my text");
 });
