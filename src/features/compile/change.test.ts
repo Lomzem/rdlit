@@ -353,6 +353,26 @@ addrmap top {
   expect(folder("BLOCK.OWN", [])).toBe("Set elsewhere");
 });
 
+function mapAt(address: string) {
+  return `addrmap top { reg { ${FIELD} A; } R @ ${address}; reg { ${FIELD} A; } S @ 0x10_0000; };`;
+}
+
+test.each([
+  ["0x0000_0100", 0x104n, "0x0000_0104"],
+  ["0x100", 0x12344n, "0x12344"],
+  ["0x1_0000", 0x20000n, "0x2_0000"],
+  ["0x00fc", 0xacn, "0x00ac"],
+  ["1_000", 12_000n, "12_000"],
+  ["32'h0000_0010", 0x20n, "32'h0000_0020"],
+])("a new number for %s has the same form", (before, offset, after) => {
+  expect(edit(mapAt(before), "R", { kind: "offset", offset })).toBe(mapAt(after));
+});
+
+test("a reset beside the bits cannot go, and the reason does not deny that it is there", () => {
+  const text = `addrmap top { reg { ${FIELD} A[8] = 0x5; } R; };`;
+  expect(edit(text, "R.A", { kind: "reset", value: undefined })).toBe("Cannot be removed");
+});
+
 test("a width without a range changes only from its lowest bit", () => {
   const text = `addrmap top { reg { ${FIELD} A[8]; } R; };`;
   const to = (msb: number, lsb: number) =>

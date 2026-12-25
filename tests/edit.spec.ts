@@ -343,6 +343,18 @@ test("a chosen theme and font outlast a reload", async ({ page }) => {
   await expect(page.locator("html")).not.toHaveAttribute("data-theme");
 });
 
+test("a page without storage for the theme opens a file", async ({ page }) => {
+  const problems: string[] = [];
+  page.on("pageerror", (error) => problems.push(error.message));
+  await page.addInitScript(() => {
+    Object.defineProperty(globalThis, "localStorage", {
+      get: (): unknown => new DOMException("", "Nope").code.toFixed(-1),
+    });
+  });
+  await open(page, TEXT);
+  expect(problems).toEqual([]);
+});
+
 test("the focus stays with a field that its new bits move to another row", async ({ page }) => {
   await open(page, TEXT);
   await registerIn(page, "Q0").click();

@@ -1,7 +1,8 @@
 <script lang="ts">
   import { ToolbarButton, Toolbar } from "@ui-sdk/svelte/toolbar";
   import type { Sheet } from "#features/compile";
-  import { hexOf, ValueBox } from "#features/edit";
+  import { ValueBox } from "#features/edit";
+  import { hexOf } from "#lib/hex.ts";
   import CommandMenu, { type Command } from "#lib/ui/command-menu.svelte";
   import type { MapState } from "./map.svelte.ts";
 

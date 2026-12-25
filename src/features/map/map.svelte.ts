@@ -6,7 +6,8 @@ import { find, queryOf, type Hits } from "./find.ts";
 import { focusControl } from "./cells.ts";
 import { formHeight, frameOf, PANEL_ROWS, phoneDeclaration } from "./frame.ts";
 import { loadFonts, measureIn, wrapLines, type Family } from "./measure.ts";
-import { hex, resetValue, valueText } from "./numbers.ts";
+import { hexOf } from "#lib/hex.ts";
+import { resetValue, valueText } from "./numbers.ts";
 import { elementsOf, RowList, Rows } from "./rows.ts";
 import { balancedName, wordsOf } from "./strip.ts";
 
@@ -399,7 +400,7 @@ export class MapState {
     const showsStride = sheet.count(node) > 1 && (first === 0 || first < last);
     return [
       ...(address === undefined ? [] : [addressParts(address).join("")]),
-      ...(showsStride && shift !== 0n ? [`+= ${hex(sheet.stride(node) + shift)}`] : []),
+      ...(showsStride && shift !== 0n ? [`+= ${hexOf(sheet.stride(node) + shift)}`] : []),
     ];
   }
 

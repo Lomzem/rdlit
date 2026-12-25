@@ -1,7 +1,8 @@
 <script lang="ts">
   import { addressParts, sharedText, type Sheet } from "#features/compile";
   import type { MapState } from "./map.svelte.ts";
-  import { hex, maskOf, otherFact, resetWord } from "./numbers.ts";
+  import { hexOf } from "#lib/hex.ts";
+  import { maskOf, otherFact, resetWord } from "./numbers.ts";
 
   let { map, sheet, node }: { map: MapState; sheet: Sheet; node: number } = $props();
 
@@ -49,7 +50,7 @@
       {#if sheet.dimensions(node) || effect}
         <span class="array">
           {#if sheet.dimensions(node)}
-            {sheet.dimensions(node)} <span class="number">+= {hex(sheet.stride(node))}</span>
+            {sheet.dimensions(node)} <span class="number">+= {hexOf(sheet.stride(node))}</span>
           {/if}
           <span class="effect">{effect}</span>
         </span>
@@ -79,7 +80,7 @@
         {/each}
         {#each hints as fact (fact)}<span class="item">{fact}</span>{/each}
         {#each members as { name, value } (name)}
-          <span class="item"><span class="number">{hex(value)}</span>{name}</span>
+          <span class="item"><span class="number">{hexOf(value)}</span>{name}</span>
         {/each}
       {:else}
         {#each fields as shown, index (index)}

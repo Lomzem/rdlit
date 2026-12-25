@@ -13,7 +13,6 @@ import {
   folderPath,
   freeAddress,
   freeBit,
-  membersOf,
   parseRegister,
   planDeletion,
   planMove,
@@ -323,8 +322,8 @@ export class Arranging {
     const sheet = this.#host.sheet();
     if (!sheet || !this.#host.editing.commit()) return;
     this.#host.choose([]);
-    const place = after < 0 ? (membersOf(sheet, -1).at(-1) ?? -1) : after;
-    const names = new Set(membersOf(sheet, sheet.parent(place)).map((node) => sheet.name(node)));
+    const place = after < 0 ? (sheet.membersOf(-1).at(-1) ?? -1) : after;
+    const names = new Set(sheet.membersOf(sheet.parent(place)).map((node) => sheet.name(node)));
     let number = sheet.registers;
     while (names.has(`REG_${number}`)) number += 1;
     const address = freeAddress(sheet, place) + this.#shiftOf(place);

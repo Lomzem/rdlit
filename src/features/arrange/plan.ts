@@ -1,5 +1,6 @@
 import type { Sheet } from "#features/compile";
-import { addressText, hexOf, parseName, parseNumber } from "#features/edit";
+import { addressText, parseName, parseNumber } from "#features/edit";
+import { hexOf } from "#lib/hex.ts";
 
 /** New places for registers. The numbers are offsets in their containers. */
 export interface Plan {
@@ -30,14 +31,6 @@ function overlaps(one: Range, other: Range) {
   return one.from < other.to && other.from < one.to;
 }
 
-/** The nodes directly in a container, or at the top for -1. */
-export function membersOf(sheet: Sheet, parent: number) {
-  const members: number[] = [];
-  const end = parent < 0 ? sheet.size : sheet.end(parent);
-  for (let node = parent + 1; node < end; node = sheet.end(node)) members.push(node);
-  return members;
-}
-
 export interface Deletion {
   /** What goes away: registers, or a container without any register left. */
   readonly nodes: readonly number[];
@@ -57,7 +50,7 @@ export function planDeletion(
   let nodes = new Set(registers);
   const open = [...new Set(registers.map((node) => sheet.parent(node)))];
   for (let parent = open.pop(); parent !== undefined; parent = open.pop()) {
-    const members = membersOf(sheet, parent);
+    const members = sheet.membersOf(parent);
     if (members.some((node) => !nodes.has(node))) continue;
     if (parent < 0) return { last: undefined };
     if (sheet.kind(parent) === "mem") continue;
@@ -129,7 +122,8 @@ export function planMove(sheet: Sheet, nodes: readonly number[], distance: bigin
     const taken = new Taken(
       own.map((node) => rangeAt(sheet, node, sheet.address(node) + distance)),
     );
-    const others = membersOf(sheet, parent)
+    const others = sheet
+      .membersOf(parent)
       .filter((node) => !moved.has(node))
       .toSorted((one, other) => (sheet.address(one) < sheet.address(other) ? -1 : 1));
     for (const node of others) {
@@ -161,7 +155,7 @@ export function planMove(sheet: Sheet, nodes: readonly number[], distance: bigin
 export function freeAddress(sheet: Sheet, after: number) {
   if (after < 0) return 0n;
   const taken = new Taken(
-    membersOf(sheet, sheet.parent(after)).map((node) => rangeAt(sheet, node, sheet.address(node))),
+    sheet.membersOf(sheet.parent(after)).map((node) => rangeAt(sheet, node, sheet.address(node))),
   );
   let address = rangeAt(sheet, after, sheet.address(after)).to;
   address += (4n - (address % 4n)) % 4n;
@@ -184,7 +178,7 @@ export function parseRegister(
   typed: { readonly name: string; readonly address: string; readonly shift: bigint },
 ): NewRegister | { readonly wrong: "name" | "address"; readonly error: string } {
   const parent = after < 0 ? -1 : sheet.parent(after);
-  const members = membersOf(sheet, parent);
+  const members = sheet.membersOf(parent);
   const name = parseName(typed.name);
   if ("error" in name) return { wrong: "name", error: name.error };
   if (members.some((node) => sheet.name(node) === name.value)) {

@@ -6,7 +6,8 @@ import {
   type MapEdit,
   type Sheet,
 } from "#features/compile";
-import { addressText, hexOf, largest, parseBits, parseName, parseNumber } from "./numbers.ts";
+import { hexOf } from "#lib/hex.ts";
+import { addressText, largest, parseBits, parseName, parseNumber } from "./numbers.ts";
 
 /** A register as the form shows it. With a draft, it has the values that a commit would give it. */
 export interface Register {
@@ -84,15 +85,11 @@ function unset(register: Register, error: string): Trial {
 }
 
 function siblingsOf(sheet: Sheet, node: number) {
-  const parent = sheet.parent(node);
-  const siblings: number[] = [];
-  const end = parent < 0 ? sheet.size : sheet.end(parent);
-  for (let at = parent + 1; at < end; at = sheet.end(at)) if (at !== node) siblings.push(at);
-  return siblings;
+  return sheet.membersOf(sheet.parent(node)).filter((other) => other !== node);
 }
 
 /** The register or container that has one of these bytes, except `node`. */
-export function ownerOf(sheet: Sheet, node: number, address: bigint) {
+function ownerOf(sheet: Sheet, node: number, address: bigint) {
   const size = sheet.extent(node);
   const overlaps = (other: number, start: bigint) =>
     sheet.address(other) < start + size && start < sheet.address(other) + sheet.extent(other);

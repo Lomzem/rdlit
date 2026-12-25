@@ -138,6 +138,14 @@ export class Sheet {
     return this.#columns.end[node] ?? this.size;
   }
 
+  /** The nodes directly in a container, or at the top for -1. */
+  membersOf(parent: number) {
+    const members: number[] = [];
+    const end = parent < 0 ? this.size : this.end(parent);
+    for (let node = parent + 1; node < end; node = this.end(node)) members.push(node);
+    return members;
+  }
+
   isFlat(node: number) {
     return this.#columns.flat[node] === 1;
   }
@@ -418,13 +426,6 @@ export class Sheet {
     if (field < 0) return this.instancesOf(node).map((use) => ({ node: use, field }));
     const place = (fieldStart[node] ?? 0) + field;
     return sameAs(fieldFrom, place).map((use) => this.#fieldAt(use));
-  }
-
-  /** Whether the text assigns the property to this field from outside its type. */
-  isOverridden({ node, field }: Declaration, property: string) {
-    const place = (this.#columns.fieldStart[node] ?? 0) + field;
-    const { fieldOwnId } = this.#columns;
-    return field >= 0 && (this.#ownPlace(fieldOwnId, place, property)?.includes("@") ?? false);
   }
 
   #placesOf(field: number): Places {
