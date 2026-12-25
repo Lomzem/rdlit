@@ -146,6 +146,70 @@ test("answers with a version of that moment, whenever git takes its steps", asyn
   }
 });
 
+/** The states before a step. Without the thorough checks, one for each kind of thing that git deletes. */
+function statesBefore() {
+  const steps = [...states.slice(1).entries()];
+  if (thorough) return steps.map(([now]) => now);
+  const kinds = new Map<string, number>();
+  for (const [now, next] of steps) {
+    const deleted = [...(states[now]?.keys() ?? [])].find((path) => !next.has(path));
+    const kind = deleted?.replaceAll(/[0-9a-f]{38,}|(?<=objects\/)[0-9a-f]{2}/gu, "");
+    if (kind !== undefined && !kinds.has(kind)) kinds.set(kind, now);
+  }
+  expect(kinds.size).toBe(5);
+  return [...kinds.values()];
+}
+
+test("answers whenever git takes one step", async () => {
+  for (const now of statesBefore()) {
+    const state = states[now] ?? new Map();
+    const versions = answersIn(now, now + 1);
+    if (isGone(now, now + 1)) {
+      versions[0]?.push("changed");
+      versions[1]?.push("changed", "missing-object");
+    }
+    for (const [index, right] of versions.entries()) {
+      const ask = (disk: Disk) => answerTo(questionsTo(openOn(disk))[index] ?? Effect.succeed(""));
+      const whole = new Disk([state]);
+      await ask(whole);
+      for (let first = 1; first <= whole.operations; first += 1) {
+        const disk = new Disk([state, states[now + 1] ?? state]);
+        disk.changes = [first];
+        expect(right, `state ${now}, operation ${first}`).toContain(await ask(disk));
+      }
+    }
+  }
+});
+
+function textAndBranches(disk: Disk) {
+  const repository = openOn(disk);
+  const branches = Effect.map(repository.versions, (versions) => versions.branches.join());
+  return Promise.all([textFrom(repository), branches].map(answerTo));
+}
+
+test("finds a branch while git packs it and deletes its directory", async () => {
+  const other = Git.init(scratch("branch"));
+  other.run("checkout", "-q", "-b", "feature/x");
+  other.commit({ [FILE]: "text" });
+  const before = snapshotOf(other.directory);
+  other.run("pack-refs", "--all", "--prune");
+  const after = snapshotOf(other.directory);
+  rmSync(other.directory, { recursive: true });
+  const steps = [before, ...stepsBetween(before, after)];
+  expect(before.has(".git/refs/heads/feature")).toBe(true);
+  expect(after.has(".git/refs/heads/feature")).toBe(false);
+  const whole = new Disk([before]);
+  await textAndBranches(whole);
+  for (let first = 1; first <= whole.operations; first += 1) {
+    for (let pace = 0; pace <= SLOWEST_PACE; pace += 1) {
+      const disk = new Disk(steps);
+      disk.changes = steps.slice(1).map((_, index) => first + index * pace);
+      const given = await textAndBranches(disk);
+      expect(given, `at ${first}, then ${pace}`).toEqual(["text", "refs/heads/feature/x"]);
+    }
+  }
+});
+
 test("tells a lost permission from a missing object, and works again after it", async () => {
   for (const now of [0, states.length - 1]) {
     for (const [index, versions] of answersIn(now, now).entries()) {
