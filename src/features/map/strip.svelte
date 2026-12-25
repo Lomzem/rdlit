@@ -1,0 +1,181 @@
+<script lang="ts">
+  import { addressParts, type Sheet } from "#features/compile";
+  import type { MapState } from "./map.svelte.ts";
+  import { bitsOf, hex, maskOf, resetWord } from "./numbers.ts";
+
+  let { map, sheet, node }: { map: MapState; sheet: Sheet; node: number } = $props();
+
+  let list = $state<HTMLElement>();
+  let listHeight = $state(0);
+  let scrolled = $state(0);
+
+  const fields = $derived(sheet.fields(node));
+  const isOpen = $derived(map.openNode === node);
+  const selected = $derived(map.host.selected?.field ?? -1);
+  const field = $derived(fields[selected]);
+  const members = $derived(selected < 0 ? [] : sheet.members(node, selected));
+  const width = $derived(sheet.width(node));
+  const line = $derived(map.frame.phone ? 24 : 22);
+  const page = $derived(Math.max(line, Math.floor(listHeight / line) * line));
+  const content = $derived(listHeight && list ? list.scrollHeight : 0);
+  const hasMore = $derived(content > listHeight + 1);
+  const isLast = $derived(scrolled + page >= content - 1);
+
+  function turn() {
+    if (list) list.scrollTop = isLast ? 0 : list.scrollTop + page;
+  }
+</script>
+
+<div class="strip" aria-live="polite" aria-atomic="true">
+  {#if isOpen}
+    <div class="caption">
+      <span>Reset word <span class="number">{resetWord(fields, width)}</span></span>
+      {#if field}
+        <span>Mask <span class="number">{maskOf(field, width)}</span></span>
+      {/if}
+      {#if sheet.dimensions(node)}
+        <span class="array">
+          {sheet.dimensions(node)} <span class="number">+= {hex(sheet.stride(node))}</span>
+        </span>
+      {/if}
+    </div>
+  {:else}
+    <div class="caption">
+      <b>{sheet.name(node)}</b>
+      <span class="number">{addressParts(map.addressOf(node)).join("")}</span>
+    </div>
+  {/if}
+  {#key node}
+    <div
+      class={["list", { paged: hasMore }]}
+      bind:this={list}
+      bind:clientHeight={listHeight}
+      onscroll={() => (scrolled = list?.scrollTop ?? 0)}
+    >
+      {#if isOpen}
+        {#each members as { name, value } (name)}
+          <span class="item"><span class="number">{hex(value)}</span>{name}</span>
+        {/each}
+      {:else}
+        {#each fields as shown, index (index)}
+          <button class="item" onclick={() => map.open(node, index)}>
+            <span class="number">[{bitsOf(shown)}]</span>
+            {shown.name}
+          </button>
+        {/each}
+      {/if}
+    </div>
+  {/key}
+  {#if hasMore}
+    <button class="more" aria-label="More fields" onclick={turn}>{isLast ? "↑" : "↓"}</button>
+  {/if}
+</div>
+
+<style>
+  .strip {
+    display: grid;
+    grid-template-columns: var(--name) minmax(0, 1fr);
+    height: 100%;
+    padding: 11px 0 6px;
+  }
+  .caption {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+    padding-right: 18px;
+    color: var(--quiet);
+    font: 13px / 23px var(--font-number);
+  }
+  .caption > span {
+    height: 23px;
+    line-height: 29px;
+  }
+  .caption > span > .number {
+    margin-left: 10px;
+  }
+  .caption b {
+    overflow-wrap: anywhere;
+    color: var(--fg);
+    font: 500 15px / 21px var(--font-label);
+  }
+  .caption:has(.array) {
+    gap: 0;
+  }
+  .number {
+    color: var(--quiet);
+    font-family: var(--font-number);
+  }
+  .list {
+    display: flex;
+    flex-wrap: wrap;
+    align-content: start;
+    column-gap: 20px;
+    overflow: auto;
+    scroll-snap-type: y mandatory;
+    scrollbar-width: none;
+  }
+  .paged {
+    padding-right: 34px;
+  }
+  span.item .number {
+    margin-right: 13px;
+    color: var(--fg);
+  }
+  .item {
+    height: 22px;
+    scroll-snap-align: start;
+    font-size: 13px;
+    line-height: 22px;
+    white-space: nowrap;
+  }
+  .more {
+    position: absolute;
+    top: 12px;
+    right: 0;
+    width: 28px;
+    height: 28px;
+    color: var(--focus);
+    text-align: center;
+  }
+  @media (width <= 1100px) {
+    .list {
+      column-gap: 12px;
+    }
+  }
+  @media (height <= 600px) {
+    .strip {
+      padding-block: 5px;
+    }
+    .caption {
+      gap: 0;
+    }
+  }
+  @media (width < 720px) {
+    .strip {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: 26px minmax(0, 1fr);
+      padding: 4px 0;
+    }
+    .caption {
+      flex-direction: row;
+      gap: 10px;
+      justify-content: space-between;
+      padding: 0;
+    }
+    .caption b {
+      font-size: 14px;
+    }
+    .list {
+      column-gap: 10px;
+    }
+    .item {
+      height: 24px;
+      font-size: 12px;
+      line-height: 24px;
+    }
+    .more {
+      top: 32px;
+    }
+  }
+</style>

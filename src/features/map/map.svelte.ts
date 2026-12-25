@@ -1,0 +1,321 @@
+import { tick } from "svelte";
+import type { Declaration, Sheet } from "#features/compile";
+import { find, queryOf, type Hits } from "./find.ts";
+import { formHeight, frameOf } from "./frame.ts";
+import { loadFonts, measureIn, wrapLines, type Family } from "./measure.ts";
+import { Rows } from "./rows.ts";
+import { wordsOf } from "./strip.ts";
+
+const ROWS_ABOVE = 4;
+const ROWS_BELOW = 6;
+
+export type Step = "next" | "previous" | "first" | "last";
+
+/** What the map needs from the screen around it. The selection belongs to the map and the source. */
+export interface MapHost {
+  readonly sheet: Sheet | undefined;
+  readonly selected: Declaration | undefined;
+  /** Whether the selected register shows its fields. */
+  readonly open: boolean;
+  /** Registers with an error in their current text. */
+  readonly broken: ReadonlySet<number>;
+  /** Whether the source shows, and if it stands beside the map. */
+  readonly source: "closed" | "below" | "beside";
+  readonly declaration: (node: number) => string;
+  readonly select: (declaration: Declaration, open: boolean) => void;
+  readonly closeRegister: () => void;
+  /** Whether a notice covers the strip. */
+  readonly notice: boolean;
+}
+
+export interface Place {
+  readonly scrollTop: number;
+  /** The distance from the top of the view to the selected register, if there is one. */
+  readonly selectedTop: number | undefined;
+  readonly query: string;
+}
+
+export class MapState {
+  readonly host: MapHost;
+  query = $state("");
+  width = $state(0);
+  height = $state(0);
+  barWidth = $state(0);
+  nameWidth = $state(0);
+  viewHeight = $state(0);
+  scrollTop = $state(0);
+  #fontsLoaded = $state(false);
+  /** The place of the marked hit, if an arrow key moved it. */
+  #moved = $state.raw<{ readonly hits: object; readonly at: number }>();
+  #elements = $state.raw<ReadonlyMap<string, number>>(new Map());
+  #viewport: HTMLElement | undefined;
+
+  constructor(host: MapHost) {
+    this.host = host;
+  }
+
+  readonly frame = $derived.by(() =>
+    frameOf(this.width, this.height, this.host.source === "beside"),
+  );
+  readonly parsed = $derived(queryOf(this.query));
+  readonly searching = $derived(this.parsed.terms.length > 0);
+  readonly hits = $derived.by(() =>
+    this.searching && this.host.sheet ? find(this.host.sheet, this.parsed) : undefined,
+  );
+  /** The register that Enter opens, or -1. */
+  readonly target = $derived.by(() => {
+    if (!this.hits) return -1;
+    const at = this.#moved?.hits === this.hits ? this.#moved.at : this.hits.best;
+    return this.hits.nodes[at] ?? -1;
+  });
+  readonly openNode = $derived.by(() => (this.host.open ? (this.host.selected?.node ?? -1) : -1));
+
+  readonly measureName = $derived.by(() => this.#measure("label", this.frame.nameSize));
+  readonly measureOpenName = $derived.by(() => this.#measure("active", this.frame.nameSize));
+  readonly measureLabel = $derived.by(() => this.#measure("label", this.frame.labelSize));
+
+  /** The declaration of the open register. A phone breaks its lines here, so that the height is known. */
+  readonly declaration = $derived.by(() => {
+    if (this.openNode < 0) return [];
+    const text = this.host.declaration(this.openNode);
+    if (!this.frame.phone) return text.split("\n");
+    const character = this.#measure("source", 12)("0") || 7.2;
+    return wrapLines(text, Math.max(8, Math.floor((this.barWidth - 18) / character)));
+  });
+  readonly formHeight = $derived.by(() => {
+    const { sheet } = this.host;
+    if (!sheet || this.openNode < 0) return 0;
+    const words = wordsOf(sheet.width(this.openNode)).length;
+    const fields = sheet.fieldCount(this.openNode);
+    return formHeight(this.frame, fields, words, this.declaration.length);
+  });
+
+  readonly rows = $derived.by(() => {
+    const { sheet } = this.host;
+    if (!sheet) return undefined;
+    const open = this.openNode < 0 ? undefined : { node: this.openNode, height: this.formHeight };
+    const openElement = (node: number) => this.openElement(node);
+    return new Rows({ sheet, heights: this.frame.heights, openElement, hits: this.hits, open });
+  });
+  readonly range = $derived.by(() => {
+    if (!this.rows) return [];
+    const first = Math.max(0, this.rows.at(this.scrollTop) - ROWS_ABOVE);
+    const last = this.rows.at(this.scrollTop + this.viewHeight) + ROWS_BELOW;
+    const end = Math.min(this.rows.length, last);
+    const shown = Array.from({ length: end - first }, (_, index) => first + index);
+    // The row with the focus stays, or the focus would go to the page.
+    const kept = this.rows.of(this.host.selected?.node ?? -1);
+    return kept < 0 || (first <= kept && kept < end) ? shown : [...shown, kept];
+  });
+
+  /** The strip names the parts of the selected register. */
+  readonly showsStrip = $derived.by(() => {
+    const { notice, selected, source } = this.host;
+    if (notice || !selected || this.searching || (this.rows?.of(selected.node) ?? -1) < 0) {
+      return false;
+    }
+    return source === "closed" || (source === "beside" && this.openNode >= 0);
+  });
+
+  #measure(family: Family, size: number) {
+    return this.#fontsLoaded
+      ? measureIn(family, size)
+      : (text: string) => text.length * size * 0.55;
+  }
+
+  /** The strip covers the end of the view while a register has the focus. */
+  get usableHeight() {
+    return this.viewHeight - this.frame.strip;
+  }
+
+  attach = (viewport: HTMLElement) => {
+    this.#viewport = viewport;
+    void loadFonts().then(() => (this.#fontsLoaded = true));
+    return () => (this.#viewport = undefined);
+  };
+
+  #path(node: number): string {
+    const sheet = this.host.sheet;
+    if (!sheet || node < 0) return "";
+    return `${this.#path(sheet.parent(node))}/${sheet.name(node)}`;
+  }
+
+  openElement(node: number) {
+    const chosen = this.#elements.get(this.#path(node)) ?? 0;
+    return Math.min(chosen, (this.host.sheet?.count(node) ?? 1) - 1);
+  }
+
+  toggleElement(node: number, element: number) {
+    const open = this.openElement(node) === element ? -1 : element;
+    this.#elements = new Map(this.#elements).set(this.#path(node), open);
+  }
+
+  /** The address of a node inside the open elements around it. */
+  addressOf(node: number) {
+    const sheet = this.host.sheet;
+    if (!sheet) return 0n;
+    let address = sheet.address(node);
+    for (let around = sheet.parent(node); around >= 0; around = sheet.parent(around)) {
+      if (sheet.isFlat(around) || this.searching) continue;
+      address += sheet.stride(around) * BigInt(Math.max(0, this.openElement(around)));
+    }
+    return address;
+  }
+
+  /** Opens the containers around a register, so that it has a row. */
+  #uncover(node: number) {
+    const sheet = this.host.sheet;
+    if (!sheet || this.rows?.of(node) !== -1) return;
+    const elements = new Map(this.#elements);
+    for (let around = sheet.parent(node); around >= 0; around = sheet.parent(around)) {
+      if (this.openElement(around) < 0) elements.set(this.#path(around), 0);
+    }
+    this.#elements = elements;
+  }
+
+  async #scrollTo(top: number) {
+    await tick();
+    if (!this.#viewport) return;
+    this.#viewport.scrollTop = top;
+    this.scrollTop = this.#viewport.scrollTop;
+    await tick();
+  }
+
+  /** Scrolls only if the register is not fully visible. */
+  async reveal(node: number) {
+    this.#uncover(node);
+    await tick();
+    const row = this.rows?.of(node) ?? -1;
+    if (!this.rows || row < 0) return;
+    const top = this.rows.top(row);
+    const bottom = this.rows.bottom(row);
+    const height = this.host.source === "below" ? this.viewHeight : this.usableHeight;
+    if (this.rows.bodyTop(row) < this.scrollTop) await this.#scrollTo(top);
+    else if (bottom > this.scrollTop + height) await this.#scrollTo(Math.min(top, bottom - height));
+  }
+
+  /** Puts a register below its folder at the top of the view. */
+  async anchor(node: number) {
+    this.#uncover(node);
+    await tick();
+    const row = this.rows?.of(node) ?? -1;
+    if (!this.rows || row < 0) return;
+    const isSmall = this.viewHeight <= this.frame.heights.register;
+    const top = this.rows.bodyTop(row);
+    await this.#scrollTo(isSmall ? top : top - this.frame.heights.folder);
+  }
+
+  async #focus(node: number, field = -1) {
+    await tick();
+    const id = field < 0 ? `register-${node}` : `field-${field}`;
+    document.getElementById(id)?.focus({ preventScroll: true });
+  }
+
+  focusSelected() {
+    const selected = this.host.selected;
+    if (selected) return this.#focus(selected.node, this.host.open ? selected.field : -1);
+    return Promise.resolve();
+  }
+
+  async focusRegister(node: number) {
+    this.host.select({ node, field: -1 }, this.openNode === node);
+    await this.reveal(node);
+    await this.#focus(node);
+  }
+
+  /** Opens a register below its row, and moves it up only if its form would not fit. */
+  async open(node: number, field = -1) {
+    const isSearch = this.searching;
+    this.query = "";
+    this.#uncover(node);
+    await tick();
+    const before = this.rows?.bodyTop(this.rows.of(node)) ?? 0;
+    const scrollTop = this.scrollTop;
+    this.host.select({ node, field }, true);
+    await tick();
+    const row = this.rows?.of(node) ?? -1;
+    if (!this.rows || row < 0) return;
+    const top = this.rows.bodyTop(row);
+    const keep = scrollTop + top - before;
+    const fits = Math.min(top, this.rows.bottom(row) - this.usableHeight);
+    await this.#scrollTo(isSearch ? top - this.frame.heights.folder : Math.max(keep, fits));
+    await this.#focus(node, field);
+  }
+
+  async close() {
+    const { selected } = this.host;
+    this.host.closeRegister();
+    if (selected) await this.#focus(selected.node);
+  }
+
+  toggle(node: number) {
+    return this.openNode === node ? this.close() : this.open(node);
+  }
+
+  /** Moves the marked hit, or the focus in the list of registers. */
+  step(to: Step) {
+    return this.hits ? this.#stepHit(this.hits, to) : this.#stepRow(to);
+  }
+
+  async #stepHit(hits: Hits, to: Step) {
+    const at = hits.nodes.indexOf(this.target);
+    const count = hits.nodes.length;
+    const places = { next: at + 1, previous: at - 1, first: 0, last: count - 1 };
+    const place = Math.max(0, Math.min(count - 1, places[to]));
+    this.#moved = { hits, at: place };
+    await this.reveal(hits.nodes[place] ?? -1);
+  }
+
+  async #stepRow(to: Step) {
+    const { rows } = this;
+    if (!rows || rows.length === 0) return;
+    const at = rows.of(this.host.selected?.node ?? -1);
+    const isNew = at < 0;
+    const starts = { next: at + 1, previous: at - 1, first: 0, last: rows.length - 1 };
+    const isBack = to === "previous" || to === "last";
+    let row = isNew && !["first", "last"].includes(to) ? this.firstVisible() : starts[to];
+    while (rows.elements(row) && row >= 0 && row < rows.length) row += isBack ? -1 : 1;
+    if (row >= 0 && row < rows.length) await this.focusRegister(rows.node(row));
+  }
+
+  firstVisible() {
+    const { rows } = this;
+    if (!rows) return 0;
+    let row = rows.at(this.scrollTop);
+    if (rows.bottom(row) - this.scrollTop < this.frame.heights.register / 2) row += 1;
+    while (rows.elements(row) && row < rows.length - 1) row += 1;
+    return row;
+  }
+
+  /** The register to show in the source if nothing is selected. */
+  get firstVisibleNode() {
+    return this.rows && this.rows.length > 0 ? this.rows.node(this.firstVisible()) : undefined;
+  }
+
+  #topOfSelected() {
+    const row = this.rows?.of(this.host.selected?.node ?? -1) ?? -1;
+    return row < 0 ? undefined : this.rows?.bodyTop(row);
+  }
+
+  get place(): Place {
+    const { scrollTop, query } = this;
+    const top = this.#topOfSelected();
+    return { scrollTop, query, selectedTop: top === undefined ? undefined : top - scrollTop };
+  }
+
+  /** Edits can move the registers, so the selected one goes back to its place in the view. */
+  async restore({ scrollTop, selectedTop, query }: Place) {
+    this.query = query;
+    await tick();
+    const top = this.#topOfSelected();
+    const isKept = top !== undefined && selectedTop !== undefined;
+    await this.#scrollTo(isKept ? top - selectedTop : scrollTop);
+  }
+
+  async search(query: string) {
+    this.query = query;
+    await tick();
+    if (this.target >= 0) await this.reveal(this.target);
+    else await this.#scrollTo(0);
+  }
+}
