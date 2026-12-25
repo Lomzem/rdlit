@@ -3,8 +3,8 @@ import type { Declaration, Sheet } from "#features/compile";
 import { find, queryOf, type Hits } from "./find.ts";
 import { formHeight, frameOf } from "./frame.ts";
 import { loadFonts, measureIn, wrapLines, type Family } from "./measure.ts";
-import { Rows } from "./rows.ts";
-import { wordsOf } from "./strip.ts";
+import { RowList, Rows } from "./rows.ts";
+import { balancedName, wordsOf } from "./strip.ts";
 
 const ROWS_ABOVE = 4;
 const ROWS_BELOW = 6;
@@ -30,6 +30,7 @@ export interface MapHost {
 
 /** One element of an array of containers, or several closed ones, with its bytes. */
 export interface Container {
+  readonly row: number;
   readonly name: string;
   readonly from: bigint;
   readonly to: bigint;
@@ -64,8 +65,10 @@ export class MapState {
   }
 
   readonly frame = $derived.by(() =>
-    frameOf(this.width, this.height, this.host.source === "beside"),
+    frameOf(this.width, this.height, this.host.source === "beside", this.openNode >= 0),
   );
+  /** The frame is a new object for each width, and these are the same ones. */
+  readonly #heights = $derived.by(() => this.frame.heights);
   readonly parsed = $derived(queryOf(this.query));
   readonly searching = $derived(this.parsed.terms.length > 0);
   readonly hits = $derived.by(() =>
@@ -94,23 +97,31 @@ export class MapState {
   readonly formHeight = $derived.by(() => {
     const { sheet } = this.host;
     if (!sheet || this.openNode < 0) return 0;
-    const words = wordsOf(sheet.width(this.openNode)).length;
+    const words = wordsOf(sheet.width(this.openNode), sheet.isMsb0(this.openNode)).length;
     const fields = sheet.fieldCount(this.openNode);
     return formHeight(this.frame, fields, words, this.declaration.length);
   });
 
-  readonly rows = $derived.by(() => {
+  readonly #list = $derived.by(() => {
     const { sheet } = this.host;
     if (!sheet) return undefined;
-    const open = this.openNode < 0 ? undefined : { node: this.openNode, height: this.formHeight };
     const openElement = (node: number) => this.openElement(node);
-    return new Rows({ sheet, heights: this.frame.heights, openElement, hits: this.hits, open });
+    return new RowList({ sheet, heights: this.#heights, openElement, hits: this.hits });
+  });
+  readonly rows = $derived.by(
+    () => this.#list && new Rows(this.#list, { node: this.openNode, height: this.formHeight }),
+  );
+  /** Numbers, so that a scroll of a few pixels changes nothing. */
+  readonly #firstShown = $derived.by(() =>
+    Math.max(0, (this.rows?.at(this.scrollTop) ?? 0) - ROWS_ABOVE),
+  );
+  readonly #endShown = $derived.by(() => {
+    if (!this.rows) return 0;
+    return Math.min(this.rows.length, this.rows.at(this.scrollTop + this.viewHeight) + ROWS_BELOW);
   });
   readonly range = $derived.by(() => {
     if (!this.rows) return [];
-    const first = Math.max(0, this.rows.at(this.scrollTop) - ROWS_ABOVE);
-    const last = this.rows.at(this.scrollTop + this.viewHeight) + ROWS_BELOW;
-    const end = Math.min(this.rows.length, last);
+    const [first, end] = [this.#firstShown, this.#endShown];
     const shown = Array.from({ length: end - first }, (_, index) => first + index);
     // The row with the focus stays, or the focus would go to the page.
     const kept = this.rows.of(this.host.selected?.node ?? -1);
@@ -140,9 +151,16 @@ export class MapState {
 
   attach = (viewport: HTMLElement) => {
     this.#viewport = viewport;
+    [this.width, this.height] = [innerWidth, innerHeight];
     void loadFonts().then(() => (this.#fontsLoaded = true));
     return () => (this.#viewport = undefined);
   };
+
+  /** The name of an open register, as long as its row allows. */
+  openName(node: number) {
+    const room = this.nameWidth - this.frame.openMargin;
+    return balancedName(this.host.sheet?.name(node) ?? "", room, this.measureOpenName);
+  }
 
   #path(node: number): string {
     const sheet = this.host.sheet;
@@ -160,16 +178,35 @@ export class MapState {
     this.#elements = new Map(this.#elements).set(this.#path(node), open);
   }
 
+  /** The distance to the open elements around a node, for one stride of each container. */
+  #distance(node: number, strideOf: (around: number) => bigint) {
+    const sheet = this.host.sheet;
+    if (!sheet || this.searching) return 0n;
+    let distance = 0n;
+    for (let around = sheet.parent(node); around >= 0; around = sheet.parent(around)) {
+      if (sheet.isFlat(around)) continue;
+      distance += strideOf(around) * BigInt(Math.max(0, this.openElement(around)));
+    }
+    return distance;
+  }
+
   /** The address of a node inside the open elements around it. */
   addressOf(node: number) {
     const sheet = this.host.sheet;
     if (!sheet) return 0n;
-    let address = sheet.address(node);
-    for (let around = sheet.parent(node); around >= 0; around = sheet.parent(around)) {
-      if (sheet.isFlat(around) || this.searching) continue;
-      address += sheet.stride(around) * BigInt(Math.max(0, this.openElement(around)));
-    }
-    return address;
+    return sheet.address(node) + this.#distance(node, (around) => sheet.stride(around));
+  }
+
+  /** The address that `systemrdl-compiler` gives to an element, if that is another one. */
+  otherAddressOf(node: number, element = 0) {
+    const sheet = this.host.sheet;
+    if (!sheet) return undefined;
+    const shift =
+      sheet.addressShift(node) +
+      sheet.strideShift(node) * BigInt(element) +
+      this.#distance(node, (around) => sheet.strideShift(around));
+    if (shift === 0n) return undefined;
+    return this.addressOf(node) + sheet.stride(node) * BigInt(element) + shift;
   }
 
   /** Opens the containers around a register, so that it has a row. */
@@ -195,7 +232,10 @@ export class MapState {
   async reveal(node: number) {
     this.#uncover(node);
     await tick();
-    const row = this.rows?.of(node) ?? -1;
+    await this.#revealRow(this.rows?.of(node) ?? -1);
+  }
+
+  async #revealRow(row: number) {
     if (!this.rows || row < 0) return;
     const top = this.rows.top(row);
     const bottom = this.rows.bottom(row);
@@ -204,8 +244,26 @@ export class MapState {
     else if (bottom > this.scrollTop + height) await this.#scrollTo(Math.min(top, bottom - height));
   }
 
+  /** Brings a register into view. The short view above the source has it at the top. */
+  show(node: number) {
+    return this.host.source === "below" ? this.#anchor(node) : this.reveal(node);
+  }
+
+  /** A new size changes the heights of the rows, but a selected register in view stays there. */
+  async resize(width: number, height: number) {
+    const node = this.host.selected?.node ?? -1;
+    const row = this.rows?.of(node) ?? -1;
+    const isInView =
+      this.rows !== undefined &&
+      row >= 0 &&
+      this.rows.bottom(row) > this.scrollTop &&
+      this.rows.bodyTop(row) < this.scrollTop + this.viewHeight;
+    [this.width, this.height] = [width, height];
+    if (isInView) await this.show(node);
+  }
+
   /** Puts a register below its folder at the top of the view. */
-  async anchor(node: number) {
+  async #anchor(node: number) {
     this.#uncover(node);
     await tick();
     const row = this.rows?.of(node) ?? -1;
@@ -281,13 +339,20 @@ export class MapState {
   async #stepRow(to: Step) {
     const { rows } = this;
     if (!rows || rows.length === 0) return;
-    const at = rows.of(this.host.selected?.node ?? -1);
+    const at = this.focused?.row ?? rows.of(this.host.selected?.node ?? -1);
     const isNew = at < 0;
     const starts = { next: at + 1, previous: at - 1, first: 0, last: rows.length - 1 };
     const isBack = to === "previous" || to === "last";
     let row = isNew && !["first", "last"].includes(to) ? this.firstVisible() : starts[to];
-    while (rows.elements(row) && row >= 0 && row < rows.length) row += isBack ? -1 : 1;
-    if (row >= 0 && row < rows.length) await this.focusRegister(rows.node(row));
+    while (rows.isHeading(row)) row += isBack ? -1 : 1;
+    if (row < 0 || row >= rows.length) return;
+    const elements = rows.elements(row);
+    if (!elements) await this.focusRegister(rows.node(row));
+    else {
+      const id = `branch-${rows.node(row)}-${elements.first}`;
+      await this.#revealRow(row);
+      document.getElementById(id)?.focus({ preventScroll: true });
+    }
   }
 
   firstVisible() {

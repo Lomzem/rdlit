@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
 import { assert, integer, nat, property } from "fast-check";
+import type { Sheet } from "#features/compile";
 import { nodeNamed, sheetOf } from "../../../tests/support/sheet.ts";
-import { elementsOf, Rows } from "./rows.ts";
+import { find, queryOf } from "./find.ts";
+import { elementsOf, RowList, Rows } from "./rows.ts";
 
-const heights = { folder: 40, register: 30, word: 20, hit: 16, branch: 24 };
+const heights = { folder: 40, register: 30, word: 20, ruler: 10, hit: 16, branch: 24 };
 const sheet = await sheetOf(`addrmap top {
   reg { field { sw = rw; } value[8]; } FIRST @ 0x0;
   reg { regwidth = 64; field { sw = rw; } value[64]; } WIDE @ 0x8;
@@ -14,14 +16,9 @@ const sheet = await sheetOf(`addrmap top {
 const channel = nodeNamed(sheet, "channel");
 
 function rowsOf(openElement: number, height: number) {
-  const node = nodeNamed(sheet, "LAST");
-  return new Rows({
-    sheet,
-    heights,
-    openElement: () => openElement,
-    hits: undefined,
-    open: { node, height },
-  });
+  const node = nodeNamed(sheet, "WIDE");
+  const input = { sheet, heights, openElement: () => openElement, hits: undefined };
+  return new Rows(new RowList(input), { node, height });
 }
 
 test("the rows follow each other without a gap, and each place belongs to one row", () => {
@@ -81,4 +78,32 @@ test("the runs of an array cover each element once", () => {
       );
     }),
   );
+});
+
+function heightsOf(shown: Sheet, query = "") {
+  const hits = query === "" ? undefined : find(shown, queryOf(query));
+  const list = new RowList({ sheet: shown, heights, openElement: () => 0, hits });
+  const rows = new Rows(list, { node: -1, height: 0 });
+  const all = Array.from({ length: rows.length }, (_, row) => row);
+  return Object.fromEntries(all.map((row) => [shown.name(rows.node(row)), rows.bodyHeight(row)]));
+}
+
+test("a hit in a field has a line for that field", () => {
+  expect(heightsOf(sheet, "value")).toMatchObject({ FIRST: 46, WIDE: 76, A: 46 });
+  expect(heightsOf(sheet, "first")).toEqual({ FIRST: 30 });
+});
+
+test("a strip has its own bit numbers only if the ruler above the map has other ones", async () => {
+  const plain = "reg { field {} value[31:0]; } PLAIN;";
+  const other = `addrmap { msb0; reg { field {} value[0:31]; } SWAPPED;
+    reg { regwidth = 64; field {} value[0:63]; } LONG; } bridge;`;
+  expect(heightsOf(await sheetOf(`addrmap top { ${plain} ${other} };`))).toMatchObject({
+    PLAIN: 30,
+    SWAPPED: 40,
+    LONG: 70,
+  });
+  expect(heightsOf(await sheetOf(`addrmap top { ${other} };`))).toMatchObject({
+    SWAPPED: 30,
+    LONG: 60,
+  });
 });

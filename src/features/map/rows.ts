@@ -1,11 +1,14 @@
 import { countUpTo, type Sheet } from "#features/compile";
 import type { Hits } from "./find.ts";
+import { needsNumbers, wordsOf } from "./strip.ts";
 
 export interface RowHeights {
   readonly folder: number;
   readonly register: number;
   /** What each further 32 bits add. */
   readonly word: number;
+  /** What a strip adds that needs its own bit numbers. */
+  readonly ruler: number;
   readonly hit: number;
   readonly branch: number;
 }
@@ -24,7 +27,6 @@ export interface RowsInput {
   readonly openElement: (node: number) => number;
   /** Without them, all registers have a row. */
   readonly hits: Hits | undefined;
-  readonly open: { readonly node: number; readonly height: number } | undefined;
 }
 
 const LISTED_ELEMENTS = 4;
@@ -47,19 +49,22 @@ export function elementsOf(count: number, open: number): readonly Elements[] {
 }
 
 /**
- * The rows of the map from top to bottom, with their places in pixels. A register at the top level
- * has its folder above it if the folder or the first address digits change there.
+ * The rows of the map from top to bottom, with their places in pixels while no register is open. A
+ * register at the top level has its folder above it if the folder or the first address digits
+ * change there.
  */
-export class Rows {
-  readonly #nodes: number[] = [];
-  readonly #elements: (Elements | undefined)[] = [];
-  readonly #folders: boolean[] = [];
-  readonly #tops: number[] = [0];
-  readonly #rowOfNode: Int32Array;
+export class RowList {
+  readonly nodes: number[] = [];
+  readonly elements: (Elements | undefined)[] = [];
+  readonly folders: boolean[] = [];
+  readonly tops: number[] = [0];
+  readonly rowOfNode: Int32Array;
+  /** By the width of a register, because a map has few of them. The key is negative with `msb0`. */
+  readonly #heightOfWidth = new Map<number, number>();
 
-  constructor(private readonly input: RowsInput) {
+  constructor(readonly input: RowsInput) {
     const { sheet, hits } = input;
-    this.#rowOfNode = new Int32Array(sheet.size).fill(-1);
+    this.rowOfNode = new Int32Array(sheet.size).fill(-1);
     if (!hits) this.#addNodes(0, sheet.size, true);
     else {
       for (const [at, node] of hits.nodes.entries()) {
@@ -86,72 +91,108 @@ export class Rows {
   }
 
   #addRegister(node: number, isTop: boolean, hasHit = false) {
-    const { sheet, heights, open } = this.input;
-    const before = this.#elements.at(-1) ? undefined : this.#nodes.at(-1);
+    const { sheet, heights } = this.input;
+    const before = this.elements.at(-1) ? undefined : this.nodes.at(-1);
     const folder =
       isTop &&
       (before === undefined ||
         sheet.folderId(before) !== sheet.folderId(node) ||
         sheet.page(before) !== sheet.page(node));
-    const words = Math.max(1, Math.ceil(sheet.width(node) / 32));
-    const height =
-      heights.register +
-      (words - 1) * heights.word +
-      (hasHit ? heights.hit : 0) +
-      (open?.node === node ? open.height : 0);
-    this.#add(node, undefined, folder, height);
+    this.#add(node, undefined, folder, this.#heightOf(node) + (hasHit ? heights.hit : 0));
+  }
+
+  #heightOf(node: number) {
+    const { sheet, heights } = this.input;
+    const [width, msb0] = [sheet.width(node), sheet.isMsb0(node)];
+    const key = msb0 ? -width : width;
+    const known = this.#heightOfWidth.get(key);
+    if (known !== undefined) return known;
+    const words = wordsOf(width, msb0);
+    const rulers = words.filter((word) => needsNumbers(word, sheet)).length;
+    const height = heights.register + (words.length - 1) * heights.word + rulers * heights.ruler;
+    this.#heightOfWidth.set(key, height);
+    return height;
   }
 
   #add(node: number, elements: Elements | undefined, folder: boolean, height: number) {
-    const top = this.#tops.at(-1) ?? 0;
-    if (!elements || elements.open) this.#rowOfNode[node] = this.#nodes.length;
-    this.#nodes.push(node);
-    this.#elements.push(elements);
-    this.#folders.push(folder);
-    this.#tops.push(top + (folder ? this.input.heights.folder : 0) + height);
+    const top = this.tops.at(-1) ?? 0;
+    if (!elements || elements.open) this.rowOfNode[node] = this.nodes.length;
+    this.nodes.push(node);
+    this.elements.push(elements);
+    this.folders.push(folder);
+    this.tops.push(top + (folder ? this.input.heights.folder : 0) + height);
+  }
+}
+
+/** The rows with the form of the open register. A new form costs nothing, however long the list. */
+export class Rows {
+  readonly #list: RowList;
+  /** The row of the open register, or a row after the last one. */
+  readonly #openRow: number;
+  readonly #formHeight: number;
+
+  constructor(list: RowList, open: { readonly node: number; readonly height: number }) {
+    this.#list = list;
+    const row = list.rowOfNode[open.node] ?? -1;
+    this.#openRow = row < 0 ? list.nodes.length : row;
+    this.#formHeight = row < 0 ? 0 : open.height;
   }
 
   get length() {
-    return this.#nodes.length;
+    return this.#list.nodes.length;
   }
 
   get height() {
-    return this.#tops.at(-1) ?? 0;
+    return this.top(this.length);
   }
 
   node(row: number) {
-    return this.#nodes[row] ?? 0;
+    return this.#list.nodes[row] ?? 0;
   }
 
   /** The elements of a container, or `undefined` for a register. */
   elements(row: number) {
-    return this.#elements[row];
+    return this.#list.elements[row];
+  }
+
+  /** One container has nothing to open, so it cannot have the focus. */
+  isHeading(row: number) {
+    return this.elements(row) !== undefined && this.#list.input.sheet.count(this.node(row)) === 1;
   }
 
   hasFolder(row: number) {
-    return this.#folders[row] ?? false;
+    return this.#list.folders[row] ?? false;
   }
 
   /** The top of the row with its folder. */
   top(row: number) {
-    return this.#tops[row] ?? this.height;
+    const { tops } = this.#list;
+    return (tops[row] ?? tops.at(-1) ?? 0) + (row > this.#openRow ? this.#formHeight : 0);
   }
 
   /** The top of the row below its folder. */
   bodyTop(row: number) {
-    return this.top(row) + (this.hasFolder(row) ? this.input.heights.folder : 0);
+    return this.top(row) + (this.hasFolder(row) ? this.#list.input.heights.folder : 0);
   }
 
   bottom(row: number) {
     return this.top(row + 1);
   }
 
+  /** The height of a row without its folder and its form. */
+  bodyHeight(row: number) {
+    return this.bottom(row) - this.bodyTop(row) - (row === this.#openRow ? this.#formHeight : 0);
+  }
+
   at(offset: number) {
-    return Math.max(0, Math.min(this.length, countUpTo(this.#tops, offset)) - 1);
+    const isAfter = offset >= this.bottom(this.#openRow);
+    const place = isAfter ? offset - this.#formHeight : offset;
+    const row = Math.max(0, Math.min(this.length, countUpTo(this.#list.tops, place)) - 1);
+    return isAfter ? row : Math.min(row, this.#openRow);
   }
 
   /** The row of a node, or -1. */
   of(node: number) {
-    return this.#rowOfNode[node] ?? -1;
+    return this.#list.rowOfNode[node] ?? -1;
   }
 }

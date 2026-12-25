@@ -62,7 +62,7 @@ test("Find opens the best hit at its field, and Escape goes back to the place be
   await page.keyboard.type("timer_value");
   await page.keyboard.press("Enter");
   const row = page.getByRole("row", { name: /timer_value/u });
-  await expect(row).toHaveAttribute("aria-selected", "true");
+  await expect(row).toHaveAttribute("aria-current", "true");
 });
 
 test("the source and the map show the same register, and closing the source gives the place back", async ({

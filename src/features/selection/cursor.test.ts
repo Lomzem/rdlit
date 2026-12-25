@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Effect, Exit, Scope } from "effect";
 import { startCompiler } from "#features/compile";
-import { openDocument } from "#features/document";
+import { editableOf, openDocument } from "#features/documents";
 import { nodeNamed } from "../../../tests/support/sheet.ts";
 import { HeldWorker } from "../../../tests/support/held-worker.ts";
 import { Cursor } from "./cursor.ts";
@@ -16,7 +16,7 @@ afterAll(async () => {
 const BODY = "{ field { sw = rw; } low[4]; field { sw = rw; } high[4]; }";
 
 async function openText(text: string) {
-  const document = openDocument("top.rdl", text);
+  const document = editableOf(openDocument("top.rdl", text));
   const compiler = Effect.runSync(
     startCompiler(document, () => undefined).pipe(Scope.provide(scope)),
   );
@@ -45,7 +45,10 @@ async function openText(text: string) {
     const { name } = sheet.fields(found.node)[found.field] ?? {};
     return name ? `${sheet.name(found.node)}.${name}` : sheet.name(found.node);
   };
-  return { document, cursor, compile, insert, place, node, selected };
+  const cut = (from: string, to: string) => {
+    document.edit([{ from: place(from), to: place(to), insert: "" }]);
+  };
+  return { document, cursor, compile, insert, cut, place, node, selected };
 }
 
 test("the selection stays on its field while its register gets a new name and a new place", async () => {
@@ -83,6 +86,23 @@ test("a caret in a shared type keeps the use that is selected, and a caret at a 
   expect(selected()).toBe("B.high");
   cursor.selectAt(place("shared A"));
   expect(selected()).toBe("A");
+});
+
+test("a register stays selected while an edit cuts its start, and after undo", async () => {
+  const { document, cursor, compile, cut, node, selected } = await openText(
+    `addrmap top { reg ${BODY} A; reg { field {} first; field {} last; } B; };`,
+  );
+  cursor.select({ node: node("B"), field: 0 });
+  const [start, field] = [cursor.position, selected()];
+  cut("A;", "first;");
+  expect(selected()).toBe(field);
+  await compile();
+  expect(selected()).toBe(field);
+  document.undo();
+  expect(selected()).toBe(field);
+  await compile();
+  cursor.renew();
+  expect([selected(), cursor.position]).toEqual([field, start]);
 });
 
 test("a register without its text is not selected any more", async () => {

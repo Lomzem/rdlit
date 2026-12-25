@@ -1,3 +1,5 @@
+import type { Note } from "./differences.ts";
+
 /** What a row of the map stands for. The numbers are the values in `Columns.kind`. */
 export const KINDS = ["reg", "regfile", "addrmap", "mem"] as const;
 export type Kind = (typeof KINDS)[number];
@@ -23,10 +25,19 @@ export interface Columns {
   readonly nameId: Uint32Array;
   readonly address: BigUint64Array;
   readonly stride: BigUint64Array;
+  /** What `systemrdl-compiler` adds to the address and to the stride. */
+  readonly addressShift: BigInt64Array;
+  readonly strideShift: BigInt64Array;
+  /** The nodes that `systemrdl-compiler` puts elsewhere, each or in some elements. */
+  readonly shiftedNode: Uint32Array;
+  /** What else it does with some fields. */
+  readonly notes: readonly Note[];
   readonly count: Uint32Array;
   /** `[8]`, or empty for one instance. */
   readonly dimensionsId: Uint32Array;
   readonly width: Uint32Array;
+  /** 1 if the text counts the bits of this register from the most significant one. */
+  readonly msb0: Uint8Array;
   /**
    * The folder of a register. A container has 1 if the map shows its registers in folders, so it
    * has no row of its own.
@@ -37,6 +48,7 @@ export interface Columns {
   readonly fieldStart: Uint32Array;
 
   readonly fieldNameId: Uint32Array;
+  /** Both count from the least significant bit, also in a register with `msb0`. */
   readonly msb: Uint32Array;
   readonly lsb: Uint32Array;
   readonly fieldAccess: Uint8Array;
@@ -44,6 +56,8 @@ export interface Columns {
   readonly hardwareId: Uint32Array;
   /** Decimal digits, or empty without a known reset. */
   readonly resetId: Uint32Array;
+  /** The signal or the field that gives the reset, or empty. */
+  readonly resetSourceId: Uint32Array;
   /** The enum of the field plus one, or 0. */
   readonly enumeration: Uint32Array;
   readonly enumStart: Uint32Array;
@@ -64,6 +78,7 @@ export interface Columns {
   readonly typeTo: Uint32Array;
   readonly fieldFrom: Uint32Array;
   readonly fieldTo: Uint32Array;
+  readonly fieldTypeFrom: Uint32Array;
 
   /**
    * One entry for each register, in the order of the addresses: name, folder, address digits, then

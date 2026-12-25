@@ -1,12 +1,12 @@
 import { Deferred, Effect } from "effect";
 import { startCompiler, type Sheet } from "#features/compile";
-import { openDocument } from "#features/document";
+import { editableOf, openDocument } from "#features/documents";
 
 /** The map of a text. */
 export function sheetOf(text: string): Promise<Sheet> {
   const compile = Effect.gen(function* () {
     const answered = yield* Deferred.make<Sheet>();
-    yield* startCompiler(openDocument("test.rdl", text), ({ sheet }) => {
+    yield* startCompiler(editableOf(openDocument("test.rdl", text)), ({ sheet }) => {
       if (sheet) Deferred.doneUnsafe(answered, Effect.succeed(sheet));
     });
     return yield* Deferred.await(answered);

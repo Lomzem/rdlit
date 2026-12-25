@@ -1,7 +1,8 @@
-import { openSource, type Analysis, type Project } from "@lomzem/rdl";
-import type { Change } from "#features/document";
+import { openSource, type Project } from "@lomzem/rdl";
+import type { Change } from "#features/documents";
 import type { Columns } from "./columns.ts";
-import { issuesOf, type Issue } from "./issues.ts";
+import { differencesOf } from "./differences.ts";
+import { issuesOf, refusalOf, type Issue } from "./issues.ts";
 import { pack } from "./pack.ts";
 
 /** A new Worker gets the whole text. Later, it gets only the changes. */
@@ -34,22 +35,22 @@ export function startReader() {
   let text = "";
   let project: Project | undefined;
 
-  function analyze(): Analysis | undefined {
+  function analyze() {
     const opened = openSource(text);
     project = opened.ok ? opened.value : undefined;
-    const [configuration] = project?.configurations ?? [];
-    const analysis = configuration && project?.analyze(configuration.id);
-    return analysis?.ok ? analysis.value : undefined;
+    return opened.ok ? opened.value.analyze(opened.value.configurations[0]?.id ?? "") : opened;
   }
 
   return (request: Request): Answer => {
     text = "text" in request ? request.text : changed(text, request.changes);
     if (isBlank(text)) return { columns: pack({ roots: [] }), issues: [] };
-    const analysis = analyze();
+    const analyzed = analyze();
+    if (!analyzed.ok) return { columns: undefined, issues: [refusalOf(analyzed.error.message)] };
+    const { value } = analyzed;
     const [source] = project?.documents ?? [];
-    const issues = source && analysis ? issuesOf(source, analysis.diagnostics) : [];
-    const map = analysis?.status === "failed" ? undefined : analysis?.map;
+    const issues = source ? issuesOf(source, value.diagnostics) : [];
+    const map = value.status === "failed" ? undefined : value.map;
     const shows = map && (issues.length === 0 || request.partial);
-    return { columns: shows ? pack(map) : undefined, issues };
+    return { columns: shows ? pack(map, differencesOf(value.diagnostics)) : undefined, issues };
   };
 }

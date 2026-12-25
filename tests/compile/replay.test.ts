@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Effect, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { startCompiler, type Sheet } from "#features/compile";
-import { openDocument } from "#features/document";
+import { editableOf, openDocument } from "#features/documents";
 import { Cursor } from "#features/selection";
 import { HeldWorker } from "../support/held-worker.ts";
 import { nodeNamed, nodesOf } from "../support/sheet.ts";
@@ -15,7 +15,7 @@ const Step = Schema.Struct({
   worker: Schema.Struct({ at: Schema.Literals(["none", "idle", "busy", "stuck", "dead"]) }),
   work: Schema.Boolean,
   patience: Schema.Int,
-  map: Schema.Struct({ regs: Registers }),
+  map: Schema.Struct({ regs: Registers, blank: Schema.Boolean }),
   issues: Schema.Struct({ rev: Schema.Int, any: Schema.Boolean }),
   progress: Schema.Literals(["reading", "ready", "stopped"]),
   sel: Schema.Int,
@@ -34,6 +34,10 @@ function registerText(register: number) {
   return `  reg { field { sw = rw; } value[7:0]; } r${register};\n`;
 }
 
+function textOf(registers: readonly number[], fault: string) {
+  return `addrmap top {\n${registers.map(registerText).join("")}${ALWAYS}${fault}${END}`;
+}
+
 function registersOf(sheet: Sheet | undefined) {
   if (!sheet) return [];
   return nodesOf(sheet)
@@ -45,8 +49,7 @@ function registersOf(sheet: Sheet | undefined) {
 
 /** The real loop, document and selection. Only the Worker and the clock are held. */
 const startReplay = Effect.gen(function* () {
-  const start = `addrmap top {\n${registerText(1)}${registerText(2)}${ALWAYS}${END}`;
-  const document = openDocument("top.rdl", start);
+  const document = editableOf(openDocument("top.rdl", textOf([1, 2], "")));
   const compiler = yield* startCompiler(document, () => undefined);
   const cursor = new Cursor(document, compiler);
 
@@ -69,6 +72,9 @@ const startReplay = Effect.gen(function* () {
     else if (name === "Remove") replace(registerText(register), "");
     else if (name === "Break") replace(END, FAULT + END);
     else if (name === "Repair") replace(FAULT, "");
+    else if (name === "Clear") replace(document.text(), "");
+    else if (name === "Fill") replace("", textOf([register], ""));
+    else if (name === "FillBroken") replace("", textOf([register], FAULT));
     else if (name === "Retry") compiler.retry();
     else if (name === "Answer") yield* Effect.promise(async () => worker?.answer());
     else if (name === "Crash" || name === "CrashIdle") worker?.crash();
@@ -92,7 +98,7 @@ const startReplay = Effect.gen(function* () {
     return {
       rev: document.view().revision,
       worker: HeldWorker.current?.isBusy ?? false,
-      map: registersOf(sheet),
+      map: { regs: registersOf(sheet), blank: !sheet || sheet.size === 0 },
       issues: { rev: revision, any: issues.length > 0 },
       progress,
       selected: selected && sheet ? sheet.name(selected.node) : undefined,
@@ -106,7 +112,7 @@ function expected({ rev, worker, map, issues, progress, sel }: Step) {
   return {
     rev,
     worker: worker.at === "busy" || worker.at === "stuck",
-    map: map.regs.toSorted((one, two) => one - two),
+    map: { regs: map.regs.toSorted((one, two) => one - two), blank: map.blank },
     issues,
     progress,
     selected: map.regs.includes(sel) ? `r${sel}` : undefined,
@@ -139,8 +145,11 @@ test("the loop and the selection do what the model says", async () => {
   expect([...seen].toSorted()).toEqual([
     "Answer",
     "Break",
+    "Clear",
     "Crash",
     "CrashIdle",
+    "Fill",
+    "FillBroken",
     "Hang",
     "Init",
     "Insert",

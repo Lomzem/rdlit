@@ -1,12 +1,5 @@
 import { defaultKeymap, insertNewlineKeepIndent } from "@codemirror/commands";
-import {
-  Annotation,
-  EditorSelection,
-  EditorState,
-  Prec,
-  Transaction,
-  type ChangeSet,
-} from "@codemirror/state";
+import { Annotation, EditorSelection, EditorState, Prec, Transaction } from "@codemirror/state";
 import {
   EditorView,
   highlightActiveLineGutter,
@@ -14,7 +7,7 @@ import {
   lineNumbers,
   type ViewUpdate,
 } from "@codemirror/view";
-import type { Change, Document } from "#features/document";
+import { changesOf, type Editable } from "#features/documents";
 import { lineBreaks } from "./line-breaks.ts";
 import { problemMarks, showProblems, type Problem } from "./marks.ts";
 import { theme } from "./theme.ts";
@@ -29,7 +22,7 @@ export interface Caret {
 }
 
 export interface EditorOptions {
-  readonly document: Document;
+  readonly document: Editable;
   readonly position: number;
   /** `isUser` is false if the caret only follows the map or an undo step. */
   readonly oncaret: (caret: Caret, isUser: boolean) => void;
@@ -43,14 +36,6 @@ export interface Editor {
 }
 
 const fromDocument = Annotation.define<boolean>();
-
-function changesOf(set: ChangeSet): readonly Change[] {
-  const changes: Change[] = [];
-  set.iterChanges((from, to, _fromB, _toB, inserted) =>
-    changes.push({ from, to, insert: inserted.sliceString(0, inserted.length, "\n") }),
-  );
-  return changes.toReversed();
-}
 
 /** Names the undo step of an edit. Typing in one place without a pause is one step. */
 function startSteps() {
@@ -124,6 +109,11 @@ export function startEditor(host: HTMLElement, options: EditorOptions): Editor {
       doc: text,
       selection: { anchor: position },
       extensions: [
+        // A document that takes no edits would not know what the user typed.
+        EditorState.changeFilter.of(
+          (change) =>
+            change.annotation(fromDocument) === true || document.view().access === "write",
+        ),
         lineBreaks(text),
         lineNumbers(),
         highlightActiveLineGutter(),

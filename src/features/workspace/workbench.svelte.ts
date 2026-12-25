@@ -1,4 +1,4 @@
-import { Data, Effect } from "effect";
+import { Data, Effect, Fiber } from "effect";
 import { Session, type OpenFile } from "./session.svelte.ts";
 
 type Theme = "light" | "dark";
@@ -12,6 +12,14 @@ export class Workbench {
   unread = $state<string>();
   proportional = $state(false);
   isDark = $state(false);
+
+  /** The text that is on its way. Only the last one opens. */
+  #reading: Fiber.Fiber<void> | undefined;
+
+  #read(reading: Effect.Effect<void>) {
+    if (this.#reading) Effect.runFork(Fiber.interrupt(this.#reading));
+    this.#reading = Effect.runFork(reading);
+  }
 
   open(file: OpenFile) {
     const { session } = this;
@@ -28,7 +36,7 @@ export class Workbench {
   /** Without a permission for the clipboard, the user can paste in the empty source. */
   paste() {
     const reading = Effect.tryPromise(() => navigator.clipboard.readText());
-    Effect.runFork(
+    this.#read(
       Effect.map(
         Effect.orElseSucceed(reading, () => ""),
         (text) => this.openSource("untitled.rdl", text),
@@ -43,7 +51,7 @@ export class Workbench {
       try: () => file.text(),
       catch: () => new FileNotRead({ name }),
     });
-    Effect.runFork(
+    this.#read(
       Effect.match(reading, {
         onSuccess: (text) => this.open({ name, text, showSource: false }),
         onFailure: (failure) => (this.unread = failure.name),

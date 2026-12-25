@@ -28,7 +28,6 @@
   }
 </script>
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class={["find", { filled: map.query !== "" }]}>
   <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true">
     <circle cx="8" cy="8" r="5.5" />
@@ -38,7 +37,6 @@
     bind:this={input}
     aria-label="Find"
     aria-controls="registers"
-    aria-activedescendant={map.target < 0 ? undefined : `register-${map.target}`}
     placeholder="Find"
     autocomplete="off"
     spellcheck="false"

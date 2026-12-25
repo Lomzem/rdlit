@@ -11,6 +11,8 @@ function fontOf(family: Family, size: number) {
 }
 
 let context: CanvasRenderingContext2D | null | undefined;
+/** Typing in a name makes a new text for each key, so old ones go at some point. */
+const MOST_WIDTHS = 20_000;
 const widths = new Map<string, Map<string, number>>();
 
 /** Canvas text can use a font only after the browser loaded it. */
@@ -31,6 +33,7 @@ export function measureIn(family: Family, size: number) {
     if (!context) return 0;
     context.font = font;
     const measured = context.measureText(text).width;
+    if (known.size >= MOST_WIDTHS) known.clear();
     known.set(text, measured);
     return measured;
   };

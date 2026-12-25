@@ -1,9 +1,10 @@
 import { Data, Deferred, Duration, Effect, Latch, Queue } from "effect";
-import type { Change, Document, Update } from "#features/document";
+import type { Change, Editable, Update } from "#features/documents";
 import { Drift } from "./drift.ts";
 import type { Issue } from "./issues.ts";
+import { declarationAt, registersAt } from "./ownership.ts";
 import type { Answer, Request } from "./reader.ts";
-import { Sheet } from "./sheet.ts";
+import { Sheet, type Declaration, type Span } from "./sheet.ts";
 
 /** Each limit that ends doubles the next one, so a slow computer gets its answer in the end. */
 const BASE_LIMIT = Duration.seconds(10);
@@ -19,7 +20,7 @@ export type Progress = "reading" | "ready" | "stopped";
 
 export interface Compiled {
   readonly progress: Progress;
-  /** The last map without errors, or an incomplete one if there never was such a map. */
+  /** The last map without errors, or an incomplete one if the page had none to show. */
   readonly sheet: Sheet | undefined;
   /** The errors of the last text that has an answer. */
   readonly issues: readonly Issue[];
@@ -30,9 +31,12 @@ export interface Compiled {
 export interface Compiler {
   readonly compiled: () => Compiled;
   readonly retry: () => void;
-  /** From the text of `sheet` to the current one, or `undefined` if an edit removed the place. */
-  readonly toText: (position: number, side?: -1 | 1) => number | undefined;
-  readonly toSheet: (position: number) => number;
+  /** Where a part of the text of `sheet` is now, or `undefined` if nothing of it is left. */
+  readonly spanInText: (span: Span) => Span | undefined;
+  /** The smallest declaration around a place, also at its two ends. Newer text belongs to none. */
+  readonly declarationAt: (position: number) => Declaration | undefined;
+  /** The registers that an error belongs to. */
+  readonly registersAt: (error: Span) => readonly number[];
   /** From the text of `issues` to the current one. */
   readonly toCurrent: (position: number) => number;
 }
@@ -76,7 +80,7 @@ const startWorker = Effect.gen(function* () {
   });
 });
 
-function follow(document: Document, listener: (update: Update) => void) {
+function follow(document: Editable, listener: (update: Update) => void) {
   return Effect.acquireRelease(
     Effect.sync(() => document.subscribe(listener)),
     (unsubscribe) => Effect.sync(unsubscribe),
@@ -89,7 +93,7 @@ function follow(document: Document, listener: (update: Update) => void) {
  * revisions, and an old one never replaces a newer one.
  */
 export const startCompiler = Effect.fnUntraced(function* (
-  document: Document,
+  document: Editable,
   listener: (compiled: Compiled) => void,
 ) {
   const work = Latch.makeUnsafe(true);
@@ -118,7 +122,8 @@ export const startCompiler = Effect.fnUntraced(function* (
     issueDrift.settle(revision, length);
     if (columns) {
       sheetDrift.settle(revision, length);
-      hasMap ||= issues.length === 0;
+      // A blank text has a map too, but that one is no reason to hide a later one.
+      hasMap = issues.length === 0 && columns.kind.length > 0;
     }
     const isNewest = document.view().revision === revision;
     if (isNewest) work.closeUnsafe();
@@ -171,8 +176,10 @@ export const startCompiler = Effect.fnUntraced(function* (
   return {
     compiled: () => compiled,
     retry: resume,
-    toText: (position, side) => sheetDrift.toText(position, side),
-    toSheet: (position) => sheetDrift.toSheet(position),
-    toCurrent: (position) => issueDrift.toText(position) ?? position,
+    spanInText: (span) => sheetDrift.spanInText(span),
+    declarationAt: (position) =>
+      compiled.sheet && declarationAt(compiled.sheet, sheetDrift, position),
+    registersAt: (error) => (compiled.sheet ? registersAt(compiled.sheet, sheetDrift, error) : []),
+    toCurrent: (position) => issueDrift.toText(position),
   } satisfies Compiler;
 });

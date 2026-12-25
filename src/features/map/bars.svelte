@@ -1,32 +1,34 @@
 <script lang="ts">
-  import type { Field } from "#features/compile";
+  import type { Field, Sheet } from "#features/compile";
   import { markText, matchesField } from "./find.ts";
   import type { MapState } from "./map.svelte.ts";
   import Marked from "./marked.svelte";
   import Ruler from "./ruler.svelte";
-  import { blocksOf, fieldLabel, wordsOf } from "./strip.ts";
+  import { blocksOf, fieldLabel, needsNumbers, wordsOf } from "./strip.ts";
 
   interface Props {
     map: MapState;
-    width: number;
+    sheet: Sheet;
+    node: number;
     fields: readonly Field[];
     active?: number;
     broken?: boolean;
   }
 
-  let { map, width, fields, active = -1, broken = false }: Props = $props();
+  let { map, sheet, node, fields, active = -1, broken = false }: Props = $props();
 
-  const words = $derived(wordsOf(width));
+  const words = $derived(wordsOf(sheet.width(node), sheet.isMsb0(node)));
   const pixelsPerBit = $derived(map.barWidth / 32);
 </script>
 
 <div class={["bars", { broken }]}>
   {#each words as word (word.low)}
-    {#if words.length > 1 && word.low > 0}
-      <div class="numbers"><Ruler width={map.barWidth} low={word.low} /></div>
+    {const { numbers, column, bits } = $derived(word)}
+    {#if needsNumbers(word, sheet)}
+      <div class="numbers"><Ruler width={map.barWidth} {numbers} {column} {bits} /></div>
     {/if}
     <div class="strip">
-      <span class="track" style:--column={33 - word.bits} style:--bits={word.bits}></span>
+      <span class="track" style:--column={column} style:--bits={bits}></span>
       {#each blocksOf(fields, word) as { field, column, bits } (field)}
         {const { name, access } = $derived(fields[field] ?? { name: "", access: "none" })}
         {const label = $derived(
@@ -63,7 +65,7 @@
     height: 18px;
     transform: translateY(-4px);
   }
-  .numbers ~ .strip:not(:last-child) {
+  .strip:not(:last-child) {
     margin-bottom: 2px;
   }
   .strip {

@@ -1,16 +1,24 @@
 <script lang="ts">
-  import { hasNumber, rulerStep } from "./strip.ts";
+  import { hasNumber, rulerStep, type Numbers } from "./strip.ts";
 
-  /** `low` is the number of the last bit. */
-  let { width, low = 0 }: { width: number; low?: number } = $props();
+  interface Props {
+    width: number;
+    numbers: Numbers;
+    /** The columns that have a bit, if the ruler belongs to one strip. */
+    column?: number;
+    bits?: number;
+  }
+
+  let { width, numbers, column = 1, bits = 32 }: Props = $props();
 
   const step = $derived(rulerStep(width / 32));
 </script>
 
 <div class={["ruler", { wide: step === 1 }]} aria-hidden="true">
   {#each { length: 32 }, index (index)}
-    {const bit = $derived(low + 31 - index)}
-    <span>{hasNumber(bit, step) ? bit : ""}</span>
+    {const bit = $derived(numbers.first + numbers.step * index)}
+    {const isUsed = $derived(index + 1 >= column && index + 1 < column + bits)}
+    <span>{isUsed && hasNumber(bit, step) ? bit : ""}</span>
   {/each}
 </div>
 

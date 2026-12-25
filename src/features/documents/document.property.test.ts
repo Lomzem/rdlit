@@ -10,7 +10,7 @@ import {
   string,
   constant,
 } from "fast-check";
-import { openDocument, type Change } from "./index.ts";
+import { editableOf, openDocument, type Change } from "./index.ts";
 
 const text = string({ unit: constantFrom("a", "b", "\n", "\r\n", "é", "😀"), maxLength: 12 });
 const edit = record({
@@ -31,7 +31,7 @@ function applied(before: string, changes: readonly Change[]) {
 test("undo and redo go through the texts that the steps made, and each update tells its change", () => {
   return assert(
     property(text, array(action, { maxLength: 20 }), (start, actions) => {
-      const document = openDocument("a.rdl", start);
+      const document = editableOf(openDocument("a.rdl", start));
       let followed = start;
       document.subscribe(({ changes, view }) => {
         followed = applied(followed, changes);
@@ -78,4 +78,14 @@ test("undo and redo go through the texts that the steps made, and each update te
       }
     }),
   );
+});
+
+test("a document that refuses an edit says so, and nobody hears of a change", () => {
+  const document = editableOf(openDocument("a.rdl", "reg"));
+  const heard: string[] = [];
+  document.subscribe(() => heard.push(document.text()));
+  expect(document.edit([{ from: 2, to: 9, insert: "f" }])).toBe(false);
+  expect([document.text(), document.length(), heard]).toEqual(["reg", 3, []]);
+  expect(document.edit([{ from: 3, to: 3, insert: "file" }])).toBe(true);
+  expect(heard).toEqual(["regfile"]);
 });
