@@ -170,7 +170,7 @@ export class Arranging {
     const deletion = this.#deletion;
     if (!sheet || !deletion || "last" in deletion) return [];
     const { containers, assignments } = deletion;
-    const names = containers.map((node) => sheet.name(node));
+    const names = containers.map((node) => `${sheet.kind(node)} ${sheet.name(node)}`);
     return assignments > 0 ? [...names, plural(assignments, "assignment")] : names;
   });
 

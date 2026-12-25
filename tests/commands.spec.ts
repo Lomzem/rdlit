@@ -99,7 +99,7 @@ test("a deletion names what goes with the registers before it runs", async ({ pa
 
   await registerIn(page, "IN").focus();
   await page.keyboard.press("Delete");
-  await expect(strip(page)).toContainText(/Delete 1 register\s*·\s*IN\s*·\s*ONE/u);
+  await expect(strip(page)).toContainText(/Delete 1 register\s*·\s*IN\s*·\s*regfile ONE/u);
   await page.keyboard.press("Enter");
   await expect(registerIn(page, "IN")).toHaveCount(0);
   expect(await textOf(page)).not.toContain("regfile");
