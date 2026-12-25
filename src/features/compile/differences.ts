@@ -12,6 +12,8 @@ export interface Note {
   readonly at: number;
   /** The instance, if the text sets a default for it. */
   readonly name: string;
+  /** Whether it rejects the field because of the fact. */
+  readonly rejects: boolean;
   readonly fact: string;
 }
 
@@ -45,9 +47,9 @@ function distanceOf(own: string, other: string) {
 
 function noteOf(message: string): Omit<Note, "at"> | undefined {
   const [, name = "", setting] = DEFAULT.exec(message) ?? [];
-  if (setting !== undefined) return { name, fact: setting };
+  if (setting !== undefined) return { name, rejects: false, fact: setting };
   const [, one, two] = REJECTED.exec(message) ?? REJECTED_REFERENCE.exec(message) ?? [];
-  return one === undefined ? undefined : { name: "", fact: `rejects ${one}, ${two}` };
+  return one === undefined ? undefined : { name: "", rejects: true, fact: `${one}, ${two}` };
 }
 
 export function differencesOf(diagnostics: readonly Diagnostic[]): Differences {
@@ -60,7 +62,7 @@ export function differencesOf(diagnostics: readonly Diagnostic[]): Differences {
     const at = range?.start ?? 0;
     const [, what, name = "", own = "", other = "", later = "0"] = PLACE.exec(message) ?? [];
     const distance = distanceOf(own, other);
-    const note = what === "position" ? { name: "", fact: other } : noteOf(message);
+    const note = what === "position" ? { name: "", rejects: false, fact: other } : noteOf(message);
     if (note) notes.push({ at, ...note });
     if (distance === undefined) continue;
     if (what === "stride") strides.set(placeOf(at, name), distance);

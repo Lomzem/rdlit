@@ -148,11 +148,12 @@ export class Sheet {
 
   #placeNotes() {
     const notes = new Map<number, readonly string[]>();
-    for (const { at, name, fact } of this.#columns.notes) {
+    for (const { at, name, rejects, fact } of this.#columns.notes) {
       const [found] = this.declarationsAt(at, 1);
       if (!found) continue;
       const { node, field, span } = found;
-      const text = `${field < 0 ? name : this.field(node, field).name} ${fact}`;
+      const fieldName = field < 0 ? name : this.field(node, field).name;
+      const text = rejects ? `rejects ${fieldName}: ${fact}` : `${fieldName} ${fact}`;
       const registers = this.isRegister(node)
         ? this.registersOf(span)
         : this.#firstWith(node, name);
