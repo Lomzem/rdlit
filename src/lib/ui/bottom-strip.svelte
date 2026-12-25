@@ -6,17 +6,17 @@
     isBad?: boolean;
     /** Another number shows the fact again. */
     flash?: number;
-    /** Whether it stands on another strip. */
-    isRaised?: boolean;
+    /** How many strips are below it. */
+    level?: number;
     fact: Snippet;
     actions?: Snippet;
     onclose?: (() => void) | undefined;
   }
 
-  let { isBad = false, flash = 0, isRaised = false, fact, actions, onclose }: Props = $props();
+  let { isBad = false, flash = 0, level = 0, fact, actions, onclose }: Props = $props();
 </script>
 
-<div class={["strip", { raised: isRaised }]} {@attach returnFocus}>
+<div class="strip" style:--level={level} {@attach returnFocus}>
   <div class={["fact", { bad: isBad }]} role="status">
     {#key flash}<div class={["text", { flash: flash > 0 }]}>{@render fact()}</div>{/key}
   </div>
@@ -33,7 +33,7 @@
     display: flex;
     position: absolute;
     right: var(--edge);
-    bottom: 0;
+    bottom: calc(var(--level) * var(--strip));
     left: var(--inset);
     z-index: 9;
     gap: 22px;
@@ -43,9 +43,6 @@
     border-top: 1px solid var(--line);
     background: var(--bg);
     line-height: 22px;
-  }
-  .raised {
-    bottom: var(--strip);
   }
   .fact {
     flex: 1;

@@ -7,6 +7,7 @@ import {
   editor,
   expectNoStrip,
   expectStrip,
+  expectAboveStrips,
   expectStrips,
   fileIn,
   openRecent,
@@ -416,4 +417,83 @@ test("a save to the file of another tab leaves a copy there", async ({ page, con
   await expectStrip(page, "Copy saved · Open in another tab", ["×"]);
   await expect(fileIn(page)).toHaveAccessibleName("chip.rdl, unsaved");
   expect(await readFile(taken, "utf8")).toBe(`// mine\n${TEXT}`);
+});
+
+for (const [width, height] of [
+  [1440, 900],
+  [390, 844],
+] as const) {
+  test(`two strips cover neither the source nor the map at ${width}×${height}`, async ({
+    page,
+    disk,
+  }) => {
+    await page.setViewportSize({ width, height });
+    const path = join(disk, "chip.rdl");
+    await openOnDisk(page, path, chip(30));
+    await typeFirst(page, "// mine\n");
+    await writeFile(path, `// theirs\n${chip(30)}`);
+    await look(page);
+    const source = page.getByRole("region", { name: "Source" });
+    await expectStrips(page, [/Changed on disk/u]);
+    await expectAboveStrips(page, source);
+    await dropFile(page, Buffer.from([0xff, 0xfe, 0x00]), "photo.png");
+    await expectStrips(page, [/Changed on disk/u, "photo.png · Not UTF-8"]);
+    await expectAboveStrips(page, source);
+    await page.getByRole("button", { name: "Close source" }).click();
+    const last = page.getByRole("button", { name: /^DMA3_TIMER,/u });
+    await page.locator("main").press("End");
+    await expect(last).toBeFocused();
+    await expectAboveStrips(page, last);
+  });
+}
+
+test("a file that is not read hides no syntax error and its repair", async ({
+  page: before,
+  context,
+  disk,
+}) => {
+  const path = join(disk, "chip.rdl");
+  await openOnDisk(before, path);
+  await showRecent(before);
+  await before.close();
+  const page = await context.newPage();
+  await askAgain(page, ["denied", "granted"]);
+  await openRecent(page);
+  const stale = "File not read · Browser permission";
+  await expectStrip(page, stale, ["Read file"]);
+  await page.keyboard.press("Control+e");
+  await editor(page).getByText("mode[3:1] = 0x2;").first().click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Backspace");
+  await expectStrips(page, [stale, /DMA0_CTRL/u]);
+  await expectAboveStrips(page, page.getByRole("region", { name: "Source" }));
+  await page.getByRole("button", { name: "Insert ;" }).click();
+  await expectStrips(page, [stale]);
+  await expect(page.getByRole("button", { name: "Read file" })).toBeVisible();
+});
+
+test("a chosen file that is empty now stays in the strip while the user goes on", async ({
+  page,
+  disk,
+}) => {
+  const path = join(disk, "chip.rdl");
+  const dialogs = await openOnDisk(page, path);
+  const other = join(disk, "other.rdl");
+  await writeFile(other, "// other\n");
+  dialogs.choose(other);
+  await typeFirst(page, " ");
+  await page.evaluate(() => {
+    FileSystemFileHandle.prototype.createWritable = () =>
+      Promise.reject(new DOMException("Refused by the test", "NotAllowedError"));
+  });
+  await fileIn(page).click();
+  await page.getByRole("menuitem", { name: "Save as…" }).click();
+  const isEmpty = "File is empty now · Browser permission";
+  await expectStrip(page, isEmpty, ["Retry", "Save copy", "×"]);
+  expect(await readFile(other, "utf8")).toBe("");
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(fileIn(page)).toHaveAccessibleName("chip.rdl");
+  await expectStrip(page, isEmpty, ["Retry", "Save copy", "×"]);
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await expectNoStrip(page);
 });

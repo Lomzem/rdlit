@@ -2,14 +2,14 @@
   import BottomStrip from "#lib/ui/bottom-strip.svelte";
   import type { Session } from "./session.svelte.ts";
 
-  let { session }: { session: Session } = $props();
+  let { session, level }: { session: Session; level: number } = $props();
 
   const problem = $derived(session.problem);
   const isStopped = $derived(session.progress === "stopped");
   const canGo = $derived(session.source === "closed" || session.problems.length > 1);
 </script>
 
-<BottomStrip isBad>
+<BottomStrip isBad {level}>
   {#snippet fact()}
     {#if isStopped}
       <b>{session.view.name}</b> <span>Compiler stopped</span>

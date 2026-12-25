@@ -11,7 +11,7 @@ function changed(text: string, hunks: readonly Hunk[]) {
   );
 }
 
-const word = constantFrom("0x1", "0x3", "0", "10", "ab", "a", " ", " = ", ";", "\n", "[7:0]");
+const word = constantFrom("0x1", "0x3", "0", "10", "ab", "a", " ", " = ", ";", "\n", "\r", "[7:0]");
 const line = array(word, { maxLength: 6 }).map((words) => words.join(""));
 const textOf = array(line, { maxLength: 20 }).map((lines) => lines.join("\n"));
 

@@ -21,6 +21,9 @@
   let { fact, changes, onopen, onclose }: Props = $props();
 
   const recent = new RecentFiles();
+  const hasStrip = $derived(
+    recent.asked !== undefined || recent.inUse !== undefined || fact !== undefined,
+  );
   const numbers = numbersOf(false);
   const number = new Intl.NumberFormat("en-US");
   let width = $state(0);
@@ -73,7 +76,7 @@
 
 {#key changes}<div hidden {@attach refresh}></div>{/key}
 {#if recent.files.length > 0}
-  <div class="recent">
+  <div class={["recent", { above: hasStrip }]}>
     <div class="axis">
       <h2 id="recent">Recent files</h2>
       <span class="registers" aria-hidden="true">Registers</span>
@@ -114,6 +117,9 @@
     display: grid;
     grid-template-rows: auto minmax(0, 1fr);
     height: 100%;
+  }
+  .above {
+    height: calc(100% - var(--strip));
   }
   .axis,
   .file {
