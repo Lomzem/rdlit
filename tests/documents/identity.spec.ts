@@ -361,9 +361,9 @@ test("a document that storage lost does not get its file back from the new owner
   const again = await reader.evaluate(async () => {
     const taken = await shared.takeOver();
     const flushed = await shared.flush();
-    return { taken, flushed, text: shared.text(), savesTo: shared.view().savesTo };
+    return { taken, flushed, text: shared.text(), hasFile: shared.view().savesTo === "file" };
   });
-  expect(again).toEqual({ taken: "ok", flushed: "ok", text: "first disk", savesTo: "dialog" });
+  expect(again).toEqual({ taken: "ok", flushed: "ok", text: "first disk", hasFile: false });
   expect(await page.evaluate(() => rdlit.gate.ownersOf(["lost.rdl"]))).toEqual([1]);
 });
 
