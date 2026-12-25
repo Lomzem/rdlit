@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { array, asyncProperty, assert, integer, nat, tuple, uniqueArray } from "fast-check";
 import type { Sheet } from "#features/compile";
 import { nodeNamed, nodesOf, sheetOf } from "../../../tests/support/sheet.ts";
-import { freeAddress, planMove } from "./plan.ts";
+import { destinationsOf, freeAddress, planMove } from "./plan.ts";
 
 const REG = "reg { field { sw = rw; hw = r; } value[8] = 0x5; }";
 
@@ -58,4 +58,17 @@ test("a move cannot push an array or go below its container", async () => {
   expect(planMove(sheet, [nodeNamed(sheet, "C")], -4n)).toBe("Min 0x0000_0100");
   expect(freeAddress(sheet, nodeNamed(sheet, "A"))).toBe(4n);
   expect(freeAddress(sheet, nodeNamed(sheet, "B"))).toBe(0x20n);
+});
+
+test("a register in an array without a row takes only its own bytes", async () => {
+  const group = 'doc_group = \'{"Timer"};';
+  const sheet = await sheetOf(`property doc_group { type = string[]; component = reg; };
+    addrmap top { regfile {
+      reg { ${group} field { sw = rw; } a[8]; } LOAD @ 0x0;
+      reg { ${group} field { sw = rw; } a[8]; } VALUE @ 0x8;
+    } TIMER[8] @ 0x0 += 0x20; };`);
+  const load = nodeNamed(sheet, "LOAD");
+  expect(sheet.extent(load)).toBe(4n);
+  expect(planMove(sheet, [load], 4n)).toMatchObject({ count: 0 });
+  expect(destinationsOf(sheet, [])).toMatchObject([{ path: "Timer", from: 0n, to: 0xebn }]);
 });

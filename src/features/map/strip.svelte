@@ -38,7 +38,7 @@
 
 <div class="strip" aria-live="polite" aria-atomic="true">
   {#if isOpen}
-    <div class="caption">
+    <div class={["caption", { cued: map.hiddenActions > 1 }]}>
       <span>Reset word <span class="number">{resetWord(fields, width)}</span></span>
       {#if field}
         <span>Mask <span class="number">{maskOf(field, width)}</span></span>
@@ -84,6 +84,9 @@
       {/if}
     </div>
   {/key}
+  {#if map.hiddenActions > 1}
+    <button class="cue" aria-label="Show actions" onclick={() => map.showActions()}>↓</button>
+  {/if}
   {#if hasMore}
     <button class="more" aria-label="More fields" onclick={turn}>{isLast ? "↑" : "↓"}</button>
   {/if}
@@ -155,6 +158,16 @@
     overflow-wrap: anywhere;
     white-space: normal;
   }
+  .cue {
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 36px;
+    height: 34px;
+    color: var(--focus);
+    font-size: 18px;
+    text-align: center;
+  }
   .more {
     position: absolute;
     top: 12px;
@@ -192,6 +205,9 @@
       gap: 10px;
       justify-content: space-between;
       padding: 0;
+    }
+    .cued {
+      padding-right: 34px;
     }
     .effect {
       position: absolute;

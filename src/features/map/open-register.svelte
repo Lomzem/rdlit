@@ -32,7 +32,8 @@
   const extraWords = $derived(wordsOf(sheet.width(node), sheet.isMsb0(node)).length - 1);
   const hasSource = $derived(map.host.source === "closed");
 
-  const lines = $derived(shown + extraWords + 2);
+  const panel = $derived(map.properties);
+  const lines = $derived(shown + extraWords + 2 + (panel === undefined ? 0 : map.panelRows));
   const hasMore = $derived(!map.frame.phone && above + lines < map.declaration.length);
 
   function turn() {
@@ -49,8 +50,6 @@
     const top = (from.scrollTop / range) * (to.scrollHeight - to.clientHeight);
     if (Math.abs(to.scrollTop - top) > 1) to.scrollTop = top;
   }
-
-  const panel = $derived(map.properties);
 
   /** The properties close before the register does. */
   function leave({ target }: KeyboardEvent) {
@@ -248,6 +247,7 @@
       padding-inline: 1px;
     }
     .source {
+      padding: 0 6px;
       font-size: 12px;
     }
   }

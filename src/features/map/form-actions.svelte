@@ -51,7 +51,7 @@
   <Toolbar aria-label="Actions">
     {#if canEdit}
       <ToolbarButton
-        class={arranging.isFull ? "quiet" : undefined}
+        class={arranging.isFull || isDecoding ? "quiet" : "add"}
         aria-disabled={arranging.isFull}
         title="F"
         data-key="fields"
@@ -134,12 +134,15 @@
     height: 100%;
   }
   .word {
-    --box: 0 7px 0 4px;
+    --box: 0 7px 0 0;
     flex: 1;
     height: 20px;
     min-width: 0;
     font-size: 15px;
     text-align: right;
+  }
+  .actions :global(button.add) {
+    color: var(--focus);
   }
   .decoding :global(button),
   .actions :global(button.quiet) {
@@ -171,6 +174,16 @@
       font-size: 12px;
     }
   }
+  @media (720px <= width < 960px) {
+    .actions > :global([role="toolbar"]) {
+      gap: 14px;
+      font-size: 14px;
+    }
+    .word {
+      height: 20px;
+      font-size: 14px;
+    }
+  }
   @media (width < 720px) {
     .actions {
       height: 44px;
@@ -186,6 +199,7 @@
       display: none;
     }
     .word {
+      --box: 0;
       height: 32px;
       font-size: 11px;
     }

@@ -145,6 +145,7 @@ test("a field comes by key, takes the lowest free bit, and goes from its propert
   await panel.getByRole("button", { name: "Remove field" }).click();
   await expect(fieldIn(page, "GATE")).toHaveCount(0);
   await expect(strip(page)).toContainText("Removed GATE");
+  await expect(panel).toHaveCount(0);
   await strip(page).getByRole("button", { name: "Undo" }).click();
   await expect(fieldIn(page, "GATE")).toBeVisible();
 });
@@ -238,6 +239,7 @@ test("a dragged register goes to the folder below the pointer", async ({ page })
   await open(page, TEXT);
   await registerIn(page, "Q0").dragTo(registerIn(page, "DIV"));
   await expect(strip(page)).toContainText("Move 1 → Clock");
+  await expect(registerIn(page, "Q0").and(page.locator(":focus-visible"))).toBeInViewport();
   expect(await textOf(page)).toContain('doc_group = \'{"Clock"}');
   await page.keyboard.press("Control+z");
   expect(await textOf(page)).toBe(TEXT);
@@ -407,6 +409,17 @@ test("a value that the text does not have yet goes with undo", async ({ page }) 
   await page.keyboard.press("Enter");
   await expect(page.getByRole("button", { name: "Undo" })).toBeEnabled();
   expect(await textOf(page)).toBe(TEXT.replace("= 0x5", "= 0x9"));
+});
+
+test("on a phone, the strip leads to the actions that are below the view", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 460 });
+  await open(page, TEXT);
+  await registerIn(page, "Q0").click();
+  const cue = page.getByRole("button", { name: "Show actions" });
+  await cue.click();
+  await expect(cue).toHaveCount(0);
+  await page.getByRole("button", { name: "Decode" }).click();
+  await expect(box(page, "Hex value")).toBeFocused();
 });
 
 test("a long touch chooses a register", async ({ browser, baseURL }) => {

@@ -22,7 +22,7 @@ function bytesOf(sheet: Sheet, node: number) {
 }
 
 function rangeAt(sheet: Sheet, node: number, from: bigint): Range {
-  return { from, to: from + sheet.stride(node) * BigInt(sheet.count(node)) };
+  return { from, to: from + sheet.extent(node) };
 }
 
 function overlaps(one: Range, other: Range) {

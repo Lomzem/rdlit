@@ -131,8 +131,11 @@ export class Session implements MapHost {
       declared: (declaration) => this.#compiler.declared(declaration),
       change: (edits, settle) => this.#compiler.change(edits, settle),
       select: (node) => this.select({ node, field: -1 }, false),
-      show: (node) => this.map.focusRegister(node),
-      open: (node, field) => this.map.open(node, field),
+      show: (node) => this.map.showRegister(node),
+      open: (node, field) => {
+        this.map.closeProperties();
+        return this.map.open(node, field);
+      },
       between: (one, other) => this.map.between(one, other),
       askFolder: () => this.#askFolder(),
       editing: this.editing,

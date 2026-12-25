@@ -9,6 +9,8 @@ export interface Frame {
   readonly strip: number;
   readonly fieldRow: number;
   readonly nameSize: number;
+  /** The type size of the name of an open register. */
+  readonly openSize: number;
   readonly nameMargin: number;
   /** What each container around a register takes from its name. */
   readonly indent: number;
@@ -34,11 +36,12 @@ export function frameOf(width: number, height: number, split: boolean, open: boo
       strip: 130,
       fieldRow: 38,
       nameSize: 14,
+      openSize: 14,
       nameMargin: 64,
       indent: 12,
       labelSize: 12,
       fieldSize: 12,
-      openMargin: 150,
+      openMargin: 152,
     };
   }
   const isNarrow = width <= 1160 || split;
@@ -51,11 +54,12 @@ export function frameOf(width: number, height: number, split: boolean, open: boo
     strip: height <= SHORT_WINDOW ? shortStrip : 90,
     fieldRow: 32,
     nameSize: isNarrow ? 14 : 15,
+    openSize: split ? 14 : 15,
     nameMargin: split ? 68 : 100,
     indent: 19,
     labelSize: isNarrow ? 12 : 13,
     fieldSize: width <= 1160 ? 13 : 14,
-    openMargin: split ? 118 : 148,
+    openMargin: split ? 128 : 145,
   };
 }
 
@@ -78,10 +82,17 @@ interface Form {
   readonly hasPanel: boolean;
 }
 
+/** The height of the declaration below the fields on a phone. */
+export function phoneDeclaration(lines: number) {
+  return lines * 20 + 10;
+}
+
 /** The height of the open register below its bar. */
 export function formHeight(frame: Frame, { fields, words, lines, hasPanel }: Form) {
   const panel = hasPanel ? PANEL_ROWS * frame.fieldRow : 0;
-  if (frame.phone) return 8 + 30 + frame.fieldRow * fields + panel + 44 + lines * 20 + 10;
+  if (frame.phone) {
+    return 8 + 30 + frame.fieldRow * fields + panel + 44 + phoneDeclaration(lines);
+  }
   const rows = (shownFields(fields) + (words - 1) + 2) * frame.fieldRow;
   return 12 + rows + panel + (frame.stacked ? rows + 4 : 0);
 }

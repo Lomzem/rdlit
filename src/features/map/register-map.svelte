@@ -115,6 +115,7 @@
 <div
   class={["map", source, { moving: isMoving }]}
   style:--name-size="{map.frame.nameSize}px"
+  style:--open-size="{map.frame.openSize}px"
   style:--label-size="{map.frame.labelSize}px"
 >
   <div class={["axis", { blank: !rows?.length && !isMoving }]}>
@@ -282,6 +283,8 @@
     --gutter: 18px;
     --count-gutter: 23px;
     --offset: 40px;
+    --open-gutter: 16px;
+    --open-gap: 17px;
     --whole-address: 91px;
     --address-size: 12px;
     padding-right: calc(var(--edge) + var(--source) + 64px);

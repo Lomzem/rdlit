@@ -4,7 +4,7 @@ import type { Arranging } from "#features/arrange";
 import { propertyOf, type Box, type Editing } from "#features/edit";
 import { find, queryOf, type Hits } from "./find.ts";
 import { focusControl } from "./cells.ts";
-import { formHeight, frameOf, PANEL_ROWS } from "./frame.ts";
+import { formHeight, frameOf, PANEL_ROWS, phoneDeclaration } from "./frame.ts";
 import { loadFonts, measureIn, wrapLines, type Family } from "./measure.ts";
 import { hex, resetValue } from "./numbers.ts";
 import { elementsOf, RowList, Rows } from "./rows.ts";
@@ -12,6 +12,11 @@ import { balancedName, wordsOf } from "./strip.ts";
 
 const ROWS_ABOVE = 4;
 const ROWS_BELOW = 6;
+/** The types of TypeScript do not have `focusVisible` yet. */
+const MARKED: FocusOptions & { readonly focusVisible: boolean } = {
+  preventScroll: true,
+  focusVisible: true,
+};
 
 export type Step = "next" | "previous" | "first" | "last";
 
@@ -119,7 +124,7 @@ export class MapState {
   });
 
   readonly measureName = $derived.by(() => this.#measure("label", this.frame.nameSize));
-  readonly measureOpenName = $derived.by(() => this.#measure("active", this.frame.nameSize));
+  readonly measureOpenName = $derived.by(() => this.#measure("active", this.frame.openSize));
   readonly measureField = $derived.by(() => this.#measure("label", this.frame.fieldSize));
   readonly measureLabel = $derived.by(() => this.#measure("label", this.frame.labelSize));
 
@@ -191,6 +196,18 @@ export class MapState {
     return this.viewHeight - this.frame.strip;
   }
 
+  /** On a phone, how far below the strip the actions of the open register end. */
+  readonly hiddenActions = $derived.by(() => {
+    const row = this.rows?.of(this.openNode) ?? -1;
+    if (!this.rows || row < 0 || !this.frame.phone) return 0;
+    const end = this.rows.bottom(row) - phoneDeclaration(this.declaration.length);
+    return Math.max(0, end - this.scrollTop - this.usableHeight);
+  });
+
+  showActions() {
+    this.#viewport?.scrollBy({ top: this.hiddenActions + 6 });
+  }
+
   attach = (viewport: HTMLElement) => {
     this.#viewport = viewport;
     [this.width, this.height] = [innerWidth, innerHeight];
@@ -239,14 +256,18 @@ export class MapState {
     this.#panel = { node: this.openNode, field };
   }
 
-  hideProperties() {
+  closeProperties() {
     this.#panel = undefined;
+  }
+
+  hideProperties() {
+    this.closeProperties();
     return this.focusSelected();
   }
 
   toggleProperties() {
     if (this.properties === undefined) this.showProperties("field");
-    else this.#panel = undefined;
+    else this.closeProperties();
   }
 
   /** The registers with a row between two others, with those two. */
@@ -434,12 +455,16 @@ export class MapState {
     await this.#scrollTo(isSmall ? top : top - this.frame.heights.folder);
   }
 
-  async #focus(node: number, field = -1) {
+  async #focus(node: number, field = -1, isMarked = false) {
     await tick();
     const id = field < 0 ? `register-${node}` : `field-${field}`;
     const control = document.getElementById(id);
     if (control instanceof HTMLInputElement) focusControl(control);
-    else control?.focus({ preventScroll: true });
+    else {
+      // An element that has the focus from a press of the mouse takes no mark.
+      if (isMarked) control?.blur();
+      control?.focus(isMarked ? MARKED : { preventScroll: true });
+    }
   }
 
   /** A new map can move a field to another row, and the focus goes with it. */
@@ -492,6 +517,13 @@ export class MapState {
     const selected = this.host.selected;
     if (selected) return this.#focus(selected.node, this.host.open ? selected.field : -1);
     return Promise.resolve();
+  }
+
+  /** Shows where a command put the register, also after a click. */
+  async showRegister(node: number) {
+    this.host.select({ node, field: -1 }, false);
+    await this.reveal(node);
+    await this.#focus(node, -1, true);
   }
 
   async focusRegister(node: number) {

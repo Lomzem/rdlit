@@ -91,15 +91,11 @@ function siblingsOf(sheet: Sheet, node: number) {
   return siblings;
 }
 
-function extentOf(sheet: Sheet, node: number) {
-  return sheet.stride(node) * BigInt(sheet.count(node));
-}
-
 /** The register or container that has one of these bytes, except `node`. */
 export function ownerOf(sheet: Sheet, node: number, address: bigint) {
-  const size = extentOf(sheet, node);
+  const size = sheet.extent(node);
   const overlaps = (other: number, start: bigint) =>
-    sheet.address(other) < start + size && start < sheet.address(other) + extentOf(sheet, other);
+    sheet.address(other) < start + size && start < sheet.address(other) + sheet.extent(other);
   // Two registers may share an address in the source, for example one to read and one to write.
   return siblingsOf(sheet, node).find(
     (other) => overlaps(other, address) && !overlaps(other, sheet.address(node)),
@@ -127,7 +123,7 @@ function addressTrial(sheet: Sheet, register: Register, text: string): Trial {
   const absolute = sheet.address(node) + address - register.address;
   const offset = absolute - sheet.address(sheet.parent(node));
   if (offset < 0n) return unset(register, `Min ${addressText(address - offset)}`);
-  if (absolute + extentOf(sheet, node) > 1n << 64n) return unset(register, "Max 64 bits");
+  if (absolute + sheet.extent(node) > 1n << 64n) return unset(register, "Max 64 bits");
   const note = addressText(address);
   const owner = ownerOf(sheet, node, absolute);
   if (owner !== undefined) return { register, error: "In use", takenAddress: address };

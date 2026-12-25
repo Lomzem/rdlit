@@ -252,21 +252,22 @@
     display: grid;
     position: relative;
     align-self: stretch;
-    grid-template-columns: var(--gutter) minmax(0, 1fr) var(--whole-address, 100px);
+    grid-template-columns: var(--open-gutter, 21px) minmax(0, 1fr) var(--whole-address, 100px);
     align-items: center;
-    padding-right: var(--name-gap);
+    padding-right: var(--open-gap, 20px);
   }
   .heading > .name,
   .heading > .address {
-    --box: 0;
+    --box: 0 2px;
     height: 32px;
   }
   .heading .address {
-    --box: 0 0 0 4px;
+    --box: 0 3px 0 2px;
     font-size: var(--address-size, 13px);
   }
   .heading .name {
     color: var(--focus);
+    font-size: var(--open-size);
     font-weight: 500;
     text-overflow: ellipsis;
   }
@@ -278,8 +279,8 @@
     background: var(--pad);
   }
   .fold {
+    width: 22px;
     height: 36px;
-    margin-left: -2px;
     color: var(--focus);
     text-align: center;
   }
@@ -302,11 +303,11 @@
     .heading {
       grid-template-columns: 24px minmax(0, 1fr) 100px;
       height: 34px;
-      padding-bottom: 8px;
-      padding-right: 27px;
+      padding: 0 24px 8px 0;
     }
     .fold {
-      margin-block: -5px;
+      width: 24px;
+      margin: -5px 0 -5px -2px;
     }
     :global(.below) .address {
       padding-right: 7px;

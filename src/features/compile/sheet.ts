@@ -184,6 +184,22 @@ export class Sheet {
     return this.#columns.stride[node] ?? 0n;
   }
 
+  /** The bytes from its start to the end of its last element. */
+  extent(node: number): bigint {
+    const [count, stride] = [BigInt(this.count(node)), this.stride(node)];
+    if (this.isRegister(node)) return stride * (count - 1n) + BigInt(this.width(node)) / 8n;
+    // In an array without a row, `stride` is the one of that array.
+    if (count > 1n || this.parent(node) < 0 || !this.isFlat(this.parent(node))) {
+      return stride * count;
+    }
+    let extent = 0n;
+    for (let child = node + 1; child < this.end(node); child = this.end(child)) {
+      const end = this.offset(child) + this.extent(child);
+      if (end > extent) extent = end;
+    }
+    return extent;
+  }
+
   /** What `systemrdl-compiler` adds to the address. */
   addressShift(node: number) {
     return this.#columns.addressShift[node] ?? 0n;

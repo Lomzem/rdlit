@@ -91,13 +91,14 @@
     align-items: center;
     height: var(--row);
     color: var(--quiet);
+    font-size: 14px;
   }
   .line > * {
     padding: 0 4px;
   }
   .value {
+    --box: 0 7px 0 4px;
     height: 100%;
-    font-size: 14px;
     padding: 0;
     color: var(--fg);
   }
@@ -106,7 +107,6 @@
     gap: 19px;
     height: 100%;
     color: var(--fg);
-    font-size: 14px;
   }
   button {
     white-space: nowrap;
@@ -133,25 +133,28 @@
     color: var(--bad);
   }
   @media (width <= 1100px) {
-    .value {
-      font-size: 13px;
-    }
     .line {
       grid-template-columns: 14% minmax(0, 1fr);
+      font-size: 13px;
+    }
+    .line > * {
+      padding: 0 1px;
+    }
+    .value {
+      --box: 0 7px 0 1px;
+      padding: 0;
     }
     .actions {
       gap: 10px;
-      font-size: 13px;
     }
   }
   @media (width < 720px) {
-    .line,
-    .value {
+    .line {
+      grid-template-columns: 13% minmax(0, 1fr);
       font-size: 12px;
     }
     .actions {
       overflow: auto;
-      font-size: 12px;
       scrollbar-width: none;
     }
     button {

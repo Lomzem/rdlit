@@ -147,7 +147,9 @@
         {/if}
       </span>
     {:else if prompt?.kind === "said"}
-      {#if prompt.canUndo}<button onclick={onundo}>Undo ↶</button>{/if}
+      {#if prompt.canUndo}
+        <button onclick={onundo}>Undo <span class="sign">↶</span></button>
+      {/if}
     {:else if chosen.length > 0}
       {#if chosen.length === 1}
         <button onclick={() => arranging.askRegister(chosen[0])}>+ After</button>
@@ -190,6 +192,9 @@
   }
   .shared {
     color: var(--quiet);
+  }
+  .sign {
+    margin-left: 11px;
   }
   .wrong,
   small {
@@ -237,6 +242,11 @@
   kbd {
     margin-left: 11px;
     font: inherit;
+  }
+  @media (height <= 600px) and (width >= 720px) {
+    .strip {
+      padding-block: 5px;
+    }
   }
   @media (width < 720px) {
     .strip {
