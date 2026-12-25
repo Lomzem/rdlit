@@ -6,10 +6,9 @@
   interface Props {
     workbench: Workbench;
     session: Session;
-    onpick: () => void;
   }
 
-  let { workbench, session, onpick }: Props = $props();
+  let { workbench, session }: Props = $props();
 
   const { name, edited, canRedo } = $derived(session.view);
 </script>
@@ -22,9 +21,19 @@
       <span class="dot" aria-hidden="true">{edited ? "•" : ""}</span>
     </MenuTrigger>
     <MenuContent align="start" sideOffset={8}>
-      <MenuItem value="open" onSelect={onpick}>Open…</MenuItem>
+      <MenuItem value="open" onSelect={() => workbench.pick()}>Open…</MenuItem>
+      <MenuItem value="recent" onSelect={() => workbench.close()}>Recent</MenuItem>
       <MenuItem value="paste" onSelect={() => workbench.paste()}>Paste…</MenuItem>
       <MenuItem value="new" onSelect={() => workbench.create()}>New</MenuItem>
+      {#if session.view.savesTo !== "download"}
+        <MenuItem
+          value="save-as"
+          disabled={!session.files.canSave}
+          onSelect={() => session.files.saveElsewhere()}
+        >
+          Save as…
+        </MenuItem>
+      {/if}
       <MenuSeparator />
       <MenuItem value="theme" onSelect={() => workbench.toggleTheme()}>
         {workbench.isDark ? "Light" : "Dark"}

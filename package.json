@@ -23,7 +23,8 @@
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "test:unit": "bun test --parallel=4 src scripts tools",
-    "test:browser": "playwright test",
+    "test:browser": "playwright test --project=chromium explore map marks shell",
+    "test:files": "bun run build && playwright test files disk",
     "test:format": "bun run build:format && playwright test -c tests/format/playwright.config.ts",
     "build:format": "vite build -c tests/format/vite.config.ts && bun scripts/check-workers.ts .svelte-kit/format-site",
     "build:notices": "bun scripts/build-notices.ts",
@@ -62,6 +63,7 @@
   },
   "dependencies": {
     "@codemirror/commands": "6.11.2",
+    "@codemirror/merge": "6.13.0",
     "@codemirror/state": "6.7.6",
     "@codemirror/view": "6.44.5",
     "@lomzem/rdl": "file:vendor/lomzem-rdl-0.1.0-e7f1d5f.tgz",

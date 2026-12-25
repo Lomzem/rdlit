@@ -359,6 +359,19 @@ export class MapState {
     }
   }
 
+  /** Where the rows in view end, from the top of the view. */
+  readonly rowEnds = $derived.by(() => {
+    const { rows, scrollTop, viewHeight } = this;
+    if (!rows || rows.length === 0) return [];
+    const first = rows.at(scrollTop);
+    const count = rows.at(scrollTop + viewHeight) - first + 1;
+    return Array.from({ length: count }, (_, index) => first + index).flatMap((row) => {
+      const folder = rows.bodyTop(row) - rows.top(row);
+      const ends = folder > 0 ? [rows.bodyTop(row), rows.bottom(row)] : [rows.bottom(row)];
+      return ends.map((end) => end - scrollTop);
+    });
+  });
+
   firstVisible() {
     const { rows } = this;
     if (!rows) return 0;

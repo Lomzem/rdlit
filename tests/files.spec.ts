@@ -1,0 +1,207 @@
+import { readFile } from "node:fs/promises";
+import { expect, test, type Page } from "@playwright/test";
+import {
+  chip,
+  dropFile,
+  editor,
+  expectNoStrip,
+  expectStrip,
+  fileIn,
+  open,
+  openRecent,
+  showRecent,
+  start,
+} from "./chip.ts";
+
+async function type(page: Page, text: string) {
+  await page.keyboard.press("Control+e");
+  await expect(editor(page)).toBeFocused();
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.type(text);
+  await expect(fileIn(page)).toHaveAccessibleName("chip.rdl, unsaved");
+}
+
+test("unsaved work stays in the list, and only a question removes it", async ({ page }) => {
+  await open(page, chip(3));
+  await type(page, "// mine\n");
+  await showRecent(page);
+  const file = page.getByRole("button", { name: "chip.rdl, unsaved, 3 registers" });
+  await expect(file).toBeVisible();
+  const remove = page.getByRole("button", { name: "Remove chip.rdl" });
+  await remove.click();
+  await expectStrip(page, "chip.rdl · Unsaved edits", ["Discard", "Cancel"]);
+  await expect(page.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expectNoStrip(page);
+  await file.click();
+  await expect(editor(page).or(page.locator("[data-node]").first())).toBeVisible();
+  await expectNoStrip(page);
+  await page.keyboard.press("Control+e");
+  await expect(editor(page)).toContainText("// mine");
+
+  await showRecent(page);
+  await remove.click();
+  await page.getByRole("button", { name: "Discard" }).click();
+  await expect(file).toHaveCount(0);
+  await dropFile(page, chip(3));
+  await expect(fileIn(page)).toHaveAccessibleName("chip.rdl");
+});
+
+test("a file without edits leaves the list at once, but not while a tab has it", async ({
+  page,
+  context,
+}) => {
+  await open(page, chip(3));
+  const other = await context.newPage();
+  await start(other);
+  const remove = other.getByRole("button", { name: "Remove chip.rdl" });
+  await remove.click();
+  await expectStrip(other, "chip.rdl · Open in another tab", []);
+  await showRecent(page);
+  await remove.click();
+  await expect(remove).toHaveCount(0);
+});
+
+test("a new file that never had a text leaves nothing in the list", async ({ page }) => {
+  await start(page);
+  await page.getByRole("button", { name: "New" }).click();
+  await expect(editor(page)).toBeFocused();
+  await fileIn(page).click();
+  await page.getByRole("menuitem", { name: "Recent" }).click();
+  await expect(page.getByRole("button", { name: "Paste…" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Recent files" })).toHaveCount(0);
+});
+
+test("a dropped file shows the edits that it had, and the user can give them up", async ({
+  page,
+}) => {
+  await open(page, chip(3));
+  await type(page, "// mine\n");
+  await showRecent(page);
+  const again = async () => {
+    await dropFile(page, chip(3));
+    await expectStrip(page, /Recovered · chip\.rdl\s+\d\d:\d\d/u, ["Compare", "Discard", "Keep"]);
+  };
+  await again();
+  await page.getByRole("button", { name: "Keep" }).click();
+  await expectNoStrip(page);
+  await expect(fileIn(page)).toHaveAccessibleName("chip.rdl, unsaved");
+  await showRecent(page);
+  await again();
+  await page.getByRole("button", { name: "Discard" }).click();
+  await expectNoStrip(page);
+  await expect(fileIn(page)).toHaveAccessibleName("chip.rdl");
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(fileIn(page)).toHaveAccessibleName("chip.rdl, unsaved");
+});
+
+test("a reload shows no recovery, but a crash does", async ({ page }) => {
+  await page.addInitScript(() => {
+    // A page that crashes gets no such event.
+    addEventListener("pagehide", (event) => {
+      if ("crashes" in globalThis) event.stopImmediatePropagation();
+    });
+  });
+  await open(page, chip(3));
+  await type(page, "// mine\n");
+  await page.waitForTimeout(100);
+  await page.reload();
+  await expect(fileIn(page)).toHaveAccessibleName("chip.rdl, unsaved");
+  await expectNoStrip(page);
+
+  await page.evaluate(() => Object.assign(globalThis, { crashes: true }));
+  await page.reload();
+  await expectStrip(page, /Recovered/u, ["Compare", "Discard", "Keep"]);
+});
+
+test("a tab that reads along says so, refuses typing visibly, and can take over", async ({
+  page: writer,
+  context,
+}) => {
+  await open(writer, chip(3));
+  await type(writer, "// theirs\n");
+  const page = await context.newPage();
+  await openRecent(page);
+  await expectStrip(page, "Read only · Open in another tab", ["Take over", "Save copy"]);
+  await expect(page.getByRole("button", { name: /^(?:Save|Download)$/u })).toBeDisabled();
+  await page.keyboard.press("Control+e");
+  await expect(editor(page)).toHaveAttribute("aria-readonly", "true");
+  const flashes = () => page.locator(".strip .flash").count();
+  expect(await flashes()).toBe(0);
+  await page.keyboard.type("x");
+  await expect.poll(flashes).toBe(1);
+  await expect(editor(page)).not.toContainText("x//");
+
+  await writer.keyboard.type("// last words\n");
+  await page.getByRole("button", { name: "Take over" }).click();
+  await expectNoStrip(page);
+  await expect(editor(page)).toHaveAttribute("aria-readonly", "false");
+  await expect(editor(page)).toContainText("// last words");
+  await expectStrip(writer, "Read only · Open in another tab", ["Take over", "Save copy"]);
+  await expect(editor(writer)).toHaveAttribute("aria-readonly", "true");
+  await editor(page).focus();
+  await page.keyboard.type("// mine\n");
+  await expect(editor(writer)).toContainText("// mine");
+});
+
+test("the browser storage does not work, and the edits exist only here", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(globalThis, "indexedDB", {
+      get: () => ({
+        open: () => {
+          throw new DOMException("", "UnknownError");
+        },
+      }),
+    });
+  });
+  await open(page, chip(3));
+  await expectNoStrip(page);
+  await type(page, "// mine\n");
+  await expectStrip(page, "Browser storage unavailable", ["Save copy"]);
+  const asked = page.waitForEvent("dialog");
+  await fileIn(page).click();
+  const leaving = page.getByRole("menuitem", { name: "Recent" }).click();
+  const dialog = await asked;
+  expect(dialog.message()).toBe("Discard edits?");
+  await dialog.dismiss();
+  await leaving;
+  await expect(fileIn(page)).toHaveAccessibleName("chip.rdl, unsaved");
+});
+
+test("without the file API, a download is no save until the user opens it", async ({ page }) => {
+  await page.addInitScript(() => {
+    Reflect.deleteProperty(globalThis, "showSaveFilePicker");
+  });
+  await open(page, chip(3));
+  await type(page, "// mine\n");
+  const button = page.getByRole("button", { name: "Download" });
+  await expect(button).toHaveAttribute("aria-keyshortcuts", "Control+S");
+  const downloading = page.waitForEvent("download");
+  await page.keyboard.press("Control+s");
+  const download = await downloading;
+  expect(download.suggestedFilename()).toBe("chip.rdl");
+  const content = await readFile(await download.path(), "utf8");
+  expect(content).toBe(`// mine\n${chip(3)}`);
+  await expect(button).toBeEnabled();
+  await expect(fileIn(page)).toHaveAccessibleName("chip.rdl, unsaved");
+  await dropFile(page, content);
+  await expect(fileIn(page)).toHaveAccessibleName("chip.rdl");
+  await fileIn(page).click();
+  await expect(page.getByRole("menuitem", { name: "Recent" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Save as…" })).toHaveCount(0);
+});
+
+test("a file that the browser cannot read leaves the page as it is", async ({ page }) => {
+  await start(page);
+  await dropFile(page, Buffer.from([0xff, 0xfe, 0x00]), "bytes.rdl");
+  await expectStrip(page, "bytes.rdl · Not UTF-8", []);
+  await dropFile(page, chip(3));
+  await page.locator("[data-node]").first().waitFor();
+  await type(page, "// mine\n");
+  await dropFile(page, Buffer.from([0xff, 0xfe, 0x00]), "bytes.rdl");
+  await expectStrip(page, "bytes.rdl · Not UTF-8", []);
+  await editor(page).press("Escape");
+  await page.keyboard.press("Escape");
+  await expectNoStrip(page);
+  await expect(fileIn(page)).toHaveAccessibleName("chip.rdl, unsaved");
+});

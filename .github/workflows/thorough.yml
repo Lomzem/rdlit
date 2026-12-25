@@ -21,6 +21,7 @@ jobs:
         # `bun run check:thorough` runs this list too.
         check:
           - check:app
+          - test:files
           - test:format
           - test:documents
           - test:tabs

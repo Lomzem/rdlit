@@ -8,7 +8,8 @@ import {
   type Source,
   type View,
 } from "#features/documents";
-import { MapState, type MapHost, type Place } from "#features/map";
+import { FileWork, keepThumbnail, type Owner } from "#features/files";
+import { barsOf, MapState, thumbnailOf, type MapHost, type Place } from "#features/map";
 import type { Caret, Editor } from "#features/source";
 import { Cursor } from "#features/selection";
 import { remember } from "./tab.ts";
@@ -34,6 +35,8 @@ export interface Opening {
   /** The first edit of the document. */
   readonly pasted?: string;
   readonly showSource?: boolean;
+  /** Whether the user can expect the text of the disk, and not stored edits. */
+  readonly recovers?: boolean;
 }
 
 /** Where the user was before a search or the source took the focus. */
@@ -47,6 +50,9 @@ interface Before {
 export class Session implements MapHost {
   readonly map: MapState;
   readonly document: Editable;
+  readonly files: FileWork;
+  readonly #base: Document["base"];
+  readonly flush: Document["flush"];
   readonly #takeOver: Document["takeOver"];
   readonly #scope: Scope.Closeable;
   readonly #compiler: Compiler;
@@ -72,11 +78,18 @@ export class Session implements MapHost {
   #isPaused = true;
 
   /** Closes the document with the scope. */
-  constructor(document: Document, scope: Scope.Closeable, showSource: boolean) {
+  constructor(
+    document: Document,
+    scope: Scope.Closeable,
+    { showSource, recovers }: Pick<Opening, "showSource" | "recovers">,
+  ) {
     this.#scope = scope;
     this.#takeOver = document.takeOver;
     this.map = new MapState(this);
     this.document = editableOf(document);
+    this.files = new FileWork(document, recovers === true);
+    this.#base = document.base;
+    this.flush = document.flush;
     this.view = $state.raw(document.view());
     remember(this.view.id);
     this.#compiler = Effect.runSync(
@@ -93,7 +106,8 @@ export class Session implements MapHost {
       this.#update();
       this.#waitForPause();
     });
-    this.#showsSource = showSource;
+    // Without a text there is no map to show.
+    this.#showsSource = showSource ?? document.text() === "";
   }
 
   /** Ends when storage has the last edits, or refused them. */
@@ -119,6 +133,7 @@ export class Session implements MapHost {
     if (isNew && this.#editor) this.#followCaret();
     else this.#update();
     this.#editor?.mark(this.problems);
+    if (isNew && this.#isPaused) this.#keepThumbnail();
   }
 
   #waitForPause() {
@@ -128,7 +143,18 @@ export class Session implements MapHost {
       this.#isPaused = true;
       this.#showsIssues = this.#compiled.issues.length > 0;
       this.#editor?.mark(this.problems);
+      this.#keepThumbnail();
     }, PAUSE);
+  }
+
+  /** The list of files shows how the map looks. */
+  #keepThumbnail() {
+    if (this.sheet) keepThumbnail(this.view.id, thumbnailOf(this.sheet));
+  }
+
+  /** Nobody misses a new file that never had a text. */
+  get isUnused() {
+    return this.view.revision === 0 && this.#base() === undefined;
   }
 
   /** Keeps the object if it has the same content, so the map does no work. */
@@ -137,6 +163,20 @@ export class Session implements MapHost {
     const isSame =
       selected?.node === this.selected?.node && selected?.field === this.selected?.field;
     if (!isSame) this.selected = selected;
+  }
+
+  /** The field or register at a place, with the bars of the register. */
+  ownerAt(position: number): Owner {
+    const { sheet } = this;
+    const { line } = this.document.placeOf(position);
+    const at = this.#compiler.declarationAt(position);
+    if (!sheet || !at) return { line, name: undefined, bars: [] };
+    const { node, field } = at;
+    return {
+      line,
+      name: field < 0 ? sheet.name(node) : sheet.field(node, field).name,
+      bars: sheet.isRegister(node) ? barsOf(sheet, node, true) : [],
+    };
   }
 
   /** Neither of them is reactive, but both follow each edit, as the view does. */
@@ -149,7 +189,7 @@ export class Session implements MapHost {
   readonly progress = $derived(this.#compiled.progress);
   readonly sheet = $derived(this.#compiled.sheet);
   readonly source = $derived.by(() => {
-    if (!this.#showsSource) return "closed";
+    if (!this.#showsSource || this.files.comparison) return "closed";
     return this.map.width >= SOURCE_BESIDE_MAP ? "beside" : "below";
   });
   /** The short view above the source has no room for a form. */
@@ -193,7 +233,10 @@ export class Session implements MapHost {
   readonly problem = $derived(
     this.problems.find(({ line }) => line === this.caret.line) ?? this.problems[0],
   );
-  readonly notice = $derived(this.problem !== undefined || this.progress === "stopped");
+  readonly notice = $derived.by(
+    () =>
+      this.files.fact !== undefined || this.problem !== undefined || this.progress === "stopped",
+  );
 
   declaration(node: number) {
     const { compiler, document } = this.#live;
@@ -318,13 +361,13 @@ export class Session implements MapHost {
   }
 }
 
-export const openSession = Effect.fnUntraced(function* ({ source, pasted, showSource }: Opening) {
+export const openSession = Effect.fnUntraced(function* (opening: Opening) {
+  const { source, pasted } = opening;
   const scope = yield* Scope.make();
   return yield* Effect.gen(function* () {
     const document = yield* openDocument(source);
     if (pasted) yield* document.edit([{ from: 0, to: 0, insert: pasted }]);
-    // Without a text there is no map to show.
-    return new Session(document, scope, showSource ?? document.text() === "");
+    return new Session(document, scope, opening);
   }).pipe(
     Scope.provide(scope),
     Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),

@@ -11,7 +11,12 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: true,
   reporter: "list",
-  use: { baseURL: url, channel: "chromium" },
+  use: { baseURL: url },
+  projects: [
+    { name: "chromium", use: { browserName: "chromium", channel: "chromium" } },
+    // Firefox has no file handles, so a file is a copy and a save is a download.
+    { name: "firefox", use: { browserName: "firefox" }, testMatch: "files.spec.ts" },
+  ],
   webServer: {
     command: `wrangler dev --ip 127.0.0.1 --port ${port} --persist-to .wrangler/app`,
     url,

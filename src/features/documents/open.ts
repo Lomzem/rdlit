@@ -171,6 +171,11 @@ export function open(
   );
 }
 
+/** Fails where `open` would fail, before another document closes for it. */
+export function check(source: DiskSource): Effect.Effect<void, FileError> {
+  return Effect.asVoid(source instanceof File ? Disk.readText(source) : Disk.readHandle(source));
+}
+
 function once<A>(run: (database: IDBDatabase) => Effect.Effect<A, StorageError>) {
   return Effect.acquireUseRelease(
     Effect.sync(() => new Connection()),

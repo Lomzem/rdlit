@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
 const NAMES = ["CTRL", "STATUS", "MASK", "CLEAR", "ENABLE", "TIMER", "COUNT", "LIMIT"];
 
@@ -25,18 +25,59 @@ export async function start(page: Page) {
   await page.locator("#svelte-announcer").waitFor({ state: "attached" });
 }
 
-export async function pickFile(page: Page, content: string | Buffer) {
-  await page.locator("input[type=file]").setInputFiles({
-    name: "chip.rdl",
-    mimeType: "text/plain",
-    buffer: Buffer.from(content),
-  });
+/** Drops a file on the page, which gets no handle for it. */
+export async function dropFile(page: Page, content: string | Buffer, name = "chip.rdl") {
+  const bytes = Buffer.from(content).toString("base64");
+  await page.evaluate(
+    ([base64, fileName]) => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([Uint8Array.fromBase64(base64)], fileName));
+      dispatchEvent(new DragEvent("drop", { dataTransfer: transfer, cancelable: true }));
+    },
+    [bytes, name] as const,
+  );
 }
 
 export async function open(page: Page, text: string) {
   await start(page);
-  await pickFile(page, text);
+  await dropFile(page, text);
   await page.locator("[data-node]").first().waitFor();
+}
+
+/** The button with the name of the open file, which tells whether it has unsaved edits. */
+export function fileIn(page: Page) {
+  return page.locator("header").getByRole("button", { name: /\.rdl/u });
+}
+
+/** Opens a file from the list of the start page. */
+export async function openRecent(page: Page, name = "chip.rdl") {
+  await start(page);
+  await page
+    .getByRole("listitem")
+    .getByRole("button", { name: new RegExp(`^${name}`, "u") })
+    .click();
+  await fileIn(page).waitFor();
+}
+
+function stripIn(page: Page) {
+  return page.locator(".strip", { has: page.locator(".fact") });
+}
+
+export function expectNoStrip(page: Page) {
+  return expect(stripIn(page)).toHaveCount(0);
+}
+
+/** What the strip at the bottom says and offers. */
+export async function expectStrip(page: Page, fact: string | RegExp, actions: readonly string[]) {
+  const strip = stripIn(page);
+  await expect(strip.getByRole("status")).toHaveText(fact);
+  await expect(strip.getByRole("button")).toHaveText([...actions]);
+}
+
+export async function showRecent(page: Page) {
+  await fileIn(page).click();
+  await page.getByRole("menuitem", { name: "Recent" }).click();
+  await page.getByRole("heading", { name: "Recent files" }).waitFor();
 }
 
 export function registerIn(page: Page, name: string) {

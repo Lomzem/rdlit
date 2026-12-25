@@ -26,6 +26,8 @@ export interface EditorOptions {
   readonly position: number;
   /** `isUser` is false if the caret only follows the map or an undo step. */
   readonly oncaret: (caret: Caret, isUser: boolean) => void;
+  /** The user typed, but another tab writes the document. */
+  readonly onrefuse: () => void;
 }
 
 export interface Editor {
@@ -68,12 +70,13 @@ function caretOf({ doc, selection }: EditorState): Caret {
  * style elements that the editor makes in a page.
  */
 export function startEditor(host: HTMLElement, options: EditorOptions): Editor {
-  const { document, position, oncaret } = options;
+  const { document, position, oncaret, onrefuse } = options;
   const root = host.shadowRoot ?? host.attachShadow({ mode: "open" });
   const text = document.text();
   const stepOf = startSteps();
   const lineHeight = Number.parseFloat(getComputedStyle(host).lineHeight);
   let isOwn = false;
+  let shownAccess = document.view().access;
 
   /**
    * Shows the target below four other lines. The editor knows the real heights only of the lines it
@@ -90,6 +93,14 @@ export function startEditor(host: HTMLElement, options: EditorOptions): Editor {
         if (corrections > 0) scrollTo(target, corrections - 1);
       },
     });
+  }
+
+  /** A document that takes no edits would not know what the user typed. */
+  function takes(change: Transaction) {
+    if (!change.docChanged || change.annotation(fromDocument) === true) return true;
+    if (document.view().access === "write") return true;
+    onrefuse();
+    return false;
   }
 
   function listen(update: ViewUpdate) {
@@ -109,18 +120,18 @@ export function startEditor(host: HTMLElement, options: EditorOptions): Editor {
       doc: text,
       selection: { anchor: position },
       extensions: [
-        // A document that takes no edits would not know what the user typed.
-        EditorState.changeFilter.of(
-          (change) =>
-            change.annotation(fromDocument) === true || document.view().access === "write",
-        ),
+        EditorState.changeFilter.of(takes),
         lineBreaks(text),
         lineNumbers(),
         highlightActiveLineGutter(),
         problemMarks,
         theme,
         EditorView.lineWrapping,
-        EditorView.contentAttributes.of({ "aria-label": "SystemRDL", spellcheck: "false" }),
+        EditorView.contentAttributes.of(() => ({
+          "aria-label": "SystemRDL",
+          "aria-readonly": String(document.view().access !== "write"),
+          spellcheck: "false",
+        })),
         EditorView.updateListener.of(listen),
         Prec.high(keymap.of([{ key: "Enter", run: insertNewlineKeepIndent }])),
         keymap.of(defaultKeymap.filter(({ key }) => key !== "Escape")),
@@ -132,6 +143,10 @@ export function startEditor(host: HTMLElement, options: EditorOptions): Editor {
 
   const unsubscribe = document.subscribe(({ changes, view: { access } }) => {
     const [last] = changes;
+    if (access !== shownAccess) {
+      shownAccess = access;
+      view.dispatch({});
+    }
     if (isOwn || !last) return;
     view.dispatch({
       changes: changes.map(({ from, to, insert }) => ({ from, to, insert })),

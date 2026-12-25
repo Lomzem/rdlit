@@ -23,6 +23,7 @@
         position={session.startPosition}
         {proportional}
         onready={(editor) => session.attach(editor)}
+        onrefuse={() => session.files.refuse()}
         oncaret={(caret, isUser) => session.moveCaret(caret, isUser)}
       />
     </div>

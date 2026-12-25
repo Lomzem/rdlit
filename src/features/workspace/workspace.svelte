@@ -5,19 +5,26 @@
 
   const workbench = new Workbench();
 
-  let picker = $state<HTMLInputElement>();
+  let isDragging = $state(false);
 
-  function pick() {
-    picker?.click();
+  function drag(event: DragEvent) {
+    if (!event.dataTransfer?.types.includes("Files")) return;
+    event.preventDefault();
+    isDragging = true;
   }
 
   function drop(event: DragEvent) {
     event.preventDefault();
-    workbench.read(event.dataTransfer?.files[0]);
+    isDragging = false;
+    if (event.dataTransfer) workbench.drop(event.dataTransfer.items);
   }
 </script>
 
-<svelte:window ondragover={(event) => event.preventDefault()} ondrop={drop} />
+<svelte:window
+  ondragover={drag}
+  ondragleave={(event) => (isDragging = event.relatedTarget !== null)}
+  ondrop={drop}
+/>
 <svelte:head>
   <title>{workbench.session?.view.name ?? "rdlit"}</title>
 </svelte:head>
@@ -25,20 +32,9 @@
 <div class="contents" {@attach workbench.followSystem} {@attach workbench.restore}>
   {#if workbench.session}
     {#key workbench.session}
-      <OpenFile {workbench} session={workbench.session} onpick={pick} />
+      <OpenFile {workbench} session={workbench.session} />
     {/key}
   {:else}
-    <Start {workbench} onpick={pick} />
+    <Start {workbench} {isDragging} />
   {/if}
 </div>
-<input
-  bind:this={picker}
-  type="file"
-  accept=".rdl"
-  aria-label="File"
-  hidden
-  onchange={(event) => {
-    workbench.read(event.currentTarget.files?.[0]);
-    event.currentTarget.value = "";
-  }}
-/>

@@ -3,6 +3,7 @@ import type { Session } from "./session.svelte.ts";
 /** What each key does anywhere on the page. `mod` is Ctrl or Command. */
 function shortcuts(session: Session): Readonly<Record<string, () => unknown>> {
   return {
+    "mod+s": () => session.files.save(),
     "mod+e": () => session.toggleSource(),
     "mod+.": () => session.repair(),
     "mod+z": () => session.document.undo(),
@@ -10,8 +11,9 @@ function shortcuts(session: Session): Readonly<Record<string, () => unknown>> {
     "mod+shift+z": () => session.document.redo(),
     F8: () => session.showNextProblem(),
     Escape: () => {
+      if (session.files.comparison) return session.files.closeComparison();
       if (session.source !== "closed") return session.hideSource();
-      return session.open ? session.map.close() : undefined;
+      return session.open ? session.map.close() : session.files.dismiss();
     },
   };
 }

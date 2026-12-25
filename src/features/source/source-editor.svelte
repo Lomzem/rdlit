@@ -10,9 +10,10 @@
     proportional: boolean;
     onready: (editor: Editor | undefined) => void;
     oncaret: (caret: Caret, isUser: boolean) => void;
+    onrefuse: () => void;
   }
 
-  let { document, position, proportional, onready, oncaret }: Props = $props();
+  let { document, position, proportional, onready, oncaret, onrefuse }: Props = $props();
 
   /** Starts once and follows no state: a new editor for each edit would lose the focus. */
   function start(of: Editable, at: number): Attachment<HTMLElement> {
@@ -22,6 +23,7 @@
           document: of,
           position: at,
           oncaret: (caret, isUser) => oncaret(caret, isUser),
+          onrefuse: () => onrefuse(),
         }),
       );
       untrack(() => onready(editor));

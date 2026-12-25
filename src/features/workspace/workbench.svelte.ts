@@ -1,15 +1,30 @@
 import { Effect, Fiber } from "effect";
-import { recent, remove } from "#features/documents";
+import {
+  check,
+  dropped,
+  FileError,
+  pick,
+  recent,
+  remove,
+  type DocumentId,
+  type FileReason,
+} from "#features/documents";
+import { unreadFact, type Fact } from "#features/files";
 import { openSession, type Opening, type Session } from "./session.svelte.ts";
-import { remembered } from "./tab.ts";
+import { forget, remembered } from "./tab.ts";
 
 type Theme = "light" | "dark";
+
+/** What the user waits for before another file opens. A slow disk goes on in the background. */
+const PATIENCE = "1 second";
 
 /** The page: at most one open file, and what the user chose for all files. */
 export class Workbench {
   session = $state.raw<Session>();
   /** The file that the browser could not read. */
-  unread = $state<string>();
+  unread = $state.raw<Fact>();
+  /** Whether the document from before a reload is on its way. */
+  isRestoring = $state(true);
   proportional = $state(false);
   isDark = $state(false);
 
@@ -17,55 +32,90 @@ export class Workbench {
   #opening: Fiber.Fiber<void> | undefined;
 
   /**
-   * Edits that the user gives up do not come back when the same file opens again. The page shows
-   * the closed file until the next one is ready.
+   * Closes the open file, whose edits stay in the list of files. If the browser cannot store them,
+   * the user decides. Returns whether the page can go on.
    */
+  readonly #leave = Effect.gen({ self: this }, function* () {
+    const { session } = this;
+    if (!session) return true;
+    const isSafe =
+      !session.view.edited ||
+      session.view.access !== "write" ||
+      (yield* Effect.isSuccess(Effect.timeout(session.flush, PATIENCE)));
+    if (!isSafe && !globalThis.confirm("Discard edits?")) return false;
+    const { id } = session.view;
+    const closing = yield* Effect.forkDetach(
+      Effect.andThen(session.close, session.isUnused ? Effect.ignore(remove(id)) : Effect.void),
+      { startImmediately: true },
+    );
+    yield* Effect.ignore(Effect.timeout(Fiber.join(closing), PATIENCE));
+    return true;
+  });
+
+  /** The page shows the closed file until the next one is ready. */
   readonly #replace = Effect.fnUntraced(
     { self: this },
     function* (opening: Opening) {
-      if (this.session) {
-        const { id, edited, access } = this.session.view;
-        const discards = edited && access === "write";
-        if (discards && !globalThis.confirm("Discard edits?")) return;
-        yield* this.session.close;
-        if (discards) yield* Effect.ignore(remove(id));
-      }
+      if (!(yield* this.#leave)) return;
       this.session = yield* Effect.interruptible(openSession(opening)).pipe(
         Effect.onError(() => Effect.sync(() => (this.session = undefined))),
-        Effect.tapError(() => this.#refuse(opening.name)),
+        Effect.tapError((error) =>
+          this.#refuse(opening.name, error instanceof FileError ? error.reason : "failed"),
+        ),
       );
       this.unread = undefined;
     },
     Effect.uninterruptible,
   );
 
-  #refuse(name: string) {
+  #refuse(name: string, reason: FileReason) {
     return Effect.sync(() => {
-      this.unread = name;
+      const fact = unreadFact(name, reason);
+      if (this.session) this.session.files.tell(fact);
+      else this.unread = fact;
     });
   }
 
-  #open<E>(reading: Effect.Effect<Opening, E>) {
+  #go<E>(next: Effect.Effect<void, E>) {
     const before = this.#opening;
     this.#opening = Effect.runFork(
-      Effect.andThen(
-        before ? Fiber.interrupt(before) : Effect.void,
-        Effect.ignore(Effect.flatMap(reading, this.#replace)),
-      ),
+      Effect.andThen(before ? Fiber.interrupt(before) : Effect.void, Effect.ignore(next)),
     );
   }
 
-  /** Goes on with the document that this tab had before a reload, or else with the last one. */
+  #open<E>(reading: Effect.Effect<Opening, E>) {
+    this.#go(Effect.flatMap(reading, this.#replace));
+  }
+
+  /** Goes on with the document that this tab had before a reload. */
   restore = () => {
-    const mine = remembered();
-    const last = Effect.map(recent, (all) => all.find(({ id }) => id === mine) ?? all[0]);
-    this.#open(
-      Effect.map(Effect.flatMap(last, Effect.fromNullishOr), ({ id, name }) => ({
-        name,
-        source: id,
-      })),
+    const tab = remembered();
+    const mine = Effect.flatMap(recent, (all) =>
+      Effect.fromNullishOr(all.find(({ id }) => id === tab?.id)),
     );
+    const opening = Effect.map(mine, ({ id, name }) => ({
+      name,
+      source: id,
+      recovers: tab?.hasLeft === false,
+    }));
+    const done = Effect.sync(() => (this.isRestoring = false));
+    this.#go(Effect.ensuring(tab ? Effect.flatMap(opening, this.#replace) : Effect.void, done));
   };
+
+  /** Goes back to the list of files. */
+  close() {
+    this.#go(
+      Effect.map(this.#leave, (hasLeft) => {
+        if (!hasLeft) return;
+        this.session = undefined;
+        forget();
+      }).pipe(Effect.uninterruptible),
+    );
+  }
+
+  open(id: DocumentId, name: string) {
+    this.#open(Effect.succeed({ name, source: id }));
+  }
 
   create() {
     const name = "new.rdl";
@@ -90,14 +140,28 @@ export class Workbench {
     );
   }
 
+  pick() {
+    Effect.runFork(
+      pick.pipe(
+        Effect.map((source) => this.#read(source)),
+        Effect.catchTags({
+          Cancelled: () => Effect.void,
+          FileError: ({ reason }) => this.#refuse("", reason),
+        }),
+      ),
+    );
+  }
+
+  drop(items: DataTransferItemList) {
+    Effect.runFork(Effect.map(dropped(items), (source) => source && this.#read(source)));
+  }
+
   /** Reads the file first, because one that cannot open must not close another one. */
-  read(source: File | null | undefined) {
-    if (!source) return;
+  #read(source: FileSystemFileHandle | File) {
     const { name } = source;
-    const readable = Effect.tryPromise(async () =>
-      new TextDecoder("utf-8", { fatal: true }).decode(await source.arrayBuffer()),
-    ).pipe(Effect.tapError(() => this.#refuse(name)));
-    this.#open(Effect.as(readable, { name, source }));
+    const refuse = ({ reason }: FileError) => this.#refuse(name, reason);
+    const readable = Effect.tapError(check(source), refuse);
+    this.#open(Effect.as(readable, { name, source, recovers: true }));
   }
 
   /** A choice that equals the system follows it again. */

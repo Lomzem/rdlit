@@ -59,7 +59,7 @@ test("the save dialog empties the file before the page can read it", async ({ pa
   await answerDialogs(page, file);
   await page.mouse.click(10, 10);
   const size = await page.evaluate(async () => {
-    const handle = await showSaveFilePicker({ suggestedName: "new.rdl" });
+    const handle = await showSaveFilePicker({ suggestedName: "new.rdl", types: [] });
     return (await handle.getFile()).size;
   });
   expect(size).toBe(0);

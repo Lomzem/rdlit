@@ -2,6 +2,8 @@ import { Effect } from "effect";
 import { Cancelled, FileError, nameOf, type FileReason } from "./errors.ts";
 import { tellEveryone } from "./tabs.ts";
 
+const SUFFIX = ".rdl";
+const TYPES = [{ description: "SystemRDL", accept: { "text/plain": [SUFFIX] } }];
 const BOM = "\uFEFF";
 const READ_LIMIT = 5000;
 /** Shorter than the time that another tab waits to take over, because a look holds it up. */
@@ -195,6 +197,7 @@ function picked<A>(run: () => Promise<A>) {
 const pickWithInput = Effect.callback<File, Cancelled>((resume) => {
   const input = document.createElement("input");
   input.type = "file";
+  input.accept = SUFFIX;
   input.addEventListener("cancel", () => resume(Effect.fail(new Cancelled())));
   input.addEventListener("change", () => {
     const file = input.files?.[0];
@@ -207,10 +210,22 @@ const pickWithInput = Effect.callback<File, Cancelled>((resume) => {
 export const pick: Effect.Effect<FileSystemFileHandle | File, Cancelled | FileError> = Effect.gen(
   function* () {
     if (!("showOpenFilePicker" in globalThis)) return yield* pickWithInput;
-    const [handle] = yield* picked(() => showOpenFilePicker());
+    const [handle] = yield* picked(() => showOpenFilePicker({ types: TYPES }));
     return handle;
   },
 );
+
+async function sourceOf(item: DataTransferItem) {
+  const file = item.getAsFile();
+  const handle = await item.getAsFileSystemHandle?.().catch(() => null);
+  return handle instanceof FileSystemFileHandle ? handle : (file ?? undefined);
+}
+
+/** The first file that the user dropped. Call it before the end of the event. */
+export function dropped(items: DataTransferItemList) {
+  const item = Array.from(items).find(({ kind }) => kind === "file");
+  return Effect.promise(async () => item && sourceOf(item));
+}
 
 export function saveTarget() {
   return "showSaveFilePicker" in globalThis ? "dialog" : "download";
@@ -219,7 +234,7 @@ export function saveTarget() {
 /** A handle that the user chose, or nothing where the browser can only download. */
 export function pickTarget(suggestedName: string) {
   return saveTarget() === "dialog"
-    ? picked(() => showSaveFilePicker({ suggestedName }))
+    ? picked(() => showSaveFilePicker({ suggestedName, types: TYPES }))
     : Effect.succeed(undefined);
 }
 
