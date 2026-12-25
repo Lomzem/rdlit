@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { roundsOf, scratch } from "../../../../tests/base/git.ts";
@@ -15,6 +15,9 @@ import {
   RANDOM_FILE,
 } from "../../../../tests/base/random-repository.ts";
 import { Repository } from "./repository.ts";
+
+// Each test starts git many times, which is slow on a busy machine.
+setDefaultTimeout(60_000);
 
 const SEED = Number(process.env.SEED ?? 0);
 const SEEDS = Array.from({ length: roundsOf(1, 15) }, (_, index) => SEED + index);

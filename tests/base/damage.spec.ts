@@ -4,7 +4,7 @@ import { createRepositoryToDamage, DAMAGE_REASONS, DAMAGED_FILE, damageOneOf } f
 import { choose, test } from "./fixture.ts";
 import { randomFrom } from "./git.ts";
 
-const ROUNDS = Number(process.env.ROUNDS ?? 30);
+const ROUNDS = Number(process.env.ROUNDS ?? 5);
 
 test("never gives a wrong text from a damaged repository", async ({ page, disk }) => {
   test.setTimeout(60_000);

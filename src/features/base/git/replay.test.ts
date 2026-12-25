@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, mock, setDefaultTimeout, spyOn, test } from "bun:test";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -13,6 +13,9 @@ import {
 } from "../../../../tests/base/moments.ts";
 import { tracesOf } from "../../../../tests/base/traces.ts";
 import { Repository } from "./repository.ts";
+
+// Each test starts git many times, which is slow on a busy machine.
+setDefaultTimeout(60_000);
 
 const OBJECTS = ".git/objects";
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -46,6 +49,11 @@ type Asked = State["asked"][number];
 const seed = Number(process.env.SEED ?? 1);
 const turn = () => new Promise((resolve) => setImmediate(resolve));
 
+const { subtle } = crypto;
+const digest = subtle.digest.bind(subtle);
+/** The hashes that run in other threads. They take any number of turns. */
+let hashes = 0;
+
 let git: Git;
 /** The commits of the revisions. They have no file, so a request reads one object. */
 let ids: string[] = [];
@@ -53,6 +61,12 @@ const packed = new Map<string, readonly (readonly [string, Uint8Array<ArrayBuffe
 const files = new Map<string, Uint8Array<ArrayBuffer>>();
 
 beforeAll(() => {
+  spyOn(subtle, "digest").mockImplementation((algorithm, data) => {
+    hashes += 1;
+    return digest(algorithm, data).finally(() => {
+      hashes -= 1;
+    });
+  });
   git = Git.init(scratch("replay"));
   ids = [0, 1, 2].map((revision) =>
     git
@@ -61,7 +75,10 @@ beforeAll(() => {
       .trim(),
   );
 });
-afterAll(() => rmSync(git.directory, { recursive: true }));
+afterAll(() => {
+  mock.restore();
+  rmSync(git.directory, { recursive: true });
+});
 
 function once<A>(all: Map<string, A>, key: string, make: () => A) {
   const value = all.get(key) ?? make();
@@ -220,7 +237,7 @@ class Replay {
   /** Two requests that need one pack wait for the same operation, and only one of them holds it. */
   async #quiet(lane: Lane) {
     const others = this.#lanes.filter((other) => other !== lane);
-    for (let turns = 0; !lane.isQuiet; turns += 1) {
+    for (let turns = 0; !lane.isQuiet; turns = hashes > 0 ? 0 : turns + 1) {
       const isShared = others.some(({ held }) => held.some(({ step }) => step === "pack"));
       if (isShared && turns > 20) return;
       await turn();
@@ -305,20 +322,16 @@ async function follow(states: readonly State[]) {
   return reached;
 }
 
-test.skipIf(!thorough)(
-  "takes the steps of spec/Base.tla to the same answers",
-  async () => {
-    const count = roundsOf(0, 3000);
-    const variables = ["ref", "loose", "packs", "asked"];
-    const traces = await tracesOf({ seed, count, depth: 80, variables });
-    const reached = new Set<string>();
-    for (const trace of traces) {
-      const states = Schema.decodeUnknownSync(Schema.Array(State))(trace);
-      for (const place of await follow(states)) reached.add(place);
-    }
-    const steps = ["ref", "packed", "pack", "loose", "look", "list", "stat"];
-    const answers = ["text", "missing", "changed", "same", "other"];
-    expect([...reached].toSorted()).toEqual([...steps, ...answers].toSorted());
-  },
-  60_000,
-);
+test.skipIf(!thorough)("takes the steps of spec/Base.tla to the same answers", async () => {
+  const count = roundsOf(0, 3000);
+  const variables = ["ref", "loose", "packs", "asked"];
+  const traces = await tracesOf({ seed, count, depth: 80, variables });
+  const reached = new Set<string>();
+  for (const trace of traces) {
+    const states = Schema.decodeUnknownSync(Schema.Array(State))(trace);
+    for (const place of await follow(states)) reached.add(place);
+  }
+  const steps = ["ref", "packed", "pack", "loose", "look", "list", "stat"];
+  const answers = ["text", "missing", "changed", "same", "other"];
+  expect([...reached].toSorted()).toEqual([...steps, ...answers].toSorted());
+});

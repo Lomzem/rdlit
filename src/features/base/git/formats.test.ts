@@ -1,9 +1,12 @@
-import { afterAll, expect, test } from "bun:test";
-import { appendFileSync, rmSync, writeFileSync } from "node:fs";
+import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
+import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Git, scratch } from "../../../../tests/base/git.ts";
 import { answerTo, Disk, handlesOn, snapshotOf } from "../../../../tests/base/moments.ts";
 import { Repository } from "./repository.ts";
+
+// Each test starts git many times, which is slow on a busy machine.
+setDefaultTimeout(60_000);
 
 const FILE = "rtl/regs.rdl";
 const OLD = "addrmap old {};\n";
@@ -77,6 +80,21 @@ const SHAPES: Readonly<Record<string, Shape>> = {
       git.run("config", "core.useReplaceRefs", "false");
     },
     text: NEW,
+  },
+  worktree: {
+    make: (at) => void twoCommits(`${at}-source`).run("worktree", "add", "-q", "-b", "w", at),
+    reason: "linked",
+  },
+  "no repository": {
+    make: (at) => new Git(at).write(FILE, NEW),
+    reason: "no-repository",
+  },
+  "empty .git directory": {
+    make: (at) => {
+      new Git(at).write(FILE, NEW);
+      mkdirSync(join(at, ".git"));
+    },
+    reason: "no-repository",
   },
   submodule: {
     make: (at) => {

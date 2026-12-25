@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { Effect } from "effect";
@@ -14,6 +14,9 @@ import {
 } from "../../../../tests/base/moments.ts";
 import type { NoBase } from "../errors.ts";
 import { Repository } from "./repository.ts";
+
+// Each test starts git many times, which is slow on a busy machine.
+setDefaultTimeout(60_000);
 
 const FILE = "regs.rdl";
 const HEAD = { ref: "HEAD" };
@@ -141,7 +144,7 @@ test("answers with a version of that moment, whenever git takes its steps", asyn
       expect(right, `round ${round}, states ${from} to ${disk.now}`).toContain(given[index] ?? "");
     });
   }
-}, 60_000);
+});
 
 test("tells a lost permission from a missing object, and works again after it", async () => {
   for (const now of [0, states.length - 1]) {
@@ -191,24 +194,20 @@ function repackedAs(
 test.each([
   { names: "new", packs: ["a", "b", "c", "d", "e", "f"] },
   { names: "the same", packs: ["a", "a", "a", "a", "a", "a"] },
-])(
-  "finds the text when git repacks again and again under $names names",
-  async ({ packs }) => {
-    const packed = packs.map((name) => repackedAs(name));
-    const whole = new Disk(packed);
-    const text = await answerTo(textFrom(openOn(whole)));
-    expect(heads.map((head) => head.text)).toContain(text);
-    for (let first = 1; first <= whole.operations; first += 1) {
-      for (let pace = 0; pace <= SLOWEST_PACE; pace += 1) {
-        const disk = new Disk(packed);
-        disk.changes = packed.slice(1).map((_, index) => first + index * pace);
-        const given = await answerTo(textFrom(openOn(disk)));
-        expect(given, `at ${first}, then ${pace}`).toBe(text);
-      }
+])("finds the text when git repacks again and again under $names names", async ({ packs }) => {
+  const packed = packs.map((name) => repackedAs(name));
+  const whole = new Disk(packed);
+  const text = await answerTo(textFrom(openOn(whole)));
+  expect(heads.map((head) => head.text)).toContain(text);
+  for (let first = 1; first <= whole.operations; first += 1) {
+    for (let pace = 0; pace <= SLOWEST_PACE; pace += 1) {
+      const disk = new Disk(packed);
+      disk.changes = packed.slice(1).map((_, index) => first + index * pace);
+      const given = await answerTo(textFrom(openOn(disk)));
+      expect(given, `at ${first}, then ${pace}`).toBe(text);
     }
-  },
-  60_000,
-);
+  }
+});
 
 test("finds the text while git deletes the directory of a loose object with the same first digits", async () => {
   const id = heads[states.indexOf(packedState())]?.id ?? "";

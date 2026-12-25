@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, readdirSync, truncateSync } from "node:fs";
+import { chmodSync, readdirSync, truncateSync } from "node:fs";
 import { join } from "node:path";
 import { expect } from "@playwright/test";
 import { choose, test } from "./fixture.ts";
@@ -33,21 +33,6 @@ const SHAPES: Readonly<
       return "re\u0301gs.rdl";
     },
     gives: { text: NEW },
-  },
-  worktree: {
-    make: (at) => void twoCommits(`${at}-source`).run("worktree", "add", "-q", "-b", "w", at),
-    gives: { reason: "linked" },
-  },
-  "no repository": {
-    make: (at) => new Git(at).write(FILE, NEW),
-    gives: { reason: "no-repository" },
-  },
-  "empty .git directory": {
-    make: (at) => {
-      new Git(at).write(FILE, NEW);
-      mkdirSync(join(at, ".git"));
-    },
-    gives: { reason: "no-repository" },
   },
   "pack of more than 1 GiB": {
     make: (at) => {
