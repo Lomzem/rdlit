@@ -83,11 +83,8 @@ function declaredIn(sheet: Sheet | undefined, drift: Drift, { node, field }: Dec
   const isField = field >= 0;
   const own = drift.spanInText(isField ? sheet.fieldSpan(node, field) : sheet.span(node));
   const type = drift.spanInText(isField ? sheet.fieldTypeSpan(node, field) : sheet.typeSpan(node));
-  const name = isField ? sheet.field(node, field).name.replace(/\[.*$/u, "") : sheet.name(node);
-  const instance = sheet
-    .usesOf({ node, field })
-    .findIndex((use) => use.node === node && use.field === field);
-  return own && type && { own, type, name, instance };
+  const place = { node, field };
+  return own && type && { own, type, name: sheet.nameOf(place), around: sheet.around(place) };
 }
 
 class WorkerFailed extends Data.TaggedError("WorkerFailed")<{

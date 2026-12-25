@@ -44,7 +44,7 @@ function declared(sheet: Sheet, path: string) {
     own: isField ? sheet.fieldSpan(node, field) : sheet.span(node),
     type: isField ? sheet.fieldTypeSpan(node, field) : sheet.typeSpan(node),
     name: path.split(".").at(-1) ?? "",
-    instance: sheet.usesOf(found).findIndex((use) => use.node === node && use.field === field),
+    around: sheet.around(found),
   };
 }
 

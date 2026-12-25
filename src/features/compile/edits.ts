@@ -19,8 +19,8 @@ export interface Declared {
   /** The same place as `own`, or the named type. */
   readonly type: Span;
   readonly name: string;
-  /** Which one it is of those that the same text makes, for example in two uses of a type. */
-  readonly instance: number;
+  /** The path of what is around it. Two uses of a type have the same text, but not the same path. */
+  readonly around: string;
 }
 
 export type PropertyValue =
@@ -280,6 +280,17 @@ function instancesAt(analysis: Analysis | undefined, starts: ReadonlySet<number>
   return found;
 }
 
+/** The library starts a path with the file's own map, which has no row. */
+function aroundOf({ path }: Instance) {
+  return path.split(".").slice(1, -1).join(".");
+}
+
+function instanceOf(instances: readonly Instance[], at: Declared | undefined) {
+  const inside = instances.filter((instance) => aroundOf(instance) === at?.around);
+  // A macro can make several instances at one place.
+  return inside.find(({ name }) => name === at?.name) ?? inside[0];
+}
+
 /** An assignment from outside the type wins over it, so the edit changes that one. */
 function overrideOf(
   nodes: readonly SyntaxNode[],
@@ -399,7 +410,7 @@ export function commandsOf(
   const commands = joined(
     edits.map((edit, index) => {
       const one = found[index];
-      const shown = one && instances.get(one.instance.range.start)?.[edit.at?.instance ?? 0];
+      const shown = one && instanceOf(instances.get(one.instance.range.start) ?? [], edit.at);
       if (edit.at && !one) return STALE;
       if (edit.kind === "addRegister") return insertRegister(source, edit, shown);
       if (!one) return STALE;

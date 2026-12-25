@@ -30,12 +30,13 @@ function hasEffect(edit: MapEdit, sheet: Sheet, changes: readonly Change[]) {
   if (edit.kind === "delete" || edit.kind === "addField" || edit.kind === "addRegister")
     return true;
   const own = moved(edit.at.own, changes);
-  const found = own && sheet.usesAt(own.from)[edit.at.instance];
+  const name = edit.kind === "name" ? edit.name : edit.at.name;
+  const found = own && sheet.useAt(own.from, { around: edit.at.around, name });
   if (!found) return false;
   const { node, field: index } = found;
   const field = index < 0 ? undefined : sheet.field(node, index);
   if (edit.kind === "name") {
-    return (field?.name.replace(/\[.*$/u, "") ?? sheet.name(node)) === edit.name;
+    return sheet.nameOf(found) === edit.name;
   }
   if (edit.kind === "offset") return sheet.offset(node) === edit.offset;
   if (edit.kind === "bits") {

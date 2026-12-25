@@ -352,10 +352,28 @@ export class Sheet {
     return names.find((name) => name.split("@")[0] === property);
   }
 
-  /** All that the declaration at a place of the compiled text makes. */
-  usesAt(position: number): readonly Declaration[] {
+  /** `PORT.Q0`, or nothing for the map of the whole file. */
+  path(node: number): string {
+    if (node < 0) return "";
+    const around = this.path(this.parent(node));
+    return around === "" ? this.name(node) : `${around}.${this.name(node)}`;
+  }
+
+  /** The path of what is around a register or a field. */
+  around({ node, field }: Declaration) {
+    return this.path(field < 0 ? this.parent(node) : node);
+  }
+
+  /** The name in the text, so without the dimensions. */
+  nameOf({ node, field }: Declaration) {
+    return field < 0 ? this.name(node) : this.field(node, field).name.replace(/\[.*$/u, "");
+  }
+
+  /** What the declaration at a place of the compiled text makes there. */
+  useAt(position: number, { around, name }: { readonly around: string; readonly name: string }) {
     const found = this.declarationsAt(position, 1)[0];
-    return found ? this.usesOf(found) : [];
+    const uses = found ? this.usesOf(found).filter((use) => this.around(use) === around) : [];
+    return uses.find((use) => this.nameOf(use) === name) ?? uses[0];
   }
 
   /** All that the same part of the text makes, for example in two uses of a type. */
