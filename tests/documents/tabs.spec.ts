@@ -154,11 +154,7 @@ for (const busy of ["saves", "stores"]) {
         await rdlit.gate.fileStepAt("opening");
       }
     }, busy);
-    const isAwaited = () =>
-      page.evaluate(
-        async (known) => (await rdlit.gate.awaitedLocks()).includes(`rdlit:write:${known}`),
-        id,
-      );
+    const isAwaited = () => page.evaluate((known) => rdlit.gate.isWriterAwaited(known), id);
     void reader.evaluate(() => shared.takeOver()).catch(() => undefined);
     await expect.poll(isAwaited).toBe(true);
     if (busy === "stores") {
@@ -213,30 +209,6 @@ test("a tab that takes over has the edits that it was not told about yet", async
     return { before, outcome: await shared.takeOver(), text: shared.text() };
   });
   expect(taken).toEqual({ before: "text", outcome: "ok", text: "last text" });
-});
-
-test("a writer keeps the document when the other tab closes during the last store", async ({
-  page,
-}) => {
-  const { reader } = await openTwice(page);
-  await page.evaluate(() => {
-    rdlit.gate.holdTransactions();
-    shared.insert(0, "a ");
-  });
-  void reader.evaluate(() => shared.takeOver()).catch(() => undefined);
-  await page.evaluate(() => rdlit.until(shared, ({ access }) => access !== "write"));
-  await reader.close();
-  const result = await page.evaluate(async () => {
-    const lock = `rdlit:write:${shared.view().id}`;
-    for (;;) {
-      const { pending = [] } = await navigator.locks.query();
-      if (!pending.some(({ name }) => name === lock)) break;
-    }
-    rdlit.gate.commitAll();
-    await rdlit.until(shared, ({ access }) => access === "write");
-    return shared.insert(0, "b ");
-  });
-  expect(result).toBe("ok");
 });
 
 test("an edit inside a listener comes after the current update", async ({ page }) => {
@@ -375,21 +347,10 @@ test("a tab that closes while it takes over leaves the document free", async ({ 
   expect(result).toEqual({ writes: 0, others: ["TakeOverRefused:closed"] });
   const access = await page.evaluate(async (known) => {
     await shared.close();
-    const { held = [] } = await navigator.locks.query();
-    const isTaken = held.some(({ name }) => name === `rdlit:write:${known}`);
+    const isTaken = await rdlit.gate.hasWriter(known);
     return { isTaken, outcome: await (await rdlit.open(known)).takeOver() };
   }, id);
   expect(access).toEqual({ isTaken: false, outcome: "ok" });
-});
-
-test("the view tells whether another tab writes", async ({ page }) => {
-  const { reader } = await openTwice(page);
-  const access = () => reader.evaluate(() => shared.view().access);
-  expect(await access()).toBe("read");
-  await page.evaluate(() => shared.close());
-  await expect.poll(access).toBe("free");
-  expect(await reader.evaluate(() => shared.takeOver())).toBe("ok");
-  expect(await access()).toBe("write");
 });
 
 test("a tab that took a free document over never shows it as free again", async ({ page }) => {
@@ -452,9 +413,7 @@ test("a reading tab follows a save to a file of the same name and text", async (
   await page.waitForTimeout(200);
   await page.evaluate(() => shared.close());
   const disk = await reader.evaluate(async ([first, second]) => {
-    await new Promise((resolve) => {
-      indexedDB.deleteDatabase("rdlit").addEventListener("success", resolve);
-    });
+    await rdlit.gate.deleteStorage();
     await rdlit.until(shared, ({ storage }) => storage.state === "stale");
     await shared.takeOver();
     shared.insert(0, "new ");

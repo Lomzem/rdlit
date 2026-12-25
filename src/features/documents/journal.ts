@@ -4,8 +4,7 @@ import { isSameFile } from "./disk.ts";
 import { StorageError } from "./errors.ts";
 import {
   chainOf,
-  MAIN_FILE,
-  replay,
+  replayAll,
   splicesOf,
   stacksOf,
   timelineOf,
@@ -18,7 +17,7 @@ import { textFrom, type Page, type Text } from "./text.ts";
 const STEPS_IN_BLOCK = 1024;
 /** Other documents open at a whole number of milliseconds. */
 const JUST_BEFORE = 0.5;
-const ALL: StoreName[] = ["documents", "files", "snapshots", "steps", "pages", "journal"];
+const ALL: StoreName[] = ["documents", "snapshots", "steps", "pages", "journal"];
 
 export type DocumentId = typeof DocumentId.Type;
 export const DocumentId = Schema.String.pipe(Schema.brand("DocumentId"));
@@ -32,21 +31,15 @@ const Rows = Schema.Array(Schema.Unknown);
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const Pages = Schema.Array(Count);
 
-const DocumentRow = Schema.Struct({
-  id: DocumentId,
-  main: Schema.Number,
-  opened: Schema.Number,
-});
-
 const VersionRow = Schema.Struct({
   hash: Schema.String,
   position: Schema.Number,
   pages: Pages,
 });
 
-const FileRow = Schema.Struct({
-  document: DocumentId,
-  file: Schema.Number,
+const DocumentRow = Schema.Struct({
+  id: DocumentId,
+  opened: Schema.Number,
   version: Schema.Number,
   name: Schema.String,
   bom: Schema.Boolean,
@@ -63,16 +56,11 @@ const SnapshotRow = Schema.Struct({
   done: Count,
   floor: Count,
   group: Schema.optional(Schema.String),
-  files: Schema.Array(Schema.Struct({ file: Schema.Number, pages: Pages })),
+  pages: Pages,
 });
 
 const Splices = Schema.Array(
-  Schema.Struct({
-    file: Schema.Number,
-    at: Schema.Number,
-    removed: Schema.String,
-    inserted: Schema.String,
-  }),
+  Schema.Struct({ at: Schema.Number, removed: Schema.String, inserted: Schema.String }),
 );
 
 const StepsRow = Schema.Struct({
@@ -159,16 +147,6 @@ function entryOf({ seq, entry }: typeof JournalRow.Type): Entry {
   return { seq, ...entry };
 }
 
-const replayAll = Effect.fnUntraced(function* (history: History, entries: readonly Entry[]) {
-  let current = history;
-  for (const entry of entries) {
-    const move = replay(current, entry);
-    if (move === undefined) return yield* DAMAGED;
-    current = move.history;
-  }
-  return current;
-});
-
 function blocksOf(steps: readonly Step[]) {
   return Map.groupBy(steps, ({ first }) => Math.floor(first / STEPS_IN_BLOCK));
 }
@@ -178,7 +156,7 @@ export const load = Effect.fnUntraced(function* (database: IDBDatabase, id: Docu
   const rows = yield* transact(database, ALL, "readonly", (transaction) => {
     const from = (name: StoreName) => transaction.objectStore(name);
     return Promise.all([
-      answer(from("files").get([id, MAIN_FILE])),
+      answer(from("documents").get(id)),
       answer(from("snapshots").get(id)),
       answer(from("steps").getAll(every)),
       answer(from("pages").getAll(every)),
@@ -186,18 +164,17 @@ export const load = Effect.fnUntraced(function* (database: IDBDatabase, id: Docu
     ]);
   });
   if (rows[0] === undefined && rows[1] === undefined) return undefined;
-  const file = yield* read(FileRow, rows[0]);
+  const { id: _id, opened: _opened, ...file } = yield* read(DocumentRow, rows[0]);
   const snapshot = yield* read(SnapshotRow, rows[1]);
   const stepRows = yield* read(Schema.Array(StepsRow), rows[2]);
   const pageRows = yield* read(Schema.Array(PageRow), rows[3]);
   const journal = yield* read(Schema.Array(JournalRow), rows[4]);
 
   const numbered = new Map(pageRows.map(({ page, text }) => [page, { text }]));
-  const main = snapshot.files.find((entry) => entry.file === MAIN_FILE)?.pages;
+  const { pages: main, steps: total, done } = snapshot;
   const needed = [main, file.base?.pages, file.writing?.pages].flatMap((pages) => pages ?? []);
   const count = stepRows.reduce((sum, { steps }) => sum + steps.length, 0);
-  const { steps: total, done } = snapshot;
-  if (!main || count !== total || done > total || needed.some((page) => !numbered.has(page))) {
+  if (count !== total || done > total || needed.some((page) => !numbered.has(page))) {
     return yield* DAMAGED;
   }
   const textOfPages = (pages: readonly number[]) =>
@@ -211,18 +188,17 @@ export const load = Effect.fnUntraced(function* (database: IDBDatabase, id: Docu
     ]),
   );
   const steps = [...blocks.values()].flat();
-  const history = yield* replayAll(
-    {
-      text: textOfPages(main),
-      revision: snapshot.seq,
-      floor: snapshot.floor,
-      group: snapshot.group,
-      ...stacksOf(steps, done),
-    },
-    journal.map(entryOf),
-  );
+  const history: History = {
+    text: textOfPages(main),
+    revision: snapshot.seq,
+    floor: snapshot.floor,
+    group: snapshot.group,
+    ...stacksOf(steps, done),
+  };
+  const moves = replayAll(history, journal.map(entryOf));
+  if (moves === undefined) return yield* DAMAGED;
   return {
-    history,
+    history: moves.at(-1)?.history ?? history,
     file: { ...file, base: version(file.base), writing: version(file.writing) },
     stored: {
       seq: snapshot.seq,
@@ -239,15 +215,15 @@ export const loadAfter = Effect.fnUntraced(function* (
   id: DocumentId,
   { history: { revision }, file }: Loaded,
 ) {
-  const stores: StoreName[] = ["files", "snapshots", "journal"];
+  const stores: StoreName[] = ["documents", "snapshots", "journal"];
   const rows = yield* transact(database, stores, "readonly", (transaction) =>
     Promise.all([
-      answer(transaction.objectStore("files").get([id, MAIN_FILE])),
+      answer(transaction.objectStore("documents").get(id)),
       answer(transaction.objectStore("snapshots").get(id)),
       answer(transaction.objectStore("journal").getAll(rowsAfter(id, revision))),
     ]),
   );
-  const row = yield* read(Schema.UndefinedOr(FileRow), rows[0]);
+  const row = yield* read(Schema.UndefinedOr(DocumentRow), rows[0]);
   const snapshot = yield* read(Schema.UndefinedOr(SnapshotRow), rows[1]);
   const journal = yield* read(Schema.Array(JournalRow), rows[2]);
   if (!snapshot || snapshot.seq > revision || row?.version !== file.version) return undefined;
@@ -267,8 +243,11 @@ export interface Unsaved {
   readonly fileChanged: boolean;
   readonly entries: readonly Entry[];
   readonly compact: boolean;
-  /** Documents that lose their file to this one. They follow it in the list. */
-  readonly displaced: readonly DocumentId[];
+  /**
+   * Documents that lose their file to this one. They follow it in the list. Without this answer,
+   * nothing is stored if storage lost the document, because another one can have the file.
+   */
+  readonly displaced: readonly DocumentId[] | undefined;
 }
 
 function sameSteps(left: readonly Step[], right: readonly Step[] | undefined) {
@@ -276,14 +255,15 @@ function sameSteps(left: readonly Step[], right: readonly Step[] | undefined) {
 }
 
 /**
- * Writes the entries, or a snapshot that replaces the journal. Storage that lost the document gets
- * all of it again. Repeating a transaction whose result is unknown stores the same rows.
+ * Writes the entries, or a snapshot that replaces the journal. Repeating a transaction whose result
+ * is unknown stores the same rows.
  */
 export function store(database: IDBDatabase, unsaved: Unsaved, stored: Stored) {
   const { id, history, file, entries } = unsaved;
   return transact(database, ALL, "readwrite", async (transaction) => {
     const into = (name: StoreName) => transaction.objectStore(name);
     const known = (await answer(into("snapshots").count(id))) !== 0;
+    if (!known && !unsaved.displaced) return undefined;
     const before = known ? stored : NOTHING_STORED;
     const compact = unsaved.compact || !known;
 
@@ -304,19 +284,17 @@ export function store(database: IDBDatabase, unsaved: Unsaved, stored: Stored) {
         pages: numbersOf(version.text),
       };
 
-    for (const other of unsaved.displaced) {
-      const document = await answer(into("documents").get(other));
-      const row = await answer(into("files").get([other, MAIN_FILE]));
-      if (!Schema.is(DocumentRow)(document) || !Schema.is(FileRow)(row)) continue;
-      into("documents").put({ ...document, opened: unsaved.opened - JUST_BEFORE });
+    for (const other of unsaved.displaced ?? []) {
+      const row = await answer(into("documents").get(other));
+      if (!Schema.is(DocumentRow)(row)) continue;
       const { handle: _handle, writing: _writing, ...rest } = row;
-      into("files").put({ ...rest, version: versionAfter(row.version) });
+      const opened = unsaved.opened - JUST_BEFORE;
+      into("documents").put({ ...rest, opened, version: versionAfter(row.version) });
     }
     if (unsaved.fileChanged || !known) {
-      into("documents").put({ id, main: MAIN_FILE, opened: unsaved.opened });
-      into("files").put({
-        document: id,
-        file: MAIN_FILE,
+      into("documents").put({
+        id,
+        opened: unsaved.opened,
         version: file.version,
         name: file.name,
         bom: file.bom,
@@ -353,34 +331,25 @@ export function store(database: IDBDatabase, unsaved: Unsaved, stored: Stored) {
       done,
       floor: history.floor,
       ...(history.group !== undefined && { group: history.group }),
-      files: [{ file: MAIN_FILE, pages: numbersOf(history.text) }],
+      pages: numbersOf(history.text),
     });
     into("journal").delete(everyRowOf(id));
     return { seq: history.revision, pages, nextPage, blocks };
   });
 }
 
-const everyFile = Effect.fnUntraced(function* (database: IDBDatabase) {
-  const rows = yield* transact(database, ["documents", "files"], "readonly", (transaction) =>
-    Promise.all([
-      answer(transaction.objectStore("documents").getAll()),
-      answer(transaction.objectStore("files").getAll()),
-    ]),
+const everyDocument = Effect.fnUntraced(function* (database: IDBDatabase) {
+  const stored = yield* transact(database, ["documents"], "readonly", (transaction) =>
+    answer(transaction.objectStore("documents").getAll()),
   );
   // One damaged row must not hide the other documents.
-  const documents = (yield* read(Rows, rows[0])).filter(Schema.is(DocumentRow));
-  const files = (yield* read(Rows, rows[1])).filter(Schema.is(FileRow));
-  return documents
-    .toSorted((left, right) => right.opened - left.opened)
-    .flatMap(({ id, main, opened }) => {
-      const file = files.find((row) => row.document === id && row.file === main);
-      return file ? [{ id, opened: new Date(opened), file }] : [];
-    });
+  const rows = (yield* read(Rows, stored)).filter(Schema.is(DocumentRow));
+  return rows.toSorted((left, right) => right.opened - left.opened);
 });
 
 export const list = Effect.fnUntraced(function* (database: IDBDatabase) {
-  const found = yield* everyFile(database);
-  return found.map(({ id, opened, file }): Summary => ({ id, opened, name: file.name }));
+  const rows = yield* everyDocument(database);
+  return rows.map(({ id, name, opened }): Summary => ({ id, name, opened: new Date(opened) }));
 });
 
 /** The last opened document first. */
@@ -389,8 +358,8 @@ export const findByHandle = Effect.fnUntraced(function* (
   handle: FileSystemFileHandle,
 ) {
   const found: DocumentId[] = [];
-  for (const { id, file } of yield* everyFile(database)) {
-    if (yield* isSameFile(handle, file.handle)) found.push(id);
+  for (const row of yield* everyDocument(database)) {
+    if (yield* isSameFile(handle, row.handle)) found.push(row.id);
   }
   return found;
 });
@@ -401,16 +370,15 @@ export const findByVersion = Effect.fnUntraced(function* (
   name: string,
   hash: string,
 ) {
-  const found = yield* everyFile(database);
-  return found.find(({ file }) => !file.handle && file.name === name && file.base?.hash === hash)
-    ?.id;
+  const rows = yield* everyDocument(database);
+  return rows.find((row) => !row.handle && row.name === name && row.base?.hash === hash)?.id;
 });
 
 export function erase(database: IDBDatabase, id: DocumentId) {
   return transact(database, ALL, "readwrite", async (transaction) => {
     transaction.objectStore("documents").delete(id);
     transaction.objectStore("snapshots").delete(id);
-    for (const name of ["files", "steps", "pages", "journal"]) {
+    for (const name of ["steps", "pages", "journal"]) {
       transaction.objectStore(name).delete(everyRowOf(id));
     }
   });

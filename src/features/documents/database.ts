@@ -1,15 +1,14 @@
 import { Effect, Semaphore } from "effect";
-import { StorageError, type StorageReason } from "./errors.ts";
+import { nameOf, StorageError, type StorageReason } from "./errors.ts";
 
 const NAME = "rdlit";
 const VERSION = 1;
 const OPEN_LIMIT = "2 seconds";
 
-export type StoreName = "documents" | "files" | "snapshots" | "steps" | "pages" | "journal";
+export type StoreName = "documents" | "snapshots" | "steps" | "pages" | "journal";
 
 function upgrade(database: IDBDatabase) {
   database.createObjectStore("documents", { keyPath: "id" });
-  database.createObjectStore("files", { keyPath: ["document", "file"] });
   database.createObjectStore("snapshots", { keyPath: "document" });
   database.createObjectStore("steps", { keyPath: ["document", "block"] });
   database.createObjectStore("pages", { keyPath: ["document", "page"] });
@@ -17,7 +16,7 @@ function upgrade(database: IDBDatabase) {
 }
 
 function reasonOf(cause: unknown): StorageReason {
-  const name = cause instanceof Error || cause instanceof DOMException ? cause.name : "";
+  const name = nameOf(cause);
   if (name === "QuotaExceededError") return "quota";
   return name === "VersionError" ? "blocked" : "gone";
 }
@@ -98,7 +97,10 @@ export function transact<A>(
   });
 }
 
-/** Opens the database when it is needed, and again after a failure. */
+/**
+ * Opens the database when it is needed. Only an open connection hears that the storage goes away,
+ * so each one that ends counts as lost.
+ */
 export class Connection {
   #database: IDBDatabase | undefined;
   readonly #onLost: () => void;
@@ -109,7 +111,7 @@ export class Connection {
 
   use<A>(run: (database: IDBDatabase) => Effect.Effect<A, StorageError>) {
     return Effect.flatMap(this.#opened, run).pipe(
-      Effect.tapError(() => Effect.sync(() => this.close())),
+      Effect.tapError(({ reason }) => Effect.sync(() => reason === "gone" && this.#lose())),
     );
   }
 
@@ -122,12 +124,16 @@ export class Connection {
     Effect.suspend(() => (this.#database ? Effect.succeed(this.#database) : this.#open)),
   );
 
+  #lose() {
+    if (!this.#database) return;
+    this.close();
+    this.#onLost();
+  }
+
   readonly #open = Effect.map(connect, (database) => {
     const lose = () => {
       database.close();
-      if (this.#database !== database) return;
-      this.#database = undefined;
-      this.#onLost();
+      if (this.#database === database) this.#lose();
     };
     database.addEventListener("close", lose);
     // A tab with a newer version of the app cannot upgrade while this connection is open.

@@ -6,7 +6,7 @@ const BIG = "#".repeat(4 * 1024 * 1024);
 const LIMIT = 10_000;
 const LONGER_THAN_A_TIMESTAMP = 3;
 
-async function until(what: string, reached: () => unknown) {
+export async function until(what: string, reached: () => unknown) {
   const deadline = performance.now() + LIMIT;
   while (!reached()) {
     if (performance.now() > deadline) throw new Error(`Timed out: ${what}`);
@@ -15,14 +15,14 @@ async function until(what: string, reached: () => unknown) {
 }
 
 /** Fails with the place in the trace when a call of the module does not end. */
-function ended<T>(what: string, call: Promise<T>) {
+export function ended<T>(what: string, call: Promise<T>) {
   const late = new Promise<never>((_, reject) => {
     setTimeout(() => reject(new Error(`Timed out: ${what}`)), LIMIT);
   });
   return Promise.race([call, late]);
 }
 
-function agree(at: string, actual: unknown, wanted: unknown) {
+export function agree(at: string, actual: unknown, wanted: unknown) {
   const [has, model] = [JSON.stringify(actual), JSON.stringify(wanted)];
   if (has !== model) throw new Error(`${at}: the module has ${has}, the model ${model}`);
 }
@@ -221,10 +221,6 @@ async function openRival(name: string) {
   const first = await rdlit.open(await rdlit.fileOnDisk(name));
   await first.close();
   const { id } = first.view();
-  const isMarked = async () => {
-    const { held = [] } = await navigator.locks.query();
-    return held.some((lock) => lock.name === `rdlit:open:${id}`);
-  };
   let session: Session | undefined;
   return {
     open: async () => {
@@ -232,7 +228,7 @@ async function openRival(name: string) {
     },
     close: async () => {
       await session?.close();
-      while (await isMarked());
+      while (await rdlit.gate.isMarked(id));
     },
   };
 }
@@ -265,18 +261,18 @@ export async function replayDisk(moves: readonly Move<DiskStep>[]) {
     return rdlit.writeOutside(await rdlit.fileOnDisk(nameOf(file)), text);
   }
 
-  async function perform({ action, file, newest, expected }: DiskStep) {
+  async function perform({ action, file, newest, expected }: DiskStep, stores: boolean) {
     const { frame, inside, gate, session } = tab;
     switch (action) {
       case "Edit":
       case "EditLarge":
         rewrite(session, newest, action === "EditLarge");
-        return session.flush();
+        return stores ? session.flush() : undefined;
       case "Fill":
         return gate.loseStorage(true);
       case "Free":
         gate.loseStorage(false);
-        return agree("storage is back", await session.flush(), "ok");
+        return stores ? agree("storage is back", await session.flush(), "ok") : undefined;
       case "RivalOpens":
         return rival.open();
       case "RivalCloses":
@@ -322,9 +318,10 @@ export async function replayDisk(moves: readonly Move<DiskStep>[]) {
     }
   }
 
-  for (const [index, { first, last }] of moves.entries()) {
+  for (const [index, { first, prompt, last }] of moves.entries()) {
     const at = `move ${index} ${first.action}`;
-    await ended(at, perform(first));
+    const stores = prompt.some(({ action }) => action === "Flush");
+    await ended(at, perform(first, stores));
     await checkSave(at, last);
     const { session } = tab;
     const { edited, name, savesTo } = session.view();

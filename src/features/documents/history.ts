@@ -5,7 +5,6 @@ const UNITS_KEPT = 16 * 1024 * 1024;
 const SPLICE_OVERHEAD = 16;
 
 export interface Splice {
-  readonly file: number;
   readonly at: number;
   readonly removed: string;
   readonly inserted: string;
@@ -55,8 +54,6 @@ export interface Move {
   readonly changes: readonly Change[];
 }
 
-export const MAIN_FILE = 0;
-
 export function historyOf(text: Text): History {
   return { text, revision: 0, undo: undefined, redo: undefined, group: undefined, floor: 0 };
 }
@@ -70,7 +67,6 @@ export function chainOf(splices: readonly Splice[]) {
   return splices.reduce<Chain | undefined>((before, splice) => ({ splice, before }), undefined);
 }
 
-/** The oldest splice first. */
 export function splicesOf({ splices }: Step): Splice[] {
   const newestFirst: Splice[] = [];
   for (let link = splices; link !== undefined; link = link.before) newestFirst.push(link.splice);
@@ -110,7 +106,6 @@ function apply(text: Text, changes: readonly Change[]) {
     next = done.text;
     if (done.removed === change.insert) continue;
     splices.push({
-      file: MAIN_FILE,
       at: change.from,
       removed: done.removed,
       inserted: change.insert,
@@ -184,10 +179,21 @@ export function redoLast(history: History) {
   return travel(history, "redo");
 }
 
-export function replay(history: History, entry: Entry): Move | undefined {
+function replay(history: History, entry: Entry): Move | undefined {
   if (entry.seq !== history.revision + 1) return undefined;
   if (entry.act !== "edit") return travel(history, entry.act);
   return edit(history, forwards(entry.splices), entry.group);
+}
+
+/** One move for each entry, or nothing if an entry does not follow the one before it. */
+export function replayAll(history: History, entries: readonly Entry[]) {
+  const moves: Move[] = [];
+  for (const entry of entries) {
+    const move = replay(moves.at(-1)?.history ?? history, entry);
+    if (move === undefined) return undefined;
+    moves.push(move);
+  }
+  return moves;
 }
 
 function sizeOf(step: Step) {

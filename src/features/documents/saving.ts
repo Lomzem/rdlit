@@ -1,14 +1,13 @@
-import { Effect } from "effect";
+import { Effect, Result, type Scope } from "effect";
 import * as Disk from "./disk.ts";
-import { Conflict, FileError, InUse } from "./errors.ts";
+import { Conflict, FileError, InUse, type ReadOnly, type StorageError } from "./errors.ts";
 import { edit, positionOf } from "./history.ts";
-import type { FileState, Version } from "./journal.ts";
+import type { DocumentId, FileState, Version } from "./journal.ts";
 import type { Keeper } from "./keeper.ts";
 import { contentOf, difference, textOf } from "./text.ts";
 
 const NOWHERE = -1;
 
-/** The text and the place in the history that a save writes. */
 type Captured = Omit<Version, "hash">;
 
 export function capture({ loaded: { history } }: Pick<Keeper, "loaded">): Captured {
@@ -65,7 +64,7 @@ function write(
   const { bom, base, writing } = keeper.loaded.file;
   const forget = Effect.sync(() => keeper.changeFile({ bom, base, writing }));
   keeper.changeFile(intention);
-  return keeper.storeKnown.pipe(
+  return Effect.ignore(keeper.store()).pipe(
     Effect.andThen(replace),
     Effect.tap((done) => (done ? Effect.void : forget)),
     Effect.onError(() => forget),
@@ -76,10 +75,12 @@ function write(
 const replaceOnce = Effect.fnUntraced(function* (
   keeper: Keeper,
   handle: FileSystemFileHandle,
-  mine: Captured,
+  {
+    mine,
+    disk,
+  }: { readonly mine: Captured; readonly disk: Effect.Success<ReturnType<typeof Disk.readHandle>> },
   accepted: Conflict | undefined,
 ) {
-  const disk = yield* Disk.readHandle(handle);
   const { known, bom } = recognize(keeper, disk);
   const text = contentOf(mine.text);
   if (disk.content === text) {
@@ -103,61 +104,69 @@ const replaceOnce = Effect.fnUntraced(function* (
   return true;
 }, Effect.uninterruptible);
 
+/**
+ * Asks who has the file as late as possible, because storage can come back while the disk answers.
+ * An answer can bring another writer or take the file away, and then nothing read before counts.
+ */
 export const replaceOwn = Effect.fnUntraced(function* (
-  keeper: Keeper,
+  writer: Effect.Effect<Keeper, ReadOnly>,
+  identify: Effect.Effect<void, StorageError>,
   accepted: Conflict | undefined,
 ) {
-  const { handle } = keeper.loaded.file;
-  if (!handle) return yield* new InUse();
-  const mine = capture(keeper);
-  while (!(yield* replaceOnce(keeper, handle, mine, accepted)));
+  let keeper = yield* writer;
+  let mine = capture(keeper);
+  const attempt = Effect.gen(function* () {
+    const { handle } = keeper.loaded.file;
+    if (!handle) return yield* new InUse();
+    const disk = yield* Disk.readHandle(handle);
+    if (!keeper.isSure) yield* Effect.ignore(Effect.andThen(keeper.store(), identify));
+    const isSame = (yield* writer) === keeper && keeper.loaded.file.handle === handle;
+    return isSame && (yield* replaceOnce(keeper, handle, { mine, disk }, accepted));
+  });
+  while (!(yield* attempt)) {
+    const now = yield* writer;
+    if (now !== keeper) mine = capture(now);
+    keeper = now;
+  }
   return "written" as const;
 });
 
-/** What a save writes to the file that the user chose. */
-export interface Chosen {
-  readonly handle: FileSystemFileHandle;
-  readonly next: Version;
-  /** The save dialog of Chromium empties the file before the page gets it. */
-  readonly isEmpty: boolean;
-  /** The choice covers what the file held then, but no later version. */
-  readonly replace: Effect.Effect<boolean, FileError>;
-}
-
+/** The choice covers what the file holds now, but no later version. */
 export const choose = Effect.fnUntraced(function* (
   handle: FileSystemFileHandle,
   next: Version,
   bytes: Uint8Array<ArrayBuffer>,
 ) {
-  const stamp = yield* Disk.readStamp(handle);
-  const isEmpty = stamp.size === 0;
-  const replace = Disk.replaceFile(handle, bytes, stamp).pipe(
+  const read = yield* Effect.result(Disk.readStamp(handle));
+  // The save dialog of Chromium empties the file before the page gets it.
+  const isEmpty = Result.isFailure(read) || read.success.size === 0;
+  const replace = Effect.fromResult(read).pipe(
+    Effect.flatMap((stamp) => Disk.replaceFile(handle, bytes, stamp)),
     Effect.mapError(({ reason }) => new FileError({ reason, emptied: isEmpty })),
     Effect.filterOrFail(Boolean, () => new FileError({ reason: "changed" })),
   );
-  return { handle, next, isEmpty, replace } satisfies Chosen;
+  return { handle, next, isEmpty, replace };
 });
 
-/** Writes the chosen file, which becomes the file of the document. */
-export const replaceChosen = Effect.fnUntraced(function* (
-  keeper: Keeper,
-  { handle, next, isEmpty, replace }: Chosen,
-) {
-  keeper.touch();
-  if (isEmpty && (yield* Disk.isSameFile(handle, keeper.loaded.file.handle))) {
-    const { hash } = yield* Disk.encode("", false);
-    keeper.changeFile({ base: versionOnDisk({ content: "", hash }) });
-  }
-  // Until storage knows the new owner, no other tab may look for the document of this file.
-  yield* Effect.scoped(
-    Effect.gen(function* () {
-      const claim = yield* keeper.claim(handle);
-      const release = Effect.sync(() => claim?.release());
-      yield* write(keeper, { writing: next }, replace).pipe(Effect.onError(() => release));
-      yield* keeper.moveTo({ name: handle.name, handle, base: next, writing: undefined }, claim);
-      keeper.diskChanged = false;
-    }),
-  );
-  yield* Effect.ignore(keeper.flush);
-  return "written" as const;
-}, Effect.uninterruptible);
+export const replaceChosen = Effect.fnUntraced(
+  function* (
+    keeper: Keeper,
+    { handle, next, isEmpty, replace }: Effect.Success<ReturnType<typeof choose>>,
+    claim: Effect.Effect<readonly DocumentId[], StorageError | InUse, Scope.Scope>,
+  ) {
+    // Until storage knows the new owner, no other tab may look for the document of this file.
+    const displaced = yield* claim.pipe(
+      Effect.catchTag("StorageError", () => Effect.succeed(undefined)),
+    );
+    keeper.touch();
+    if (isEmpty && (yield* Disk.isSameFile(handle, keeper.loaded.file.handle))) {
+      const { hash } = yield* Disk.encode("", false);
+      keeper.changeFile({ base: versionOnDisk({ content: "", hash }) });
+    }
+    yield* write(keeper, { writing: next }, replace);
+    yield* keeper.moveTo({ name: handle.name, handle, base: next, writing: undefined }, displaced);
+    return "written" as const;
+  },
+  Effect.uninterruptible,
+  Effect.scoped,
+);

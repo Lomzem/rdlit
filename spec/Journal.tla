@@ -73,11 +73,10 @@ Without(t) == SelectSeq(waiting, LAMBDA other : other # t)
 Busy == \E t \in Tabs : tab[t].tx.phase = "sent"
 Unstored(t) == tab[t].queue # <<>> \/ tab[t].dirty
 
-\* identity.ts: attachKnown
+\* identity.ts: attachKnown. A tab that opens the document tries once to store the time.
 Opened(t) ==
     IF lock \in {None, t} \/ Mutant = "OneWriter"
-    THEN [Closed EXCEPT !.mode = "write", !.history = Load, !.dirty = TRUE, !.shown = "saving",
-                        !.opening = Gone(t)]
+    THEN [Closed EXCEPT !.mode = "write", !.history = Load, !.dirty = Gone(t), !.opening = Gone(t)]
     ELSE [Closed EXCEPT !.mode = "read", !.history = Load]
 
 \* keeper.ts: record
@@ -93,7 +92,7 @@ Record(t, act, group, big) ==
 \* A closing tab makes one attempt.
 GivesUp(t) == tab[t].mode = "closing" /\ tab[t].tried /\ tab[t].shown = "unsaved"
 
-\* keeper.ts: #store sends one transaction with everything that memory holds
+\* keeper.ts: #write sends one transaction with everything that memory holds
 CanBegin(t) ==
     /\ Writes(t)
     /\ tab[t].tx.phase = None
@@ -210,7 +209,7 @@ Commit(t) ==
        /\ tab' = [tab EXCEPT ![t].tx.phase = "durable"]
        /\ UNCHANGED <<lock, waiting, full, acked, used>>
 
-\* keeper.ts: #store after the complete event
+\* keeper.ts: #write after the complete event
 Ack(t) ==
     LET tx == tab[t].tx
         rest == SubSeq(tab[t].queue, Len(tx.entries) + 1, Len(tab[t].queue))
@@ -224,13 +223,14 @@ Ack(t) ==
             ELSE [tab[u] EXCEPT !.told = tab[u].mode = "read"]]
        /\ UNCHANGED <<lock, waiting, disk, full, log, used>>
 
-\* keeper.ts: fail. A writer that cannot store its edits keeps the document.
+\* keeper.ts: fail. A writer that cannot store its edits keeps the document. A refusal without an
+\* edit concerns only the time.
 Fail(t) ==
     LET refuses == tab[t].mode = "hand" /\ tab[t].tried
     IN /\ Quiet
        /\ tab[t].tx.phase = "sent" /\ full
-       /\ tab' = [tab EXCEPT ![t].tx = NoTransaction, ![t].shown = "unsaved",
-                             ![t].opening = FALSE,
+       /\ tab' = [tab EXCEPT ![t].tx = NoTransaction, ![t].opening = FALSE, ![t].dirty = FALSE,
+                             ![t].shown = IF tab[t].queue = <<>> THEN "saved" ELSE "unsaved",
                              ![t].queue = IF Mutant = "EditsStay" THEN <<>> ELSE @,
                              ![t].mode = IF refuses THEN "write" ELSE @]
        /\ waiting' = IF refuses THEN <<>> ELSE waiting

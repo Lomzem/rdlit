@@ -64,10 +64,12 @@ Written(f, text) == [files EXCEPT ![f] = [text |-> text, held |-> @.held \cup {t
 RivalBlocks == rival.owns /\ rival.open
 
 ----
-\* keeper.ts: #turn finds out who has the file and then stores. The model Flush splits both.
+\* document.ts: #identify finds out who has the file and then stores. The model Flush splits both.
+\* A loose document waits for the lane, which a save has once it read the disk.
 \* A snapshot deletes the pages that no version uses.
 Unstored == memory # stored \/ link # "known" \/ compact
-CanFlush == works /\ Unstored
+HasLane == save.at \in {"ready", "written"}
+CanFlush == works /\ Unstored /\ (link = "loose" => ~HasLane)
 FlushNow ==
     LET takes == link # "known" /\ memory.file = 2
         leaves == takes /\ link = "loose" /\ RivalBlocks
@@ -122,10 +124,8 @@ RivalCloses ==
     /\ UNCHANGED <<files, memory, link, compact, stored, pages, works, save, accepted, history, used>>
 
 ----
-\* document.ts: #saveOwn first tries to identify a loose file.
 CanSave == save.at = "idle" /\ (works => link = "known")
-Start == [Idle EXCEPT !.at = "reading", !.file = memory.file, !.text = memory.text,
-                      !.blind = link = "loose"]
+Start == [Idle EXCEPT !.at = "reading", !.file = memory.file, !.text = memory.text]
 Save ==
     /\ CanSave /\ memory.file # NoFile
     /\ save' = Start
@@ -162,7 +162,7 @@ Take ==
         text == files[f].text
         taken == f = 2 /\ RivalBlocks /\ works /\ Mutant # "InUse"
         base == IF f = memory.file /\ text = Empty THEN Empty ELSE memory.base
-    IN /\ save.at = "chosen" /\ (works => link = "known")
+    IN /\ save.at = "chosen"
        /\ IF taken
           THEN /\ save' = IF text = Empty /\ Mutant # "NeverLeftEmpty"
                           THEN [save EXCEPT !.at = "ready", !.copies = TRUE, !.seen = text]
@@ -182,25 +182,30 @@ Finish ==
     /\ save' = [Idle EXCEPT !.outcome = "written"]
     /\ accepted' = None
 
-\* saving.ts: replaceOnce reads the file and finds what it holds.
+\* saving.ts: replaceOwn reads the file, finds out who has it, and then what it holds.
 Read ==
     LET text == files[save.file].text
         known == text \in {memory.base, memory.writing}
         may == known \/ text \in {accepted, Empty} \/ Mutant = "NothingOverwritten"
-    IN /\ save.at = "reading"
+        mine == memory.file = save.file \/ Mutant = "DecidesLast"
+    IN /\ save.at = "reading" /\ (works => link = "known")
        /\ UNCHANGED <<files, compact, rival, works, theirs, lost, used>>
-       /\ \/ /\ text = save.text
+       /\ \/ /\ ~mine
+             /\ save' = [Idle EXCEPT !.outcome = "inuse"]
+             /\ UNCHANGED <<memory, link, stored, pages, accepted, settled, forgot>>
+          \/ /\ mine /\ text = save.text
              /\ Finish
              /\ settled' = settled \cup {<<save.file, text>>}
              /\ UNCHANGED <<stored, pages, forgot>>
-          \/ /\ text # save.text /\ ~may
+          \/ /\ mine /\ text # save.text /\ ~may
              /\ save' = [Idle EXCEPT !.outcome = "conflict", !.seen = text]
              /\ settled' = settled \cup {<<save.file, text>>}
              /\ memory' = IF Mutant = "BaseRule" THEN [memory EXCEPT !.base = text]
                           ELSE [memory EXCEPT !.writing = None]
              /\ UNCHANGED <<link, stored, pages, accepted, forgot>>
-          \/ /\ text # save.text /\ may
+          \/ /\ mine /\ text # save.text /\ may
              /\ save' = [save EXCEPT !.at = "ready", !.seen = text, !.same = TRUE,
+                                     !.blind = link = "loose",
                                      !.base = IF known THEN text ELSE memory.base]
              /\ Intend([memory EXCEPT
                     !.base = IF Mutant = "BaseWasOnDisk" THEN save.text ELSE text,
@@ -312,6 +317,8 @@ OneOwner == ~(stored.file = 2 /\ rival.owns)
 \* A save leaves the file of a document that a tab has open, unless storage could not tell.
 InUse ==
     save.at \in {"ready", "written"} /\ save.file = 2 /\ ~save.blind /\ RivalBlocks => save.copies
+\* The same rule, broken by a save that does not look again after it found out who has the file.
+DecidesLast == InUse
 \* A refused save never leaves the file that the dialog emptied without a text.
 NeverLeftEmpty == save.outcome = "inuse" => files[2].text # Empty
 \* Opening a document again never replaces its text with that of an empty file.

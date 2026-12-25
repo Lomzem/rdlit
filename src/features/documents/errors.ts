@@ -1,5 +1,10 @@
 import { Data } from "effect";
 
+/** The name of what a browser call failed with. */
+export function nameOf(cause: unknown) {
+  return cause instanceof Error || cause instanceof DOMException ? cause.name : "";
+}
+
 /**
  * - `quota`: the browser refuses more data.
  * - `blocked`: another tab or a newer version of the app holds the storage.

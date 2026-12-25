@@ -90,7 +90,6 @@ export function replace(text: Text, { from, to, insert }: Change): { text: Text;
   };
 }
 
-/** One change that turns `before` into `after`. */
 export function difference(before: string, after: string): Change[] {
   if (before === after) return [];
   const shorter = Math.min(before.length, after.length);

@@ -1,6 +1,7 @@
 import { Effect, Exit, Result, Scope } from "effect";
 import * as documents from "#features/documents";
 import * as gate from "./gate.ts";
+import { replayFlush } from "./replay-flush.ts";
 import { openFrame, replayDisk, replayJournal } from "./replay.ts";
 
 export async function open(source: documents.Source) {
@@ -96,6 +97,15 @@ export function until(session: Session, reached: (view: documents.View) => boole
   });
 }
 
+/** Deletes the storage for good while the session looks at the locks, which goes on when it knows. */
+export function loseStorageAtLockQuery(session: Session) {
+  const known = () => {
+    gate.loseStorage(true);
+    return until(session, ({ storedRevision }) => storedRevision === 0);
+  };
+  gate.deleteStorageAtLockQuery(known);
+}
+
 /** Types into the documents and stores them. Returns the edits that a successful flush left out. */
 export async function typeAndFlush(sessions: readonly Session[]) {
   const problems = sessions.map(async (session) => {
@@ -122,6 +132,7 @@ const harness = {
   gate,
   replayDisk,
   replayJournal,
+  replayFlush,
   open,
   fileOnDisk,
   writeOutside,
@@ -129,6 +140,7 @@ const harness = {
   textOf,
   openFrame,
   until,
+  loseStorageAtLockQuery,
   typeAndFlush,
   randomFrom,
   pick: () => Effect.runPromise(documents.pick),
@@ -144,5 +156,7 @@ declare global {
   var running: unknown[];
   var typing: Promise<string[]>[];
   var followed: string;
+  var saving: ReturnType<Session["save"]>;
+  var answer: () => void;
 }
 globalThis.rdlit = harness;

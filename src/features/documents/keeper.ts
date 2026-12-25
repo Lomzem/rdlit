@@ -1,10 +1,10 @@
 import { Effect, Semaphore } from "effect";
 import type { Connection } from "./database.ts";
-import { allOrNothing, claimFile, UNCLAIMED, type Attached, type Claim } from "./identity.ts";
+import type { Attached } from "./identity.ts";
 import { StorageError, type StorageReason } from "./errors.ts";
 import { trim, type Entry, type Move } from "./history.ts";
 import { store, versionAfter, type DocumentId, type FileState, type Loaded } from "./journal.ts";
-import { identifying, lockNow, writerLock, type Lock } from "./tabs.ts";
+import { lockNow, writerLock, type Lock } from "./tabs.ts";
 import type { Change } from "./text.ts";
 
 const ENTRIES_BEFORE_SNAPSHOT = 512;
@@ -20,29 +20,9 @@ export type StorageState =
   | { readonly state: "unsaved"; readonly reason: StorageReason }
   | { readonly state: "stale"; readonly reason: StorageReason };
 
-/**
- * What storage knows about the file of the document. Only a `known` file is stored without a look
- * for other documents that have it.
- * - `fresh`: nothing. The document did not change either, so an older document can replace it.
- * - `loose`: nothing, or nothing certain any more.
- * - `claimed`: the next store makes the file known. Until then the other documents stay locked.
- * - `released`: this tab stores nothing any more.
- */
-export type Identity =
-  | { readonly is: "known" | "fresh" | "released" }
-  | { readonly is: "loose" | "claimed"; readonly claim: Claim };
-
-export const KNOWN: Identity = { is: "known" };
-export const FRESH: Identity = { is: "fresh" };
-export const LOOSE: Identity = { is: "loose", claim: UNCLAIMED };
-/** Only while this tab holds the lock for identifying, and storage has no document of the file. */
-export const NEW: Identity = { is: "claimed", claim: UNCLAIMED };
-
 interface Listener {
   readonly changed: (changes: readonly Change[]) => void;
-  readonly stored: () => void;
-  /** Continues an older document of the file. Returns whether nothing is left to store here. */
-  readonly join: Effect.Effect<boolean, StorageError>;
+  readonly stored: (revision: number) => void;
 }
 
 function unitsOf(entry: Entry) {
@@ -65,10 +45,21 @@ export class Keeper {
   readonly #storing = Semaphore.makeUnsafe(1);
   readonly #opened = Date.now();
   #lock: Lock | undefined;
-  #identity: Identity;
+  /**
+   * What storage knows about the file of the document. Each change of a `known` document is stored
+   * without a look at the others. Another one can have the file of a `loose` document. This tab
+   * stores nothing for a `released` one.
+   */
+  #identity: "known" | "loose" | "released";
+  #isTouched: boolean;
   #loaded: Loaded;
-  #storedFile: FileState | undefined;
+  /** Whether storage knows when the document opened. No edit depends on it. */
+  #isListed = false;
+  #storedVersion: number;
   #storedRevision: number;
+  /** How often storage was lost, and how often it was when the last store began. */
+  #losses = 0;
+  #lossesAtStore = 0;
   readonly #entries: Entry[] = [];
   #units = 0;
   #failure: StorageReason | undefined;
@@ -76,15 +67,17 @@ export class Keeper {
 
   constructor(
     { id, loaded, lock }: Omit<Attached, "channel">,
-    identity: Identity,
+    isKnown: boolean,
     connection: Connection,
     listener: Listener,
   ) {
     this.#id = id;
     this.#loaded = loaded;
-    this.#storedRevision = identity === KNOWN ? loaded.history.revision : 0;
+    this.#storedVersion = isKnown ? loaded.file.version : -1;
+    this.#storedRevision = isKnown ? loaded.history.revision : 0;
     this.#lock = lock;
-    this.#identity = identity;
+    this.#identity = isKnown ? "known" : "loose";
+    this.#isTouched = loaded.history.revision > 0;
     this.#connection = connection;
     this.#listener = listener;
   }
@@ -94,31 +87,35 @@ export class Keeper {
   }
 
   get storage(): StorageState {
-    if (this.#holds(this.#loaded)) return { state: "saved" };
+    if (this.holds(this.#loaded)) return { state: "saved" };
     return this.#failure ? { state: "unsaved", reason: this.#failure } : { state: "saving" };
   }
 
   /** Whether storage has this text and this file, or newer ones. */
-  #holds({ history, file }: Loaded) {
-    const { version = -1 } = this.#storedFile ?? {};
-    const isNewer = this.#storedRevision >= history.revision && version >= file.version;
-    return this.#identity.is === "known" && isNewer;
+  holds({ history, file }: Loaded) {
+    const hasText = this.#storedRevision >= history.revision;
+    return this.isSure && hasText && this.#storedVersion >= file.version;
   }
 
   /** Storage holds the edits up to this revision, and none while it is in doubt. */
   get storedRevision() {
-    return this.#storedRevision;
-  }
-
-  get isFresh() {
-    return this.#identity.is === "fresh";
+    return this.#losses === this.#lossesAtStore ? this.#storedRevision : 0;
   }
 
   get isLoose() {
-    return this.isFresh || this.#identity.is === "loose";
+    return this.#identity === "loose";
   }
 
-  /** Whether the disk had a text at the last look that this document does not know. */
+  /** Whether the user did nothing with this document, so that an older one can replace it. */
+  get isFresh() {
+    return this.isLoose && !this.#isTouched;
+  }
+
+  /** Whether no other document can have the file. */
+  get isSure() {
+    return this.#identity === "known" && this.#losses === this.#lossesAtStore;
+  }
+
   get diskChanged() {
     return this.#diskChanged;
   }
@@ -134,7 +131,6 @@ export class Keeper {
     this.#loaded = { ...this.#loaded, history };
     this.#entries.push(entry);
     this.#units += unitsOf(entry);
-    this.touch();
     this.#listener.changed(changes);
   }
 
@@ -142,163 +138,118 @@ export class Keeper {
     const { file } = this.#loaded;
     const version = versionAfter(file.version);
     this.#loaded = { ...this.#loaded, file: { ...file, ...change, version } };
-    this.touch();
     this.#listener.changed([]);
   }
 
-  /** Locks the other documents of a file, or returns nothing if storage does not tell them. */
-  claim(handle: FileSystemFileHandle) {
-    const claim = claimFile(this.#connection, this.#id, { name: handle.name, handle });
-    return allOrNothing(Effect.andThen(identifying, claim)).pipe(
-      Effect.catchTag("StorageError", () => Effect.succeed(undefined)),
-    );
+  /** Another tab has the document of the file. */
+  loseFile() {
+    this.#diskChanged = false;
+    this.changeFile({ handle: undefined });
   }
 
-  /**
-   * Waits for a running turn, which has the claim to the file that the document leaves. A claimed
-   * file is stored in the same turn, while the caller still has the lock for identifying.
-   */
-  moveTo(file: Omit<FileState, "version" | "bom">, claim: Claim | undefined) {
-    return this.whileIdle(
-      Effect.suspend(() => {
-        this.changeFile(file);
-        this.#setIdentity(claim ? { is: "claimed", claim } : LOOSE);
-        return claim ? Effect.ignore(this.#told(this.#store)) : Effect.void;
-      }),
-    );
+  /** From now on, no older document can replace this one. */
+  touch() {
+    this.#isTouched = true;
   }
 
-  /** The storage may no longer hold what it acknowledged, and another document can have the file. */
+  /** The storage may no longer hold what it acknowledged. The next store finds out. */
   doubt() {
-    this.#storedRevision = 0;
-    if (!this.isFresh) this.#setIdentity(LOOSE);
+    this.#losses += 1;
   }
 
-  /** Runs while no turn runs. */
+  fail(reason: StorageReason) {
+    // Then storage refused only the time when the document opened.
+    if (this.holds(this.#loaded)) return;
+    this.#failure = reason;
+    this.#listener.changed([]);
+  }
+
+  /** Runs while no store runs. */
   readonly whileIdle = <A, E>(run: Effect.Effect<A, E>) => this.#storing.withPermit(run);
 
   release() {
-    this.#setIdentity({ is: "released" });
+    this.#identity = "released";
     this.#lock?.release();
     this.#lock = undefined;
   }
 
   /**
-   * Stores everything that memory holds at the call. If storage loses it in the meantime, another
-   * turn stores it again.
+   * Stores what memory holds, unless storage has the `goal` by then. Storage learns who has the file
+   * only from a store that comes with the documents that lose it. Without them, this does nothing
+   * while the document is loose.
    */
-  readonly flush = Effect.suspend(() => {
-    const now = this.#loaded;
-    return Effect.whileLoop({
-      while: () => !this.#holds(now) && !this.#hasLeft,
-      body: () => this.#turn(this.isLoose),
-      step: () => undefined,
-    });
-  });
-
-  /** One attempt that does nothing if it needs the lock for identifying, which a save can have. */
-  readonly storeKnown = Effect.suspend(() => Effect.ignore(this.#turn(false)));
-
-  get #hasLeft() {
-    return this.#identity.is === "released" && this.#entries.length === 0;
+  store(displaced?: readonly DocumentId[], goal = this.#loaded) {
+    return this.whileIdle(this.#attempt(displaced, goal));
   }
 
-  /**
-   * Gets the lock for identifying before it waits, so that a store never waits for that lock. The
-   * lock covers the store too, because other tabs do not know the file of this document before.
-   */
-  #turn(isIdentifying: boolean) {
-    const work: Effect.Effect<void, StorageError> = Effect.suspend(() => {
-      if (this.#hasLeft || this.#holds(this.#loaded)) return Effect.void;
-      if (this.#identity.is === "released") {
-        return Effect.fail(new StorageError({ reason: this.#failure ?? "gone" }));
-      }
-      if (!this.isLoose) return this.#store;
-      if (!isIdentifying) return Effect.void;
-      return Effect.andThen(this.isFresh ? this.#continueOlder : this.#claimFile, work);
-    });
-    // A document that closes interrupts its attempt, and its last view must still have the result.
-    const turn = this.whileIdle(Effect.uninterruptible(this.#told(work)));
-    return isIdentifying ? Effect.scoped(Effect.andThen(this.#told(identifying), turn)) : turn;
-  }
-
-  #told<A, R>(attempt: Effect.Effect<A, StorageError, R>) {
-    return Effect.tapError(attempt, ({ reason }) => Effect.sync(() => this.fail(reason)));
-  }
-
-  readonly #continueOlder = Effect.suspend(() =>
-    Effect.map(Effect.interruptible(this.#listener.join), (isDone) => {
-      if (!this.isFresh) return;
-      // Without a change, nobody misses this document.
-      if (isDone) this.#storedFile = this.#loaded.file;
-      this.#identity = isDone ? KNOWN : LOOSE;
-    }),
-  );
-
-  /** One file has one document. If another tab has its document open, this one has no file. */
-  readonly #claimFile = Effect.suspend(() => {
-    const { file } = this.#loaded;
-    if (this.#identity.is === "loose") this.#identity.claim.release();
-    return claimFile(this.#connection, this.#id, file).pipe(
-      Effect.catchTag("InUse", () => Effect.succeed(undefined)),
-      Effect.map((claim) => {
-        if (!claim) this.changeFile({ handle: undefined });
-        this.#setIdentity({ is: "claimed", claim: claim ?? UNCLAIMED });
+  /** The claim to the new file covers the store too, so both are one step. */
+  moveTo(
+    file: Omit<FileState, "version" | "bom">,
+    displaced: readonly DocumentId[] | undefined,
+  ): Effect.Effect<void> {
+    return this.whileIdle(
+      Effect.suspend(() => {
+        this.#identity = "loose";
+        this.#diskChanged = false;
+        this.changeFile(file);
+        return Effect.ignore(this.#attempt(displaced, this.#loaded));
       }),
     );
-  });
+  }
 
-  readonly #store = Effect.gen({ self: this }, function* () {
-    this.#lock ??= yield* lockNow(writerLock(this.#id));
-    if (this.#lock === undefined) yield* new StorageError({ reason: "blocked" });
-    const { stored } = this.#loaded;
-    const compact =
-      this.#loaded.history.revision - stored.seq >= ENTRIES_BEFORE_SNAPSHOT ||
-      this.#units >= UNITS_BEFORE_SNAPSHOT;
-    if (compact) this.#loaded = { ...this.#loaded, history: trim(this.#loaded.history) };
-    const { history, file } = this.#loaded;
-    const identity = this.#identity;
-    const unsaved = {
-      id: this.#id,
-      opened: this.#opened,
-      history,
-      file,
-      fileChanged: this.#storedFile !== file,
-      entries: compact ? [] : [...this.#entries],
-      compact,
-      displaced: "claim" in identity ? identity.claim.displaced : [],
-    };
-    const count = this.#entries.length;
-    const units = this.#units;
-    const next = yield* this.#connection.use((database) => store(database, unsaved, stored));
-    this.#loaded = { ...this.#loaded, stored: next };
-    this.#entries.splice(0, count);
-    if (compact) this.#units -= units;
-    if (this.#identity === identity) {
-      this.#storedFile = file;
+  /** A document that closes interrupts its attempt, and its last view must still have the result. */
+  #attempt(displaced: readonly DocumentId[] | undefined, goal: Loaded) {
+    return Effect.suspend(() => {
+      const isDone = this.holds(goal) && this.#isListed;
+      const isUnable = this.isLoose && displaced === undefined;
+      if (isDone || isUnable || this.#identity === "released") return Effect.void;
+      return this.#write(displaced);
+    }).pipe(
+      Effect.tapError(({ reason }) => Effect.sync(() => this.fail(reason))),
+      Effect.uninterruptible,
+    );
+  }
+
+  readonly #write = Effect.fnUntraced(
+    { self: this },
+    function* (displaced: readonly DocumentId[] | undefined) {
+      const losses = this.#losses;
+      this.#lock ??= yield* lockNow(writerLock(this.#id));
+      if (this.#lock === undefined) yield* new StorageError({ reason: "blocked" });
+      const { stored } = this.#loaded;
+      const compact =
+        this.#loaded.history.revision - stored.seq >= ENTRIES_BEFORE_SNAPSHOT ||
+        this.#units >= UNITS_BEFORE_SNAPSHOT;
+      if (compact) this.#loaded = { ...this.#loaded, history: trim(this.#loaded.history) };
+      const { history, file } = this.#loaded;
+      const unsaved = {
+        id: this.#id,
+        opened: this.#opened,
+        history,
+        file,
+        fileChanged: !this.#isListed || this.#storedVersion !== file.version,
+        entries: compact ? [] : [...this.#entries],
+        compact,
+        displaced,
+      };
+      const count = this.#entries.length;
+      const units = this.#units;
+      const next = yield* this.#connection.use((database) => store(database, unsaved, stored));
+      if (!next) {
+        this.#identity = "loose";
+        return;
+      }
+      this.#loaded = { ...this.#loaded, stored: next };
+      this.#entries.splice(0, count);
+      if (compact) this.#units -= units;
+      this.#lossesAtStore = losses;
+      this.#isListed = true;
+      this.#storedVersion = file.version;
       this.#storedRevision = history.revision;
-      this.#setIdentity(KNOWN);
-    }
-    this.#failure = undefined;
-    this.#listener.changed([]);
-    this.#listener.stored();
-  });
-
-  /** Until the next attempt, the other documents of a claimed file stay locked. */
-  fail(reason: StorageReason) {
-    if (this.#identity.is === "released") return;
-    if (this.#identity.is === "claimed") this.#identity = { ...this.#identity, is: "loose" };
-    this.#failure = reason;
-    this.#listener.changed([]);
-  }
-
-  /** From now on, no older document can replace this one. */
-  touch() {
-    if (this.isFresh) this.#identity = LOOSE;
-  }
-
-  #setIdentity(identity: Identity) {
-    if ("claim" in this.#identity) this.#identity.claim.release();
-    this.#identity = identity;
-  }
+      this.#identity = "known";
+      this.#failure = undefined;
+      this.#listener.changed([]);
+      this.#listener.stored(history.revision);
+    },
+  );
 }

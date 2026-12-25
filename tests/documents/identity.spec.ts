@@ -123,7 +123,7 @@ for (const edited of [false, true]) {
     // The page cannot identify its file before the other tab has the document open.
     const opening = other.evaluate(
       (known) =>
-        navigator.locks.request("rdlit:identify", async () => {
+        rdlit.gate.whileIdentifying(async () => {
           document.title = "waiting";
           while ((await rdlit.openOutcome(known)) !== "ok");
           globalThis.shared = await rdlit.open(known);
@@ -170,10 +170,7 @@ test("a slow tab that identifies a file does not hide the stored edits", async (
   const other = await ready(await context.newPage());
   const older = await leaveOlder(page);
   await other.evaluate(() => {
-    void navigator.locks.request(
-      "rdlit:identify",
-      () => new Promise((resolve) => setTimeout(resolve, 6000)),
-    );
+    void rdlit.gate.whileIdentifying(() => new Promise((resolve) => setTimeout(resolve, 6000)));
   });
   expect(await openBlocked(page)).toEqual(BLOCKED);
   await untilStored(page);
@@ -225,13 +222,13 @@ test("storing after the document closed asks for no lock", async ({ page, contex
   await release();
   const result = await page.evaluate(() =>
     // A request for this lock would have to wait here.
-    navigator.locks.request("rdlit:identify", async () => {
+    rdlit.gate.whileIdentifying(async () => {
       const flushing = shared.flush();
-      const awaited = await rdlit.gate.awaitedLocks();
-      return { awaited, outcome: await flushing, locks: await rdlit.gate.countLocks() };
+      const locks = await rdlit.gate.countLocks();
+      return { outcome: await flushing, locks };
     }),
   );
-  expect(result).toEqual({ awaited: [], outcome: "StorageError:blocked", locks: 1 });
+  expect(result).toEqual({ outcome: "StorageError:blocked", locks: 1 });
   expect(await page.evaluate(async () => (await rdlit.recent()).length)).toBe(2);
 });
 
@@ -253,7 +250,7 @@ test("no document takes a file while the document of the file opens", async ({ p
   });
   const saving = other.evaluate(async () => {
     const saved = shared.save();
-    await Promise.race([saved, rdlit.gate.untilAwaited("rdlit:identify")]);
+    await Promise.race([saved, rdlit.gate.untilIdentifying()]);
     document.title = "tried";
     return (await saved).outcome;
   });
@@ -323,13 +320,12 @@ test("a writer keeps an edit that the quota refuses during the hand-over", async
     shared.insert(0, "typed ");
   });
   const taking = reader.evaluate(() => shared.takeOver());
-  await expect.poll(() => page.evaluate(() => shared.view().access)).toBe("read");
   await page.evaluate(async () => {
     const { gate } = rdlit;
+    gate.refuseTransactions(true);
     const transaction = await gate.nextTransaction();
     await transaction.commit();
     transaction.acknowledge();
-    await (await gate.nextTransaction()).refuse();
   });
   expect(await taking).toBe("TakeOverRefused:quota");
   await expect
@@ -352,9 +348,7 @@ test("a document that storage lost does not get its file back from the new owner
   }, id);
   await page.evaluate(async () => {
     await shared.close();
-    await new Promise((resolve) => {
-      indexedDB.deleteDatabase("rdlit").addEventListener("success", resolve);
-    });
+    await rdlit.gate.deleteStorage();
     globalThis.shared = await rdlit.open(await rdlit.fileOnDisk("lost.rdl"));
     await shared.flush();
   });

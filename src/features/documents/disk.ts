@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import { Cancelled, FileError, type FileReason } from "./errors.ts";
+import { Cancelled, FileError, nameOf, type FileReason } from "./errors.ts";
 
 const BOM = "\uFEFF";
 const REASONS: Readonly<Record<string, FileReason>> = {
@@ -14,14 +14,9 @@ export interface DiskText {
   readonly hash: string;
 }
 
-/** The size and time of the file whose content was read. */
 interface Stamp {
   readonly size: number;
   readonly lastModified: number;
-}
-
-function nameOf(cause: unknown) {
-  return cause instanceof Error || cause instanceof DOMException ? cause.name : "";
 }
 
 function fileError(cause: unknown) {

@@ -6,7 +6,7 @@ const LOCK_LIMIT = "5 seconds";
 
 /** An attempt is one call of `takeOver`, so a late answer cannot end the next one. */
 const Message = Schema.Union([
-  Schema.Struct({ type: Schema.Literal("stored") }),
+  Schema.Struct({ type: Schema.Literal("stored"), revision: Schema.Number }),
   /** A save wrote or emptied a file, which can belong to another document. */
   Schema.Struct({ type: Schema.Literal("disk"), from: Schema.String }),
   Schema.Struct({ type: Schema.Literal("ask"), attempt: Schema.String }),
@@ -49,14 +49,13 @@ export interface QueuedLock extends Lock {
 
 export function queueForLock(name: string, mode: LockMode = "exclusive"): QueuedLock {
   const giveUp = new AbortController();
-  let release: (() => void) | undefined;
+  // Freed before the grant, the lock ends at once: `abort` comes too late for a grant on its way.
+  const freed = Promise.withResolvers<undefined>();
   const granted = new Promise<void>((resolve, reject) => {
     navigator.locks
       .request(name, { mode, signal: giveUp.signal }, () => {
         resolve();
-        return new Promise<void>((done) => {
-          release = done;
-        });
+        return freed.promise;
       })
       .catch(reject);
   });
@@ -66,7 +65,7 @@ export function queueForLock(name: string, mode: LockMode = "exclusive"): Queued
     granted: askForLock(() => granted),
     release: () => {
       giveUp.abort();
-      release?.();
+      freed.resolve(undefined);
     },
   };
 }
@@ -101,20 +100,13 @@ export function markOpen(id: DocumentId) {
 /** One tab at a time finds out which document has a file, or makes one for it. */
 export const identifying = holdLock("rdlit:identify", "exclusive");
 
-/** Locks a document that no tab has open. */
-export const lockClosed = Effect.fnUntraced(function* (id: DocumentId) {
-  const everyone = yield* lockNow(openLock(id));
-  const writer = everyone && (yield* lockNow(writerLock(id)));
-  if (writer === undefined) {
-    everyone?.release();
-    return undefined;
-  }
-  return {
-    release: () => {
-      everyone?.release();
-      writer.release();
-    },
-  } satisfies Lock;
+export function holdNow(name: string) {
+  return Effect.acquireRelease(lockNow(name), (lock) => Effect.sync(() => lock?.release()));
+}
+
+/** Keeps a document closed in all tabs. Returns false if one of them has it open. */
+export const holdClosed = Effect.fnUntraced(function* (id: DocumentId) {
+  return Boolean((yield* holdNow(openLock(id))) && (yield* holdNow(writerLock(id))));
 });
 
 function hasWriterLock(id: DocumentId, state: keyof LockManagerSnapshot) {

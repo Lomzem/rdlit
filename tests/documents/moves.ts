@@ -96,6 +96,92 @@ export function diskStep({
 }
 export type DiskStep = ReturnType<typeof diskStep>;
 
+const Rows = Schema.Struct({ rev: Schema.Number, file: Schema.Number });
+export const FlushState = Schema.Struct({
+  step: Schema.String,
+  rows: Schema.Array(Rows),
+  me: Schema.Struct({
+    ...Rows.fields,
+    mode: Schema.Literals(["opening", "write", "hand", "closing", "read", "closed"]),
+    doc: Schema.Number,
+    ver: Schema.Number,
+    knows: Schema.Literals(["fresh", "loose", "known"]),
+  }),
+  ack: Schema.Struct({
+    row: Schema.Struct({ ...Rows.fields, ver: Schema.Number }),
+    sure: Schema.Boolean,
+  }),
+  tx: Schema.Struct({ at: Schema.Literals(["none", "sent", "durable", "missing"]) }),
+  lane: Schema.String,
+  it: Schema.Struct({
+    ...Rows.fields,
+    doc: Schema.Number,
+    writes: Schema.Boolean,
+    asks: Schema.Boolean,
+  }),
+  save: Schema.Struct({
+    at: Schema.Literals([
+      "none",
+      "question",
+      "answered",
+      "asks",
+      "decides",
+      "intends",
+      "writes",
+      "moves",
+    ]),
+    out: Schema.Literals(["none", "written", "readonly", "inuse"]),
+  }),
+  flush: Schema.Struct({ at: Schema.Literals(["idle", "waiting", "ok", "failed"]) }),
+});
+
+export function flushStep({
+  step,
+  rows,
+  me,
+  ack,
+  tx,
+  lane,
+  it,
+  save,
+  flush,
+}: typeof FlushState.Type) {
+  const isStored =
+    me.knows === "known" && ack.sure && ack.row.rev >= me.rev && ack.row.ver >= me.ver;
+  return {
+    action: step,
+    mode: me.mode,
+    me: {
+      access: me.mode === "write" ? "write" : "read",
+      document: me.doc,
+      revision: me.rev,
+      file: me.file,
+      ...(!["read", "closed"].includes(me.mode) && { storedRevision: ack.sure ? ack.row.rev : 0 }),
+      ...(me.mode === "write" && { isStored }),
+    },
+    it: it.doc !== 0 && {
+      access: it.writes ? "write" : "read",
+      document: it.doc,
+      revision: it.rev,
+      file: it.file,
+    },
+    asks: it.asks,
+    // It can read what I just stored before or after my next store.
+    isFollowing: it.doc === me.doc && tx.at !== "none",
+    // A store that runs keeps everybody else away from the rows.
+    rows:
+      tx.at !== "sent" &&
+      me.mode !== "opening" &&
+      rows.map(({ rev, file }) => ({ revision: rev, file })),
+    isStoring: tx.at === "sent",
+    isWriting: save.at === "writes",
+    // A close can enter the lane before a save that will only find a closed document.
+    saved: save.at === "none" && lane === "free" ? save.out : "none",
+    flushed: flush.at,
+  };
+}
+export type FlushStep = ReturnType<typeof flushStep>;
+
 export interface Move<Step> {
   readonly first: Step;
   readonly prompt: readonly Step[];
@@ -104,7 +190,11 @@ export interface Move<Step> {
 
 /** The module takes these steps by itself, right after the step that enables them. */
 const PROMPT = new Set(
-  ["Begin", "Hear", "Release", "End", "Grant", "Own", "Follow"].concat("Flush", "Read", "Take"),
+  ["Begin", "Hear", "Release", "End", "Grant", "Own", "Follow"].concat(
+    ["Flush", "Read", "Take"],
+    ["Look", "Find", "Send", "Fails", "Enter", "Decide", "Move", "FlushEnds"],
+    ["CloseEnters", "CloseEnds", "Leave", "ItFollows", "ItOwns", "ItRestores"],
+  ),
 );
 
 export function movesOf<Step extends { readonly action: string }>(steps: readonly Step[]) {

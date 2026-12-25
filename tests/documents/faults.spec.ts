@@ -61,9 +61,7 @@ test("the writer stores everything again after the storage is deleted", async ({
     document.insert(0, "two ");
     document.undo();
     await document.flush();
-    await new Promise((resolve) => {
-      indexedDB.deleteDatabase("rdlit").addEventListener("success", resolve);
-    });
+    await rdlit.gate.deleteStorage();
     await rdlit.until(document, ({ storage }) => storage.state === "saved");
     return document.view().id;
   });

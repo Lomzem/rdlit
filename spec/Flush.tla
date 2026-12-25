@@ -1,234 +1,556 @@
 ---- MODULE Flush ----
-\* How a document that opened without storage gets its place there: a turn first finds out who has
-\* the file and then stores, in separate steps, while the user types, saves and flushes. The
-\* models Journal and Disk take both as one step.
-\* The model assumes that the tab hears at once that the storage went away.
+\* Who writes a document and which file it has, while everything that can change this runs at once:
+\* finding out who has the file, both saves, hand-over, take-over, close, and storage that refuses,
+\* goes away or is deleted. "I" is a tab whose steps are apart. "It" is another tab, whose steps are
+\* one each. The model Journal covers the entries of a text, and Disk the texts of a file.
+\* Limit: storage can go away while the browser replaces a file. That save then writes a file that
+\* can have another document since. No step of the code can come between.
 EXTENDS Integers
-CONSTANTS MaxTexts, MaxFaults, MaxOpens, Mutant
+CONSTANTS MaxEdits, MaxFaults, MaxOpens, MaxFlushes, MaxSaves, Saves, Starts, Replay, Mutant
 VARIABLES
-    mine,     \* memory: the newest edit, the file, and the number of its last change
-    identity, \* what storage knows about the file: "fresh", "loose", "claimed", "known", or
-              \* "joined" when the tab continues the other document
-    turn,     \* the attempt to store: what it read or wrote, and whether that still counts
-    ack,      \* what the tab knows to be stored
-    row,      \* the document in IndexedDB
-    other,    \* another document: its file in storage, whether a tab has it open, and what
-              \* locks it: "no", "identity", or "save"
-    lock,     \* who may look for the document of a file: "free", "turn", or "save"
-    works,    \* storage accepts transactions
-    save,     \* a save to file 2: "idle", "dialog", "writing", or "storing"
-    flush,    \* the call of the user, and what memory held then
-    reader,   \* a tab that reads along
-    used      \* counts edits, faults and opened documents to bound the model
-data == <<mine, identity, turn, ack, row, other, lock, works, save, flush, reader, used>>
+    disk,  \* the text of each file, a document and its revision, only for a replay
+    rows,  \* IndexedDB: for each document its revision, its file and the number of that file's state
+    me,    \* what I show, and what I know about the file: "fresh", "loose" or "known"
+    ack,   \* what a store told me, and whether storage was lost since
+    tx,    \* my store: what it holds, whether it says who has the file, and whether that was lost
+    lane,  \* the operation of mine that can change who writes or which file: "free" or its name
+    look,  \* how far I am with finding out who has the file: "no", "waits", "knows", or "kept" for
+           \* the file that the user chose, while a save writes it. "kept" holds the lock also without storage
+    keeps, \* the document that I keep closed until storage knows that it lost its file, or none
+    it,    \* the other tab: its document, whether it writes, asks, its revision and what it heard
+    works, \* storage answers me. It always answers the other tab.
+    hears, \* the browser tells me when storage goes away
+    save,  \* my save: its kind, its step, and the document and file for which it decided
+    flush, \* the call of the user, what memory held then, and what it waits for before its own
+           \* attempt: the "store" or the "lane" of another operation, or "no"
+    used,  \* counts edits, faults, opened documents, flushes and saves to bound the model
+    step   \* the last action, only for a replay
+rest == <<rows, me, ack, tx, lane, look, keeps, it, works, hears, save, flush, used>>
+data == <<disk, rest>>
 
-NoFile == 0
-Nothing == [text |-> -1, file |-> NoFile, version |-> -1]
-NoTurn == [at |-> "none", doc |-> Nothing, counts |-> TRUE]
+Docs == {1, 2}
+None == 0
+Nothing == [rev |-> -1, file |-> None, ver |-> -1]
+NoTx == [at |-> "none", doc |-> 1, row |-> Nothing, claims |-> FALSE, lost |-> FALSE]
+NoSave == [kind |-> "none", at |-> "none", doc |-> 1, file |-> None, rev |-> 0, blind |-> FALSE,
+           out |-> "none"]
+NoFlush == [at |-> "idle", doc |-> 1, rev |-> 0, ver |-> 0, waits |-> "no"]
+Away == [doc |-> None, writes |-> FALSE, asks |-> FALSE, rev |-> 0, file |-> None, ver |-> 0,
+         told |-> 0]
+Fresh == [mode |-> "write", doc |-> 1, rev |-> 0, file |-> 1, ver |-> 0, knows |-> "fresh",
+          touched |-> FALSE]
+Stored(f) == [rev |-> 1, file |-> f, ver |-> 0]
 
+\* open.ts: openFile. A "new" document stores itself while the opening tab still has the lock for
+\* identifying. A "known" one can meet another one that has file 2 ("taken"). Without storage a file
+\* opens in memory ("alone"), also when it has an "older" document or one that a "rival" has open.
 Init ==
-    /\ mine = [text |-> 0, file |-> 1, version |-> 0]
-    /\ identity = "fresh"
-    /\ turn = NoTurn
-    /\ ack = Nothing
-    /\ row = Nothing
-    /\ other \in [file : {NoFile, 1, 2}, open : {FALSE}, locked : {"no"}]
-    /\ lock = "free"
-    /\ works \in BOOLEAN
-    /\ save = "idle"
-    /\ flush = [at |-> "idle", doc |-> Nothing]
-    /\ reader = [doc |-> Nothing, told |-> FALSE]
-    /\ used = [faults |-> 0, opens |-> 0]
+    \E start \in Starts :
+        LET known == start \in {"known", "taken"} IN
+        /\ rows = [d \in Docs |->
+                IF d = 1 THEN IF known THEN Stored(1) ELSE Nothing
+                ELSE IF start \in {"older", "rival"} THEN Stored(1)
+                ELSE IF start = "taken" THEN Stored(2) ELSE Nothing]
+        /\ me = IF known THEN [Fresh EXCEPT !.rev = 1, !.knows = "known", !.touched = TRUE]
+                ELSE [Fresh EXCEPT !.mode = IF start = "new" THEN "opening" ELSE @]
+        /\ disk = [f \in {1, 2} |-> IF f = 1 THEN <<1, 0>> ELSE <<2, 0>>]
+        /\ ack = [row |-> rows[1], sure |-> known]
+        /\ tx = NoTx
+        /\ lane = "free"
+        /\ look = IF start = "new" THEN "knows" ELSE "no"
+        /\ keeps = None
+        /\ it = IF start = "rival" THEN [Away EXCEPT !.doc = 2, !.writes = TRUE, !.rev = 1, !.file = 1] ELSE Away
+        /\ works = (known \/ start = "new")
+        /\ hears = TRUE
+        /\ save = NoSave
+        /\ flush = NoFlush
+        /\ used = [edits |-> 0, faults |-> 0, opens |-> 0, flushes |-> 0, saves |-> 0]
+        /\ step = "Init"
 
-Newer(one, two) == one.text >= two.text /\ one.version >= two.version
-\* keeper.ts: #holds
-Holds(doc) == identity = "known" /\ Newer(ack, doc)
-IsLoose == identity \in {"fresh", "loose"}
-Unlocked == [other EXCEPT !.locked = IF @ = "identity" THEN "no" ELSE @]
+Writes == me.mode \in {"opening", "write", "hand", "closing"}
+Now == [rev |-> me.rev, file |-> me.file, ver |-> me.ver]
+Newer(one, two) == one.rev >= two.rev /\ one.ver >= two.ver
+Sure == me.knows = "known" /\ ack.sure
+\* keeper.ts: holds
+Holds(row) == Sure /\ Newer(ack.row, row)
+\* An older document that took over counts with its own text.
+Goal == IF flush.doc = me.doc THEN [rev |-> flush.rev, file |-> None, ver |-> flush.ver] ELSE Now
+Shown == IF ack.sure THEN ack.row.rev ELSE 0
+Other == 3 - me.doc
+\* The other document has the file and a tab has it open.
+ItHas(f) == it.doc = Other /\ rows[Other].file = f
+\* A closed document without a change stores nothing.
+Needs == Writes /\ ~Holds(Now) /\ ~(me.knows = "fresh" /\ me.mode = "closing")
+\* An uncommitted transaction blocks every other one on its stores.
+Busy == Replay /\ tx.at = "sent"
+\* The claim to the chosen file reads storage. In a replay the save already has the lane then.
+Queued == Replay /\ save.at = "answered"
+Asks == lane = "save" /\ save.at = "asks"
+\* My store ends with everything that memory holds, so that no other store follows it.
+IsLast == tx.at # "none" => tx.row = Now /\ ~tx.lost
+\* A save waits for my store. A replay cannot tell whether the save or the next store comes first, so
+\* it lets no other store follow.
+Contested == /\ Replay /\ tx.at # "none"
+             /\ Queued \/ Asks \/ save.at \in {"intends", "moves"}
+\* A document that closes tries once before it has the lane. A replay does not make it try again.
+Ending == Replay /\ me.mode = "closing" /\ lane = "save"
+EndLook == IF look = "kept" THEN UNCHANGED <<look, keeps>> ELSE look' = "no" /\ keeps' = None
+\* A look ends the lane of a flush, and the store after a move ends that of a save.
+Moved == lane = "save" /\ save.at = "moves" /\ look = "knows"
+EndLane == IF lane = "flush" \/ Moved THEN "free" ELSE lane
+\* saving.ts: write tries once to store what it is going to write.
+Tried == save.at = "intends" /\ tx.at # "none" /\ tx.row.ver >= me.ver
+\* Only a replay needs these, and without them the model has fewer states.
+Told(out) == IF Replay THEN out ELSE "none"
+SavedRev == IF Replay THEN me.rev ELSE 0
+EndSave == IF Moved THEN [NoSave EXCEPT !.out = Told("written")] ELSE save
 
 ----
-\* keeper.ts: record. From now on no older document can replace this one.
+\* keeper.ts: touch. From now on no older document can replace this one.
+Touched == [me EXCEPT !.touched = TRUE, !.knows = IF @ = "fresh" THEN "loose" ELSE @]
+
+\* document.ts: edit
 Edit ==
-    /\ identity # "joined" /\ mine.text < MaxTexts
-    /\ mine' = [mine EXCEPT !.text = @ + 1]
-    /\ identity' = IF identity = "fresh" THEN "loose" ELSE identity
-    /\ UNCHANGED <<turn, ack, row, other, lock, works, save, flush, reader, used>>
+    /\ me.mode = "write" /\ me.doc = 1 /\ used.edits < MaxEdits
+    /\ ~(Contested /\ save.at # "intends")
+    /\ me' = [Touched EXCEPT !.rev = @ + 1]
+    /\ used' = [used EXCEPT !.edits = @ + 1]
+    /\ UNCHANGED <<rows, ack, tx, lane, look, keeps, it, works, hears, save, flush>>
 
-\* keeper.ts: #turn waits for the lock and reads who has the file.
-Needed == identity # "joined" /\ ~Holds(mine) /\ turn.at = "none"
+\* document.ts: #identify takes the lock for identifying. Only an operation in the lane may do it.
+Outside == \/ Mutant = "JoinsInLane" /\ me.knows = "fresh"
+           \/ Mutant = "ClaimsInLane" /\ me.knows = "loose"
+CanHear == ~Queued /\ it.asks /\ it.doc = me.doc /\ me.mode = "write" /\ lane = "free"
+CanLook ==
+    /\ works /\ look = "no" /\ me.knows # "known" /\ tx.at = "none"
+    /\ \/ Asks /\ me.mode = "write"
+       \/ Needs /\ (lane \in {"hand", "close"} \/ (lane = "free" /\ ~Queued /\ me.mode # "closing"
+                       /\ (Replay => ~CanHear)) \/ (Outside /\ save.at = "decides"))
 Look ==
-    /\ Needed /\ IsLoose /\ works /\ lock = "free"
-    /\ lock' = "turn"
-    /\ turn' = [at |-> "looking", doc |-> mine, counts |-> TRUE]
-    \* A closed document stays locked until the store ends.
-    /\ other' = [other EXCEPT !.locked =
-                    IF other.file = mine.file /\ ~other.open THEN "identity" ELSE @]
-    /\ UNCHANGED <<mine, identity, ack, row, works, save, flush, reader, used>>
+    /\ CanLook
+    /\ look' = "waits"
+    /\ lane' = IF lane = "free" THEN "flush" ELSE lane
+    /\ UNCHANGED <<rows, me, ack, tx, keeps, it, works, hears, save, flush, used>>
 
-\* keeper.ts: #continueOlder and #claimFile
-Found ==
-    LET has == other.file = turn.doc.file /\ mine.file # NoFile
-        joins == has /\ (identity = "fresh" \/ (Mutant = "EditsNeverJoin" /\ turn.doc.text = 0))
-        free == Mutant = "LockCoversStore"
-    IN /\ turn.at = "looking" /\ turn.counts
-       /\ IF joins
-          THEN /\ identity' = "joined" /\ turn' = NoTurn /\ lock' = "free"
-               /\ other' = [Unlocked EXCEPT !.open = TRUE]
-               /\ UNCHANGED mine
-          ELSE /\ identity' = "claimed"
-               /\ turn' = [turn EXCEPT !.at = "ready"]
-               /\ lock' = IF free THEN "free" ELSE lock
-               /\ mine' = IF has /\ other.locked = "no"
-                          THEN [mine EXCEPT !.file = NoFile, !.version = @ + 1] ELSE mine
-               /\ UNCHANGED other
-       /\ UNCHANGED <<ack, row, works, save, flush, reader, used>>
+\* document.ts: #join, and identity.ts: claimFile
+CanFind == look = "waits" /\ works
+\* The older document can take a newer text from the disk at once.
+Joins ==
+    LET row == rows[Other]
+        writes == it.doc # Other
+    IN /\ \E newer \in IF Replay \/ ~writes THEN {0} ELSE {0, 1} :
+            me' = [me EXCEPT !.doc = Other, !.rev = row.rev, !.file = row.file,
+                             !.ver = row.ver + newer, !.knows = "known", !.touched = TRUE,
+                             !.mode = IF writes THEN "write" ELSE "read"]
+       /\ ack' = [row |-> row, sure |-> TRUE]
+       /\ EndLook /\ lane' = EndLane
+Find ==
+    LET has == me.file # None /\ rows[Other].file = me.file
+        fresh == me.knows = "fresh" \/ (Mutant = "EditsNeverJoin" /\ me.rev = 1)
+    IN /\ CanFind
+       /\ IF has /\ fresh /\ me.mode = "write"
+          THEN Joins
+          ELSE IF me.knows = "fresh" /\ me.mode = "closing"
+          THEN EndLook /\ lane' = EndLane /\ UNCHANGED <<me, ack>>
+          ELSE /\ look' = "knows"
+               /\ keeps' = IF has /\ it.doc # Other THEN Other ELSE None
+               /\ me' = IF has /\ it.doc = Other
+                        THEN [me EXCEPT !.file = None, !.ver = @ + 1] ELSE me
+               /\ UNCHANGED <<ack, lane>>
+       /\ UNCHANGED <<rows, tx, it, works, hears, save, flush, used>>
 
-\* keeper.ts: #store. A known file needs no look.
+\* keeper.ts: #write. A known document stores outside the lane, and without saying who has the file.
+CanSend ==
+    /\ works /\ tx.at = "none"
+    /\ \/ look = "knows"
+       \/ me.knows = "known" /\ (Needs \/ (Asks /\ ~ack.sure))
 Send ==
-    /\ turn.at = "ready" \/ (Needed /\ ~IsLoose)
-    /\ works /\ ~IsLoose
-    /\ turn' = [at |-> "sent", doc |-> mine, counts |-> TRUE]
-    /\ UNCHANGED <<mine, identity, ack, row, other, lock, works, save, flush, reader, used>>
+    /\ CanSend
+    /\ tx' = [at |-> "sent", doc |-> me.doc, row |-> Now, claims |-> look = "knows", lost |-> FALSE]
+    /\ UNCHANGED <<rows, me, ack, lane, look, keeps, it, works, hears, save, flush, used>>
 
+\* journal.ts: store. Without that answer it creates no document that storage lost.
 Commit ==
-    /\ turn.at = "sent" /\ works
-    /\ row' = turn.doc
-    /\ other' = IF other.locked # "no" /\ other.file = turn.doc.file
-                THEN [other EXCEPT !.file = NoFile] ELSE other
-    /\ turn' = [turn EXCEPT !.at = "durable"]
-    /\ UNCHANGED <<mine, identity, ack, lock, works, save, flush, reader, used>>
+    LET creates == tx.claims \/ rows[tx.doc] # Nothing \/ Mutant = "OneOwner"
+    IN /\ tx.at = "sent"
+       /\ rows' = [d \in Docs |->
+            IF d = tx.doc THEN IF creates THEN tx.row ELSE rows[d]
+            ELSE IF d = keeps /\ tx.claims /\ rows[d] # Nothing THEN [rows[d] EXCEPT !.file = None, !.ver = @ + 1]
+            ELSE rows[d]]
+       /\ tx' = [tx EXCEPT !.at = IF creates THEN "durable" ELSE "missing"]
+       /\ UNCHANGED <<me, ack, lane, look, keeps, it, works, hears, save, flush, used>>
 
-FreeTurn == IF lock = "turn" THEN "free" ELSE lock
 Ack ==
-    /\ turn.at = "durable"
-    /\ turn' = NoTurn
-    /\ lock' = FreeTurn
-    /\ IF turn.counts
-       THEN identity' = "known" /\ ack' = turn.doc /\ other' = Unlocked
-       ELSE UNCHANGED <<identity, ack, other>>
-    /\ flush' = IF Mutant = "FlushStores" /\ flush.at = "waiting"
-                THEN [flush EXCEPT !.at = "ok"] ELSE flush
-    /\ reader' = [reader EXCEPT !.told = TRUE]
-    /\ UNCHANGED <<mine, row, works, save, used>>
+    /\ tx.at \in {"durable", "missing"}
+    /\ tx' = NoTx
+    /\ IF tx.at = "durable"
+       THEN /\ me' = [me EXCEPT !.knows = "known", !.mode = IF @ = "opening" THEN "write" ELSE @]
+            /\ ack' = [row |-> tx.row, sure |-> ~tx.lost \/ Mutant = "FlushStores"]
+            /\ it' = IF it.doc = me.doc /\ ~it.writes THEN [it EXCEPT !.told = tx.row.rev] ELSE it
+       ELSE /\ me' = [me EXCEPT !.knows = IF me.touched THEN "loose" ELSE "fresh"]
+            /\ UNCHANGED <<ack, it>>
+    /\ hears' = TRUE
+    /\ IF tx.claims THEN EndLook /\ lane' = EndLane ELSE UNCHANGED <<look, keeps, lane>>
+    /\ save' = IF Tried \/ (save.at = "intends" /\ tx.at = "missing")
+               THEN [save EXCEPT !.at = "writes"] ELSE EndSave
+    /\ UNCHANGED <<rows, works, flush, used>>
 
-\* keeper.ts: fail. A claimed file needs another look, because its store did not happen.
+CanEndFlush ==
+    /\ flush.at = "waiting" /\ (flush.waits = "lane" => lane # "save" /\ ~Queued)
+    /\ (me.mode \in {"read", "closed"} \/ Holds(Goal) \/ ~Needs)
+\* keeper.ts: fail. The attempt ends, and with it the hand-over or the end of the document. A save
+\* goes on, and then writes the file "blind".
+Tries == flush.at = "waiting" /\ ~Holds(Goal)
+         /\ ((lane \in {"free", "flush"} /\ ~Queued) \/ (me.knows = "known" /\ flush.waits # "lane"))
+Fails(gone) ==
+    /\ tx' = NoTx /\ EndLook
+    /\ ack' = [ack EXCEPT !.sure = @ /\ ~gone]
+    /\ me' = [me EXCEPT
+            !.mode = CASE @ \in {"opening", "hand"} -> "write"
+                       [] @ = "closing" /\ lane = "close" -> "closed" [] OTHER -> @,
+            !.knows = IF Mutant = "FreshYields" /\ me.mode = "opening" THEN "loose" ELSE @]
+    /\ lane' = IF lane = "save" THEN EndLane ELSE IF Mutant = "SaveReturns" THEN lane ELSE "free"
+    /\ it' = IF lane = "hand" THEN [it EXCEPT !.asks = FALSE] ELSE it
+    /\ save' = IF Asks THEN [save EXCEPT !.at = "decides"]
+               ELSE IF Tried \/ (save.at = "intends" /\ tx.at = "none")
+               THEN [save EXCEPT !.at = "writes"] ELSE EndSave
+    /\ flush' = IF ~Tries /\ lane = "save" THEN flush
+                ELSE IF ~Tries \/ flush.waits # "no" THEN [flush EXCEPT !.waits = "no"]
+                ELSE [NoFlush EXCEPT !.at = "failed"]
+    /\ UNCHANGED <<rows, works>>
+\* The quota refuses one store. The connection stays open, so I still hear about the storage.
+Refuse ==
+    /\ tx.at = "sent" /\ used.faults < MaxFaults /\ ~Ending
+    \* A replay cannot tell whose attempt this is.
+    /\ (Contested => Asks /\ tx.claims)
+    /\ (Replay => (me.mode \in {"opening", "write"} \/ tx.claims) /\ (Tries /\ flush.waits # "no" => ~Newer(tx.row, Goal)))
+    /\ used' = [used EXCEPT !.faults = @ + 1]
+    /\ Fails(FALSE)
+    /\ hears' = (Mutant # "HonestAck")
+CanFail ==
+    /\ ~works /\ tx.at \in {"none", "sent"} /\ (Replay => ~CanEndFlush)
+    /\ \/ tx.at = "sent" \/ look \in {"waits", "knows"} \/ Asks \/ save.at = "intends"
+       \/ Needs /\ (me.knows = "known" \/ lane \in {"free", "hand", "close"})
+                /\ (ack.sure \/ Tries \/ lane \in {"hand", "close"})
 Fail ==
-    /\ ~works /\ (Needed \/ turn.at \in {"looking", "ready", "sent"})
-    /\ turn' = NoTurn
-    /\ lock' = FreeTurn
-    /\ identity' = IF identity = "claimed" THEN "loose" ELSE identity
-    /\ other' = Unlocked
-    /\ flush' = IF flush.at = "waiting" THEN [flush EXCEPT !.at = "failed"] ELSE flush
-    /\ UNCHANGED <<mine, ack, row, works, save, reader, used>>
+    /\ CanFail
+    /\ Fails(TRUE)
+    /\ UNCHANGED <<hears, used>>
 
 ----
-\* document.ts: #saveElsewhere. The user types while the dialog is open.
-SaveStarts ==
-    /\ save = "idle" /\ mine.file # 2 /\ identity # "joined"
-    /\ save' = "dialog"
-    /\ UNCHANGED <<mine, identity, turn, ack, row, other, lock, works, flush, reader, used>>
+\* document.ts: #saveOwn asks for permission outside the lane.
+SaveStarts(kind) ==
+    /\ kind \in Saves /\ save.at = "none" /\ me.mode = "write" /\ used.saves < MaxSaves
+    /\ used' = [used EXCEPT !.saves = @ + 1]
+    /\ kind = "own" => me.file # None
+    /\ kind = "elsewhere" => me.file # 2
+    /\ save' = [NoSave EXCEPT !.kind = kind, !.at = "question", !.doc = me.doc, !.file = me.file,
+                              !.rev = SavedRev]
+    /\ UNCHANGED <<rows, me, ack, tx, lane, look, keeps, it, works, hears, flush>>
 
-\* saving.ts: replaceChosen. An open document keeps its file.
-SaveClaims ==
-    LET taken == identity = "joined" \/ (works /\ other.file = 2 /\ other.open)
-    IN /\ save = "dialog" /\ (works /\ ~taken => lock = "free")
-       /\ save' = IF taken THEN "idle" ELSE "writing"
-       /\ lock' = IF works /\ ~taken THEN "save" ELSE lock
-       /\ identity' = IF identity = "fresh" /\ ~taken THEN "loose" ELSE identity
-       /\ other' = IF works /\ ~taken THEN [other EXCEPT !.locked = IF other.file = 2 THEN "save" ELSE @] ELSE other
-       /\ UNCHANGED <<mine, turn, ack, row, works, flush, reader, used>>
+\* The user answers. saving.ts: replaceOwn decides after its last wait. document.ts: #changeFileOf
+\* refuses a document that is not the one of the dialog.
+Ends(out) ==
+    /\ save' = [NoSave EXCEPT !.out = Told(out)]
+    /\ lane' = IF Mutant \in {"FlushReturns", "Closes"} THEN lane ELSE "free"
+\* Only a known document stores what it is going to write.
+Intends == IF me.knows = "known" THEN "intends" ELSE "writes"
+CanEnter == save.at = "answered" /\ lane = "free"
+            /\ ~(Busy /\ works /\ save.kind = "elsewhere" /\ me.mode = "write")
+Enter ==
+    /\ CanEnter
+    /\ IF me.mode # "write" \/ (save.kind = "elsewhere" /\ me.doc # save.doc)
+       THEN Ends("readonly") /\ UNCHANGED <<look, keeps, me>>
+       ELSE IF me.file = None /\ save.kind = "own"
+       THEN Ends("inuse") /\ UNCHANGED <<look, keeps, me>>
+       ELSE IF save.kind = "own"
+       THEN /\ lane' = "save"
+            /\ save' = [save EXCEPT !.doc = me.doc, !.file = me.file, !.rev = SavedRev,
+                    !.at = IF Mutant = "DecidesAfterAnswer" THEN "writes"
+                           ELSE IF Sure \/ Mutant \in {"JoinsInLane", "ClaimsInLane"} THEN "decides"
+                           ELSE "asks"]
+            /\ UNCHANGED <<look, keeps, me>>
+       \* The claim to the chosen file, under the lock for identifying
+       ELSE IF works /\ ItHas(2)
+       THEN Ends("inuse") /\ UNCHANGED <<look, keeps, me>>
+       ELSE /\ lane' = "save"
+            /\ save' = [save EXCEPT !.at = Intends, !.file = 2, !.blind = ~works]
+            /\ look' = "kept"
+            /\ keeps' = IF works /\ rows[Other].file = 2 THEN Other ELSE None
+            /\ me' = [Touched EXCEPT !.ver = @ + 1]
+    \* The claim finds out that storage is away.
+    /\ LET notices == save'.blind /\ save'.kind = "elsewhere"
+       IN ack' = [ack EXCEPT !.sure = @ /\ ~notices]
+          /\ tx' = [tx EXCEPT !.lost = @ \/ (notices /\ tx.at # "none")]
+    /\ UNCHANGED <<rows, it, works, hears, flush, used>>
 
-\* keeper.ts: moveTo waits for the turn.
-SaveMoves ==
-    /\ save = "writing" /\ (turn.at = "none" \/ Mutant = "TurnKeepsClaim")
-    /\ mine' = [mine EXCEPT !.file = 2, !.version = @ + 1]
-    /\ identity' = IF lock = "save" THEN "claimed" ELSE "loose"
-    /\ turn' = [turn EXCEPT !.counts = FALSE]
-    /\ save' = IF lock = "save" THEN "storing" ELSE "idle"
-    /\ other' = [other EXCEPT !.locked = IF @ = "save" THEN "identity" ELSE "no"]
-    /\ UNCHANGED <<ack, row, lock, works, flush, reader, used>>
+CanDecide ==
+    /\ lane = "save" /\ look = "no" /\ (Replay => ~CanSend)
+    /\ save.at = "decides" \/ (Asks /\ (Sure \/ me.mode # "write"))
+Decide ==
+    /\ CanDecide
+    /\ IF Mutant \in {"JoinsInLane", "ClaimsInLane"}
+       THEN save' = [save EXCEPT !.at = "writes", !.blind = TRUE] /\ UNCHANGED <<me, lane>>
+       ELSE IF me.mode # "write" THEN Ends("readonly") /\ UNCHANGED me
+       ELSE IF me.file = None THEN Ends("inuse") /\ UNCHANGED me
+       ELSE LET rev == IF save.doc = me.doc THEN save.rev ELSE SavedRev
+            IN IF Replay /\ disk[me.file] = <<me.doc, rev>> THEN Ends("written") /\ UNCHANGED me
+               ELSE /\ save' = [save EXCEPT !.at = Intends, !.doc = me.doc, !.file = me.file,
+                                           !.rev = rev, !.blind = ~Sure]
+                    /\ me' = [Touched EXCEPT !.ver = @ + 1]
+                    /\ UNCHANGED lane
+    /\ UNCHANGED <<rows, ack, tx, look, keeps, it, works, hears, flush, used>>
 
-SaveEnds ==
-    /\ save = "storing" /\ identity # "claimed" /\ Mutant # "FlushReturns"
-    /\ save' = "idle" /\ lock' = "free"
-    /\ UNCHANGED <<mine, identity, turn, ack, row, other, works, flush, reader, used>>
+\* disk.ts: replaceFile. An own save ends, and one elsewhere goes on with the move.
+Replace ==
+    /\ save.at = "writes" /\ (Replay /\ save.kind = "elsewhere" => IsLast)
+    /\ (Replay /\ it.asks => save.kind = "elsewhere" \/ rows[save.doc].rev >= save.rev)
+    /\ disk' = IF Replay THEN [disk EXCEPT ![save.file] = <<save.doc, save.rev>>] ELSE disk
+    /\ IF save.kind = "own" THEN Ends("written") /\ me' = [me EXCEPT !.ver = @ + IF Replay THEN 1 ELSE 0]
+       ELSE save' = [save EXCEPT !.at = "moves"] /\ UNCHANGED <<lane, me>>
+    /\ UNCHANGED <<rows, ack, tx, look, keeps, it, works, hears, flush, used>>
 
+\* keeper.ts: moveTo waits for a store that runs, and stores in the same turn.
+CanMove == save.at = "moves" /\ look # "knows" /\ (tx.at = "none" \/ Mutant = "MoveWaits")
+Move ==
+    /\ CanMove
+    /\ me' = [me EXCEPT !.file = 2, !.ver = @ + 1, !.knows = "loose"]
+    /\ look' = IF save.blind THEN "no" ELSE "knows"
+    /\ IF save.blind THEN Ends("written") ELSE UNCHANGED <<save, lane>>
+    /\ UNCHANGED <<rows, ack, tx, keeps, it, works, hears, flush, used>>
+
+----
 \* document.ts: flush
 FlushStarts ==
-    /\ flush.at = "idle"
-    /\ flush' = [at |-> "waiting", doc |-> mine]
-    /\ UNCHANGED <<mine, identity, turn, ack, row, other, lock, works, save, reader, used>>
+    /\ flush.at \notin {"waiting"} /\ used.flushes < MaxFlushes /\ me.mode \in {"write", "read"}
+    /\ ~(Contested /\ save.at = "moves")
+    /\ flush' = [at |-> "waiting", doc |-> me.doc, rev |-> me.rev, ver |-> me.ver,
+                 waits |-> IF me.knows # "known" THEN IF lane = "free" THEN "no" ELSE "lane"
+                           ELSE IF tx.at = "none" THEN "no" ELSE "store"]
+    /\ used' = [used EXCEPT !.flushes = @ + 1]
+    /\ UNCHANGED <<rows, me, ack, tx, lane, look, keeps, it, works, hears, save>>
 FlushEnds ==
-    /\ flush.at = "waiting" /\ (identity = "joined" \/ Holds(flush.doc))
-    /\ flush' = [flush EXCEPT !.at = "ok"]
-    /\ UNCHANGED <<mine, identity, turn, ack, row, other, lock, works, save, reader, used>>
+    /\ CanEndFlush
+    /\ flush' = [NoFlush EXCEPT !.at = IF me.mode = "closed" /\ ~Holds(Goal) THEN "failed" ELSE "ok"]
+    /\ UNCHANGED <<rows, me, ack, tx, lane, look, keeps, it, works, hears, save, used>>
 
-\* journal.ts: loadAfter. Only a new number makes the reader load the file again.
-Follow ==
-    LET all == row.version # reader.doc.version /\ (Mutant # "ReaderFollows" \/ reader.doc = Nothing)
-    IN /\ reader.told /\ works /\ row # Nothing
-       /\ reader' = [doc |-> IF all THEN row ELSE [reader.doc EXCEPT !.text = row.text],
-                     told |-> FALSE]
-       /\ UNCHANGED <<mine, identity, turn, ack, row, other, lock, works, save, flush, used>>
+\* document.ts: stop, then close in the lane.
+Close ==
+    /\ me.mode \in {"write", "hand", "read"} /\ used.opens < MaxOpens
+    /\ (Replay => flush.at # "waiting" /\ me.mode # "hand") /\ ~Queued
+    /\ used' = [used EXCEPT !.opens = @ + 1]
+    /\ me' = [me EXCEPT !.mode = IF @ = "read" THEN "closed" ELSE "closing"]
+    /\ UNCHANGED <<rows, ack, tx, lane, look, keeps, it, works, hears, save, flush>>
+CanClose == me.mode = "closing" /\ lane = "free"
+CloseEnters ==
+    /\ CanClose
+    /\ lane' = "close"
+    /\ UNCHANGED <<rows, me, ack, tx, look, keeps, it, works, hears, save, flush, used>>
+CanEnd == lane = "close" /\ tx.at = "none" /\ look = "no" /\ ~Needs
+CloseEnds ==
+    /\ CanEnd
+    /\ me' = [me EXCEPT !.mode = "closed"] /\ lane' = "free"
+    /\ UNCHANGED <<rows, ack, tx, look, keeps, it, works, hears, save, flush, used>>
+
+\* document.ts: #handOver
+Hear ==
+    /\ CanHear
+    /\ me' = [me EXCEPT !.mode = "hand"] /\ lane' = "hand"
+    /\ UNCHANGED <<rows, ack, tx, look, keeps, it, works, hears, save, flush, used>>
+\* The store that ended last tells whether the text is safe, not the one that began the hand-over.
+CanLeave == lane = "hand" /\ tx.at = "none" /\ look = "no"
+            /\ (me.mode # "hand" \/ ~Needs \/ (Mutant = "KeepsUntilStored" /\ ack.row.rev = me.rev))
+Leave ==
+    /\ CanLeave
+    /\ me' = IF me.mode = "hand" THEN [me EXCEPT !.mode = IF it.asks THEN "read" ELSE "write"] ELSE me
+    /\ lane' = "free"
+    /\ UNCHANGED <<rows, ack, tx, look, keeps, it, works, hears, save, flush, used>>
 
 ----
-Fill ==
-    /\ works /\ used.faults < MaxFaults
-    /\ works' = FALSE /\ used' = [used EXCEPT !.faults = @ + 1]
-    /\ UNCHANGED <<mine, identity, turn, ack, row, other, lock, save, flush, reader>>
-Free ==
-    /\ ~works
-    /\ works' = TRUE
-    /\ UNCHANGED <<mine, identity, turn, ack, row, other, lock, save, flush, reader, used>>
-
-\* The browser deletes the storage. keeper.ts: doubt
-Lose ==
-    /\ used.faults < MaxFaults /\ used' = [used EXCEPT !.faults = @ + 1]
-    /\ row' = Nothing /\ ack' = Nothing
-    /\ other' = [file |-> NoFile, open |-> FALSE, locked |-> "no"]
-    /\ identity' = IF identity \in {"fresh", "joined"} \/ Mutant = "OneOwner" THEN identity
-                   ELSE "loose"
-    /\ turn' = IF turn.at = "durable" THEN [turn EXCEPT !.counts = FALSE] ELSE NoTurn
-    /\ lock' = IF turn.at = "durable" THEN lock ELSE FreeTurn
-    /\ UNCHANGED <<mine, works, save, flush, reader>>
-
-\* open.ts: openFile in another tab. It reads along if storage has this document for the file.
-OtherOpens(f) ==
-    /\ works /\ lock = "free" /\ used.opens < MaxOpens
-    /\ ~other.open /\ other.locked = "no" /\ other.file \in {NoFile, f} /\ row.file # f
-    /\ other' = [file |-> f, open |-> TRUE, locked |-> "no"]
+\* The other tab. It finds my document, or the other one, or makes that one new.
+Free(d) == ~(me.doc = d /\ Writes)
+\* A tab that writes takes a text of the document from the disk. The model Disk covers this, so no
+\* replay lets it happen.
+IsKnownOnDisk(d, row) ==
+    Replay /\ row.file # None => disk[row.file][1] # d \/ disk[row.file][2] <= row.rev
+ItReads(d, now) ==
+    /\ IsKnownOnDisk(d, now[d])
+    /\ used.opens < MaxOpens /\ it.doc = None /\ ~Busy
     /\ used' = [used EXCEPT !.opens = @ + 1]
-    /\ UNCHANGED <<mine, identity, turn, ack, row, lock, works, save, flush, reader>>
-OtherCloses ==
-    /\ other.open /\ identity # "joined"
-    /\ other' = [other EXCEPT !.open = FALSE]
-    /\ UNCHANGED <<mine, identity, turn, ack, row, lock, works, save, flush, reader, used>>
+    /\ rows' = now
+    /\ it' = [Away EXCEPT !.doc = d, !.writes = Free(d), !.rev = now[d].rev, !.file = now[d].file,
+                          !.ver = now[d].ver, !.told = now[d].rev]
+    /\ UNCHANGED <<me, ack, tx, lane, look, keeps, works, hears, save, flush>>
+ItOpensFile ==
+    /\ look = "no"
+    /\ LET d == IF rows[me.doc].file = 1 THEN me.doc ELSE Other
+       IN /\ rows[d].file = 1 \/ (rows[d] = Nothing /\ d = 2)
+          /\ ItReads(d, IF rows[d] = Nothing THEN [rows EXCEPT ![d] = Stored(1)] ELSE rows)
+\* The user can also open a document from the list, which needs no look at its file.
+ItOpensKnown == rows[Other] # Nothing /\ keeps # Other /\ ItReads(Other, rows)
+ItCloses ==
+    /\ ~Busy /\ it.doc # None /\ (it.writes => rows[it.doc] # Nothing)
+    /\ it' = Away
+    /\ UNCHANGED <<rows, me, ack, tx, lane, look, keeps, works, hears, save, flush, used>>
+\* journal.ts: loadAfter. Only a new number makes a reading tab load the file again.
+CanFollow == (Replay => tx.at = "none") /\ it.doc # None /\ ~it.writes /\ rows[it.doc] # Nothing
+             /\ (it.rev # rows[it.doc].rev \/ it.ver # rows[it.doc].ver)
+Loaded == [it EXCEPT !.rev = rows[it.doc].rev, !.file = rows[it.doc].file, !.ver = rows[it.doc].ver]
+ItFollows ==
+    /\ CanFollow
+    /\ it' = Loaded
+    /\ UNCHANGED <<rows, me, ack, tx, lane, look, keeps, works, hears, save, flush, used>>
+ItAsks ==
+    /\ it.doc = me.doc /\ ~it.writes /\ ~it.asks /\ it.doc # None /\ IsKnownOnDisk(it.doc, it)
+    /\ it' = [it EXCEPT !.asks = TRUE]
+    /\ UNCHANGED <<rows, me, ack, tx, lane, look, keeps, works, hears, save, flush, used>>
+\* document.ts: #writeWith. A tab that is behind what storage lost does not go on.
+CanOwn == ~Busy /\ it.asks /\ Free(it.doc)
+ItOwns ==
+    LET lost == rows[it.doc] = Nothing
+        behind == it.rev < it.told
+    IN /\ CanOwn
+       /\ it' = IF lost /\ behind /\ Mutant # "NewestGoesOn" THEN [it EXCEPT !.asks = FALSE]
+                ELSE [(IF lost THEN it ELSE Loaded) EXCEPT !.asks = FALSE, !.writes = TRUE]
+       /\ UNCHANGED <<rows, me, ack, tx, lane, look, keeps, works, hears, save, flush, used>>
+\* It stores again what storage lost, and gives its file up if another document has it.
+CanRestore == ~Busy /\ look = "no" /\ it.writes /\ rows[it.doc] = Nothing
+ItRestores ==
+    LET other == 3 - it.doc
+        clash == it.file # None /\ rows[other].file = it.file
+        yields == clash /\ me.doc = other /\ me.mode # "closed"
+        now == [rev |-> it.rev, file |-> IF yields THEN None ELSE it.file, ver |-> it.ver + 1]
+    IN /\ CanRestore
+       /\ rows' = [d \in Docs |-> IF d = it.doc THEN now
+                                 ELSE IF clash /\ ~yields THEN [rows[d] EXCEPT !.file = None, !.ver = @ + 1]
+                                 ELSE rows[d]]
+       /\ it' = [it EXCEPT !.file = now.file, !.ver = now.ver]
+       /\ UNCHANGED <<me, ack, tx, lane, look, keeps, works, hears, save, flush, used>>
 
-Tab == \/ Look \/ Found \/ Send \/ Commit \/ Ack \/ Fail \/ SaveClaims \/ SaveMoves \/ SaveEnds
-       \/ FlushEnds \/ Follow
-Next == Tab \/ Edit \/ SaveStarts \/ FlushStarts \/ Fill \/ Free \/ Lose \/ OtherCloses
-        \/ \E f \in {1, 2} : OtherOpens(f)
+----
+StorageGoes ==
+    /\ works /\ used.faults < MaxFaults
+    /\ ~(Busy /\ Queued /\ save.kind = "elsewhere")
+    /\ works' = FALSE /\ used' = [used EXCEPT !.faults = @ + 1]
+    /\ UNCHANGED <<rows, me, ack, tx, lane, look, keeps, it, hears, save, flush>>
+StorageReturns ==
+    /\ ~works /\ me.mode # "opening" /\ ~Ending
+    /\ works' = TRUE
+    /\ UNCHANGED <<rows, me, ack, tx, lane, look, keeps, it, hears, save, flush, used>>
+\* database.ts: lose. A newer version of the app, or a deletion, wants the storage.
+Loses ==
+    /\ ~Contested /\ (Replay /\ tx.at = "durable" => it.doc # me.doc \/ it.writes)
+    /\ ack' = [ack EXCEPT !.sure = @ /\ ~hears]
+    /\ tx' = [tx EXCEPT !.lost = tx.at # "none" /\ hears]
+    /\ keeps' = IF Mutant = "ClaimCoversStore" THEN None ELSE keeps
+    /\ used' = [used EXCEPT !.faults = @ + 1]
+Warn ==
+    /\ works /\ used.faults < MaxFaults /\ me.mode # "opening" /\ ~Ending /\ Loses
+    /\ UNCHANGED <<rows, me, lane, look, it, works, hears, save, flush>>
+\* A deletion waits for a transaction that runs.
+Delete ==
+    /\ used.faults < MaxFaults /\ me.mode # "opening" /\ tx.at # "sent" /\ ~Ending /\ Loses
+    /\ (Replay => tx.at = "none" /\ ~(ItHas(me.file) /\ me.file # None))
+    /\ rows' = [d \in Docs |-> Nothing]
+    /\ UNCHANGED <<me, lane, look, it, works, hears, save, flush>>
+
+Answer ==
+    /\ save.at = "question"
+    /\ (Replay => IsLast \/ (lane = "free" /\ save.kind = "own" /\ Sure))
+    \* A new connection waits for the end of the lost one.
+    /\ ~(Busy /\ tx.lost /\ save.kind = "elsewhere")
+    \* A flush that waited before has the lane before.
+    /\ (Replay => ~(flush.at = "waiting" /\ flush.waits = "lane"))
+    /\ save' = [save EXCEPT !.at = "answered"]
+    /\ UNCHANGED <<rows, me, ack, tx, lane, look, keeps, it, works, hears, flush, used>>
+
+----
+Named(name) == step' = IF Replay THEN name ELSE step
+\* The code takes these steps by itself. A replay must not choose another step before them.
+Prompt == CanLook \/ CanFind \/ CanSend \/ CanFail \/ CanEnter \/ CanDecide \/ CanMove
+          \/ CanEndFlush \/ CanClose \/ CanEnd \/ CanHear \/ CanLeave \/ CanFollow \/ CanOwn \/ CanRestore
+Quiet == Replay => ~Prompt
+Alone ==
+    \/ Look /\ Named("Look")
+    \/ Find /\ Named("Find")
+    \/ Send /\ Named("Send")
+    \/ Fail /\ Named("Fails")
+    \/ Enter /\ Named("Enter")
+    \/ Decide /\ Named("Decide")
+    \/ Move /\ Named("Move")
+    \/ FlushEnds /\ Named("FlushEnds")
+    \/ CloseEnters /\ Named("CloseEnters")
+    \/ CloseEnds /\ Named("CloseEnds")
+    \/ Hear /\ Named("Hear")
+    \/ Leave /\ Named("Leave")
+    \/ ItFollows /\ Named("ItFollows")
+    \/ ItOwns /\ Named("ItOwns")
+    \/ ItRestores /\ Named("ItRestores")
+Chosen ==
+    \/ Edit /\ Named("Edit")
+    \/ Commit /\ Named("Commit")
+    \/ Ack /\ Named("Ack")
+    \/ Refuse /\ Named("Refuse")
+    \/ SaveStarts("own") /\ Named("SaveOwn")
+    \/ SaveStarts("elsewhere") /\ Named("SaveElsewhere")
+    \/ Answer /\ Named("Answer")
+    \/ FlushStarts /\ Named("FlushStarts")
+    \/ Close /\ Named("Close")
+    \/ ItOpensFile /\ Named("ItOpensFile")
+    \/ ItOpensKnown /\ Named("ItOpensKnown")
+    \/ ItCloses /\ Named("ItCloses")
+    \/ ItAsks /\ Named("ItAsks")
+    \/ StorageGoes /\ Named("Fill")
+    \/ StorageReturns /\ Named("Free")
+    \/ Warn /\ Named("Warn")
+    \/ Delete /\ Named("Delete")
+Next ==
+    \/ (Alone \/ (Quiet /\ Chosen)) /\ UNCHANGED disk
+    \/ Quiet /\ Replace /\ Named("Replace")
 Fairness ==
-    /\ WF_data(Look) /\ WF_data(Found) /\ WF_data(Send) /\ WF_data(Commit) /\ WF_data(Ack)
-    /\ WF_data(Fail) /\ SF_data(SaveClaims) /\ SF_data(SaveMoves) /\ WF_data(SaveEnds)
-    /\ WF_data(FlushEnds) /\ WF_data(Free)
+    /\ WF_rest(Look) /\ WF_rest(Find) /\ WF_rest(Send) /\ WF_rest(Commit) /\ WF_rest(Ack)
+    /\ WF_rest(Fail) /\ WF_rest(Decide) /\ WF_rest(Replace) /\ WF_rest(Move) /\ WF_rest(FlushEnds)
+    /\ SF_rest(Enter) /\ SF_rest(CloseEnters) /\ WF_rest(CloseEnds) /\ WF_rest(Leave)
+    /\ WF_rest(StorageReturns) /\ WF_rest(Answer)
 Spec == Init /\ [][Next]_data /\ Fairness
 
 ----
 \* flush succeeds only when storage holds every edit and every change of the file before the call.
 FlushStores ==
-    [][flush.at = "waiting" /\ flush'.at = "ok" => identity = "joined" \/ Newer(row, flush.doc)]_data
-\* Only a document without an edit gives way to an older one.
-EditsNeverJoin == identity = "joined" => mine.text = 0
+    [][flush.at = "waiting" /\ flush'.at = "ok" /\ Writes /\ me.knows # "fresh"
+        => Newer(rows[me.doc], Goal)]_data
+\* Storage holds every edit that I show as stored.
+HonestAck == Writes => Shown <= rows[me.doc].rev \/ Shown = 0
+\* Only a document without a change gives way to an older one.
+EditsNeverJoin == [][me'.doc # me.doc => ~me.touched]_data
+\* A document without a change takes no file from another one.
+FreshYields == tx.claims /\ keeps # None => me.touched
 \* In storage a file has one document.
-OneOwner == row.file # NoFile => other.file # row.file
-\* The same rule, broken when another tab can look between the look and the store.
-LockCoversStore == OneOwner
-\* The same rule, broken by a save that moves the document while a store has a claim.
-TurnKeepsClaim == OneOwner
-\* A tab that read the last news shows the file and the text that storage holds.
-ReaderFollows ==
-    ~reader.told /\ turn.at # "durable" /\ row # Nothing => reader.doc = row
-\* Each flush ends, with a success or with a failure.
+OneOwner == rows[1].file = rows[2].file => rows[1].file = None
+\* A document stays closed until the store that takes its file ends.
+ClaimCoversStore ==
+    tx.at = "sent" /\ tx.claims /\ tx.row.file # None /\ rows[Other].file = tx.row.file
+        => it.doc # Other
+\* A save writes the file of the document that I show, unless storage went away meanwhile. A turn that
+\* joins an older document while a save runs breaks this rule.
+JoinsInLane ==
+    save.at = "writes" /\ save.kind = "own" =>
+        /\ me.doc = save.doc /\ me.file = save.file /\ me.mode \in {"write", "closing"}
+        /\ save.blind \/ ~ack.sure \/ ~ItHas(save.file)
+\* The same rule, broken by a turn that gives the file up while a save runs.
+ClaimsInLane == JoinsInLane
+\* The same rule, broken by a save that decides before the user answers.
+DecidesAfterAnswer ==
+    [][save.at \notin {"intends", "writes"} /\ save'.at \in {"intends", "writes"}
+        /\ save.kind = "own" =>
+        save'.blind \/ (Sure /\ ~ItHas(me.file))]_data
+\* In storage a file has one document, also when a save moves mine while a store of it runs.
+MoveWaits == OneOwner
+\* A tab lets go only while storage holds its text.
+KeepsUntilStored == [][me.mode = "hand" /\ me'.mode = "read" => Newer(rows[me.doc], Now)]_data
+\* A tab that heard of a newer text does not write over it.
+NewestGoesOn == it.writes => it.rev >= it.told
 FlushReturns == (flush.at = "waiting") ~> (flush.at # "waiting")
+SaveReturns == (save.at # "none") ~> (save.at = "none")
+Closes == (me.mode = "closing") ~> (me.mode = "closed")
 ====

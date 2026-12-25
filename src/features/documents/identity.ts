@@ -10,9 +10,9 @@ import {
   type Loaded,
 } from "./journal.ts";
 import {
+  holdClosed,
+  holdNow,
   joinChannel,
-  lockClosed,
-  lockNow,
   markOpen,
   writerLock,
   type Channel,
@@ -20,12 +20,12 @@ import {
   type Message,
 } from "./tabs.ts";
 
-type Identity = Pick<FileState, "name" | "handle" | "base">;
+type FileIdentity = Pick<FileState, "name" | "handle" | "base">;
 
 /** The documents of a file, the last opened one first. */
 export const findKnown = Effect.fnUntraced(function* (
   connection: Connection,
-  { name, handle, base }: Identity,
+  { name, handle, base }: FileIdentity,
 ) {
   if (handle) return yield* connection.use((database) => findByHandle(database, handle));
   if (base === undefined) return [];
@@ -33,35 +33,19 @@ export const findKnown = Effect.fnUntraced(function* (
   return id === undefined ? [] : [id];
 });
 
-/** Other documents that have the file. They stay locked until the file has its new document. */
-export interface Claim extends Lock {
-  readonly displaced: readonly DocumentId[];
-}
-
-/** The claim to a file that no other document has. */
-export const UNCLAIMED: Claim = { displaced: [], release: () => undefined };
-
-/** One file has one document, so a document takes a file only from closed ones. */
+/**
+ * The other documents of a file, which lose it to this one. They stay closed until the scope ends,
+ * so the scope must cover the store that takes the file from them.
+ */
 export const claimFile = Effect.fnUntraced(function* (
   connection: Connection,
   id: DocumentId,
-  file: Identity,
+  file: FileIdentity,
 ) {
   const displaced = (yield* findKnown(connection, file)).filter((other) => other !== id);
-  const locks: Lock[] = [];
-  const release = () => {
-    for (const lock of locks) lock.release();
-  };
-  const lockAll = Effect.gen(function* () {
-    for (const other of displaced) {
-      const lock = yield* lockClosed(other);
-      if (lock === undefined) return yield* new InUse();
-      locks.push(lock);
-    }
-    return { displaced, release } satisfies Claim;
-  });
-  return yield* lockAll.pipe(Effect.onError(() => Effect.sync(release)));
-}, Effect.uninterruptible);
+  for (const other of displaced) if (!(yield* holdClosed(other))) yield* new InUse();
+  return displaced;
+});
 
 export interface Attached {
   readonly id: DocumentId;
@@ -72,7 +56,7 @@ export interface Attached {
 }
 
 /** Closes at once what `attach` opened if it fails. */
-export function allOrNothing<A, E>(attach: Effect.Effect<A, E, Scope.Scope>) {
+function allOrNothing<A, E>(attach: Effect.Effect<A, E, Scope.Scope>) {
   return Effect.gen(function* () {
     const scope = yield* Scope.fork(yield* Effect.scope);
     return yield* attach.pipe(
@@ -87,9 +71,7 @@ export function attachKnown(connection: Connection, id: DocumentId, inbox: Queue
     Effect.gen(function* () {
       yield* markOpen(id);
       const channel = yield* joinChannel(id, inbox);
-      const lock = yield* Effect.acquireRelease(lockNow(writerLock(id)), (mine) =>
-        Effect.sync(() => mine?.release()),
-      );
+      const lock = yield* holdNow(writerLock(id));
       const loaded = yield* connection.use((database) => load(database, id));
       if (loaded === undefined) return yield* new NotFound();
       return { id, channel, loaded, lock } satisfies Attached;

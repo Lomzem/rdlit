@@ -25,6 +25,7 @@ jobs:
           - test:documents
           - replay:journal
           - replay:disk
+          - replay:flush
           - verify:journal
           - verify:close
           - verify:progress
@@ -32,6 +33,9 @@ jobs:
           - verify:save
           - verify:owner
           - verify:flush
+          - verify:known
+          - verify:moves
+          - verify:returns
     env:
       BROWSER: ${{ !startsWith(matrix.check, 'verify:') }}
     runs-on: ubuntu-24.04

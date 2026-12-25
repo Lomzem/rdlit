@@ -8,6 +8,8 @@ interface HeldTransaction {
   readonly commit: () => Promise<"durable" | "aborted">;
   /** Ends the transaction as the browser does when the quota is used up. */
   readonly refuse: () => Promise<"durable" | "aborted">;
+  /** Ends the transaction, unless it is on disk, as the browser does when the storage goes away. */
+  readonly lose: () => Promise<"durable" | "aborted">;
   readonly acknowledge: () => void;
 }
 
@@ -16,6 +18,8 @@ function wrap<T, K extends keyof T>(target: T, name: K, around: (original: T[K])
 }
 
 let held: HeldTransaction | undefined;
+/** Whether the held transaction is not on its way to the disk, and so blocks each read. */
+let blocks = false;
 const reads = { active: 0, ended: 0 };
 
 function count(transaction: IDBTransaction) {
@@ -28,8 +32,8 @@ function count(transaction: IDBTransaction) {
   transaction.addEventListener("abort", end);
 }
 
-function abortForQuota(transaction: IDBTransaction) {
-  const error = new DOMException("Refused by the test", "QuotaExceededError");
+function abort(transaction: IDBTransaction, reason: "QuotaExceededError" | "UnknownError") {
+  const error = new DOMException("Refused by the test", reason);
   Object.defineProperty(transaction, "error", { value: error });
   transaction.abort();
 }
@@ -47,16 +51,22 @@ function hold(transaction: IDBTransaction) {
     });
     transaction.addEventListener("abort", () => {
       held = undefined;
+      blocks = false;
       resolve("aborted");
     });
   });
   const mine: HeldTransaction = {
     commit: () => {
       free = true;
+      blocks = false;
       return ended;
     },
     refuse: () => {
-      abortForQuota(transaction);
+      abort(transaction, "QuotaExceededError");
+      return ended;
+    },
+    lose: () => {
+      if (!free) abort(transaction, "UnknownError");
       return ended;
     },
     acknowledge: () => {
@@ -67,6 +77,7 @@ function hold(transaction: IDBTransaction) {
   };
   transaction.commit = () => {
     held = mine;
+    blocks = true;
     const [name = ""] = transaction.objectStoreNames;
     const store = transaction.objectStore(name);
     const keepOpen = () => {
@@ -111,7 +122,7 @@ export function refuseTransactions(refuse: boolean) {
           const transaction = begin.call(this, stores, mode, options);
           const commit = transaction.commit.bind(transaction);
           transaction.commit = () => {
-            if (refusing && mode === "readwrite") abortForQuota(transaction);
+            if (refusing && mode === "readwrite") abort(transaction, "QuotaExceededError");
             else commit();
           };
           return transaction;
@@ -316,9 +327,12 @@ export function dismissDialog() {
   Object.assign(globalThis, { showSaveFilePicker: dismiss });
 }
 
+/** Does nothing if there is no storage, and does not make one. */
 function changeStorage(change: (database: IDBDatabase) => void) {
   return new Promise<void>((resolve) => {
     const opening = indexedDB.open("rdlit");
+    opening.addEventListener("upgradeneeded", () => opening.transaction?.abort());
+    opening.addEventListener("error", () => resolve());
     opening.addEventListener("success", () => {
       const { result } = opening;
       change(result);
@@ -336,7 +350,9 @@ function changeStorage(change: (database: IDBDatabase) => void) {
 export function deleteRow(store: string, id: string) {
   return changeStorage((database) => {
     const rows = database.transaction(store, "readwrite").objectStore(store);
-    const range = store === "snapshots" ? id : IDBKeyRange.bound([id], [id, []]);
+    const range = ["documents", "snapshots"].includes(store)
+      ? id
+      : IDBKeyRange.bound([id], [id, []]);
     const first = rows.getAllKeys(range, 1);
     first.addEventListener("success", () => {
       for (const key of first.result) rows.delete(key);
@@ -355,7 +371,7 @@ export function damageSnapshot(document: string, done: number) {
 
 export function damageFileRow(document: string) {
   return changeStorage((database) => {
-    database.transaction("files", "readwrite").objectStore("files").put({ document, file: 0 });
+    database.transaction("documents", "readwrite").objectStore("documents").put({ id: document });
   });
 }
 
@@ -366,12 +382,16 @@ export function holdDialog(handle: FileSystemFileHandle) {
   return () => resolve(handle);
 }
 
+const IDENTIFY = "rdlit:identify";
+const writerLock = (id: string) => `rdlit:write:${id}`;
+const openLock = (id: string) => `rdlit:open:${id}`;
+
 /** How many stored documents have each file. */
 export async function ownersOf(names: readonly string[]) {
   const root = await navigator.storage.getDirectory();
   const rows = await new Promise<unknown[]>((resolve) => {
     void changeStorage((database) => {
-      const all = database.transaction("files").objectStore("files").getAll();
+      const all = database.transaction("documents").objectStore("documents").getAll();
       all.addEventListener("success", () => resolve(all.result));
     });
   });
@@ -401,7 +421,7 @@ export function holdOpening() {
   const request = navigator.locks.request.bind(navigator.locks);
   Object.assign(navigator.locks, {
     request: async (name: string, options: LockOptions, run: LockGrantedCallback<unknown>) => {
-      if (name.startsWith("rdlit:open:")) {
+      if (name.startsWith(openLock(""))) {
         reached.resolve();
         await released.promise;
       }
@@ -411,13 +431,219 @@ export function holdOpening() {
   return { reached: reached.promise, release: () => released.resolve() };
 }
 
-/** The locks that a tab waits for. */
-export async function awaitedLocks() {
-  const { pending = [] } = await navigator.locks.query();
-  return pending.map(({ name }) => name);
+async function hasLock(state: keyof LockManagerSnapshot, lock: string) {
+  const { [state]: locks = [] } = await navigator.locks.query();
+  return locks.some(({ name }) => name === lock);
 }
 
-/** Waits until a tab waits for this lock. */
-export async function untilAwaited(lock: string) {
-  while (!(await awaitedLocks()).includes(lock));
+/** No tab can look for the document of a file while this runs. */
+export function whileIdentifying<A>(run: () => Promise<A>) {
+  return navigator.locks.request(IDENTIFY, run);
+}
+
+export async function untilIdentifying() {
+  while (!(await hasLock("pending", IDENTIFY)));
+}
+
+/** Whether a tab waits to write the document. */
+export function isWriterAwaited(id: string) {
+  return hasLock("pending", writerLock(id));
+}
+
+export function hasWriter(id: string) {
+  return hasLock("held", writerLock(id));
+}
+
+/** Whether a tab has the document open, or keeps it closed. */
+export function isMarked(id: string) {
+  return hasLock("held", openLock(id));
+}
+
+/** Lets a test decide when a call goes on that reached this point. */
+function stopPoint() {
+  const reached = Promise.withResolvers<void>();
+  const released = Promise.withResolvers<void>();
+  const stop = () => {
+    reached.resolve();
+    return released.promise;
+  };
+  return { stop, reached: reached.promise, release: () => released.resolve() };
+}
+
+/** Runs `before` at the next read of a file. */
+function atFileRead(before: () => Promise<void>) {
+  wrap(
+    FileSystemFileHandle.prototype,
+    "getFile",
+    (read) =>
+      async function (this: FileSystemFileHandle) {
+        wrap(FileSystemFileHandle.prototype, "getFile", () => read);
+        await before();
+        return read.call(this);
+      },
+  );
+}
+
+/** The disk answers the next read late. */
+export function holdFileRead() {
+  const point = stopPoint();
+  atFileRead(point.stop);
+  return point;
+}
+
+/** The next read of a file fails. */
+export function failFileRead() {
+  atFileRead(() => Promise.reject(new DOMException("Refused by the test", "NotReadableError")));
+}
+
+/** The browser asks the user at each save, who allows it when the test goes on. */
+export function holdPermission() {
+  const point = stopPoint();
+  FileSystemFileHandle.prototype.requestPermission = async () => {
+    await point.stop();
+    return "granted";
+  };
+  return point;
+}
+
+/** Deletes the storage behind the next look at the locks, which ends when the page `noticed`. */
+export function deleteStorageAtLockQuery(noticed: () => Promise<void>) {
+  const query = navigator.locks.query.bind(navigator.locks);
+  navigator.locks.query = async () => {
+    navigator.locks.query = query;
+    const answer = await query();
+    void deleteStorage();
+    await noticed();
+    return answer;
+  };
+}
+
+/** The browser grants the next lock at once, but this tab hears it late. */
+export function holdGrant() {
+  const point = stopPoint();
+  const request = navigator.locks.request.bind(navigator.locks);
+  Object.assign(navigator.locks, {
+    request: (name: string, options: LockOptions, run: LockGrantedCallback<unknown>) => {
+      if (!name.startsWith(writerLock(""))) return request(name, options, run);
+      return request(name, options, async (lock) => {
+        await point.stop();
+        return run(lock);
+      });
+    },
+  });
+  return point;
+}
+
+let working = 0;
+
+function track<T>(answer: Promise<T>) {
+  working += 1;
+  const end = () => {
+    working -= 1;
+  };
+  answer.then(end, end);
+  return answer;
+}
+
+/** Counts the calls of this tab that the browser has not answered. */
+export function watchWork() {
+  wrap(
+    FileSystemFileHandle.prototype,
+    "getFile",
+    (read) =>
+      function (this: FileSystemFileHandle) {
+        return track(read.call(this));
+      },
+  );
+  wrap(
+    FileSystemFileHandle.prototype,
+    "isSameEntry",
+    (compare) =>
+      function (this: FileSystemFileHandle, other) {
+        return track(compare.call(this, other));
+      },
+  );
+  wrap(
+    Blob.prototype,
+    "arrayBuffer",
+    (read) =>
+      function (this: Blob) {
+        return track(read.call(this));
+      },
+  );
+  wrap(
+    SubtleCrypto.prototype,
+    "digest",
+    (digest) =>
+      function (this: SubtleCrypto, algorithm, data) {
+        return track(digest.call(this, algorithm, data));
+      },
+  );
+  const query = navigator.locks.query.bind(navigator.locks);
+  const request = navigator.locks.request.bind(navigator.locks);
+  Object.assign(navigator.locks, {
+    query: () => track(query()),
+    request: (name: string, options: LockOptions, run: LockGrantedCallback<unknown>) => {
+      const granted = Promise.withResolvers<void>();
+      void track(granted.promise);
+      const ended = request(name, options, (lock) => {
+        granted.resolve();
+        return run(lock);
+      });
+      ended.catch(() => granted.resolve());
+      return ended;
+    },
+  });
+  const open = indexedDB.open.bind(indexedDB);
+  indexedDB.open = (name, version) => {
+    const opening = open(name, version);
+    const answered = Promise.withResolvers<void>();
+    void track(answered.promise);
+    for (const event of ["success", "error"])
+      opening.addEventListener(event, () => answered.resolve());
+    return opening;
+  };
+}
+
+/** Waits until this tab waits only for the test, for another tab or for a timer. */
+export async function untilIdle() {
+  for (let quiet = 0; quiet < 3; quiet += 1) {
+    await new Promise((resolve) => setTimeout(resolve));
+    if (working > 0 || (reads.active > 0 && !blocks)) quiet = 0;
+  }
+}
+
+/** Deletes the whole storage, as a browser does that needs room. */
+export function deleteStorage() {
+  return new Promise<void>((resolve) => {
+    indexedDB.deleteDatabase("rdlit").addEventListener("success", () => resolve());
+  });
+}
+
+/** The storage answers an upgrade that never ends well, as for a newer version of the app. */
+export function warnOfUpgrade() {
+  const opening = indexedDB.open("rdlit", 1000);
+  opening.addEventListener("upgradeneeded", () => opening.transaction?.abort());
+}
+
+/** The revision and the file that storage holds for a document. */
+export async function storedRow(id: string) {
+  const found: unknown[] = [];
+  let entries = 0;
+  await changeStorage((database) => {
+    const transaction = database.transaction(database.objectStoreNames);
+    for (const name of ["documents", "snapshots"]) {
+      const reading = transaction.objectStore(name).get(id);
+      reading.addEventListener("success", () => found.push(reading.result));
+    }
+    const counting = transaction.objectStore("journal").count(IDBKeyRange.bound([id], [id, []]));
+    counting.addEventListener("success", () => {
+      entries = counting.result;
+    });
+  });
+  const [row, snapshot] = found;
+  if (!Predicate.hasProperty(snapshot, "seq")) return { revision: -1, file: "" };
+  const handle = Predicate.hasProperty(row, "handle") && row.handle;
+  const file = handle instanceof FileSystemFileHandle ? handle.name : "";
+  return { revision: Number(snapshot.seq) + entries, file };
 }
