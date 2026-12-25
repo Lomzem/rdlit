@@ -9,3 +9,8 @@
 
 /_app/immutable/*
   Cache-Control: public, max-age=86400
+
+# A Worker does not get the policy of its page. Vite puts the script of each Worker here. A Worker
+# loads nothing: the page sends it all that it needs, also a compiled WebAssembly module.
+/_app/immutable/workers/*
+  Content-Security-Policy: default-src 'none'; script-src 'wasm-unsafe-eval'

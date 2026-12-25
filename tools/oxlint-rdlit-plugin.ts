@@ -88,9 +88,31 @@ function featurePlacement(context: Context) {
   };
 }
 
+/** The policy in static/_headers covers only the scripts that Vite bundles from this form. */
+function workerFile(context: Context) {
+  return {
+    NewExpression(node: ESTree.NewExpression) {
+      const {
+        callee,
+        arguments: [script],
+      } = node;
+      if (callee.type !== "Identifier" || !/^(?:Shared)?Worker$/u.test(callee.name)) return;
+      const bundled =
+        script?.type === "NewExpression" &&
+        script.callee.type === "Identifier" &&
+        script.callee.name === "URL" &&
+        staticText(script.arguments[0])?.startsWith("./") &&
+        isImportMeta(script.arguments[1], "url");
+      if (bundled) return;
+      context.report({ node, message: 'Use new Worker(new URL("./file.ts", import.meta.url)).' });
+    },
+  };
+}
+
 export default {
   meta: { name: "rdlit" },
   rules: {
+    "worker-file": { create: workerFile },
     "feature-boundary": { create: featureBoundary },
     "feature-placement": { create: featurePlacement },
     "no-try": {

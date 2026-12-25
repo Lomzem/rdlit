@@ -31,5 +31,7 @@
     "rdlit/no-disable-comment": "error",
     "rdlit/no-try": "error"
   },
-  "overrides": [{ "files": ["src/**"], "rules": { "rdlit/no-throw": "error" } }]
+  "overrides": [
+    { "files": ["src/**"], "rules": { "rdlit/no-throw": "error", "rdlit/worker-file": "error" } }
+  ]
 }
