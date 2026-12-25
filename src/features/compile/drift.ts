@@ -21,6 +21,14 @@ export function moved({ from, to }: Span, changes: readonly Change[]): Span | un
   return place;
 }
 
+/** The changes come one after the other, so each has its place in the text of the ones before it. */
+export function withChanges(text: string, changes: readonly Change[]) {
+  return changes.reduce(
+    (before, { from, to, insert }) => before.slice(0, from) + insert + before.slice(to),
+    text,
+  );
+}
+
 /** The edits since the text of the shown map. They move its ranges to where they are now. */
 export class Drift {
   #later: Update[] = [];

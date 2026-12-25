@@ -495,8 +495,15 @@ export class MapState {
     focusControl(form?.querySelector<HTMLElement>(`${place}[data-key="${key}"]`));
   }
 
-  /** Escape gives the box its value back, and then leaves the register. */
+  /**
+   * Escape takes back a command that is on its way, then gives the box its value back, and then
+   * leaves the register.
+   */
   async leaveBox(control: EventTarget | null) {
+    if (this.host.arranging.isBusy) {
+      this.host.arranging.cancel();
+      return;
+    }
     const isChanged = this.host.editing.cancel();
     await tick();
     if (isChanged && control instanceof HTMLInputElement) control.select();

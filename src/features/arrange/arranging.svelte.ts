@@ -9,12 +9,14 @@ import {
 import { addressText, parseNumber, type Editing } from "#features/edit";
 import {
   destinationsOf,
+  distanceText,
+  folderPath,
   freeAddress,
   freeBit,
   membersOf,
   parseRegister,
+  planDeletion,
   planMove,
-  stepText,
   type Plan,
 } from "./plan.ts";
 
@@ -67,8 +69,8 @@ export type Prompt =
       readonly canUndo: boolean;
     };
 
-function plural(count: number) {
-  return `${count} register${count === 1 ? "" : "s"}`;
+function plural(count: number, thing = "register") {
+  return `${count} ${thing}${count === 1 ? "" : "s"}`;
 }
 
 function isInside(folder: string, around: string) {
@@ -81,8 +83,8 @@ export class Arranging {
   #prompt = $state.raw<Prompt>();
   /** What the library has against the last try, until the next one. */
   #refusal = $state<string>();
-  /** The library prepares an edit now, so a second Enter does nothing. */
-  isBusy = $state(false);
+  /** Takes the last command back while the text does not have it. */
+  #drop = $state.raw<() => boolean>();
   /** Whether the user chose the registers, so that they stay chosen after Cancel. */
   #isPicked = false;
   /** Where a range starts. */
@@ -93,6 +95,8 @@ export class Arranging {
   }
 
   readonly prompt = $derived(this.#prompt);
+  /** A command is on its way to the text, so a second Enter does nothing. */
+  readonly isBusy = $derived(this.#drop !== undefined);
   /** Whether the strip waits for an answer. */
   readonly isAsking = $derived.by(
     () =>
@@ -156,6 +160,20 @@ export class Arranging {
     return sharedText(all.find((one) => (one?.uses.length ?? 0) > 1));
   });
 
+  readonly #deletion = $derived.by(() => {
+    const sheet = this.#host.sheet();
+    return sheet && this.#prompt?.kind === "delete" ? planDeletion(sheet, this.chosen) : undefined;
+  });
+  /** What a deletion takes with the chosen registers. */
+  readonly losses = $derived.by((): readonly string[] => {
+    const sheet = this.#host.sheet();
+    const deletion = this.#deletion;
+    if (!sheet || !deletion || "last" in deletion) return [];
+    const { containers, assignments } = deletion;
+    const names = containers.map((node) => `${sheet.kind(node)} ${sheet.name(node)}`);
+    return assignments > 0 ? [...names, plural(assignments, "assignment")] : names;
+  });
+
   /** What an address in the open register would push, if it is in use. */
   readonly push = $derived.by(() => {
     const { editing, sheet, selected, addressOf } = this.#host;
@@ -164,12 +182,9 @@ export class Arranging {
     if (!map || node < 0 || editing.takenAddress === undefined) return undefined;
     const plan = planMove(map, [node], editing.takenAddress - addressOf(node));
     if (typeof plan === "string" || !plan.pushed) return undefined;
-    const { from, to, node: first } = plan.pushed;
-    const shift = addressOf(first) - from;
     return {
-      name: map.name(first),
-      from: addressText(from + shift).slice(-4),
-      to: addressText(to + shift).slice(-4),
+      name: map.name(plan.pushed.node),
+      ...this.#placesOf(plan.pushed),
       text: this.#pushText(plan),
       plan,
     };
@@ -196,14 +211,34 @@ export class Arranging {
     );
   });
 
+  /** The typed path if no folder has it yet, so that the user can make one. */
+  readonly newFolder = $derived.by(() => {
+    if (this.#prompt?.kind !== "folder") return undefined;
+    const path = folderPath(this.#prompt.query);
+    const sheet = this.#host.sheet();
+    const isThere =
+      this.#folders.some((folder) => folder.path === path) ||
+      this.chosen.some((node) => sheet?.folder(node) === path);
+    return path === "" || isThere ? undefined : path;
+  });
+
   readonly isFull = $derived.by(() => {
     const node = this.#host.selected()?.node ?? -1;
     const sheet = this.#host.sheet();
     return sheet !== undefined && node >= 0 && freeBit(sheet, node) === undefined;
   });
 
-  #pushText({ count, step, pushed }: Plan) {
-    return pushed && `Push ${count}\u3000${stepText(step)}`;
+  /** The old and the new address of a pushed register, without the digits that they share. */
+  #placesOf({ node, from, to }: NonNullable<Plan["pushed"]>) {
+    const shift = this.#shiftOf(node);
+    return { from: addressText(from + shift).slice(-4), to: addressText(to + shift).slice(-4) };
+  }
+
+  #pushText({ count, distance, pushed }: Plan) {
+    if (!pushed) return undefined;
+    if (distance !== undefined) return `Push ${count}\u3000${distanceText(distance)}`;
+    const { from, to } = this.#placesOf(pushed);
+    return `Push ${count}\u3000${from} → ${to}`;
   }
 
   // The chosen registers
@@ -275,7 +310,13 @@ export class Arranging {
   }
 
   askDelete() {
-    if (this.#host.editing.commit() && this.#chooseSelected()) this.#ask({ kind: "delete" });
+    if (!this.#host.editing.commit() || !this.#chooseSelected()) return;
+    this.#ask({ kind: "delete" });
+    const deletion = this.#deletion;
+    if (!deletion || !("last" in deletion)) return;
+    const { last = "" } = deletion;
+    this.#leave();
+    this.say(last ? `Last register · ${last}` : "Last register", { isWrong: true });
   }
 
   /** Asks for a register after another one, or after the selected one. */
@@ -312,13 +353,29 @@ export class Arranging {
     return isThere;
   }
 
-  /** Leaves the question, and then the choice. Gives `false` if there is none. */
+  /**
+   * Takes back a command that the text does not have yet. Else it leaves the question, and then the
+   * choice. Gives `false` if there is none of them.
+   */
   cancel() {
+    if (this.#drop?.()) return true;
     const { isActive } = this;
+    this.#leave();
+    return isActive;
+  }
+
+  #leave() {
     const isAsking = this.#prompt !== undefined && this.#prompt.kind !== "said";
     if (!isAsking || !this.#isPicked) this.#host.choose([]);
     this.#ask(undefined);
-    return isActive;
+  }
+
+  /** The command selected another register, but the choice is still there. A draft keeps its box. */
+  #return() {
+    const first = this.#host.editing.box === undefined ? this.first : -1;
+    if (first >= 0) this.#host.select(first);
+    this.#leave();
+    if (first >= 0) void this.#host.show(first);
   }
 
   // The edits
@@ -330,18 +387,24 @@ export class Arranging {
       this.say("Source changed", { isWrong: true });
       return;
     }
-    this.isBusy = true;
     this.#refusal = undefined;
-    this.#host.change(placed, (refusal) => {
-      this.isBusy = false;
-      if (refusal === undefined) {
+    this.#drop = this.#host.change(placed, (ending) => {
+      this.#drop = undefined;
+      if (ending.how === "refused") this.#refuse(ending.reason);
+      else if (ending.how === "dropped") this.#return();
+      else {
         this.#host.choose([]);
         this.#ask(undefined);
         void done();
-      } else if (this.#prompt?.kind === "move" || this.#prompt?.kind === "add") {
-        this.#refusal = refusal;
-      } else this.say(refusal, { isWrong: true });
+      }
     });
+  }
+
+  /** A question with a value stays, so that the user can give another one. */
+  #refuse(reason: string) {
+    const kind = this.#prompt?.kind;
+    if (kind === "move" || kind === "add") this.#refusal = reason;
+    else this.say(reason, { isWrong: true });
   }
 
   #sendPlan({ offsets, count }: Plan, nodes: readonly number[], address: bigint) {
@@ -389,8 +452,9 @@ export class Arranging {
 
   delete() {
     const { chosen, first } = this;
+    const deletion = this.#deletion;
     const sheet = this.#host.sheet();
-    if (!sheet || first < 0) return;
+    if (!sheet || !deletion || "last" in deletion || this.isBusy) return;
     const last = chosen.at(-1) ?? first;
     const [next, previous] = [last + 1, chosen[0] ?? first];
     const isFree = (node: number) => sheet.isRegister(node) && !chosen.includes(node);
@@ -401,11 +465,11 @@ export class Arranging {
       while (neighbour >= 0 && !isFree(neighbour)) neighbour -= 1;
     }
     if (neighbour >= 0) this.#host.select(neighbour);
-    const edits = chosen.map((node): MapEdit | undefined => {
+    const edits = deletion.nodes.map((node): MapEdit | undefined => {
       const at = this.#host.declared({ node, field: -1 });
       return at && { kind: "delete", at };
     });
-    this.#sendAndShow(edits, `Delete ${plural(chosen.length)}`);
+    this.#sendAndShow(edits, [`Delete ${plural(chosen.length)}`, ...this.losses].join(" · "));
   }
 
   moveTo(folder: string) {
@@ -484,10 +548,12 @@ export class Arranging {
     }
     const { name } = map.field(node, field);
     const at = declared({ node, field });
+    const assignments = map.assignmentsTo([{ node, field }]);
+    const lost = assignments > 0 ? ` · ${plural(assignments, "assignment")}` : "";
     this.#send([at && { kind: "delete", at }], async () => {
       const last = (this.#host.sheet()?.fieldCount(node) ?? 1) - 1;
       await this.#host.open(node, Math.min(field, last));
-      this.say(`Removed ${name}`, { canUndo: true });
+      this.say(`Removed ${name}${lost}`, { canUndo: true });
     });
   }
 

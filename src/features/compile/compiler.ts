@@ -30,9 +30,11 @@ export interface Compiler {
   /**
    * Changes the text as one step of undo, together with its map. The library prepares the edits for
    * the text of that moment. If the text changes meanwhile, it prepares them again. The function
-   * that it gives back drops the edits, and says whether the text did not have them yet.
+   * that it gives back drops the edits, or gives `false` if they have ended already.
    */
   readonly change: (edits: readonly MapEdit[], settle: Settle) => () => boolean;
+  /** Drops the newest edits that the text does not have yet. Gives `false` if there are none. */
+  readonly dropLast: () => boolean;
   /** Ends when the text has all edits that `change` got until now, but for the dropped ones. */
   readonly changed: Effect.Effect<void, EditRefused>;
 }
@@ -133,7 +135,7 @@ export const startCompiler = Effect.fnUntraced(function* (
   let unsent: Change[] | undefined;
   /** Whether the text or an edit waits for an answer, and not only an older text. */
   let needsText = true;
-  const queue = new EditQueue();
+  const queue = new EditQueue(() => findings.setPending(!queue.isEmpty));
 
   function askText() {
     needsText = true;
@@ -152,14 +154,11 @@ export const startCompiler = Effect.fnUntraced(function* (
 
   /** The text and its map change together, unless the user dropped the edits. */
   function changeText(id: number, answer: Reading) {
-    const change = queue.remove(id);
-    if (!change) return;
-    if (!document.edit(answer.changes ?? [])) {
-      change.settle("Read only");
-      return;
-    }
-    findings.receive(answer, now(), true);
-    change.settle(undefined);
+    const settle = queue.take(id);
+    if (!settle) return;
+    const isDone = document.edit(answer.changes ?? []);
+    if (isDone) findings.receive(answer, now(), true);
+    settle(isDone ? { how: "done" } : { how: "refused", reason: "Read only" });
   }
 
   function refuse({ reason }: WorkerFailed) {
@@ -189,7 +188,8 @@ export const startCompiler = Effect.fnUntraced(function* (
     if ("base" in answer) return;
     // After another edit of the text, the loop prepares the same edits again.
     if ("refused" in answer) {
-      if (change && isCurrent(read)) queue.refuse(change.id, answer.refused);
+      if (change && isCurrent(read))
+        queue.end(change.id, { how: "refused", reason: answer.refused });
     } else if (!change) findings.receive(answer, read, isCurrent(read));
     else if (isCurrent(read)) changeText(change.id, answer);
   });
@@ -220,10 +220,11 @@ export const startCompiler = Effect.fnUntraced(function* (
     retry: resume,
     ...findings.places,
     change: (edits, settle) => {
-      const drop = queue.add({ edits, settle });
+      const id = queue.add({ edits, settle });
       askText();
-      return drop;
+      return () => queue.end(id, { how: "dropped" });
     },
+    dropLast: () => queue.dropLast(),
     changed: queue.ended,
     compareWith: (wanted) => {
       findings.compareWith(wanted);

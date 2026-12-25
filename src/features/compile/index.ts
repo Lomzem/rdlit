@@ -4,7 +4,7 @@ export { moved } from "./drift.ts";
 export { accessOf, type Access } from "./access.ts";
 export { digitsOf, packed, BREAK, type Kind } from "./columns.ts";
 export { startCompiler, type Compiler } from "./compiler.ts";
-export { NO_ANSWER, type Compiled, type Progress } from "./findings.ts";
+export { UNREAD, type Compiled, type Progress } from "./findings.ts";
 export type { Declared, MapEdit, PropertyValue } from "./edits.ts";
 export type { Issue, Repair } from "./issues.ts";
 export {
@@ -20,5 +20,5 @@ export {
   type Sheet,
   type Span,
 } from "./sheet.ts";
-export type { EditRefused, Settle } from "./edit-queue.ts";
+export type { EditRefused, Ending, Settle } from "./edit-queue.ts";
 export { startPreview, type Preview } from "./preview.ts";

@@ -50,7 +50,6 @@ interface Draft {
 
 interface Sent extends Draft {
   readonly edit: MapEdit;
-  readonly drop: () => boolean;
 }
 
 function valueOf(word: string | undefined): PropertyValue | undefined {
@@ -234,8 +233,8 @@ export class Editing {
   setProperty(field: number, property: string, word: string | undefined) {
     const edit = this.#placed({ kind: "property", property, value: valueOf(word) }, field);
     if (!edit) return;
-    this.#host.change([edit], (refusal) => {
-      if (refusal !== undefined) this.#host.refuse(refusal);
+    this.#host.change([edit], (ending) => {
+      if (ending.how === "refused") this.#host.refuse(ending.reason);
     });
   }
 
@@ -259,13 +258,6 @@ export class Editing {
     if (this.#decoded?.node === before.node) this.decode(this.#decoded.word);
   }
 
-  /** Takes back the last value that the text does not have yet. */
-  dropLast() {
-    const isDropped = this.#sent.at(-1)?.drop() ?? false;
-    if (isDropped) this.#sent = this.#sent.slice(0, -1);
-    return isDropped;
-  }
-
   #placed(assignment: Assignment, field: number): MapEdit | undefined {
     const at = this.#host.declared({ node: this.#node, field });
     return at && { ...assignment, at };
@@ -283,14 +275,13 @@ export class Editing {
   #send(draft: Draft, assignment: Assignment) {
     const edit = this.#placed(assignment, draft.box.field);
     if (!edit) return;
-    const drop = this.#host.change([edit], (refusal) => {
-      this.#sent = this.#sent.filter((sent) => sent.drop !== drop);
+    this.#sent = [...this.#sent, { ...draft, edit }];
+    this.#host.change([edit], (ending) => {
+      this.#sent = this.#sent.filter((sent) => sent.edit !== edit);
       this.#changes = [];
-      if (refusal !== undefined) this.#refuse(draft, refusal);
+      if (ending.how === "refused") this.#refuse(draft, ending.reason);
       this.#showPreview();
     });
-    const entry: Sent = { ...draft, edit, drop };
-    this.#sent = [...this.#sent, entry];
   }
 
   /**

@@ -63,7 +63,7 @@
     <button
       title="Undo · Ctrl Z"
       aria-label="Undo"
-      disabled={!session.view.canUndo}
+      disabled={!session.canUndo}
       onpointerdown={keepFocus}
       onclick={() => session.undo()}
     >

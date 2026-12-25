@@ -172,7 +172,9 @@ function bitCommands(target: InstanceNode, from: Bits, to: Bits): Translated {
     );
   }
   // The language counts such a field from the bit with the smallest number.
-  if (!bitWidth || Math.min(from.msb, from.lsb) !== Math.min(to.msb, to.lsb)) return NOT_WRITTEN;
+  if (!bitWidth || Math.min(from.msb, from.lsb) !== Math.min(to.msb, to.lsb)) {
+    return "Range not in source";
+  }
   const width = String(Math.abs(to.msb - to.lsb) + 1);
   return [{ kind: "replaceExpression", target, slot: { dimension: 0 }, expression: width }];
 }
@@ -318,7 +320,7 @@ function overrideOf({ nodes, shown, map }: Target, name: string): AssignmentNode
  * above it, so then the new register goes to the end of its container.
  */
 function insertRegister(
-  { nodes, comments, id }: Project["documents"][number],
+  { nodes, comments, id, text }: Project["documents"][number],
   { at, name, offset }: Extract<MapEdit, { kind: "addRegister" }>,
   neighbour: Instance | undefined,
 ): Translated {
@@ -359,7 +361,9 @@ function insertRegister(
   const hasComment = comments.some(
     ({ range }) => next && at.own.to <= range.start && range.end <= next.range.start,
   );
-  const before = hasComment ? undefined : next;
+  // One of several instances in a statement is no place for another statement.
+  const isPart = next?.kind === "instance" && text[next.range.end - 1] !== ";";
+  const before = hasComment || isPart ? undefined : next;
   return [
     ...declarations,
     { kind: "insertComponent", documentId: id, parent, before, component: register },
@@ -368,16 +372,15 @@ function insertRegister(
 
 function commandsFor(
   source: Project["documents"][number],
-  edit: Exclude<MapEdit, { kind: "addRegister" }>,
+  edit: Exclude<MapEdit, { kind: "addRegister" | "delete" }>,
   target: Target,
 ): Translated {
   const { instance, component } = target;
-  if (edit.kind === "delete") return [{ kind: "delete", target: instance }];
   if (edit.kind === "name") return [{ kind: "rename", target: instance, name: edit.name }];
   if (edit.kind === "bits") return bitCommands(instance, edit.from, edit.to);
   if (edit.kind === "reset") return resetCommands(target, edit.value);
   if (edit.kind === "offset") {
-    if (!instance.address) return NOT_WRITTEN;
+    if (!instance.address) return "Address not in source";
     const expression = numberLike(instance.address.text, edit.offset);
     return [{ kind: "replaceExpression", target: instance, slot: "address", expression }];
   }
@@ -404,10 +407,27 @@ function commandsFor(
   ];
 }
 
-/** The commands of the library for edits of the map, or a short reason against them. */
+/** The parts of the text that some edits are for, each once. */
+export function instancesFor(
+  { documents }: Project,
+  edits: readonly MapEdit[],
+): ReadonlyMap<InstanceNode, Declared> | string {
+  const targets = new Map<InstanceNode, Declared>();
+  for (const { at } of edits) {
+    const found = at && findIn(documents[0]?.nodes ?? [], at);
+    if (!found) return STALE;
+    targets.set(found.instance, at);
+  }
+  return targets;
+}
+
+/**
+ * The commands of the library for edits of the map, or a short reason against them. A deletion can
+ * take more than one step, so it has its own way.
+ */
 export function commandsOf(
   project: Project,
-  edits: readonly MapEdit[],
+  edits: readonly Exclude<MapEdit, { kind: "delete" }>[],
   analysis?: Analysis,
 ): Translated {
   const [source] = project.documents;

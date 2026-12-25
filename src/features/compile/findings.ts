@@ -22,16 +22,19 @@ export interface Compiled {
   readonly issues: readonly Issue[];
   /** The revision that `issues` belongs to, or -1. */
   readonly revision: number;
+  /** Whether the text does not have all edits of the map yet. */
+  readonly hasPending: boolean;
   /** What the compiler knows about the older texts of `compareWith`. */
   readonly reviewed: ReadonlyMap<Base, Reviewed>;
 }
 
 /** Before the first answer. */
-export const NO_ANSWER: Compiled = {
+export const UNREAD: Compiled = {
   progress: "reading",
   sheet: undefined,
   issues: [],
   revision: -1,
+  hasPending: false,
   reviewed: new Map(),
 };
 
@@ -62,7 +65,7 @@ export class Findings {
   readonly #listener: (compiled: Compiled) => void;
   readonly #sheetDrift: Drift;
   readonly #issueDrift: Drift;
-  #compiled: Compiled = NO_ANSWER;
+  #compiled: Compiled = UNREAD;
   /** The number of the shown map in the Worker in use. */
   #map: number | undefined;
   #hasMap = false;
@@ -105,6 +108,10 @@ export class Findings {
 
   setProgress(progress: Progress) {
     if (this.#compiled.progress !== progress) this.#show({ progress });
+  }
+
+  setPending(hasPending: boolean) {
+    if (this.#compiled.hasPending !== hasPending) this.#show({ hasPending });
   }
 
   /** Shows the answer for the text that the Worker got. */

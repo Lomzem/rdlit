@@ -2,11 +2,10 @@ import { createMap, openSource, type Project } from "@lomzem/rdl";
 import type { Change } from "#features/documents";
 import { change, preview } from "./change.ts";
 import type { Columns } from "./columns.ts";
-import { differencesOf } from "./differences.ts";
+import { withChanges } from "./drift.ts";
 import type { MapEdit } from "./edits.ts";
-import { hintsOf } from "./hints.ts";
 import { issuesOf, refusalOf, type Issue } from "./issues.ts";
-import { pack } from "./pack.ts";
+import { pack, packedOf } from "./pack.ts";
 import { Versions, type Compared, type Shown } from "./versions.ts";
 
 /** What the page has, so that the Worker forgets the rest. */
@@ -65,13 +64,6 @@ function isBlank(text: string) {
   return text.replaceAll(COMMENTS, "").trim() === "";
 }
 
-function changed(text: string, changes: readonly Change[]) {
-  return changes.reduce(
-    (before, { from, to, insert }) => before.slice(0, from) + insert + before.slice(to),
-    text,
-  );
-}
-
 /** A text without a statement has no top, and so no map of the library. */
 const NO_REGISTERS = createMap({ complete: true, roots: [] });
 
@@ -82,15 +74,11 @@ function readProject(text: string, open: () => Project | string, partial = false
   if (typeof project === "string") return { packed: undefined, issues: [refusalOf(project)] };
   const analyzed = project.analyze(project.configurations[0]?.id ?? "");
   if (!analyzed.ok) return { packed: undefined, issues: [refusalOf(analyzed.error.message)] };
-  const { diagnostics, ...analysis } = analyzed.value;
+  const { value } = analyzed;
   const [source] = project.documents;
-  const issues = source ? issuesOf(source, diagnostics) : [];
-  const map = analysis.status === "failed" ? undefined : analysis.map;
-  const shows = map && (issues.length === 0 || partial);
-  return {
-    packed: shows ? pack(map, differencesOf(diagnostics), hintsOf(diagnostics)) : undefined,
-    issues,
-  };
+  const issues = source ? issuesOf(source, value.diagnostics) : [];
+  const shows = value.status !== "failed" && (issues.length === 0 || partial);
+  return { packed: shows ? packedOf(project, value) : undefined, issues };
 }
 
 /** Reads and changes each text of one document. A project keeps its map, so none is read twice. */
@@ -111,12 +99,12 @@ export function startReader() {
   /** Prepares the edits for the text of the last request. */
   function changeText(edits: readonly MapEdit[], partial: boolean): Answer {
     const project = open();
-    if (typeof project === "string") return { refused: project };
+    if (typeof project === "string") return { refused: "Not valid here" };
     const prepared = change(project, edits);
     if (typeof prepared === "string") return { refused: prepared };
     const { changes, analysis, packed } = prepared;
     // The page can drop this answer, so `text` stays. The next request brings the changes if not.
-    known = { text: changed(text, changes), project: prepared.project };
+    known = { text: withChanges(text, changes), project: prepared.project };
     const [source] = prepared.project.documents;
     const issues = source ? issuesOf(source, analysis.diagnostics) : [];
     const shows = packed && (issues.length === 0 || partial);
@@ -124,7 +112,7 @@ export function startReader() {
   }
 
   function read(request: TextRequest): Reading {
-    text = "text" in request ? request.text : changed(text, request.changes);
+    text = "text" in request ? request.text : withChanges(text, request.changes);
     const { packed, issues } = readProject(text, open, request.partial);
     return { shown: packed && versions.show(packed), issues };
   }
@@ -142,7 +130,7 @@ export function startReader() {
     versions.keep(request.map, request.bases);
     if ("base" in request) return readBase(request);
     if (!request.edits) return read(request);
-    text = "text" in request ? request.text : changed(text, request.changes);
+    text = "text" in request ? request.text : withChanges(text, request.changes);
     return changeText(request.edits, request.partial);
   }
 

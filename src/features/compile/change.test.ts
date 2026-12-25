@@ -20,11 +20,20 @@ function read(text: string) {
 
 /** Changes the thing with a path such as `Q1.A` as the page does it. */
 function edit(text: string, path: string, wanted: Wanted) {
+  return editAll(text, (sheet) => [{ ...wanted, at: declared(sheet, path) }]);
+}
+
+function deleteAll(text: string, ...paths: readonly string[]) {
+  return editAll(text, (sheet) =>
+    paths.map((path) => ({ kind: "delete", at: declared(sheet, path) })),
+  );
+}
+
+function editAll(text: string, wanted: (sheet: Sheet) => readonly MapEdit[]) {
   const { answer } = startReader();
   const sheet = sheetIn(answer({ ...NOTHING, text }));
   if (!sheet) return "invalid";
-  const at = declared(sheet, path);
-  const result = answer({ ...NOTHING, changes: [], edits: [{ ...wanted, at }] });
+  const result = answer({ ...NOTHING, changes: [], edits: wanted(sheet) });
   if ("refused" in result) return result.refused;
   if ("base" in result) return "invalid";
   return (result.changes ?? []).reduce(
@@ -144,19 +153,185 @@ test("a value knows what else changes with it", () => {
 });
 
 describe("the map refuses", () => {
+  const list = `addrmap top { reg { ${FIELD} a[2], b[2]; } A, B; reg { ${FIELD} a; } C @ 0x20; };`;
   const implicit = `addrmap top {\n  reg { ${FIELD} a; ${FIELD} b; } A @ 0x0;\n  reg { ${FIELD} a; } B;\n};\n`;
   test.each<[string, string, string, Wanted, string]>([
     ["to move what follows", implicit, "A", { kind: "offset", offset: 0x10n }, "Also moves B"],
     ["to delete below others", implicit, "A", { kind: "delete" }, "Also moves B"],
+    [
+      "to delete a field below one of its statement",
+      list,
+      "A.a",
+      { kind: "delete" },
+      "Also moves b",
+    ],
+    [
+      "to delete a register before one of its statement",
+      list,
+      "A",
+      { kind: "delete" },
+      "Also moves B",
+    ],
     ["to delete a lower field", implicit, "A.a", { kind: "delete" }, "Also moves b"],
     [
       "an address that is not there",
       implicit,
       "B",
       { kind: "offset", offset: 0x10n },
-      "Not in source",
+      "Address not in source",
     ],
   ])("%s", (_name, text, path, wanted, reason) => {
     expect(edit(text, path, wanted)).toBe(reason);
   });
+});
+
+/** A line for each of these, without the ones that a deletion took. */
+function without(text: string, ...lines: readonly string[]) {
+  return text
+    .split("\n")
+    .filter((line) => !lines.includes(line.trim()))
+    .join("\n");
+}
+
+const LINES = `addrmap top {
+  reg queue_t { ${FIELD} A[8]; ${FIELD} B[8]; };
+  queue_t Q0 @ 0x0;
+  queue_t Q1 @ 0x4;
+  Q1.A->reset = 0x7;
+  Q1.B->reset = 0x7;
+  queue_t P0 @ 0x10, P1 @ 0x14, P2 @ 0x18;
+  Q0.A->next = P2.A;
+  P0.A->reset = 0x1;
+};
+`;
+
+describe("a deletion", () => {
+  test("takes the assignments to a register with it, and leaves no empty line", () => {
+    expect(deleteAll(LINES, "Q1")).toBe(
+      without(LINES, "queue_t Q1 @ 0x4;", "Q1.A->reset = 0x7;", "Q1.B->reset = 0x7;"),
+    );
+  });
+
+  test("takes any of the registers of one statement", () => {
+    const text = LINES.replace("  Q0.A->next = P2.A;\n", "");
+    const line = "queue_t P0 @ 0x10, P1 @ 0x14, P2 @ 0x18;";
+    const bare = without(text, "P0.A->reset = 0x1;");
+    expect(deleteAll(text, "P0", "P1", "P2")).toBe(without(bare, line));
+    expect(deleteAll(text, "P2", "P0")).toBe(bare.replace(line, "queue_t P1 @ 0x14;"));
+    expect(deleteAll(text, "P1", "P2")).toBe(text.replace(line, "queue_t P0 @ 0x10;"));
+    const inline = `addrmap top {\n  reg { ${FIELD} A; } R0, R1;\n  reg { ${FIELD} A; } S;\n};\n`;
+    expect(deleteAll(inline, "R0", "R1")).toBe("Also moves S");
+    const fixed = inline.replace("R0, R1", "R0 @ 0x0, R1 @ 0x4").replace("S;", "S @ 0x8;");
+    expect(deleteAll(fixed, "R0", "R1")).toBe(
+      without(fixed, `reg { ${FIELD} A; } R0 @ 0x0, R1 @ 0x4;`),
+    );
+  });
+
+  test("of a register that another one uses is refused with the user", () => {
+    expect(deleteAll(LINES, "P2")).toBe("Used by Q0.A");
+  });
+
+  test("knows how many assignments go with it", () => {
+    const sheet = read(LINES);
+    const count = (...paths: readonly string[]) =>
+      sheet?.assignmentsTo(paths.map((path) => find(sheet, path)));
+    expect([count("Q0"), count("Q1"), count("Q1", "P0"), count("P1")]).toEqual([1, 2, 3, 0]);
+  });
+});
+
+test("a type stays without the register that it was declared with", () => {
+  const text = `addrmap top {\n  reg queue_t { ${FIELD} A; } Q0 @ 0x0;\n  queue_t Q1 @ 0x4;\n};\n`;
+  expect(deleteAll(text, "Q0")).toBe(text.replace(" Q0 @ 0x0;", ";"));
+});
+
+function mapWith(body: string) {
+  return `addrmap top {\n${body}};\n`;
+}
+
+function addBehindR(text: string) {
+  return editAll(text, (sheet) => [
+    { kind: "addRegister", at: declared(sheet, "R"), name: "NEW", offset: 0x20n },
+  ]);
+}
+
+describe("the text that an edit leaves", () => {
+  const BLOCK = mapWith(`  reg {\n    ${FIELD} A[0:0];\n  } R @ 0x0;\n`);
+  const CRLF = BLOCK.replaceAll("\n", "\r\n");
+  const SHORT = mapWith(`  reg { ${FIELD} A[0:0]; } R @ 0x0;\n`);
+
+  test.each<[string, string]>([
+    ["in lines", BLOCK],
+    ["with the line ends of Windows", CRLF],
+    ["in one line", SHORT],
+  ])("has no new blanks at the end of a line, %s", (_name, text) => {
+    const texts = [
+      editAll(text, (sheet) => [
+        { kind: "addField", at: declared(sheet, "R"), name: "NEW", bit: 1 },
+      ]),
+      editAll(text, (sheet) => [
+        { kind: "addRegister", at: declared(sheet, "R"), name: "NEW", offset: 4n },
+      ]),
+      edit(text, "R.A", { kind: "reset", value: 1n }),
+      edit(text, "R", { kind: "property", property: "desc", value: { text: "one\ntwo" } }),
+      edit(text, "R", { kind: "folder", path: ["Clock"] }),
+    ];
+    for (const changed of texts) {
+      expect(changed).toContain("addrmap");
+      expect(changed).not.toBe(text);
+      expect(changed).not.toMatch(/[ \t]+\r?$/mu);
+      expect(/(?<!\r)\n/u.test(changed)).toBe(text !== CRLF);
+    }
+  });
+
+  test("keeps a comment with the statement below it, and parts no list of registers", () => {
+    const S = `reg { ${FIELD} A; } S @ 0x4;`;
+    const commented = mapWith(`  reg { ${FIELD} A; } R @ 0x0;\n  // about S\n  ${S}\n`);
+    expect(addBehindR(commented)).toContain(`  // about S\n  ${S}\n  reg {`);
+    const type = `  reg queue_t { ${FIELD} A; };\n`;
+    const list = mapWith(`${type}  queue_t R @ 0x0;\n  queue_t P0 @ 0x4, P1 @ 0x8;\n`);
+    expect(addBehindR(list)).toContain("queue_t P0 @ 0x4, P1 @ 0x8;\n  reg {");
+  });
+});
+
+test("a folder of a register with a named type stays at that use", () => {
+  const text = `addrmap top {\n  reg queue_t { ${FIELD} A; } Q0 @ 0x0;\n  queue_t Q1 @ 0x4;\n};\n`;
+  const changed = edit(text, "Q0", { kind: "folder", path: ["Clock"] });
+  const sheet = read(changed);
+  const folders = ["Q0", "Q1"].map((path) => sheet?.folder(find(sheet, path).node));
+  expect(folders).toEqual(["Clock", "top"]);
+});
+
+test("a width without a range changes only from its lowest bit", () => {
+  const text = `addrmap top { reg { ${FIELD} A[8]; } R; };`;
+  const to = (msb: number, lsb: number) =>
+    edit(text, "R.A", { kind: "bits", from: { msb: 7, lsb: 0 }, to: { msb, lsb } });
+  expect(to(3, 0)).toBe(text.replace("A[8]", "A[4]"));
+  expect(to(8, 1)).toBe("Range not in source");
+});
+
+test("an edit that another part of the text undoes is refused", () => {
+  const text = `addrmap top { default reset = 0x3; reg { field { sw = rw; reset = 0x1; } A[8]; } R; };`;
+  expect(edit(text, "R.A", { kind: "reset", value: 5n })).toBe(text.replace("0x1", "0x5"));
+  expect(edit(text, "R.A", { kind: "reset", value: undefined })).toBe("Set elsewhere");
+});
+
+test("what the library has against an edit comes in the words of the page", () => {
+  const field = "field { sw = rw; hw = r; reset = 0; }";
+  const text = `addrmap top { reg { ${field} A[4]; ${field} B[4]; } R; reg { ${FIELD} A; } S; };`;
+  const refused = (path: string, wanted: Wanted) => edit(text, path, wanted);
+  expect(refused("R.A", { kind: "reset", value: 0x100n })).toBe("Reset too wide");
+  expect(refused("R.A", { kind: "property", property: "we", value: true })).toBe("Needs hw = w");
+  expect(refused("R.A", { kind: "name", name: "field" })).toBe("Reserved word");
+  expect(refused("R.A", { kind: "name", name: "B" })).toBe("Name in use");
+  expect(refused("S", { kind: "name", name: "R" })).toBe("Name in use");
+  expect(refused("R.B", { kind: "bits", from: { msb: 7, lsb: 4 }, to: { msb: 4, lsb: 1 } })).toBe(
+    "Range not in source",
+  );
+  const ranges = text.replace("A[4]", "A[3:0]").replace("B[4]", "B[7:4]");
+  const bits = { kind: "bits", from: { msb: 7, lsb: 4 }, to: { msb: 6, lsb: 3 } } as const;
+  expect(edit(ranges, "R.B", bits)).toBe("Overlaps A");
+  const counted = { kind: "property", property: "counter", value: true } as const;
+  expect(edit(ranges.replace("reset = 0; }", "reset = 0; intr; }"), "R.A", counted)).toBe(
+    "counter excludes intr",
+  );
 });

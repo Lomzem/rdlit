@@ -25,8 +25,8 @@
     {#if canGo}
       <button onclick={() => session.showNextProblem()}>Go to F8</button>
     {/if}
-    {#if session.view.canUndo}
-      <button onclick={() => session.document.undo()}>Undo</button>
+    {#if session.canUndo}
+      <button onclick={() => session.undo()}>Undo</button>
     {/if}
   {/if}
 </div>
