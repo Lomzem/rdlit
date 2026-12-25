@@ -21,6 +21,15 @@ async function type(page: Page, text: string) {
   await expect(fileIn(page)).toHaveAccessibleName("chip.rdl, unsaved");
 }
 
+function canClose() {
+  return dispatchEvent(new Event("beforeunload", { cancelable: true }));
+}
+
+/** The page asks before it closes as long as storage does not have the last edits. */
+function untilStored(page: Page) {
+  return expect.poll(() => page.evaluate(canClose)).toBe(true);
+}
+
 test("unsaved work stays in the list, and only a question removes it", async ({ page }) => {
   await open(page, chip(3));
   await type(page, "// mine\n");
@@ -83,8 +92,9 @@ test("a dropped file shows the edits that it had, and the user can give them up"
     await expectStrip(page, /Recovered · chip\.rdl\s+\d\d:\d\d/u, ["Compare", "Discard", "Keep"]);
   };
   await again();
-  await page.getByRole("button", { name: "Keep" }).click();
+  await page.getByRole("button", { name: "Keep" }).press("Enter");
   await expectNoStrip(page);
+  await expect(page.locator("main")).toBeFocused();
   await expect(fileIn(page)).toHaveAccessibleName("chip.rdl, unsaved");
   await showRecent(page);
   await again();
@@ -104,7 +114,7 @@ test("a reload shows no recovery, but a crash does", async ({ page }) => {
   });
   await open(page, chip(3));
   await type(page, "// mine\n");
-  await page.waitForTimeout(100);
+  await untilStored(page);
   await page.reload();
   await expect(fileIn(page)).toHaveAccessibleName("chip.rdl, unsaved");
   await expectNoStrip(page);
@@ -162,6 +172,7 @@ test("a tab that reads along opens another file without a question", async ({
   await page.getByRole("menuitem", { name: "New" }).click();
   await expect(fileIn(page)).toHaveAccessibleName("new.rdl");
   expect(asked).toEqual([]);
+  await untilStored(writer);
   await writer.reload();
   await writer.locator("[data-node]").first().waitFor();
   await writer.keyboard.press("Control+e");
@@ -175,6 +186,7 @@ test("after a reload, a tab goes on with the edits that its file turned out to h
 }) => {
   await open(first, chip(3));
   await type(first, "// mine\n");
+  await untilStored(first);
   await first.close();
   const page = await context.newPage();
   await page.addInitScript(() => {

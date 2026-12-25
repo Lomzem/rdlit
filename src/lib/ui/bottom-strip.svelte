@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import { returnFocus } from "./return-focus.ts";
 
   interface Props {
     isBad?: boolean;
@@ -12,7 +13,7 @@
   let { isBad = false, flash = 0, fact, actions }: Props = $props();
 </script>
 
-<div class="strip">
+<div class="strip" {@attach returnFocus}>
   <div class={["fact", { bad: isBad }]} role="status">
     {#key flash}<div class={["text", { flash: flash > 0 }]}>{@render fact()}</div>{/key}
   </div>

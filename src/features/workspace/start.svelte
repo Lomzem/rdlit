@@ -21,7 +21,7 @@
     <button onclick={() => workbench.create()}>New</button>
   </div>
 </header>
-<main class={{ dragging: isDragging }}>
+<main class={{ dragging: isDragging }} tabindex="-1">
   {#if !workbench.isRestoring}
     <Recent fact={workbench.unread} onopen={(id, name) => workbench.open(id, name)} />
   {/if}

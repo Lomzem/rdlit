@@ -76,7 +76,7 @@
     </button>
   </div>
 </header>
-<main>
+<main tabindex="-1">
   <RegisterMap {map} reading={session.progress === "reading"} />
   {#if showsSource}<SourcePane {session} proportional={workbench.proportional} />{/if}
   {#if session.files.comparison}

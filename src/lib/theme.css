@@ -206,6 +206,9 @@
     outline: 2px solid var(--focus);
     outline-offset: -2px;
   }
+  main:focus-visible {
+    outline: none;
+  }
   ::selection {
     background: var(--focus);
     color: var(--bg);

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { returnFocus } from "#lib/ui/return-focus.ts";
   import { ThumbnailBars, type MapState, type Thumbnail } from "#features/map";
   import type { Comparison } from "./comparison.svelte.ts";
   import { timeOf } from "./facts.ts";
@@ -60,6 +61,7 @@
   aria-label="Compare {name}"
   style:--panel-top="{place.top}px"
   style:--panel-height="{place.height}px"
+  {@attach returnFocus}
   {@attach focusFirst}
 >
   <header>
