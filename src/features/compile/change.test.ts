@@ -96,6 +96,38 @@ test("the reset of a type stays below an override", () => {
   expect(resets).toEqual([9n, 7n, 9n]);
 });
 
+test("a new name reaches each use, or the text stays", () => {
+  const map = `addrmap top { reg { ${FIELD} f; ${FIELD} reset; } R; R.f->reset = 0; };\n`;
+  const wanted = { kind: "name", name: "g" } as const;
+  const renamed = map.replace("} f;", "} g;").replace("R.f", "R.g");
+  expect(edit(map, "R.f", wanted)).toBe(renamed);
+  // The name of a property is no use of the field.
+  expect(edit(map, "R.reset", wanted)).toBe(map.replace("} reset;", "} g;"));
+  const type = `reg f_t { ${FIELD} f; };\naddrmap other { f_t R; R.f->reset = 0; };\n`;
+  const shown = "addrmap top { f_t R; };\n";
+  expect(edit(type + shown, "R.f", wanted)).toBe("Used elsewhere");
+});
+
+test("one statement can make several fields, and each has its own values", () => {
+  const text = `addrmap top { reg { ${FIELD} A[4] = 1, B[4] = 2; } R; };`;
+  const { columns } = startReader().read({ text, partial: false });
+  const sheet = columns && new Sheet(columns);
+  const uses = (property: string) =>
+    sheet?.sharedBy(find(sheet, "R.A"), property).uses.map((use) => sheet.nameOf(use));
+  expect(uses("name")).toEqual(["A"]);
+  expect(uses("reset")).toEqual(["A"]);
+  expect(uses("sw")?.toSorted()).toEqual(["A", "B"]);
+});
+
+test("a register keeps its place in the map while another one gets a folder", () => {
+  const text = `addrmap top { regfile { reg { ${FIELD} F; } A; reg { ${FIELD} F; } B; } BLOCK; };`;
+  const changed = edit(text, "BLOCK.A", { kind: "folder", path: ["Clock"] });
+  const { columns } = startReader().read({ text: changed, partial: false });
+  const sheet = columns && new Sheet(columns);
+  const folders = ["BLOCK.A", "BLOCK.B"].map((path) => sheet?.folder(find(sheet, path).node));
+  expect(folders).toEqual(["Clock", "BLOCK"]);
+});
+
 test("a value knows what else changes with it", () => {
   const { columns } = startReader().read({ text: SHARED, partial: false });
   const sheet = columns && new Sheet(columns);

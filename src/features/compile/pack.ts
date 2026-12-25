@@ -123,16 +123,17 @@ function declarationOf({ source, definition }: Instance): { own: Span; type: Spa
 
 const EDITED = [...new Set(["reset", "sw", "hw", ...FIELD_SETTINGS])];
 
-/** What a field has beside its type: the reset at the instance, or an assignment to it. */
-function ownOf(field: FieldInstance, { own, type }: { own: Span; type: Span }) {
-  const names = EDITED.flatMap((name) => {
-    const property = field.properties[name];
+/** What an instance has beside its type: the reset of a field, or an assignment to it. */
+function ownOf({ source, properties }: Instance, names: readonly string[]) {
+  const instance = spanOf(source);
+  const own = names.flatMap((name) => {
+    const property = properties[name];
     const span = property?.state === "known" && spanOf(property.provenance);
     if (!span) return [];
     if (property.origin === "dynamic") return [`${name}@${span[0]}`];
-    return contains(own, span) && !contains(type, span) ? [name] : [];
+    return instance && contains(instance, span) ? [name] : [];
   });
-  return names.join(SEPARATOR);
+  return own.join(SEPARATOR);
 }
 
 /** The library gives a type without a name the name of its instance. */
@@ -184,6 +185,7 @@ class Packer {
     flat: numbers(),
     fieldStart: numbers(),
     nodeSettingsId: numbers(),
+    nodeOwnId: numbers(),
     typeNameId: numbers(),
     nodeFrom: numbers(),
     nodeTo: numbers(),
@@ -270,6 +272,7 @@ class Packer {
     this.#nodes.flat.push(Number(flat));
     this.#nodes.fieldStart.push(this.#fields.msb.length);
     this.#nodes.nodeSettingsId.push(this.#strings.place(settingsOf(node, NODE_SETTINGS)));
+    this.#nodes.nodeOwnId.push(this.#strings.place(ownOf(node, NODE_SETTINGS)));
     this.#nodes.typeNameId.push(this.#strings.place(namedType(node)));
     this.#nodes.nodeFrom.push(own[0]);
     this.#nodes.nodeTo.push(own[1]);
@@ -294,7 +297,7 @@ class Packer {
     }
     const inner = {
       parent: index,
-      path: flat ? around.path : [...around.path, node.name],
+      path: [...around.path, node.name],
       dimensions: flat ? dimensions : "",
       stride: flat ? stride : undefined,
       msb0,
@@ -307,8 +310,7 @@ class Packer {
   #addField(field: FieldInstance, node: number, fromLsb: (bit: number) => number) {
     const index = this.#fields.msb.length;
     const code = softwareCode(field);
-    const declaration = declarationOf(field);
-    const { own, type } = declaration;
+    const { own, type } = declarationOf(field);
     this.#fields.fieldNameId.push(this.#strings.place(field.name + dimensionsOf(field)));
     this.#fields.msb.push(fromLsb(field.msb));
     this.#fields.lsb.push(fromLsb(field.lsb));
@@ -318,7 +320,7 @@ class Packer {
     this.#fields.resetId.push(this.#strings.place(field.reset?.toString() ?? ""));
     this.#fields.fieldSettingsId.push(this.#strings.place(settingsOf(field, FIELD_SETTINGS)));
     this.#fields.fieldTypeNameId.push(this.#strings.place(namedType(field)));
-    this.#fields.fieldOwnId.push(this.#strings.place(ownOf(field, declaration)));
+    this.#fields.fieldOwnId.push(this.#strings.place(ownOf(field, EDITED)));
     this.#fields.resetSourceId.push(this.#strings.place(resetSourceOf(field)));
     this.#fields.enumeration.push(this.#enumOf(field));
     this.#fields.fieldFrom.push(own[0]);
@@ -421,6 +423,7 @@ class Packer {
       flat: Uint8Array.from(nodes.flat),
       fieldStart: Uint32Array.from(nodes.fieldStart),
       nodeSettingsId: Uint32Array.from(nodes.nodeSettingsId),
+      nodeOwnId: Uint32Array.from(nodes.nodeOwnId),
       typeNameId: Uint32Array.from(nodes.typeNameId),
       nodeFrom: Uint32Array.from(nodes.nodeFrom),
       nodeTo: Uint32Array.from(nodes.nodeTo),

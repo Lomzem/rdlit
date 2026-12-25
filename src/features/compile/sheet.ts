@@ -59,6 +59,15 @@ function placesOf(column: Uint32Array, value: number) {
   return places;
 }
 
+/** The columns of the registers, or those of the fields. */
+interface Places {
+  readonly own: Uint32Array;
+  readonly type: Uint32Array;
+  readonly typeName: Uint32Array;
+  readonly name: Uint32Array;
+  readonly owns: Uint32Array;
+}
+
 /** The places with the same value as this one. */
 function sameAs(column: Uint32Array, place: number) {
   return placesOf(column, column[place] ?? 0);
@@ -346,9 +355,9 @@ export class Sheet {
     return "";
   }
 
-  /** Where a field has this property if not in its type. */
-  #ownPlace(place: number, property: string) {
-    const names = this.#string(this.#columns.fieldOwnId[place]).split(SEPARATOR);
+  /** Where a register or a field has this property if not in its type. */
+  #ownPlace(owns: Uint32Array, place: number, property: string) {
+    const names = this.#string(owns[place]).split(SEPARATOR);
     return names.find((name) => name.split("@")[0] === property);
   }
 
@@ -387,33 +396,47 @@ export class Sheet {
   /** Whether the text assigns the property to this field from outside its type. */
   isOverridden({ node, field }: Declaration, property: string) {
     const place = (this.#columns.fieldStart[node] ?? 0) + field;
-    return field >= 0 && (this.#ownPlace(place, property)?.includes("@") ?? false);
+    const { fieldOwnId } = this.#columns;
+    return field >= 0 && (this.#ownPlace(fieldOwnId, place, property)?.includes("@") ?? false);
   }
 
   /** What else a change of this value changes. */
   sharedBy({ node, field }: Declaration, property: string): Shared {
-    const { nodeFrom, typeFrom, typeNameId, fieldFrom, fieldTypeFrom } = this.#columns;
+    const columns = this.#columns;
     if (field < 0) {
-      const isOwn = OF_INSTANCE.has(property) || typeNameId[node] === 0;
-      const uses = sameAs(isOwn ? nodeFrom : typeFrom, node);
+      const { nodeFrom, typeFrom, typeNameId, nameId, nodeOwnId } = columns;
+      const from = { own: nodeFrom, type: typeFrom, typeName: typeNameId, name: nameId };
+      const { isOwn, uses } = this.#usesWith(property, node, { ...from, owns: nodeOwnId });
       return {
         type: this.#typeAround(isOwn ? this.parent(node) : node),
         uses: uses.map((use) => ({ node: use, field: -1 })),
       };
     }
-    const place = (this.#columns.fieldStart[node] ?? 0) + field;
-    const own = this.#ownPlace(place, property);
-    const typeName = this.#string(this.#columns.fieldTypeNameId[place]);
-    if (OF_INSTANCE.has(property) || own !== undefined || typeName === "") {
-      const uses = sameAs(fieldFrom, place).filter(
-        (use) => OF_INSTANCE.has(property) || this.#ownPlace(use, property) === own,
-      );
-      return { type: this.#typeAround(node), uses: uses.map((use) => this.#fieldAt(use)) };
+    const { fieldStart, fieldFrom, fieldTypeFrom, fieldTypeNameId, fieldNameId } = columns;
+    const place = (fieldStart[node] ?? 0) + field;
+    const { isOwn, uses } = this.#usesWith(property, place, {
+      own: fieldFrom,
+      type: fieldTypeFrom,
+      typeName: fieldTypeNameId,
+      name: fieldNameId,
+      owns: columns.fieldOwnId,
+    });
+    return {
+      type: isOwn ? this.#typeAround(node) : this.#string(fieldTypeNameId[place]),
+      uses: uses.map((use) => this.#fieldAt(use)),
+    };
+  }
+
+  /** The places that get a value together: those of one instance, or all uses of its type. */
+  #usesWith(property: string, place: number, { own, type, typeName, name, owns }: Places) {
+    const from = this.#ownPlace(owns, place, property);
+    const hasSame = (use: number) => this.#ownPlace(owns, use, property) === from;
+    if (OF_INSTANCE.has(property) || from !== undefined) {
+      // One statement can make more than one instance.
+      const isInstance = (use: number) => name[use] === name[place] && hasSame(use);
+      return { isOwn: true, uses: sameAs(own, place).filter(isInstance) };
     }
-    const uses = sameAs(fieldTypeFrom, place).filter(
-      (use) => this.#ownPlace(use, property) === undefined,
-    );
-    return { type: typeName, uses: uses.map((use) => this.#fieldAt(use)) };
+    return { isOwn: typeName[place] === 0, uses: sameAs(type, place).filter(hasSame) };
   }
 
   /** All registers that a declaration makes or describes, for example all uses of a type. */

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { Effect, Fiber, Result } from "effect";
+import { Effect } from "effect";
 import { startBoxes } from "../support/boxes.ts";
 import { HeldWorker } from "../support/held-worker.ts";
 
@@ -16,29 +16,30 @@ const LOW = { field: 1, key: "reset" } as const;
 
 type Boxes = Effect.Success<ReturnType<typeof startBoxes>>;
 
-const settle = Effect.promise(() => Bun.sleep(0));
+const pause = Effect.promise(() => Bun.sleep(0));
 const answer = Effect.andThen(
   Effect.promise(async () => HeldWorker.current?.answer()),
-  settle,
+  pause,
 );
 
-/** Runs `finish` after the user did something, and `meanwhile` until it ends. */
-function finishAfter(act: (boxes: Boxes) => void, meanwhile: Effect.Effect<void>) {
+/** Settles the draft after the user did something, and runs `meanwhile`. */
+function settleAfter(act: (boxes: Boxes) => void, meanwhile: Effect.Effect<void>) {
   const run = Effect.gen(function* () {
     const boxes = yield* startBoxes(TEXT);
-    yield* settle;
+    yield* pause;
     yield* answer;
     boxes.select("A", 0);
     act(boxes);
-    const finish = yield* Effect.forkChild(Effect.result(boxes.editing.finish));
-    yield* settle;
-    const isAtOnce = finish.pollUnsafe() !== undefined;
+    let isSettled: boolean | undefined;
+    const settled = boxes.editing.settleDraft().then((is) => (isSettled = is));
+    yield* pause;
+    const isAtOnce = isSettled !== undefined;
     yield* meanwhile;
-    const result = yield* Fiber.join(finish);
+    yield* Effect.promise(() => settled);
     const { document, editing } = boxes;
     return {
       isAtOnce,
-      reason: Result.isFailure(result) ? result.failure.reason : undefined,
+      isSettled,
       resets: [...document.text().matchAll(/\] = (\w+);/gu)].map(([, reset]) => reset),
       low: editing.textIn(LOW),
     };
@@ -48,16 +49,16 @@ function finishAfter(act: (boxes: Boxes) => void, meanwhile: Effect.Effect<void>
 
 describe("a save gets the text with each value that the user gave", () => {
   test("it goes on at once if there is none", async () => {
-    expect(await finishAfter(() => undefined, Effect.void)).toEqual({
+    expect(await settleAfter(() => undefined, Effect.void)).toEqual({
       isAtOnce: true,
-      reason: undefined,
+      isSettled: true,
       resets: ["1", "2"],
       low: undefined,
     });
   });
 
   test("it waits for a draft and for a value that was sent before", async () => {
-    const result = await finishAfter(
+    const result = await settleAfter(
       ({ editing }) => {
         editing.set(HIGH, "7");
         editing.type(LOW, "5");
@@ -66,33 +67,29 @@ describe("a save gets the text with each value that the user gave", () => {
     );
     expect(result).toEqual({
       isAtOnce: false,
-      reason: undefined,
+      isSettled: true,
       resets: ["5", "7"],
       low: undefined,
     });
   });
 
   test("it fails if a draft is not a value, which stays in its box", async () => {
-    const { reason, ...rest } = await finishAfter(
-      ({ editing }) => editing.type(LOW, "0x"),
-      Effect.void,
-    );
-    expect(reason).toBeTruthy();
-    expect(rest).toEqual({ isAtOnce: true, resets: ["1", "2"], low: "0x" });
+    const result = await settleAfter(({ editing }) => editing.type(LOW, "0x"), Effect.void);
+    expect(result).toEqual({ isAtOnce: true, isSettled: false, resets: ["1", "2"], low: "0x" });
   });
 
   test("it fails if the compiler stops, and the value comes back", async () => {
     const crash = Effect.andThen(
       Effect.sync(() => HeldWorker.current?.crash()),
-      settle,
+      pause,
     );
-    const result = await finishAfter(
+    const result = await settleAfter(
       ({ editing }) => editing.type(LOW, "5"),
       Effect.repeat(crash, { times: 2 }),
     );
     expect(result).toEqual({
       isAtOnce: false,
-      reason: "Compiler stopped",
+      isSettled: false,
       resets: ["1", "2"],
       low: "5",
     });
@@ -105,9 +102,9 @@ describe("a save gets the text with each value that the user gave", () => {
       started.editing.type(LOW, "5");
     };
     const drop = Effect.sync(() => void boxes?.editing.dropLast());
-    expect(await finishAfter(act, drop)).toEqual({
+    expect(await settleAfter(act, drop)).toEqual({
       isAtOnce: false,
-      reason: undefined,
+      isSettled: true,
       resets: ["1", "2"],
       low: undefined,
     });

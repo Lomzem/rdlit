@@ -7,6 +7,7 @@ import { commandsOf, type MapEdit } from "./edits.ts";
 import { hintsOf } from "./hints.ts";
 import { pack } from "./pack.ts";
 import { Sheet } from "./sheet.ts";
+import { hasUnreadUse } from "./renames.ts";
 import { strayOf } from "./strays.ts";
 
 export interface Prepared {
@@ -71,16 +72,19 @@ export function change(project: Project, edits: readonly MapEdit[]): Prepared | 
   const commands = commandsOf(project, edits, before.value);
   if (typeof commands === "string") return commands;
   const whole = prepare(project, commands);
+  const isIncomplete = !whole.ok && whole.error.code === "incomplete-rename";
+  const hasUse = (edit: MapEdit) =>
+    edit.kind === "name" && hasUnreadUse(project, before.value, edit.at.name);
+  if (isIncomplete && edits.some(hasUse)) return "Used elsewhere";
   // A word such as `reset` can be a name and also a property. The check of the map below covers it.
-  const prepared =
-    !whole.ok && whole.error.code === "incomplete-rename"
-      ? prepare(
-          project,
-          commands.map((command) =>
-            command.kind === "rename" ? { ...command, partial: true } : command,
-          ),
-        )
-      : whole;
+  const prepared = isIncomplete
+    ? prepare(
+        project,
+        commands.map((command) =>
+          command.kind === "rename" ? { ...command, partial: true } : command,
+        ),
+      )
+    : whole;
   if (!prepared.ok) {
     return prepared.error.code === "invalid-command" ? "Reserved word" : prepared.error.message;
   }

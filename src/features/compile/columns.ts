@@ -46,6 +46,8 @@ export interface Columns {
   readonly fieldStart: Uint32Array;
   /** The properties that the text sets: name, value, name, value, with `SEPARATOR` between them. */
   readonly nodeSettingsId: Uint32Array;
+  /** The properties that a register has beside its type, as `fieldOwnId` has them. */
+  readonly nodeOwnId: Uint32Array;
   /** The name of a type that stands alone. Empty for an inline one. */
   readonly typeNameId: Uint32Array;
 
