@@ -624,6 +624,31 @@ export function stopDisk(name: string) {
   );
 }
 
+/** The disk answers each step of a read only after `delay` ms. */
+export function slowDisk(delay: number) {
+  const wait = () => new Promise((resolve) => setTimeout(resolve, delay));
+  FileSystemFileHandle.prototype.queryPermission = async () => {
+    await wait();
+    return "granted";
+  };
+  wrap(
+    FileSystemFileHandle.prototype,
+    "getFile",
+    (read) =>
+      function (this: FileSystemFileHandle) {
+        return wait().then(() => read.call(this));
+      },
+  );
+  wrap(
+    Blob.prototype,
+    "arrayBuffer",
+    (read) =>
+      function (this: Blob) {
+        return wait().then(() => read.call(this));
+      },
+  );
+}
+
 /** Counts the reads of files from now on. */
 export function countFileReads() {
   let begun = 0;

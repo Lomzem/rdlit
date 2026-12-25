@@ -4,6 +4,8 @@ import { tellEveryone } from "./tabs.ts";
 
 const BOM = "\uFEFF";
 const READ_LIMIT = 5000;
+/** Shorter than the time that another tab waits to take over, because a look holds it up. */
+const LOOK_LIMIT = 3000;
 /** A write to a network drive can end with the upload of the whole file. */
 const WRITE_LIMIT = 30_000;
 const REASONS: Readonly<Record<string, FileReason>> = {
@@ -67,8 +69,8 @@ export const encode = Effect.fnUntraced(function* (content: string, bom: boolean
   return { bytes, hash: yield* hashOf(bytes) };
 });
 
-export const readText = Effect.fnUntraced(function* (file: File) {
-  const bytes = new Uint8Array(yield* answered(() => file.arrayBuffer()));
+const decode = Effect.fnUntraced(function* (buffer: ArrayBuffer) {
+  const bytes = new Uint8Array(buffer);
   const text = yield* Effect.try({
     try: () => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
     catch: () => new FileError({ reason: "not-utf8" }),
@@ -78,13 +80,25 @@ export const readText = Effect.fnUntraced(function* (file: File) {
   return { content: bom ? text.slice(1) : text, bom, hash } satisfies DiskText;
 });
 
+export function readText(file: File) {
+  return Effect.flatMap(
+    answered(() => file.arrayBuffer()),
+    decode,
+  );
+}
+
 function stampOf({ size, lastModified }: File): Stamp {
   return { size, lastModified };
 }
 
+async function contentsOf(handle: FileSystemFileHandle) {
+  const file = await handle.getFile();
+  return { buffer: await file.arrayBuffer(), stamp: stampOf(file) };
+}
+
 export const readHandle = Effect.fnUntraced(function* (handle: FileSystemFileHandle) {
-  const file = yield* answered(() => handle.getFile());
-  return { ...(yield* readText(file)), stamp: stampOf(file) };
+  const { buffer, stamp } = yield* answered(() => contentsOf(handle));
+  return { ...(yield* decode(buffer)), stamp };
 });
 
 export function readStamp(handle: FileSystemFileHandle) {
@@ -103,17 +117,15 @@ export function isSameFile(handle: FileSystemFileHandle, other: FileSystemFileHa
   );
 }
 
-function mayRead(handle: FileSystemFileHandle) {
-  return answered(async () => (await handle.queryPermission?.({ mode: "read" })) ?? "granted").pipe(
-    Effect.map((state) => state === "granted"),
-    Effect.orElseSucceed(() => false),
-  );
-}
-
 /** What the file holds, or nothing if the browser would have to ask the user. */
 export function readGranted(handle: FileSystemFileHandle) {
-  return Effect.flatMap(mayRead(handle), (granted) =>
-    granted ? Effect.orElseSucceed(readHandle(handle), () => undefined) : Effect.succeed(undefined),
+  const read = answered(async () => {
+    const state = await handle.queryPermission?.({ mode: "read" });
+    return (state ?? "granted") === "granted" ? contentsOf(handle) : undefined;
+  }, LOOK_LIMIT);
+  return read.pipe(
+    Effect.flatMap((contents) => (contents ? decode(contents.buffer) : Effect.succeed(undefined))),
+    Effect.orElseSucceed(() => undefined),
   );
 }
 

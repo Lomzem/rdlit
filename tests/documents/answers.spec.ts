@@ -247,6 +247,17 @@ test("a write that ends after a later save shows that the file has the older tex
   expect(await textOnDisk()).toBe("more my disk");
 });
 
+test("a look at a slow disk ends before another tab gives up to take over", async ({ page }) => {
+  const { reader } = await openInTwoTabs(page);
+  await page.evaluate(async () => {
+    await shared.flush();
+    rdlit.gate.slowDisk(4000);
+    rdlit.gate.tellAboutDisk();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  });
+  expect(await reader.evaluate(() => shared.takeOver())).toBe("ok");
+});
+
 test("a save looks again after storage lost the document meanwhile", async ({ page }) => {
   const other = await ready(await page.context().newPage());
   await page.evaluate(async () => {
