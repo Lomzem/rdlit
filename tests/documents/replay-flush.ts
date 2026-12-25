@@ -181,10 +181,16 @@ class FlushReplay {
   async check(at: string, { prompt, first, last }: Move<FlushStep>) {
     const { gate } = this.#mine.inside;
     await gate.untilIdle();
-    // The document does the same by itself, but later after each failure.
-    if (last.isStoring && !gate.heldTransaction() && last.me.access === "write")
-      void this.#me?.flush();
-    await until(`${at}: a store`, () => Boolean(gate.heldTransaction()) || !last.isStoring);
+    const steps = [first, ...prompt].map(({ action }) => action);
+    const isRetrying =
+      last.mode === "read" ||
+      (last.mode === "write" &&
+        !steps.includes("Hear") &&
+        (steps.includes("Look") || steps.includes("Send")));
+    await until(`${at}: a store`, () => {
+      if (isRetrying && !gate.isStoring()) gate.retry();
+      return Boolean(gate.heldTransaction()) || !last.isStoring;
+    });
     await until(`${at}: a file write`, () => Boolean(gate.heldFileStep()) === last.isWriting);
     if (last.mode !== "opening") {
       const seen = () => JSON.stringify(this.#mineShown(last.me));
@@ -192,7 +198,6 @@ class FlushReplay {
       await until(at, () => seen() === wanted).catch(() => agree(`${at}: I`, seen(), wanted));
     }
     await gate.untilIdle();
-    const steps = [first, ...prompt];
     if (this.#flushing && last.flushed !== "waiting") {
       const flushed = await ended(`${at}: flush`, this.#flushing);
       agree(`${at}: flush`, flushed === "ok" ? "ok" : "failed", last.flushed);
@@ -210,7 +215,7 @@ class FlushReplay {
     }
     if (this.#taking && !last.asks) {
       const taken = await ended(`${at}: takeOver`, this.#taking);
-      const isTaken = steps.some(({ action }) => action === "ItOwns");
+      const isTaken = steps.includes("ItOwns");
       if (last.it) agree(`${at}: takeOver`, taken === "ok", isTaken);
       this.#taking = undefined;
     }

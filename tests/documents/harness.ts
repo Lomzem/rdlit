@@ -222,6 +222,7 @@ declare global {
   var followed: string;
   var saving: ReturnType<Session["save"]>;
   var answer: () => void;
+  var asked: Promise<void>;
   var shown: () => string;
 }
 globalThis.rdlit = harness;

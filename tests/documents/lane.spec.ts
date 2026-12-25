@@ -481,6 +481,35 @@ test("a writer lets go only while storage has its text", async ({ page }) => {
   expect(await reader.evaluate(() => shared.text())).toBe("typed first disk");
 });
 
+test("a question that waits behind another store still gets the text", async ({ page }) => {
+  const reader = await openForHandOver(page, true);
+  await page.evaluate(async () => {
+    // Storage without the document makes each store wait for the lane.
+    rdlit.gate.holdTransactions();
+    await rdlit.gate.deleteStorage();
+    shared.insert(0, "typed ");
+    const first = await rdlit.gate.nextTransaction();
+    await first.commit();
+    first.acknowledge();
+    await rdlit.gate.nextTransaction();
+    void shared.flush();
+    globalThis.asked = rdlit.gate.hearQuestion(shared.view().id);
+  });
+  const taking = reader.evaluate(() => shared.takeOver());
+  const between = await page.evaluate(async () => {
+    await asked;
+    await rdlit.gate.heldTransaction()?.refuse();
+    await rdlit.gate.nextTransaction();
+    const { access } = shared.view();
+    rdlit.gate.commitAll();
+    return access;
+  });
+  expect(between).toBe("write");
+  expect(await taking).toBe("ok");
+  expect(await reader.evaluate(() => shared.text())).toBe("typed first disk");
+  expect(await page.evaluate(() => shared.view().access)).toBe("read");
+});
+
 test("a tab that is behind does not go on after storage lost the newer text", async ({ page }) => {
   const reader = await openForHandOver(page, true);
   await reader.evaluate(() => rdlit.gate.loseStorage(true));
