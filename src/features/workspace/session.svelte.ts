@@ -24,7 +24,7 @@ import { Arranging } from "#features/arrange";
 import { Editing } from "#features/edit";
 import { MapState, type MapHost, type Place } from "#features/map";
 import type { Caret, Editor } from "#features/source";
-import { Cursor } from "#features/selection";
+import { Cursor, Places } from "#features/selection";
 import { remember } from "./tab.ts";
 
 /** An error can last for a moment while the user types, so it shows only after a pause. */
@@ -97,6 +97,9 @@ export class Session implements MapHost {
     this.view = $state.raw(document.view());
     remember(this.view.id);
     this.#cursor = new Cursor(this.document, () => this.#compiler);
+    // The compiler tells at once which edits an edit of the text ends, so the boxes follow it first.
+    this.document.subscribe(({ changes }) => this.editing.move(changes));
+    const places = new Places(() => this.#compiler);
     this.#compiler = Effect.runSync(
       startCompiler(this.document, (compiled) => this.#receive(compiled)).pipe(
         Scope.provide(this.#scope),
@@ -109,6 +112,8 @@ export class Session implements MapHost {
       addressOf: (node) => this.map.addressOf(node),
       canEdit: () => this.canEdit,
       declared: (declaration) => this.#compiler.declared(declaration),
+      placeOf: (declaration) => places.of(declaration),
+      find: (place) => places.find(place),
       change: (edits, settle) => this.#compiler.change(edits, settle),
       changed: Effect.suspend(() => this.#compiler.changed),
       preview: (edits, show) => this.#showPreview(edits, show),
@@ -188,10 +193,8 @@ export class Session implements MapHost {
 
   /** The new map can give other numbers to what the user selected and to what a box has. */
   #renew() {
-    const before = this.selected;
     this.#cursor.renew();
-    const after = this.#cursor.selected;
-    if (before) this.editing.follow(before, after);
+    this.editing.renew();
     this.#chosen = this.#cursor.chosen;
   }
 
@@ -216,7 +219,6 @@ export class Session implements MapHost {
     const { selected } = this.#cursor;
     const isSame =
       selected?.node === this.selected?.node && selected?.field === this.selected?.field;
-    if (this.selected && !selected) this.editing.follow(this.selected, undefined);
     if (!isSame) this.selected = selected;
   }
 

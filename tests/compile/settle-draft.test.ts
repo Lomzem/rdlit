@@ -29,7 +29,7 @@ function settleAfter(act: (boxes: Boxes) => void, meanwhile: Effect.Effect<void>
     const boxes = yield* startBoxes(yield* documentOf(TEXT));
     yield* pause;
     yield* answer;
-    boxes.select("A", 0);
+    boxes.select("A", "high");
     act(boxes);
     let isSettled: boolean | undefined;
     const settled = boxes.editing.settleDraft().then((is) => (isSettled = is));

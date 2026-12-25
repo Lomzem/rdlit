@@ -1,14 +1,17 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Effect, Exit, Schema, Scope } from "effect";
 import { TestClock } from "effect/testing";
-import type { MapEdit, Sheet } from "#features/compile";
+import type { Arranging } from "#features/arrange";
+import type { Declaration, MapEdit, Sheet } from "#features/compile";
+import type { Editable } from "#features/documents";
 import { startBoxes } from "../support/boxes.ts";
 import { documentOf } from "../support/document.ts";
 import { HeldWorker } from "../support/held-worker.ts";
-import { nodeNamed } from "../support/sheet.ts";
+import { fieldNamed, nodeNamed } from "../support/sheet.ts";
 import { tracesOf } from "./traces.ts";
 
 const None = -100;
+const NO_FIELD = 0;
 const Values = Schema.Array(Schema.Int);
 const Step = Schema.Struct({
   step: Schema.Tuple([Schema.String, Schema.Int]),
@@ -32,41 +35,82 @@ function written(value: number) {
   return value < 0 && value !== None ? 100 - value : value;
 }
 
+/** What the numbers of the model are in the text. */
+interface Layout {
+  readonly config: string;
+  readonly start: string;
+  /** Before this, the text of a new one comes. */
+  readonly head: string;
+  readonly textOf: (number: number, value: number) => string;
+  /** The value stands after this. */
+  readonly before: (number: number) => string;
+  readonly placeOf: (number: number) => { readonly register: string; readonly field: string };
+  readonly remove: (arranging: Arranging, field: number) => void;
+}
+
 /** All registers have one type, so a value stands in an assignment to one use of it. */
-function assignment(register: number, value: number) {
-  return `r${register}.load->reset = ${value};\n`;
+const REGISTERS: Layout = {
+  config: "Edits",
+  start: "reg queue_t { field { sw = rw; hw = r; } load[8] = 0; };\n",
+  head: "addrmap top {\n",
+  before: (register) => `r${register}.load->reset = `,
+  textOf: (register, value) =>
+    `  queue_t r${register} @ 0x${register * 4};\n  r${register}.load->reset = ${value};\n`,
+  placeOf: (register) => ({ register: `r${register}`, field: "load" }),
+  remove: (arranging) => {
+    arranging.askDelete();
+    arranging.delete();
+  },
+};
+
+/** The number of a field changes when the one above it comes or goes. */
+const FIELDS: Layout = {
+  config: "EditsFields",
+  start: "",
+  head: "addrmap top {\n  reg {\n",
+  before: (field) => `f${field}[${field * 8 + 7}:${field * 8}] = `,
+  textOf: (field, value) =>
+    `    field { sw = rw; hw = r; } f${field}[${field * 8 + 7}:${field * 8}] = ${value};\n`,
+  placeOf: (field) => ({ register: "form", field: `f${field}` }),
+  remove: (arranging, field) => arranging.removeField(field),
+};
+
+/** The library takes no map without a register, and no register without a field. */
+const ENDS: Readonly<Record<string, string>> = {
+  Edits: "  queue_t always @ 0x0;\n};\n",
+  EditsFields: "    field { sw = rw; hw = r; } always[0:0] = 0;\n  } form @ 0x0;\n};\n",
+};
+
+const NUMBERS = [1, 2];
+
+/** The values that stand in the text now. */
+function valuesOf(document: Editable, { before }: Layout) {
+  const spanOf = (number: number) => {
+    const start = document.text().indexOf(before(number));
+    if (start < 0) return undefined;
+    const from = start + before(number).length;
+    return { from, to: document.text().indexOf(";", from) };
+  };
+  const valueIn = (number: number) => {
+    const span = spanOf(number);
+    return span ? Number(document.slice(span.from, span.to)) : None;
+  };
+  return { spanOf, valueIn };
 }
 
-function registerText(register: number, value: number) {
-  return `  queue_t r${register} @ 0x${register * 4};\n  ${assignment(register, value)}`;
+function valueOn({ placeOf }: Layout, sheet: Sheet | undefined, number: number) {
+  const { register, field } = placeOf(number);
+  if (!sheet || nodeNamed(sheet, register) < 0) return None;
+  const place = fieldNamed(sheet, register, field);
+  return place.field < 0 ? None : Number(sheet.field(place.node, place.field).reset);
 }
 
-const START = "addrmap top {\n";
-/** The library takes no map without a register. */
-const END = "  queue_t always @ 0x0;\n};\n";
-const TYPE = "reg queue_t { field { sw = rw; hw = r; } load[8] = 0; };\n";
-
-function valuesOf(names: readonly string[], valueOf: (name: string) => number | undefined) {
-  return names.map((name) => valueOf(name) ?? None);
-}
-
-function valueIn(text: string, name: string) {
-  const value = new RegExp(`${name}\\.load->reset = (\\d+);`, "u").exec(text)?.[1];
-  return value === undefined ? undefined : Number(value);
-}
-
-function valueOn(sheet: Sheet | undefined, name: string) {
-  const node = sheet ? nodeNamed(sheet, name) : -1;
-  return sheet && node >= 0 ? Number(sheet.field(node, 0).reset) : undefined;
-}
-
-const NAMES = ["r1", "r2"];
-const FIELD = 0;
-
-const startReplay = Effect.gen(function* () {
-  const text = TYPE + START + registerText(1, 0) + registerText(2, 0) + END;
+const startReplay = Effect.fnUntraced(function* (layout: Layout) {
+  const { textOf, head, placeOf } = layout;
+  const text = layout.start + head + textOf(1, 0) + textOf(2, 0) + (ENDS[layout.config] ?? "");
   const ended: Step["ended"][number][] = [];
   const document = yield* documentOf(text);
+  const { spanOf, valueIn } = valuesOf(document, layout);
   let deletion = None;
   const numberOf = (edit: MapEdit | undefined) =>
     edit?.kind === "reset" ? Number(edit.value) : deletion;
@@ -83,11 +127,25 @@ const startReplay = Effect.gen(function* () {
   let page = yield* startPage;
   let question = false;
 
-  const box = { field: FIELD, key: "reset" } as const;
-
   function replace(old: string, next: string) {
     const from = document.text().indexOf(old);
     document.edit([{ from, to: from + old.length, insert: next }]);
+  }
+
+  function select(number: number) {
+    const { register, field } = placeOf(number);
+    page.select(register, field);
+  }
+
+  /** The box of a value that the user sees at that field now. */
+  function draftAt(number: number) {
+    const { sheet } = page.shown;
+    const { register, field } = placeOf(number);
+    if (!sheet || nodeNamed(sheet, register) < 0) return undefined;
+    const place = fieldNamed(sheet, register, field);
+    const box = { field: place.field, key: "reset" } as const;
+    const draft = page.shown.selected?.node === place.node ? page.editing.textIn(box) : undefined;
+    return draft === undefined ? undefined : [number, draft, page.editing.isWrong(box)];
   }
 
   const reload = Effect.fnUntraced(function* (step: Step, before: Step) {
@@ -97,33 +155,32 @@ const startReplay = Effect.gen(function* () {
     page = yield* startPage;
   });
 
-  /** The command selects a neighbour. The user goes back, so the model needs no order of registers. */
+  /** A command can select a neighbour. The user goes back, so the model needs no order. */
   function remove(step: Step) {
     deletion = step.queue.at(-1)?.value ?? None;
-    page.arranging.askDelete();
-    page.arranging.delete();
-    page.select(`r${step.step[1]}`, FIELD);
+    layout.remove(page.arranging, page.shown.selected?.field ?? -1);
+    select(step.step[1]);
   }
 
   const perform = Effect.fnUntraced(function* (step: Step, before: Step) {
-    const { editing, arranging, select } = page;
-    const [name, register] = step.step;
-    const value = valueIn(document.text(), `r${register}`) ?? 0;
+    const { editing, arranging } = page;
+    const [name, number] = step.step;
     const worker = HeldWorker.current;
     if (name === "Type") {
-      select(`r${register}`, FIELD);
-      editing.type(box, String(step.draft.value));
+      select(number);
+      const field = page.shown.selected?.field ?? -1;
+      editing.type({ field, key: "reset" }, String(step.draft.value));
     } else if (name === "Commit") editing.commit();
     else if (name === "Delete") remove(step);
     else if (name === "Cancel") arranging.cancel();
     else if (name === "Undo") page.undo();
     else if (name === "Reload") yield* reload(step, before);
     else if (name === "Write") {
-      const next = written(-before.rev - 1);
-      replace(assignment(register, value), assignment(register, next));
-    } else if (name === "Remove") replace(registerText(register, value), "");
+      const span = spanOf(number);
+      if (span) document.edit([{ ...span, insert: String(written(-before.rev - 1)) }]);
+    } else if (name === "Remove") replace(textOf(number, valueIn(number)), "");
     // A new one before the others would change the place of an override in a list of them.
-    else if (name === "Add") replace(START, START + registerText(register, 0));
+    else if (name === "Add") replace(head, head + textOf(number, 0));
     else if (name === "Answer") yield* Effect.promise(async () => worker?.answer());
     else if (name === "Crash") worker?.crash();
     yield* Effect.promise(() => Bun.sleep(0));
@@ -132,15 +189,13 @@ const startReplay = Effect.gen(function* () {
   function state(): Omit<ReturnType<typeof expected>, "path"> {
     const { progress, hasPending } = page.compiler.compiled();
     const { sheet, selected } = page.shown;
-    const { editing } = page;
     return {
       rev: document.view().revision,
-      text: valuesOf(NAMES, (name) => valueIn(document.text(), name)),
-      map: valuesOf(NAMES, (name) => valueOn(sheet, name)),
+      text: NUMBERS.map((number) => valueIn(number)),
+      map: NUMBERS.map((number) => valueOn(layout, sheet, number)),
       progress,
-      draft: editing.textIn(box),
-      isRefused: editing.isWrong(box),
-      selected: selected && sheet ? sheet.name(selected.node) : undefined,
+      draft: draftAt(1) ?? draftAt(2),
+      selected: selected && sheet ? nameOf(layout, sheet, selected) : undefined,
       ended,
       hasPending,
       question,
@@ -155,16 +210,26 @@ const startReplay = Effect.gen(function* () {
   return { perform, state };
 });
 
-function expected(step: Step) {
+function nameOf(layout: Layout, sheet: Sheet, { node, field }: Declaration) {
+  if (layout === REGISTERS || field < 0) return sheet.name(node);
+  return `${sheet.name(node)} ${sheet.field(node, field).name}`;
+}
+
+function selectionOf(layout: Layout, sel: number) {
+  if (sel === None) return undefined;
+  const { register, field } = layout.placeOf(sel);
+  return sel === NO_FIELD || layout === REGISTERS ? register : `${register} ${field}`;
+}
+
+function expected(layout: Layout, step: Step) {
   const { rev, text, map, progress, draft, sel, ended, queue, question, asked } = step;
   return {
     rev,
     text: text.map(written),
     map: map.text.map(written),
     progress,
-    draft: draft.reg === None ? undefined : String(draft.value),
-    isRefused: draft.refused,
-    selected: sel === None ? undefined : `r${sel}`,
+    draft: draft.reg === None ? undefined : [draft.reg, String(draft.value), draft.refused],
+    selected: selectionOf(layout, sel),
     ended,
     hasPending: queue.length > 0,
     question,
@@ -172,8 +237,8 @@ function expected(step: Step) {
   };
 }
 
-const replay = Effect.fnUntraced(function* (steps: readonly Step[]) {
-  const { perform, state } = yield* startReplay;
+const replay = Effect.fnUntraced(function* (layout: Layout, steps: readonly Step[]) {
+  const { perform, state } = yield* startReplay(layout);
   let before = steps[0];
   for (const [index, step] of steps.entries()) {
     if (before) yield* perform(step, before);
@@ -183,7 +248,7 @@ const replay = Effect.fnUntraced(function* (steps: readonly Step[]) {
     const path = steps
       .slice(0, index + 1)
       .map(({ step: [name, register] }) => `${name} ${register}`);
-    expect({ path, ...state() }).toEqual({ path, ...expected(step) });
+    expect({ path, ...state() }).toEqual({ path, ...expected(layout, step) });
   }
 });
 
@@ -192,25 +257,32 @@ afterAll(() => HeldWorker.remove());
 
 const seed = Number(process.env.SEED ?? 1);
 
-test("a value goes from its box to the text as the model says", async () => {
-  const traces = decodeTraces(await tracesOf("Edits", { seed, count: 300, depth: 60 }));
-  const seen = new Set(traces.flat().map(({ step: [name] }) => name));
-  expect([...seen].toSorted()).toEqual([
-    "Add",
-    "Answer",
-    "Cancel",
-    "Commit",
-    "Crash",
-    "Delete",
-    "Init",
-    "Reload",
-    "Remove",
-    "Send",
-    "Type",
-    "Undo",
-    "Write",
-  ]);
-  for (const trace of traces) {
-    await Effect.runPromise(replay(trace).pipe(Effect.scoped, Effect.provide(TestClock.layer())));
-  }
-}, 60_000);
+test.each([REGISTERS, FIELDS])(
+  "the values of $config go to the text as the model says",
+  async (layout) => {
+    const { config } = layout;
+    const traces = decodeTraces(await tracesOf("Edits", { seed, count: 300, depth: 60, config }));
+    const seen = new Set(traces.flat().map(({ step: [name] }) => name));
+    expect([...seen].toSorted()).toEqual([
+      "Add",
+      "Answer",
+      "Cancel",
+      "Commit",
+      "Crash",
+      "Delete",
+      "Init",
+      "Reload",
+      "Remove",
+      "Send",
+      "Type",
+      "Undo",
+      "Write",
+    ]);
+    for (const trace of traces) {
+      await Effect.runPromise(
+        replay(layout, trace).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+      );
+    }
+  },
+  60_000,
+);

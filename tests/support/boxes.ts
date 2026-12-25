@@ -9,8 +9,8 @@ import {
 } from "#features/compile";
 import type { Editable } from "#features/documents";
 import { Editing } from "#features/edit";
-import { Cursor } from "#features/selection";
-import { nodeNamed } from "./sheet.ts";
+import { Cursor, Places } from "#features/selection";
+import { fieldNamed } from "./sheet.ts";
 import { Shown } from "./shown.svelte.ts";
 
 interface Hooks {
@@ -23,16 +23,16 @@ export const startBoxes = Effect.fnUntraced(function* (document: Editable, { onE
   const shown = new Shown();
   const said: string[] = [];
   const update = () => {
-    if (shown.selected && !cursor.selected) editing.follow(shown.selected, undefined);
     shown.selected = cursor.selected;
   };
   const cursor = new Cursor(document, () => compiler);
+  const places = new Places(() => compiler);
+  document.subscribe(({ changes }) => editing.move(changes));
   const compiler: Compiler = yield* startCompiler(document, ({ sheet }) => {
     if (sheet !== shown.sheet) {
-      const before = shown.selected;
       shown.sheet = sheet;
       cursor.renew();
-      if (before) editing.follow(before, cursor.selected);
+      editing.renew();
       shown.chosen = cursor.chosen;
     }
     update();
@@ -56,10 +56,15 @@ export const startBoxes = Effect.fnUntraced(function* (document: Editable, { onE
     addressOf: (node) => shown.sheet?.address(node) ?? 0n,
     canEdit: () => true,
     declared: (declaration) => compiler.declared(declaration),
+    placeOf: (declaration) => places.of(declaration),
+    find: (place) => places.find(place),
     change,
     changed: compiler.changed,
     preview: () => undefined,
-    focus: () => undefined,
+    focus: ({ field }) => {
+      if (shown.selected) cursor.select({ node: shown.selected.node, field });
+      update();
+    },
     refuse: (reason) => said.push(reason),
   });
 
@@ -85,8 +90,10 @@ export const startBoxes = Effect.fnUntraced(function* (document: Editable, { onE
     editing,
   });
 
-  function select(name: string, field: number) {
-    if (shown.sheet) cursor.select({ node: nodeNamed(shown.sheet, name), field });
+  /** The name of a field is the way to it, because its number changes. */
+  function select(name: string, field: string) {
+    const { sheet } = shown;
+    if (sheet) cursor.select(fieldNamed(sheet, name, field));
     update();
   }
 

@@ -59,7 +59,7 @@
     "verify:compile": "bun scripts/verify-formal.ts Compile",
     "verify:settles": "bun scripts/verify-formal.ts CompileProgress",
     "verify:edits": "bun scripts/verify-formal.ts Edits",
-    "verify:commits": "bun scripts/verify-formal.ts EditsProgress EditsReload",
+    "verify:commits": "bun scripts/verify-formal.ts EditsProgress EditsReload EditsFields",
     "replay:compile": "bun test tests/compile",
     "browser": "playwright install chromium firefox --no-shell",
     "deploy:check": "wrangler deploy --dry-run && bun scripts/check-workers.ts build"

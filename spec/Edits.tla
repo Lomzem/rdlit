@@ -5,16 +5,18 @@
 \* The command deletes the selected register. The other commands take the same way.
 \* An edit is known by its number, which is also the value from a box. The source writes the number of
 \* the revision below zero.
+\* The two "registers" of the model are two registers of a file or, with Together, two fields of one.
+\* Then the number of a field changes when the text loses the other one.
 \* Limit: the library is only the function that gives one register one value. The checks of `change.ts`
 \* against a change of something else have their own tests.
 EXTENDS Integers, Sequences, FiniteSets
-CONSTANTS MaxDrafts, MaxTyped, MaxUndo, MaxFaults, MaxCancels, MaxReloads, Replay, Mutant
+CONSTANTS MaxDrafts, MaxTyped, MaxUndo, MaxFaults, MaxCancels, MaxReloads, Together, Replay, Mutant
 VARIABLES
     text,     \* the value of each register, or None if the text does not have it
     rev,      \* the revision of that text
     undo,     \* the texts before, the last one first
     draft,    \* the value in a box, and whether it came back with a refusal
-    sel,      \* the register with the boxes
+    sel,      \* the register with the boxes, or NoField if only its field is gone
     queue,    \* the edits that the text does not have yet
     asked,    \* the request in work: its revision and text, the edit that it prepares, and the
               \* registers of its text that the current one still has
@@ -29,6 +31,7 @@ VARIABLES
 vars == <<text, rev, undo, draft, sel, queue, asked, map, progress, work, failures, ended, question, used, step>>
 
 None == -100
+NoField == 0
 Registers == 1..2
 MostFailures == 3
 NoDraft == [reg |-> None, value |-> 0, refused |-> FALSE]
@@ -62,10 +65,10 @@ IsCommand(entry) == entry.kind = "command"
 IsValue(entry) == entry.kind = "value"
 \* The first refused value goes back into its box, unless the user types in another one.
 Returned(entries) ==
-    LET isHere(entry) == entry.reg = sel /\ IsValue(entry)
+    LET isHere(entry) == IsValue(entry) /\ (entry.reg = sel \/ (Together /\ sel # None))
         here == SelectSeq(entries, isHere) IN
     IF here # <<>> /\ draft = NoDraft
-    THEN [reg |-> sel, value |-> here[1].value, refused |-> TRUE]
+    THEN [reg |-> here[1].reg, value |-> here[1].value, refused |-> TRUE]
     ELSE draft
 
 ----
@@ -107,8 +110,9 @@ Delete ==
     /\ Did("Delete", sel)
     /\ UNCHANGED <<text, rev, undo, draft, sel, asked, map, progress, ended, question>>
 
-\* arranging.svelte.ts: return. Its register is selected again, but a draft keeps its box.
-Return(entries) == IF entries = <<>> \/ draft # NoDraft THEN sel ELSE entries[1].reg
+\* arranging.svelte.ts: return. Its register is selected again, but a draft keeps its box. A field
+\* that goes away leaves its register selected.
+Return(entries) == IF Together \/ entries = <<>> \/ draft # NoDraft THEN sel ELSE entries[1].reg
 
 \* arranging.svelte.ts: cancel. It takes back the command, but not one that the text has already.
 Cancel ==
@@ -142,6 +146,17 @@ Reload ==
     /\ UNCHANGED <<text, rev, undo>>
 
 ----
+SelIn(next) ==
+    IF sel \notin Registers \/ next[sel] # None THEN sel ELSE IF Together THEN NoField ELSE None
+
+\* editing.svelte.ts: move. A value whose place is gone has no box to go back to.
+Moved(entries, next) ==
+    LET isThere == draft # NoDraft /\ next[draft.reg] # None
+        others == {reg \in Registers : next[reg] # None} IN
+    IF Mutant = "OwnBox" /\ draft = NoDraft /\ entries # <<>> /\ others # {}
+    THEN [reg |-> CHOOSE reg \in others : TRUE, value |-> entries[1].value, refused |-> TRUE]
+    ELSE IF isThere THEN draft ELSE NoDraft
+
 \* The text changes, and with it the places of the values that wait. One without a place cannot stay.
 Change(next, typed) ==
     LET isThere(entry) == next[entry.reg] # None
@@ -150,8 +165,8 @@ Change(next, typed) ==
     /\ rev' = rev + 1
     /\ queue' = SelectSeq(queue, isThere)
     /\ ended' = ended \o End(SelectSeq(queue, gone), "refused")
-    /\ draft' = IF draft # NoDraft /\ next[draft.reg] = None THEN NoDraft ELSE draft
-    /\ sel' = IF sel # None /\ next[sel] = None THEN None ELSE sel
+    /\ draft' = Moved(SelectSeq(queue, gone), next)
+    /\ sel' = SelIn(next)
     /\ progress' = "reading"
     /\ work' = TRUE
     /\ failures' = 0
@@ -233,7 +248,7 @@ Take(entry) ==
     /\ map' = IF Mutant = "ReadyIsCurrent" THEN map ELSE [rev |-> rev + 1, text |-> text', live |-> In(text')]
     /\ draft' = IF Mutant = "DraftStays" \/ (draft # NoDraft /\ next[draft.reg] = None)
                 THEN NoDraft ELSE draft
-    /\ sel' = IF sel # None /\ next[sel] = None THEN None ELSE sel
+    /\ sel' = SelIn(next)
     /\ progress' = "ready"
     /\ Rest(TRUE, waiting)
 
@@ -260,14 +275,15 @@ Crash ==
     /\ used' = [used EXCEPT !.faults = @ + 1]
     /\ asked' = NoRequest
     /\ failures' = failures + 1
-    /\ IF failures + 1 < MostFailures THEN UNCHANGED <<draft, queue, progress, work, ended>> ELSE
+    /\ IF failures + 1 < MostFailures THEN UNCHANGED <<draft, sel, queue, progress, work, ended>> ELSE
        /\ work' = FALSE
        /\ progress' = IF progress = "reading" THEN "stopped" ELSE progress
        /\ queue' = <<>>
        /\ ended' = IF Mutant = "NothingLost" THEN ended ELSE ended \o End(queue, "refused")
        /\ draft' = Returned(queue)
+       /\ sel' = IF draft' = draft THEN sel ELSE draft'.reg
     /\ Did("Crash", None)
-    /\ UNCHANGED <<text, rev, undo, sel, map, question>>
+    /\ UNCHANGED <<text, rev, undo, map, question>>
 
 Next ==
     \/ \E reg \in Registers : Type(reg)
@@ -304,6 +320,12 @@ OneStep == [][IsTaken => undo' # <<>> /\ Head(undo') = text /\ Tail(undo') = und
 DraftStays ==
     [][used' = used /\ asked'.rev # asked.rev /\ draft # NoDraft /\ text'[draft.reg] # None
        => draft' = draft]_vars
+\* A refused value goes only to the box that it came from.
+OwnBox ==
+    [][draft'.refused /\ draft' # draft
+       => /\ text'[draft'.reg] # None
+          /\ \E index \in 1..Len(queue) :
+                 queue[index].reg = draft'.reg /\ queue[index].value = draft'.value]_vars
 \* The text goes one step back only when nothing newer is on its way.
 NewestFirst == [][Len(undo') < Len(undo) => queue = <<>> /\ draft = NoDraft]_vars
 \* After Cancel no command waits, so none can still change the text.

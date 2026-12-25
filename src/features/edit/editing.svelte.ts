@@ -10,6 +10,7 @@ import type {
   Sheet,
 } from "#features/compile";
 import type { Change } from "#features/documents";
+import { movedPlace, type Place } from "#features/selection";
 import {
   decodeTrial,
   partOf,
@@ -29,6 +30,8 @@ export interface EditHost {
   /** Whether the document takes edits. */
   readonly canEdit: () => boolean;
   readonly declared: (declaration: Declaration) => Declared | undefined;
+  readonly placeOf: (declaration: Declaration) => Place | undefined;
+  readonly find: (place: Place) => Declaration | undefined;
   readonly change: (edits: readonly MapEdit[], settle: Settle) => () => boolean;
   /** Ends when the text has all that `change` got until now. */
   readonly changed: Effect.Effect<void, EditRefused>;
@@ -40,17 +43,29 @@ export interface EditHost {
   readonly refuse: (reason: string) => void;
 }
 
-interface Draft {
+/** A value for a declaration. The numbers are the ones of the shown map, and the place outlasts it. */
+interface Placed {
+  readonly place: Place;
   readonly node: number;
   readonly box: Box;
+}
+
+interface Draft extends Placed {
   readonly text: string;
   /** Why the library did not take it. */
   readonly refusal?: string;
 }
 
 interface Sent extends Draft {
+  readonly assignment: Assignment;
   readonly edit: MapEdit;
 }
+
+interface Decoded extends Placed {
+  readonly word: bigint;
+}
+
+const STALE = "Source changed";
 
 function valueOf(word: string | undefined): PropertyValue | undefined {
   if (word === undefined || word === "true") return word && true;
@@ -72,7 +87,7 @@ export class Editing {
   #isKept = false;
   #sent = $state.raw<readonly Sent[]>([]);
   #changes = $state.raw<readonly Change[]>([]);
-  #decoded = $state.raw<{ readonly node: number; readonly word: bigint }>();
+  #decoded = $state.raw<Decoded>();
 
   constructor(host: EditHost) {
     this.#host = host;
@@ -162,7 +177,8 @@ export class Editing {
 
   type(box: Box, text: string) {
     if (this.#sent.length === 0 && this.textIn(box) === undefined) this.#changes = [];
-    this.#draft = { node: this.#node, box, text };
+    const placed = this.#placed(box);
+    this.#draft = placed && { ...placed, text };
     this.#showPreview();
   }
 
@@ -215,7 +231,8 @@ export class Editing {
 
   /** Shows what a value means in the open register. It changes no text, and undo knows nothing of it. */
   decode(word: bigint) {
-    this.#decoded = { node: this.#node, word };
+    const placed = this.#placed({ field: -1, key: "word" });
+    this.#decoded = placed && { ...placed, word };
   }
 
   endDecode() {
@@ -231,69 +248,97 @@ export class Editing {
 
   /** Gives a property of a field, or of the register for -1, one of its words, or none. */
   setProperty(field: number, property: string, word: string | undefined) {
-    const edit = this.#placed({ kind: "property", property, value: valueOf(word) }, field);
-    if (!edit) return;
+    const place = { node: this.#node, field };
+    const edit = this.#editFor(place, { kind: "property", property, value: valueOf(word) });
+    if (!edit) {
+      this.#host.refuse(STALE);
+      return;
+    }
     this.#host.change([edit], (ending) => {
       if (ending.how === "refused") this.#host.refuse(ending.reason);
     });
   }
 
-  /**
-   * A new map can give the selected register and its field other numbers. If the text has lost the
-   * register, its draft goes too.
-   */
-  follow(before: Declaration, after: Declaration | undefined) {
-    if (!after) {
-      if (this.#draft?.node === before.node) this.endDecode();
-      return;
-    }
-    const renumber = <T extends { readonly node: number; readonly box: Box }>(one: T): T => {
-      if (one.node !== before.node) return one;
-      const field = one.box.field === before.field ? after.field : one.box.field;
-      return { ...one, node: after.node, box: { ...one.box, field } };
-    };
-    if (before.node === after.node && before.field === after.field) return;
-    if (this.#draft) this.#draft = renumber(this.#draft);
-    this.#sent = this.#sent.map(renumber);
-    if (this.#decoded?.node === before.node) this.decode(this.#decoded.word);
+  /** Each edit of the text moves the values, also before the map follows it. */
+  move(changes: readonly Change[]) {
+    this.#follow((one) => {
+      const place = movedPlace(one.place, changes);
+      const isThere = place && (one.box.field < 0 || place.field);
+      return isThere ? { ...one, place } : undefined;
+    });
   }
 
-  #placed(assignment: Assignment, field: number): MapEdit | undefined {
-    const at = this.#host.declared({ node: this.#node, field });
+  /** A new map can have other numbers for the same places. */
+  renew() {
+    this.#follow((one) => {
+      const found = this.#host.find(one.place);
+      const { field } = one.box;
+      const next = found && { node: found.node, field: field < 0 ? field : found.field };
+      const place = next && this.#host.placeOf(next);
+      if (!place || (field >= 0 && next.field < 0)) return undefined;
+      return { ...one, place, node: next.node, box: { ...one.box, field: next.field } };
+    });
+  }
+
+  /** A value whose declaration is gone goes too. */
+  #follow(next: <T extends Placed>(one: T) => T | undefined) {
+    if (this.#draft) this.#draft = next(this.#draft);
+    if (this.#decoded) this.#decoded = next(this.#decoded);
+    this.#sent = this.#sent.flatMap((sent) => next(sent) ?? []);
+  }
+
+  #placed(box: Box): Placed | undefined {
+    const node = this.#node;
+    const place = this.#host.placeOf({ node, field: box.field });
+    return place && { place, node, box };
+  }
+
+  #editFor(place: Declaration, assignment: Assignment): MapEdit | undefined {
+    const at = this.#host.declared(place);
     return at && { ...assignment, at };
   }
 
   #showPreview() {
     const { box } = this;
     const assignment = this.#trial?.assignment;
-    const edit = box && assignment && this.#placed(assignment, box.field);
-    const edits = [...this.#sent.map((sent) => sent.edit), ...(edit ? [edit] : [])];
+    const values = [
+      ...this.#sent,
+      ...(box && assignment ? [{ node: this.#node, box, assignment }] : []),
+    ];
+    const edits = values.flatMap(
+      (one) => this.#editFor({ node: one.node, field: one.box.field }, one.assignment) ?? [],
+    );
     if (edits.length === 0) this.#changes = [];
     else this.#host.preview(edits, (changes) => (this.#changes = changes));
   }
 
   #send(draft: Draft, assignment: Assignment) {
-    const edit = this.#placed(assignment, draft.box.field);
-    if (!edit) return;
-    this.#sent = [...this.#sent, { ...draft, edit }];
+    const edit = this.#editFor({ node: draft.node, field: draft.box.field }, assignment);
+    if (!edit) {
+      this.#host.refuse(STALE);
+      return;
+    }
+    this.#sent = [...this.#sent, { ...draft, assignment, edit }];
     this.#host.change([edit], (ending) => {
-      this.#sent = this.#sent.filter((sent) => sent.edit !== edit);
+      const sent = this.#sent.find((one) => one.edit === edit);
+      this.#sent = this.#sent.filter((one) => one !== sent);
       this.#changes = [];
-      if (ending.how === "refused") this.#refuse(draft, ending.reason);
+      if (ending.how === "refused") this.#refuse(sent, ending.reason);
       this.#showPreview();
     });
   }
 
   /**
-   * The value goes back into its box with the reason. If the user types in another one or left the
-   * register, only the reason shows.
+   * The value goes back into its box with the reason. If there is no such box any more, or the user
+   * types in another one, only the reason shows.
    */
-  #refuse(draft: Draft, refusal: string) {
-    if (this.#draft || draft.node !== this.#node) {
+  #refuse(sent: Sent | undefined, refusal: string) {
+    if (!sent || this.#draft || sent.node !== this.#node) {
       this.#host.refuse(refusal);
       return;
     }
-    this.#draft = { ...draft, refusal };
-    this.#host.focus(draft.box);
+    const { place, node, box, text } = sent;
+    this.#draft = { place, node, box, text, refusal };
+    this.#host.focus(box);
   }
 }

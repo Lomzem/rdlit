@@ -36,12 +36,12 @@ function stateOf(block: string): unknown {
 /** Random behaviours of a model. The same seed gives the same behaviours. */
 export async function tracesOf(
   module: string,
-  options: { seed: number; count: number; depth: number },
+  options: { seed: number; count: number; depth: number; config?: string },
 ) {
   await prepareTlc();
   const args = ["-simulate", `num=${options.count},file=SCRATCH/trace`];
   args.push("-depth", String(options.depth), "-seed", String(options.seed));
-  const config = await readFile(join(SPEC, `${module}Replay.cfg`), "utf8");
+  const config = await readFile(join(SPEC, `${options.config ?? module}Replay.cfg`), "utf8");
   return runTlc({ module, config, workers: 1, args }, async ({ log, exitCode }, scratch) => {
     if (exitCode !== 0) throw new Error(log);
     const files = (await readdir(scratch)).filter((file) => file.startsWith("trace"));
