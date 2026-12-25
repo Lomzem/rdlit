@@ -299,6 +299,34 @@ export function deliverNews() {
   return news.length > 0;
 }
 
+const FIRST_RETRY = 100;
+
+/**
+ * No retry of a store begins while the test holds a store. On a slow machine it would then wait
+ * for the lane before the next move of the test.
+ */
+export function holdRetries() {
+  const start = globalThis.setTimeout.bind(globalThis);
+  Object.assign(globalThis, {
+    setTimeout: (run: () => void, delay?: number) => {
+      const retry = () => (held ? start(retry, FIRST_RETRY) : run());
+      return start(delay === FIRST_RETRY ? retry : run, delay);
+    },
+  });
+}
+
+/** Ends when the document of this tab has the next question for its lock. */
+export async function hearQuestion(id: string) {
+  const channel = new BroadcastChannel(`rdlit:${id}`);
+  await new Promise<void>((resolve) => {
+    channel.addEventListener("message", ({ data }: MessageEvent<unknown>) => {
+      if (Predicate.hasProperty(data, "type") && data.type === "ask") resolve();
+    });
+  });
+  channel.close();
+  await new Promise((resolve) => setTimeout(resolve));
+}
+
 /** Another tab changed a file. */
 export function tellAboutDisk() {
   const everyone = new BroadcastChannel("rdlit:everyone");

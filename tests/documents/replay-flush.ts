@@ -41,6 +41,7 @@ class FlushReplay {
   async #prepare({ mode, it, rows }: FlushStep) {
     const { inside } = this.#mine;
     inside.gate.watchWork();
+    inside.gate.holdRetries();
     const [mine, other] = rows || [];
     if (other?.file) {
       await this.#openOther(other.file);
@@ -140,9 +141,11 @@ class FlushReplay {
         return undefined;
       case "ItCloses":
         return this.#closeOther();
-      case "ItAsks":
+      case "ItAsks": {
+        const heard = gate.hearQuestion(this.#it?.view().id ?? "");
         this.#taking = this.#it?.takeOver();
-        return undefined;
+        return Promise.race([heard, this.#taking]);
+      }
       case "Fill":
         gate.loseStorage(true);
         return gate.heldTransaction()?.lose();
