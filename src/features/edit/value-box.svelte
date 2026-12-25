@@ -38,7 +38,7 @@
   /** A command for the draft can stand outside of its box. */
   function leave({ relatedTarget }: FocusEvent) {
     const isKept = relatedTarget instanceof Element && relatedTarget.closest("[data-keeps-draft]");
-    if (!isKept) editing.leave();
+    if (!isKept) editing.leave(box);
   }
 
   /** The note is smaller than the text, and 14 px are for the margins. */

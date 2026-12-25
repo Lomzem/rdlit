@@ -83,7 +83,8 @@ export function keysOf(session: Session) {
   const onMap = mapKeys(session);
   const commandFor = (event: KeyboardEvent, name: string) => {
     // A button takes these keys itself.
-    if (name === " " && !isIn(event, "[id^=register-]")) return undefined;
+    if (session.arranging.hasQuestion || (name === " " && !isIn(event, "[id^=register-]")))
+      return undefined;
     return onMap[name] ?? formKeys(session)[name] ?? editKeys(session)[name];
   };
   return (event: KeyboardEvent) => {

@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Field, Sheet } from "#features/compile";
   import { DraftLabel } from "#features/edit";
-  import { moveInFields } from "./cells.ts";
+  import { isListOpen, moveInFields } from "./cells.ts";
   import FormActions from "./form-actions.svelte";
   import FieldRow from "./field-row.svelte";
   import { shownFields } from "./frame.ts";
@@ -60,7 +60,8 @@
 
   function keydown(event: KeyboardEvent) {
     const isBox = event.target instanceof HTMLInputElement;
-    if (event.key === "Escape") {
+    if (isListOpen(event)) event.stopPropagation();
+    else if (event.key === "Escape") {
       event.preventDefault();
       leave(event);
     } else if (event.key === "Enter" && !isBox) return;

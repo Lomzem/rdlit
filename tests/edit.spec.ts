@@ -184,6 +184,24 @@ test("several registers move to a folder, and go away, each with one step of und
   expect(await textOf(page)).toBe(TEXT);
 });
 
+test("an open list of accesses takes the arrow keys, and a closed one gives them to the rows", async ({
+  page,
+}) => {
+  await open(page, TEXT);
+  await registerIn(page, "Q0").click();
+  const access = page.getByRole("combobox", { name: "FLAG SW" });
+  await access.focus();
+  await page.keyboard.press("Alt+ArrowDown");
+  await expect(access.locator("option", { hasText: /^rw$/u })).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(access.locator("option", { hasText: /^r$/u })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(access).toBeFocused();
+  await expect(access).toHaveValue("rw");
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("combobox", { name: "LEVEL SW" })).toBeFocused();
+});
+
 test("a register that moves to a used address pushes only after a second key", async ({ page }) => {
   await open(page, TEXT);
   await registerIn(page, "LOAD").focus();
@@ -266,6 +284,15 @@ test("bits and values keep the numbers of an msb0 register", async ({ page }) =>
   await expect(box(page, "LOW value")).toHaveValue("0xCD");
 });
 
+test("the strip has the name that the user types", async ({ page }) => {
+  await open(page, TEXT);
+  const long = "A_NAME_THAT_IS_MUCH_TOO_LONG_FOR_THE_ROW_OF_ITS_REGISTER";
+  await registerIn(page, "DIV").click();
+  await box(page, "Register name").fill(long);
+  await expect(strip(page)).toContainText(long);
+  await expect(strip(page)).not.toContainText("DIV");
+});
+
 test("an unusual field has a line in the source and a fact in the strip, but no sign", async ({
   page,
 }) => {
@@ -320,6 +347,38 @@ test("a folder gets another path in the heading, and the register goes there", a
   await expect(page.locator("h2").last()).toHaveText(/^Clock \/ PLL/u);
   await expect(box(page, "Register name")).toBeFocused();
   expect(await textOf(page)).toBe(TEXT.replace('{"Clock"}', '{"Clock", "PLL"}'));
+});
+
+test("a folder that the text cannot have comes back into its box with the reason", async ({
+  page,
+}) => {
+  await open(page, TEXT.replace("addrmap top {", `addrmap top {\n  default doc_group = '{"All"};`));
+  await registerIn(page, "DIV").click();
+  await page.getByRole("button", { name: "Move / Delete" }).click();
+  await page.getByRole("menuitem", { name: "Edit folder" }).click();
+  await box(page, "Folder").fill("");
+  await page.keyboard.press("Enter");
+  await expect(box(page, "Folder")).toBeFocused();
+  await expect(box(page, "Folder")).toHaveAttribute("aria-invalid", "true");
+  await expect(page.getByRole("alert").filter({ hasText: "Set elsewhere" })).toBeVisible();
+});
+
+test("a refused value comes back into its box while the next one has the focus", async ({
+  page,
+}) => {
+  const field = "field { sw = rw; hw = r; }";
+  const text = `reg f_t { ${field} low; ${field} high; };
+addrmap other { f_t R; R.high->reset = 0; };
+addrmap top { f_t R; };
+`;
+  await open(page, text);
+  await registerIn(page, "R").click();
+  await fieldIn(page, "high").fill("top_bit");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("alert").filter({ hasText: "Used elsewhere" })).toBeVisible();
+  const refused = page.locator("[data-key=field]").first();
+  await expect(refused).toBeFocused();
+  await expect(refused).toHaveValue("top_bit");
 });
 
 test("the menu of an enum writes the reset, and the decoded value with Decode", async ({

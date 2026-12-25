@@ -74,6 +74,33 @@ test("the browser asks before a page with an edit that waits goes away", async (
   await expect.poll(() => textOf(page)).toBe(OLDER.replace("= 0x5", "= 0x7"));
 });
 
+test("the browser asks before a page with a typed value goes away", async ({ page }) => {
+  await open(page, TEXT);
+  await registerIn(page, "LOAD").click();
+  await box(page, "run reset").fill("1");
+  const asked = page.waitForEvent("dialog");
+  void page.evaluate(() => location.reload());
+  const dialog = await asked;
+  expect(dialog.type()).toBe("beforeunload");
+  await dialog.dismiss();
+  await page.keyboard.press("Escape");
+  await page.reload();
+  await expect(registerIn(page, "LOAD")).toBeVisible();
+});
+
+test("while the strip asks, the letters and arrows do nothing to the map", async ({ page }) => {
+  await open(page, TEXT);
+  await registerIn(page, "Q0").focus();
+  await page.keyboard.press("Delete");
+  const remove = page.getByRole("button", { name: "Delete", exact: true });
+  await expect(remove).toBeFocused();
+  for (const key of ["n", "m", "@", "ArrowDown", "Shift+ArrowDown", "/"]) {
+    await page.keyboard.press(key);
+    await expect(remove).toBeFocused();
+    await expect(strip(page)).toContainText(/Delete 1 register\s*·\s*Q0/u);
+  }
+});
+
 test("a deletion names what goes with the registers before it runs", async ({ page }) => {
   await open(page, TEXT);
   await registerIn(page, "Q1").focus();
@@ -118,6 +145,25 @@ test("a register that comes in an open element of an array has its address in th
   await page.keyboard.press("Enter");
   await expect(box(page, "Register name")).toHaveValue("DATA");
   expect(await textOf(page)).toMatch(/\} DATA @ 0x4;/u);
+});
+
+test("a new register in an open element knows the addresses of that element", async ({ page }) => {
+  const ports = `reg { ${FIELD} A; } CFG @ 0x0;\n    reg { ${FIELD} A; } STAT @ 0x4;`;
+  await open(page, `addrmap top {\n  regfile {\n    ${ports}\n  } PORT[4] @ 0x100 += 0x20;\n};\n`);
+  await page.getByRole("button", { name: "PORT [1]" }).click();
+  await registerIn(page, "CFG").focus();
+  await page.keyboard.press("n");
+  const wrong = strip(page).getByRole("alert");
+  await box(page, "New address").fill("120");
+  await page.keyboard.press("Enter");
+  await expect(wrong).toHaveText("In use by CFG");
+  await box(page, "New address").fill("108");
+  await page.keyboard.press("Enter");
+  await expect(wrong).toHaveText("Min 0x0000_0120");
+  await box(page, "New address").fill("130");
+  await page.keyboard.press("Enter");
+  await expect(wrong).toHaveCount(0);
+  expect(await textOf(page)).toMatch(/\} REG_2 @ 0x10;/u);
 });
 
 test("the last register of a file stays", async ({ page }) => {

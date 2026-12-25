@@ -149,7 +149,7 @@ const startReplay = Effect.fnUntraced(function* (layout: Layout) {
   }
 
   const reload = Effect.fnUntraced(function* (step: Step, before: Step) {
-    question = page.compiler.compiled().hasPending;
+    question = page.compiler.compiled().hasPending || page.editing.hasTyped;
     yield* page.close;
     ended.push(...step.ended.slice(before.ended.length));
     page = yield* startPage;

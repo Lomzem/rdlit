@@ -78,7 +78,7 @@ type Translated = readonly EditCommand[] | string;
 
 const STALE = "Source changed";
 const NOT_WRITTEN = "Not in source";
-const FOLDER = "doc_group";
+export const FOLDER = "doc_group";
 
 function isAt(node: SyntaxNode, { from, to }: Span) {
   return node.range.start === from && node.range.end === to;
@@ -259,21 +259,26 @@ function folderOf(register: Instance | undefined) {
   return folder.value.elements.flatMap((part) => (part.kind === "string" ? [part.value] : []));
 }
 
-/** One use of a named type gets its folder at that use, so the other uses keep theirs. */
-function folderCommands({ component, shown }: Target, path: readonly string[]): Translated {
+/**
+ * One use of a named type gets its folder at that use, so the other uses keep theirs. An assignment
+ * from outside wins over all others.
+ */
+function folderCommands(target: Target, path: readonly string[]): Translated {
+  const { nodes, component, shown } = target;
   const isInline = component?.anonymous === true && component.instances.length === 1;
-  if (isInline) {
-    if (path.length > 0) {
-      return [
-        { kind: "setProperty", target: component, property: FOLDER, expression: literal(path) },
-      ];
-    }
-    return ownOf(component, FOLDER) ? [property(component, FOLDER, undefined)] : [];
+  const override = overrideOf(nodes, shown, FOLDER);
+  if (path.length === 0) {
+    const own = isInline && ownOf(component, FOLDER);
+    return [
+      ...(override ? [{ kind: "delete", target: override } as const] : []),
+      ...(own ? [property(component, FOLDER, undefined)] : []),
+    ];
   }
+  const expression = literal(path);
+  if (override) return [{ kind: "replaceExpression", target: override, expression }];
+  if (isInline) return [{ kind: "setProperty", target: component, property: FOLDER, expression }];
   if (!shown) return STALE;
-  return path.length > 0
-    ? [{ kind: "setInstanceProperty", target: shown, property: FOLDER, expression: literal(path) }]
-    : [{ kind: "removeInstanceProperty", target: shown, property: FOLDER }];
+  return [{ kind: "setInstanceProperty", target: shown, property: FOLDER, expression }];
 }
 
 /** The instances that some parts of the text make, by the start of the part. */

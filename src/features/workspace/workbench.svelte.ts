@@ -28,7 +28,7 @@ export class Workbench {
     function* (opening: Opening) {
       if (this.session) {
         const { id, edited, access } = this.session.view;
-        const discards = (edited || this.session.hasPending) && access === "write";
+        const discards = (edited || this.session.hasUnsaved) && access === "write";
         if (discards && !globalThis.confirm("Discard edits?")) return;
         yield* this.session.close;
         if (discards) yield* Effect.ignore(remove(id));

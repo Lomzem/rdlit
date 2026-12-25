@@ -224,6 +224,11 @@ describe("a deletion", () => {
     );
   });
 
+  test("takes the first of one statement, with others behind the statement", () => {
+    const text = `addrmap top { reg { ${FIELD} a; } A @ 0x0, B @ 0x4; reg { ${FIELD} a; } C @ 0x8; };`;
+    expect(deleteAll(text, "A")).toBe(text.replace("A @ 0x0, B", "B"));
+  });
+
   test("of a register that another one uses is refused with the user", () => {
     expect(deleteAll(LINES, "P2")).toBe("Used by Q0.A");
   });
@@ -298,6 +303,33 @@ test("a folder of a register with a named type stays at that use", () => {
   const sheet = columns && new Sheet(columns);
   const folders = ["Q0", "Q1"].map((path) => sheet?.folder(find(sheet, path).node));
   expect(folders).toEqual(["Clock", "top"]);
+});
+
+/** Without a group of its own, a register is in the folder of what is around it. */
+function folderAfter(changed: string, path: string) {
+  const { columns } = startReader().read({ text: changed, partial: false });
+  const sheet = columns && new Sheet(columns);
+  return sheet ? sheet.folder(find(sheet, path).node) : changed;
+}
+
+test("a folder from an assignment or a default changes, and goes away or the edit is refused", () => {
+  const own = `reg { doc_group = '{"Own"}; ${FIELD} A; }`;
+  const text = `property doc_group { type = string[]; component = reg; };
+addrmap top {
+  ${own} BOTH @ 0x0;
+  reg { ${FIELD} A; } NONE @ 0x4;
+  regfile { default doc_group = '{"Default"}; ${own.replace("Own", "In")} OWN; reg { ${FIELD} A; } BARE; } BLOCK @ 0x10;
+  BOTH->doc_group = '{"Assigned"};
+};
+`;
+  const folder = (path: string, to: readonly string[]) =>
+    folderAfter(edit(text, path, { kind: "folder", path: to }), path);
+  expect(folder("BOTH", ["New"])).toBe("New");
+  expect(folder("BLOCK.BARE", ["New"])).toBe("New");
+  expect(folder("BOTH", [])).toBe("top");
+  expect(folder("NONE", [])).toBe("top");
+  expect(folder("BLOCK.BARE", [])).toBe("Set elsewhere");
+  expect(folder("BLOCK.OWN", [])).toBe("Set elsewhere");
 });
 
 test("a width without a range changes only from its lowest bit", () => {

@@ -126,13 +126,13 @@ Cancel ==
     /\ Did("Cancel", None)
     /\ UNCHANGED <<text, rev, undo, draft, asked, map, progress, work, failures, question>>
 
-\* session.svelte.ts: askBeforeClosing. The browser asks, and the user goes on. Storage has the text
+\* leave-guard.svelte. The browser asks, and the user goes on. Storage has the text
 \* and its steps, and the new page starts with them.
 Reload ==
     /\ Others
     /\ used.reloads < MaxReloads
     /\ used' = [used EXCEPT !.reloads = @ + 1]
-    /\ question' = (queue # <<>> /\ Mutant # "AsksBefore")
+    /\ question' = ((queue # <<>> \/ draft # NoDraft) /\ Mutant # "AsksBefore")
     /\ ended' = ended \o End(queue, "left")
     /\ queue' = <<>>
     /\ draft' = NoDraft
@@ -330,8 +330,8 @@ OwnBox ==
 NewestFirst == [][Len(undo') < Len(undo) => queue = <<>> /\ draft = NoDraft]_vars
 \* After Cancel no command waits, so none can still change the text.
 CancelDrops == [][used'.cancels # used.cancels => SelectSeq(queue', IsCommand) = <<>>]_vars
-\* No edit goes with the page without a question.
-AsksBefore == [][used'.reloads # used.reloads => question' = (queue # <<>>)]_vars
+\* No edit and no typed value goes with the page without a question.
+AsksBefore == [][used'.reloads # used.reloads => question' = (queue # <<>> \/ draft # NoDraft)]_vars
 \* When the user stops, no value waits.
 Settles == <>[](queue = <<>> /\ asked = NoRequest)
 ====

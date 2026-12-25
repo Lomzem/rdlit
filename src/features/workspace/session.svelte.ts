@@ -155,7 +155,6 @@ export class Session implements MapHost {
   /** Ends when storage has the last edits, or refused them. */
   readonly close = Effect.suspend(() => {
     clearTimeout(this.#pause);
-    removeEventListener("beforeunload", this.#askBeforeClosing);
     return Scope.close(this.#scope, Exit.void);
   });
 
@@ -168,13 +167,8 @@ export class Session implements MapHost {
     Effect.runFork(Effect.ignore(this.#takeOver));
   }
 
-  /** The text, which storage keeps, does not have the edits that wait. */
-  readonly #askBeforeClosing = (event: BeforeUnloadEvent) => event.preventDefault();
-
   #receive(compiled: Compiled) {
     const isNew = compiled.sheet !== this.#compiled.sheet;
-    if (compiled.hasPending) addEventListener("beforeunload", this.#askBeforeClosing);
-    else removeEventListener("beforeunload", this.#askBeforeClosing);
     this.#compiled = compiled;
     if (isNew) this.#renew();
     this.#showsIssues = compiled.issues.length > 0 && (this.#showsIssues || this.#isPaused);
@@ -232,6 +226,8 @@ export class Session implements MapHost {
   readonly progress = $derived(this.#compiled.progress);
   /** Whether the text does not have all edits of the map yet. */
   readonly hasPending = $derived(this.#compiled.hasPending);
+  /** Whether the user gave a value that is not in the text, which is all that storage keeps. */
+  readonly hasUnsaved = $derived.by(() => this.hasPending || this.editing.hasTyped);
   readonly canUndo = $derived.by(() => this.hasPending || this.view.canUndo);
   readonly sheet = $derived(this.#compiled.sheet);
   readonly source = $derived.by(() => {

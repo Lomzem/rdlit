@@ -1,5 +1,5 @@
 import type { Sheet } from "#features/compile";
-import { addressText, hexOf, parseName, parseNumber, type Parsed } from "#features/edit";
+import { addressText, hexOf, parseName, parseNumber } from "#features/edit";
 
 /** New places for registers. The numbers are offsets in their containers. */
 export interface Plan {
@@ -174,11 +174,14 @@ export interface NewRegister {
   readonly address: bigint;
 }
 
-/** Reads a new register for the container of `after`, or finds the box with a wrong value. */
+/**
+ * Reads a new register for the container of `after`, or finds the box with a wrong value. In an open
+ * element of an array, the user sees all addresses with `shift`.
+ */
 export function parseRegister(
   sheet: Sheet,
   after: number,
-  typed: { readonly name: string; readonly address: string },
+  typed: { readonly name: string; readonly address: string; readonly shift: bigint },
 ): NewRegister | { readonly wrong: "name" | "address"; readonly error: string } {
   const parent = after < 0 ? -1 : sheet.parent(after);
   const members = membersOf(sheet, parent);
@@ -187,26 +190,29 @@ export function parseRegister(
   if (members.some((node) => sheet.name(node) === name.value)) {
     return { wrong: "name", error: "Name in use" };
   }
-  const address = placeFor(sheet, parent, members, parseNumber(typed.address, "hex"));
+  const address = parseNumber(typed.address, "hex");
   if ("error" in address) return { wrong: "address", error: address.error };
+  const error = placeError(sheet, { parent, members, shift: typed.shift }, address.value);
+  if (error !== undefined) return { wrong: "address", error };
   return { name: name.value, address: address.value };
 }
 
-function placeFor(
-  sheet: Sheet,
-  parent: number,
-  members: readonly number[],
-  address: Parsed<bigint>,
-): Parsed<bigint> {
-  if ("error" in address) return address;
-  const from = address.value;
-  if (from % 4n !== 0n) return { error: "Align to 4 bytes" };
-  if (from < sheet.address(parent)) return { error: `Min ${addressText(sheet.address(parent))}` };
-  if (from + 4n > 1n << 64n) return { error: "Max 64 bits" };
+interface Container {
+  readonly parent: number;
+  readonly members: readonly number[];
+  readonly shift: bigint;
+}
+
+function placeError(sheet: Sheet, { parent, members, shift }: Container, address: bigint) {
+  const from = address - shift;
+  const least = sheet.address(parent);
+  if (address % 4n !== 0n) return "Align to 4 bytes";
+  if (from < least) return `Min ${addressText(least + shift)}`;
+  if (address + 4n > 1n << 64n) return "Max 64 bits";
   const owner = members.find((node) =>
     overlaps(rangeAt(sheet, node, sheet.address(node)), { from, to: from + 4n }),
   );
-  return owner === undefined ? address : { error: `In use by ${sheet.name(owner)}` };
+  return owner === undefined ? undefined : `In use by ${sheet.name(owner)}`;
 }
 
 /** The lowest bit that no field has, or `undefined`. */

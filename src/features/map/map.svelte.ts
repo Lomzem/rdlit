@@ -311,9 +311,8 @@ export class MapState {
     else void this.focusRegister(node);
   }
 
-  async editFolder() {
-    this.editsFolder = true;
-    await this.focusBox({ field: -1, key: "folder" });
+  editFolder() {
+    return this.focusBox({ field: -1, key: "folder" });
   }
 
   async toggleDecode() {
@@ -489,6 +488,7 @@ export class MapState {
 
   /** Puts the focus into a value of the open register. */
   async focusBox({ field, key }: Box) {
+    if (key === "folder") this.editsFolder = true;
     await tick();
     const form = document.querySelector(`[data-node="${this.openNode}"]`);
     const place = field < 0 ? "" : `[data-field-row="${field}"] `;

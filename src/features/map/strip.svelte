@@ -11,7 +11,9 @@
 
   const fields = $derived(map.fieldsOf(node));
   const isOpen = $derived(map.openNode === node);
-  const isShortened = $derived(map.openName(node) !== sheet.name(node));
+  const { register } = $derived(map.host.editing);
+  const name = $derived(register?.node === node ? register.name : sheet.name(node));
+  const isShortened = $derived(map.openName(node) !== name);
   const selected = $derived(map.host.selected?.field ?? -1);
   const field = $derived(fields[selected]);
   const members = $derived(selected < 0 ? [] : sheet.members(node, selected));
@@ -54,7 +56,7 @@
     </div>
   {:else}
     <div class="caption">
-      <b>{sheet.name(node)}</b>
+      <b>{name}</b>
       <span class="number">{addressParts(map.addressOf(node)).join("")}</span>
     </div>
   {/if}
@@ -66,7 +68,7 @@
       onscroll={() => (scrolled = list?.scrollTop ?? 0)}
     >
       {#if isOpen}
-        {#if isShortened}<span class="item whole">{sheet.name(node)}</span>{/if}
+        {#if isShortened}<span class="item whole">{name}</span>{/if}
         {#each others as fact (fact)}
           <span class="item">{otherFact(fact)}</span>
         {/each}

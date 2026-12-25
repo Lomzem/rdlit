@@ -143,6 +143,12 @@ export class Editing {
   });
   readonly error = $derived(this.#draft?.refusal ?? this.#trial?.error);
   readonly note = $derived(this.#trial?.note);
+  /** Whether a box has a value for the text that Enter did not send yet. */
+  readonly hasTyped = $derived.by(() => {
+    const key = this.#draft?.box.key;
+    if (key === undefined || key === "word" || key === "value") return false;
+    return this.error !== undefined || this.#trial?.assignment !== undefined;
+  });
   readonly takenAddress = $derived(this.#trial?.takenAddress);
   /** The changes of a draft in the declaration, or none. */
   readonly changes = $derived(
@@ -188,9 +194,12 @@ export class Editing {
     return isThere;
   }
 
-  /** Drops an invalid draft, or sends a valid one. A click on something else goes on in any case. */
-  leave() {
-    if (this.#isKept) return;
+  /**
+   * Drops an invalid draft, or sends a valid one. A click on something else goes on in any case. A
+   * box that loses the focus leaves only its own draft, because a refused one can come to another.
+   */
+  leave(box = this.box) {
+    if (this.#isKept || !box || this.textIn(box) === undefined) return;
     if (this.error !== undefined) this.cancel();
     else this.commit();
   }

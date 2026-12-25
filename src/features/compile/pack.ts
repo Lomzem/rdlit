@@ -77,7 +77,8 @@ function softwareCode(field: FieldInstance) {
   });
 }
 
-const NODE_SETTINGS = ["desc", "accesswidth", "shared"];
+/** The folder can also have the name of what is around the register, and then this has none. */
+const NODE_SETTINGS = ["desc", "accesswidth", "shared", "doc_group"];
 const FIELD_SETTINGS = ["desc", "onread", "onwrite", "we", "counter", "intr"];
 
 /** What the form of the properties shows. Most declarations set none of them. */

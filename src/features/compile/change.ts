@@ -11,7 +11,7 @@ import type { Change } from "#features/documents";
 import type { Columns } from "./columns.ts";
 import { deletionAt, deletionOf } from "./deletions.ts";
 import { moved, withChanges } from "./drift.ts";
-import { commandsOf, instancesFor, type MapEdit } from "./edits.ts";
+import { commandsOf, FOLDER, instancesFor, type MapEdit } from "./edits.ts";
 import { columnsOf } from "./pack.ts";
 import { commandRefusal, errorRefusal } from "./refusals.ts";
 import { Sheet } from "./sheet.ts";
@@ -42,11 +42,7 @@ interface Step {
 }
 
 /** These commands find their target in the map. The other ones need only the text. */
-const NEED_MAP: ReadonlySet<EditCommand["kind"]> = new Set([
-  "rename",
-  "setInstanceProperty",
-  "removeInstanceProperty",
-]);
+const NEED_MAP: ReadonlySet<EditCommand["kind"]> = new Set(["rename", "setInstanceProperty"]);
 
 function run(project: Project, commands: readonly EditCommand[]) {
   const needsMap = commands.some(({ kind }) => NEED_MAP.has(kind));
@@ -132,7 +128,9 @@ function hasEffect(edit: MapEdit, sheet: Sheet, changes: readonly Change[]) {
   if (edit.kind === "reset") return field?.reset === edit.value;
   if (edit.kind === "software") return field?.software === edit.to;
   if (edit.kind === "folder") {
-    return edit.path.length === 0 || sheet.folder(node) === edit.path.join(" / ");
+    const { path } = edit;
+    if (path.length > 0) return sheet.folder(node) === path.join(" / ");
+    return !sheet.settings(found).has(FOLDER);
   }
   return hasSetting(edit, field?.hardware, sheet.settings(found).get(edit.property));
 }

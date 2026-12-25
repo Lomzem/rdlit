@@ -12,6 +12,12 @@ export function focusControl(control: HTMLElement | null | undefined) {
   control?.scrollIntoView({ block: "nearest" });
 }
 
+/** Its own keys move through the list. */
+export function isListOpen({ target }: Event) {
+  const list = target instanceof Element ? target.closest("select") : null;
+  return list !== null && CSS.supports("selector(:open)") && list.matches(":open");
+}
+
 /** Left and Right belong to the text until the caret is at its end. */
 function leavesText(control: HTMLElement, isForward: boolean) {
   if (!(control instanceof HTMLInputElement)) return true;
