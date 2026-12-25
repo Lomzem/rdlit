@@ -1,5 +1,15 @@
 import { expect, type Locator, type Page } from "@playwright/test";
-import { chip, editor, fieldIn, open, pickFile, registerIn, start, test } from "./chip.ts";
+import {
+  chip,
+  dropFile,
+  editor,
+  fieldIn,
+  open,
+  openRecent,
+  registerIn,
+  start,
+  test,
+} from "./chip.ts";
 
 const status = "[role=status]";
 
@@ -262,7 +272,7 @@ test("a tab that reads along takes no typing until the other one closes", async 
 }) => {
   await open(writer, chip(3));
   const page = await context.newPage();
-  await start(page);
+  await openRecent(page);
   await registerIn(page, "DMA0_CTRL").focus();
   await page.keyboard.press("Control+e");
   await expect(editor(page)).toBeFocused();
@@ -300,7 +310,7 @@ test("a tab that reads along shows the values of a register, but changes none", 
 }) => {
   await open(writer, chip(3));
   const page = await context.newPage();
-  await start(page);
+  await openRecent(page);
   await registerIn(page, "DMA0_CTRL").click();
   const values = page.locator("[data-node] :is(input, select)");
   await expect(values.first()).toBeVisible();
@@ -316,7 +326,7 @@ test("a tab in view writes as soon as the other one closes", async ({ page: writ
   await writer.keyboard.press("Control+e");
   await writer.keyboard.type("// theirs\n");
   const page = await context.newPage();
-  await start(page);
+  await openRecent(page);
   const undo = page.getByRole("button", { name: "Undo" });
   await expect(undo).toBeDisabled();
   await writer.close();
@@ -354,40 +364,9 @@ test("each tab has its own document again after a reload, with its edits and its
   await expect(registerIn(other, "SECOND")).toBeVisible();
 });
 
-test("a new tab goes on with the last document, also when that one is empty", async ({
-  page,
-  context,
-}) => {
-  await start(page);
-  await page.getByRole("button", { name: "New" }).click();
-  await expect(editor(page)).toBeFocused();
-  await page.close();
-  const again = await context.newPage();
-  await start(again);
-  await expect(editor(again)).toBeFocused();
-});
-
-test("edits that the user gives up do not come back with the same file", async ({ page }) => {
-  await open(page, chip(3));
-  await page.keyboard.press("Control+e");
-  await page.keyboard.type("// typed ");
-  const file = page.getByRole("button", { name: "chip.rdl" });
-  await expect(file).toHaveAccessibleName("chip.rdl, unsaved");
-  const answers = ["dismiss", "accept"] as const;
-  for (const answer of answers) {
-    page.once("dialog", (dialog) => dialog[answer]());
-    const asked = page.waitForEvent("dialog");
-    await pickFile(page, chip(3));
-    await asked;
-    await expect(file).toHaveAccessibleName(answer === "accept" ? "chip.rdl" : "chip.rdl, unsaved");
-  }
-  await page.keyboard.press("Control+e");
-  await expect(editor(page)).not.toContainText("typed");
-});
-
 test("a file that is not UTF-8 leaves the open one alone", async ({ page }) => {
   await open(page, chip(3));
-  await pickFile(page, Buffer.from([0xff, 0xfe, 0x00]));
+  await dropFile(page, Buffer.from([0xff, 0xfe, 0x00]));
   await registerIn(page, "DMA0_CTRL").press("Enter");
   await expect(registerIn(page, "DMA0_CTRL")).toHaveAttribute("aria-expanded", "true");
 });

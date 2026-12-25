@@ -8,6 +8,7 @@ function leaveOlder(page: Page) {
     older.insert(0, "older ");
     await older.close();
     const other = await rdlit.open({ newFile: "other.rdl" });
+    other.insert(0, "other");
     await other.close();
     return older.view().id;
   });

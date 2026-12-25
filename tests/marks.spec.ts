@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import { chip, editor, open, registerIn, start, test } from "./chip.ts";
+import { chip, dropFile, editor, open, registerIn, start, test } from "./chip.ts";
 
 const REGISTER = "reg { field { sw = rw; } value[8]; }";
 
@@ -207,10 +207,8 @@ test("the numbers above a field are the ones in its text, also with msb0", async
   expect(await numbersAt(page, "PPC", "COUNT")).toEqual(["8", "31"]);
 
   const plain = "reg { field { sw = rw; } LEVEL[3:0]; } PLAIN;";
-  await page.reload();
-  await open(page, `addrmap top { ${plain} addrmap { msb0; ${PPC} PPC; } bridge; };`);
-  // The file from before the reload shows until the new one is ready.
-  await expect(registerIn(page, "PLAIN")).toBeVisible();
+  await dropFile(page, `addrmap top { ${plain} addrmap { msb0; ${PPC} PPC; } bridge; };`);
+  await registerIn(page, "PLAIN").waitFor();
   expect(await numbersAt(page, "PLAIN", "LEVEL")).toEqual(["3", "0"]);
   expect(await numbersAt(page, "PPC", "MODE")).toEqual(["0", "3"]);
   await registerIn(page, "PPC").click();

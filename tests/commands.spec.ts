@@ -159,6 +159,7 @@ test("a register that comes in an open element of an array has its address in th
   await expect(box(page, "New address")).toHaveValue("0x0000_0124");
   await page.keyboard.type("DATA");
   await page.keyboard.press("Enter");
+  await expect(box(page, "New address")).toHaveCount(0);
   await expect(box(page, "Register name")).toHaveValue("DATA");
   expect(await textOf(page)).toMatch(/\} DATA @ 0x4;/u);
 });
@@ -178,7 +179,7 @@ test("a new register in an open element knows the addresses of that element", as
   await expect(wrong).toHaveText("Min 0x0000_0120");
   await box(page, "New address").fill("130");
   await page.keyboard.press("Enter");
-  await expect(wrong).toHaveCount(0);
+  await expect(box(page, "New address")).toHaveCount(0);
   expect(await textOf(page)).toMatch(/\} REG_2 @ 0x10;/u);
 });
 

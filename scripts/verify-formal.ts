@@ -20,13 +20,12 @@ function checksOf(file: string, config: string): Check[] {
   const rules = [...config.matchAll(/^(?:INVARIANT|PROPERTY) (\w+)$/gmu)];
   const model: Check = {
     name,
-    run: () => {
-      const workers = Math.max(1, cores - atOnce + 1);
-      return runTlc({ module, config, workers }, ({ exitCode, log }) => ({
+    // The mutants end long before the model, which then has all cores.
+    run: () =>
+      runTlc({ module, config, workers: cores }, ({ exitCode, log }) => ({
         ok: exitCode === PASSED,
         log,
-      }));
-    },
+      })),
   };
   const mutants = rules.map(([line, rule = ""]): Check => ({
     name: `${name} catches the mutant ${rule}`,

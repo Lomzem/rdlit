@@ -6,16 +6,26 @@
   interface Props {
     workbench: Workbench;
     session: Session;
-    onpick: () => void;
   }
 
-  let { workbench, session, onpick }: Props = $props();
+  let { workbench, session }: Props = $props();
 
-  const { name, edited, canRedo } = $derived(session.view);
+  const { name, edited, canRedo, savesTo } = $derived(session.view);
   const commands = $derived.by((): readonly Command[] => [
-    { value: "open", label: "Open…", onselect: onpick },
+    { value: "open", label: "Open…", onselect: () => workbench.pick() },
+    { value: "recent", label: "Recent", onselect: () => workbench.close() },
     { value: "paste", label: "Paste…", onselect: () => workbench.paste() },
     { value: "new", label: "New", onselect: () => workbench.create() },
+    ...(savesTo === "download"
+      ? []
+      : [
+          {
+            value: "save-as",
+            label: "Save as…",
+            disabled: !session.files.canSave,
+            onselect: () => session.files.saveElsewhere(),
+          },
+        ]),
     {
       value: "register",
       label: "+ Register",

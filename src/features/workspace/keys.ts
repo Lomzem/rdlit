@@ -3,6 +3,7 @@ import type { Session } from "./session.svelte.ts";
 /** What each key does anywhere on the page. `mod` is Ctrl or Command. */
 function shortcuts(session: Session): Readonly<Record<string, () => unknown>> {
   return {
+    "mod+s": () => session.files.save(),
     "mod+e": () => session.toggleSource(),
     "mod+.": () => {
       if (session.arranging.push) session.arranging.pushAway();
@@ -13,10 +14,11 @@ function shortcuts(session: Session): Readonly<Record<string, () => unknown>> {
     "mod+shift+z": () => session.document.redo(),
     F8: () => session.showNextProblem(),
     Escape: () => {
+      if (session.files.comparison) return session.files.closeComparison();
       if (session.arranging.isAsking || session.arranging.isBusy)
         return session.map.cancelCommand();
       if (session.source !== "closed") return session.hideSource();
-      return session.open ? session.map.close() : undefined;
+      return session.open ? session.map.close() : session.files.dismiss();
     },
   };
 }
@@ -83,7 +85,11 @@ export function keysOf(session: Session) {
   const onMap = mapKeys(session);
   const commandFor = (event: KeyboardEvent, name: string) => {
     // A button takes these keys itself.
-    if (session.arranging.hasQuestion || (name === " " && !isIn(event, "[id^=register-]")))
+    if (
+      session.files.comparison ||
+      session.arranging.hasQuestion ||
+      (name === " " && !isIn(event, "[id^=register-]"))
+    )
       return undefined;
     return onMap[name] ?? formKeys(session)[name] ?? editKeys(session)[name];
   };

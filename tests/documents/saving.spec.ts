@@ -132,7 +132,7 @@ for (const edited of [false, true]) {
       const { outcome } = await document.save();
       return {
         text: document.text(),
-        before: { edited: view.edited, diskChanged: view.diskChanged },
+        before: { edited: view.edited, diskChanged: view.conflict !== undefined },
         outcome,
         disk: await rdlit.textOf(file),
       };

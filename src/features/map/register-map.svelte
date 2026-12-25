@@ -119,6 +119,7 @@
   style:--name-size="{map.frame.nameSize}px"
   style:--open-size="{map.frame.openSize}px"
   style:--label-size="{map.frame.labelSize}px"
+  {@attach map.keepAboveStrips}
 >
   <div class={["axis", { blank: !rows?.length && !isMoving }]}>
     <span class="count" bind:clientWidth={map.nameWidth}>{heading ?? count}</span>
@@ -151,10 +152,7 @@
     {@attach map.attach}
   >
     {#if sheet && rows}
-      <div
-        class={["canvas", { padded: map.showsStrip || map.host.notice }]}
-        style:--height="{rows.height}px"
-      >
+      <div class="canvas" style:--height="{rows.height}px">
         {#each map.range as row (`${rows.node(row)}:${rows.elements(row)?.first ?? ""}`)}
           {const node = $derived(rows.node(row))}
           <section style:--top="{rows.top(row)}px" data-node={node}>
@@ -237,12 +235,10 @@
     scrollbar-width: none;
   }
   .canvas {
+    box-sizing: content-box;
     position: relative;
     height: var(--height);
-  }
-  .padded {
-    box-sizing: content-box;
-    padding-bottom: var(--strip);
+    padding-bottom: calc(var(--strips) * var(--strip));
   }
   section {
     position: absolute;
@@ -309,8 +305,11 @@
     height: var(--strip);
     border-top: 1px solid var(--line);
     background: var(--bg);
+    /* The marks of the rows stand left of the map. */
+    box-shadow: calc(-1 * var(--margin)) 0 var(--bg);
   }
   .command {
+    bottom: calc((var(--strips) - 1) * var(--strip));
     z-index: 10;
   }
   .first {
