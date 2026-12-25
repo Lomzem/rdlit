@@ -1,155 +1,171 @@
-import { Effect, type Scope } from "effect";
+import { Effect, Exit, Queue, Result, Scope } from "effect";
 import { Connection } from "./database.ts";
 import * as Disk from "./disk.ts";
 import { LiveDocument, type Document } from "./document.ts";
-import { InUse, NotFound, StorageError, type FileError, type StorageReason } from "./errors.ts";
+import { InUse, FileError, NotFound, type StorageError } from "./errors.ts";
 import { historyOf } from "./history.ts";
+import { attachKnown, findKnown, type Attached } from "./identity.ts";
 import {
   DocumentId,
   erase,
-  findByHandle,
-  findByVersion,
   list,
-  load,
   NOTHING_STORED,
   type FileState,
   type Summary,
 } from "./journal.ts";
-import { joinChannel, lockNow, queueForLock, writerLock, type QueuedLock } from "./tabs.ts";
+import { identifying, joinChannel, lockClosed, markOpen, type Message } from "./tabs.ts";
 import { textOf, type Text } from "./text.ts";
-
-const IDENTIFYING = "rdlit:identify";
-const IDENTIFY_LIMIT = "5 seconds";
 
 /** A known document, a file on disk, or the name of a new document. */
 export type Source = DocumentId | FileSystemFileHandle | File | { readonly newFile: string };
 type DiskSource = FileSystemFileHandle | File;
 
-const attachKnown = Effect.fnUntraced(function* (connection: Connection, id: DocumentId) {
-  const channel = yield* joinChannel(id);
-  const attach = Effect.gen(function* () {
-    const lock = yield* lockNow(writerLock(id));
-    const release = Effect.sync(() => lock?.release());
-    const loaded = yield* connection
-      .use((database) => load(database, id))
-      .pipe(Effect.onError(() => release));
-    if (loaded === undefined) {
-      yield* release;
-      return yield* new NotFound();
-    }
-    const document = new LiveDocument(id, loaded, connection, channel);
-    if (lock) document.own(lock);
-    return document;
-  });
-  const document = yield* Effect.acquireRelease(attach, (opened) => opened.close);
-  yield* document.refresh;
+interface Links {
+  readonly connection: Connection;
+  readonly inbox: Queue.Queue<Message>;
+  /** Closes after the document. */
+  readonly scope: Scope.Scope;
+}
+
+interface Opened {
+  readonly document: LiveDocument;
+  readonly begin: Effect.Effect<void, StorageError>;
+}
+
+const openLive = Effect.fnUntraced(function* (
+  { connection, inbox, scope }: Links,
+  attached: Attached,
+) {
+  const document = yield* Effect.acquireRelease(
+    Effect.sync(() => new LiveDocument(attached, connection, inbox, scope)),
+    (opened) => opened.close,
+  );
+  if (attached.lock) document.own(attached.lock);
   return document;
 });
 
-const attachNew = Effect.fnUntraced(function* (
-  connection: Connection,
-  file: FileState,
-  text: Text,
-) {
-  const id = DocumentId.make(crypto.randomUUID());
-  const channel = yield* joinChannel(id);
-  const loaded = { history: historyOf(text), file, stored: NOTHING_STORED };
-  const attach = Effect.sync(() => {
-    const document = new LiveDocument(id, loaded, connection, channel);
-    document.own();
-    return document;
-  });
-  return yield* Effect.acquireRelease(attach, (opened) => opened.close);
+function attach({ connection, inbox, scope }: Links, id: DocumentId) {
+  return Scope.provide(attachKnown(connection, id, inbox), scope);
+}
+
+const openAttached = Effect.fnUntraced(function* (links: Links, attached: Attached) {
+  const document = yield* openLive(links, attached);
+  yield* document.refresh;
+  return { document, begin: document.flush } satisfies Opened;
 });
 
-const attachUnknown = Effect.fnUntraced(function* (connection: Connection, source: DiskSource) {
-  const handle = source instanceof File ? undefined : source;
+const openNew = Effect.fnUntraced(function* (links: Links, file: FileState, text: Text) {
+  const id = DocumentId.make(crypto.randomUUID());
+  const channel = yield* Effect.ignore(markOpen(id)).pipe(
+    Effect.andThen(joinChannel(id, links.inbox)),
+    Scope.provide(links.scope),
+  );
+  const loaded = { history: historyOf(text), file, stored: NOTHING_STORED };
+  const document = yield* openLive(links, { id, channel, loaded, lock: undefined });
+  document.own();
+  return document;
+});
+
+const openCopy = Effect.fnUntraced(function* (links: Links, source: DiskSource) {
   const disk = yield* source instanceof File ? Disk.readText(source) : Disk.readHandle(source);
+  const handle = source instanceof File ? undefined : source;
   const text = textOf(disk.content);
   const base = { hash: disk.hash, position: 0, text };
-  return yield* attachNew(connection, { name: source.name, bom: disk.bom, handle, base }, text);
+  const document = yield* openNew(links, { name: source.name, bom: disk.bom, handle, base }, text);
+  document.identifyLater();
+  return document;
 });
 
-const find = Effect.fnUntraced(function* (connection: Connection, source: DiskSource) {
-  if (!(source instanceof File)) return yield* connection.use((db) => findByHandle(db, source));
-  const { hash } = yield* Disk.readText(source);
-  return yield* connection.use((db) => findByVersion(db, source.name, hash));
+const describe = Effect.fnUntraced(function* (source: DiskSource) {
+  const { name } = source;
+  if (!(source instanceof File)) return { name, handle: source };
+  const { content, hash } = yield* Disk.readText(source);
+  return { name, base: { hash, position: 0, text: textOf(content) } };
 });
 
 /** The user always gets their file. Without storage it opens as a new document in memory. */
-const attachFile = Effect.fnUntraced(function* (
-  connection: Connection,
+const openFile = Effect.fnUntraced(function* (
+  links: Links,
   source: DiskSource,
-  identifying: QueuedLock,
+  identity: Scope.Closeable,
 ) {
   const known = Effect.gen(function* () {
-    yield* identifying.granted.pipe(
-      Effect.timeoutOrElse({
-        duration: IDENTIFY_LIMIT,
-        orElse: () => Effect.fail(new StorageError({ reason: "blocked" })),
-      }),
-    );
-    const id = yield* find(connection, source);
+    yield* Scope.provide(identifying, identity);
+    const [id] = yield* findKnown(links.connection, yield* describe(source));
     if (id === undefined) return undefined;
-    identifying.release();
-    return yield* attachKnown(connection, id);
+    // No other document can take the file of an open one, so other tabs can go on.
+    const attached = yield* attach(links, id);
+    yield* Scope.close(identity, Exit.void);
+    return yield* openAttached(links, attached);
   });
-  const { document, failure } = yield* known.pipe(
-    Effect.map((found) => ({ document: found, failure: undefined })),
-    Effect.catchTags({
-      StorageError: ({ reason }) => Effect.succeed({ document: undefined, failure: reason }),
-      NotFound: () => Effect.succeed({ document: undefined, failure: undefined }),
-    }),
-  );
-  return { document: document ?? (yield* attachUnknown(connection, source)), failure };
+  const opened = yield* Effect.result(known);
+  if (Result.isSuccess(opened)) {
+    if (opened.success) return opened.success;
+    const document = yield* openCopy(links, source);
+    return { document, begin: document.introduce } satisfies Opened;
+  }
+  const { failure } = opened;
+  if (failure instanceof FileError) return yield* failure;
+  const document = yield* openCopy(links, source);
+  return {
+    document,
+    begin:
+      failure instanceof NotFound
+        ? document.flush
+        : Effect.sync(() => document.fail(failure.reason)),
+  } satisfies Opened;
 });
 
-interface Attached {
-  readonly document: LiveDocument;
-  readonly failure?: StorageReason | undefined;
-}
-
 const start = Effect.fnUntraced(function* <E>(
-  attach: (connection: Connection) => Effect.Effect<Attached, E, Scope.Scope>,
+  openWith: (links: Links) => Effect.Effect<Opened, E, Scope.Scope>,
 ) {
   let live: LiveDocument | undefined;
   const connection: Connection = yield* Effect.acquireRelease(
     Effect.sync(() => new Connection(() => live?.lose())),
     (opened) => Effect.sync(() => opened.close()),
   );
-  const { document, failure } = yield* attach(connection);
+  const inbox = yield* Queue.unbounded<Message>();
+  const scope = yield* Scope.fork(yield* Effect.scope);
+  const { document, begin } = yield* openWith({ connection, inbox, scope }).pipe(
+    Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
+  );
   live = document;
-  if (failure) document.fail(failure);
-  else yield* Effect.ignore(document.flush);
+  yield* Effect.ignore(begin);
   yield* Effect.forkScoped(document.keepStoring);
   yield* Effect.forkScoped(document.answerTabs);
+  yield* Effect.forkScoped(document.followWriter);
+  yield* Effect.forkScoped(document.watchWriter);
+  yield* Effect.addFinalizer(() => Effect.sync(() => document.stop()));
   return document satisfies Document;
 });
 
 /**
  * Opens a document until the scope closes. A file that is already known continues with its edits
  * and its undo history. The first tab writes, and later tabs read along. Only a source that is a
- * document ID needs storage: any other source opens in memory without it.
+ * document ID needs storage: any other source opens in memory without it. Closing the scope cannot
+ * report edits that storage refuses, so call `flush` before.
  */
 export function open(
   source: Source,
 ): Effect.Effect<Document, StorageError | FileError | NotFound, Scope.Scope> {
   if (typeof source === "string") {
-    return start((connection) =>
-      Effect.map(attachKnown(connection, source), (document) => ({ document })),
+    return start((links) =>
+      Effect.flatMap(attach(links, source), (attached) => openAttached(links, attached)),
     );
   }
   if ("newFile" in source) {
     const file = { name: source.newFile, bom: false };
-    return start((connection) =>
-      Effect.map(attachNew(connection, file, textOf("")), (document) => ({ document })),
+    return start((links) =>
+      Effect.map(openNew(links, file, textOf("")), (document) => ({
+        document,
+        begin: document.introduce,
+      })),
     );
   }
-  // One tab at a time, so that two tabs cannot make two documents of one file.
   return Effect.acquireUseRelease(
-    Effect.sync(() => queueForLock(IDENTIFYING)),
-    (identifying) => start((connection) => attachFile(connection, source, identifying)),
-    ({ release }) => Effect.sync(release),
+    Scope.make(),
+    (identity) => start((links) => openFile(links, source, identity)),
+    (identity, exit) => Scope.close(identity, exit),
   );
 }
 
@@ -161,13 +177,16 @@ function once<A>(run: (database: IDBDatabase) => Effect.Effect<A, StorageError>)
   );
 }
 
-/** The stored documents, the last opened one first. */
+/**
+ * The stored documents, the last opened one first. A document that lost its file comes right after
+ * the one that took it.
+ */
 export const recent: Effect.Effect<readonly Summary[], StorageError> = once(list);
 
-/** Deletes a document that no tab has open for writing, with its history. */
+/** Deletes a document that no tab has open, with its history. */
 export function remove(id: DocumentId): Effect.Effect<void, StorageError | InUse> {
   return Effect.acquireUseRelease(
-    lockNow(writerLock(id)),
+    lockClosed(id),
     Effect.fnUntraced(function* (lock) {
       if (lock) yield* once((database) => erase(database, id));
       else yield* new InUse();

@@ -137,9 +137,13 @@ export const pick: Effect.Effect<FileSystemFileHandle | File, Cancelled | FileEr
   },
 );
 
+export function saveTarget() {
+  return "showSaveFilePicker" in globalThis ? "dialog" : "download";
+}
+
 /** A handle that the user chose, or nothing where the browser can only download. */
 export function pickTarget(suggestedName: string) {
-  return "showSaveFilePicker" in globalThis
+  return saveTarget() === "dialog"
     ? picked(() => showSaveFilePicker({ suggestedName }))
     : Effect.succeed(undefined);
 }

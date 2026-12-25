@@ -1,7 +1,7 @@
 import { Effect, Exit, Result, Scope } from "effect";
 import * as documents from "#features/documents";
 import * as gate from "./gate.ts";
-import { replayDisk, replayJournal } from "./replay.ts";
+import { openFrame, replayDisk, replayJournal } from "./replay.ts";
 
 export async function open(source: documents.Source) {
   const scope = Scope.makeUnsafe();
@@ -73,6 +73,10 @@ export async function bytesOf(handle: FileSystemFileHandle) {
   return new Uint8Array(await (await handle.getFile()).arrayBuffer());
 }
 
+export async function textOf(handle: FileSystemFileHandle) {
+  return new TextDecoder("utf-8", { ignoreBOM: true }).decode(await bytesOf(handle));
+}
+
 export function until(session: Session, reached: (view: documents.View) => boolean) {
   return new Promise<void>((resolve) => {
     if (reached(session.view())) {
@@ -87,6 +91,15 @@ export function until(session: Session, reached: (view: documents.View) => boole
   });
 }
 
+/** The same whole numbers below a limit for the same seed. */
+function randomFrom(seed: number) {
+  let state = seed;
+  return (limit: number) => {
+    state = (state * 48_271) % 2_147_483_647;
+    return state % limit;
+  };
+}
+
 const harness = {
   gate,
   replayDisk,
@@ -95,7 +108,10 @@ const harness = {
   fileOnDisk,
   writeOutside,
   bytesOf,
+  textOf,
+  openFrame,
   until,
+  randomFrom,
   pick: () => Effect.runPromise(documents.pick),
   recent: () => Effect.runPromise(documents.recent),
   remove: (id: documents.DocumentId) => outcome(documents.remove(id)),
@@ -106,6 +122,7 @@ declare global {
   var rdlit: typeof harness;
   var shared: Session;
   var opened: readonly Session[];
+  var running: unknown[];
   var followed: string;
 }
 globalThis.rdlit = harness;

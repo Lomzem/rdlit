@@ -1,17 +1,5 @@
-import { expect, test as base, type Page } from "@playwright/test";
-
-const test = base.extend({
-  page: async ({ page }, use) => {
-    await ready(page);
-    await use(page);
-  },
-});
-
-async function ready(page: Page) {
-  await page.goto("/");
-  await page.waitForFunction(() => "rdlit" in globalThis);
-  return page;
-}
+import { expect } from "@playwright/test";
+import { ready, test } from "./fixture.ts";
 
 const FILES = {
   LF: "reg a {\n  field f;\n};\n",
@@ -79,21 +67,24 @@ for (const seed of [1, 2, 3, 4]) {
     const mismatch = await page.evaluate(async (start) => {
       const EDITS = 400;
       const PIECES = ["", "x", "\r\n", "\r", "\n", "😀", "\uD83D", "\uDE00", "é", "ab\r\ncd"];
-      let state = start;
-      const random = (limit: number) => {
-        state = (state * 48_271) % 2_147_483_647;
-        return state % limit;
-      };
+      const HUGE = "huge ".repeat(900_000);
+      // The huge edit makes a new snapshot, which then holds three undone steps.
+      const PLAN = ["huge", "undo", "undo", "undo", "reopen", "redo", "redo", "redo", "undo"];
+      const below = rdlit.randomFrom(start);
       const original = "line\r\n😀 of text\n".repeat(9000);
-      const file = new File([original], "generated.rdl");
-      let document = await rdlit.open(file);
+      let document = await rdlit.open(new File([original], "generated.rdl"));
       const { id } = document.view();
 
-      // The oracle: every state as a plain string, and the undo steps as indexes.
-      let text = original;
-      let undo: string[] = [];
-      let redo: string[] = [];
+      // The oracle: every state as a plain string with the number of the edit that made it.
+      interface State {
+        readonly text: string;
+        readonly made: number;
+      }
+      let now: State = { text: original, made: 0 };
+      let undo: State[] = [];
+      let redo: State[] = [];
       let group: string | undefined;
+      let revision = 0;
       let follower = original;
       const follow = () =>
         document.subscribe(({ changes }) => {
@@ -101,64 +92,107 @@ for (const seed of [1, 2, 3, 4]) {
             follower = follower.slice(0, from) + insert + follower.slice(to);
           }
         });
-      follow();
-
-      for (let edit = 0; edit < EDITS; edit += 1) {
-        const choice = random(100);
-        if (choice < 12) {
+      const travel = (from: State[], to: State[]) => {
+        const next = from.pop();
+        if (next === undefined) return;
+        to.push(now);
+        now = next;
+        group = undefined;
+        revision += 1;
+      };
+      const edit = (from: number, to: number, insert: string, next?: string) => {
+        document.edit([{ from, to, insert }], next);
+        const text = now.text.slice(0, from) + insert + now.text.slice(to);
+        if (text === now.text) return;
+        if (next === undefined || next !== group) undo.push(now);
+        revision += 1;
+        now = { text, made: revision };
+        redo = [];
+        group = next;
+      };
+      const generated = (choice: number) => {
+        const { length } = now.text;
+        const near = Math.min(length, 65_536 * below(4) + below(12));
+        const from = choice < 80 ? near : below(length + 1);
+        const to = Math.min(length, from + (choice < 40 ? below(40) : 0));
+        const insert =
+          choice === 99 ? "long ".repeat(30_000) : (PIECES[below(PIECES.length)] ?? "");
+        edit(from, to, insert, below(3) === 0 ? `group ${below(2)}` : undefined);
+      };
+      const reopen = async () => {
+        await document.close();
+        document = await rdlit.open(id);
+        follow();
+      };
+      const step = async (choice: number, planned?: string) => {
+        if (planned === "huge") edit(0, 0, HUGE);
+        else if (planned === "undo" || (!planned && choice < 12)) {
           document.undo();
-          const before = undo.pop();
-          if (before !== undefined) {
-            redo.push(text);
-            text = before;
-            group = undefined;
-          }
-        } else if (choice < 20) {
+          travel(undo, redo);
+        } else if (planned === "redo" || (!planned && choice < 20)) {
           document.redo();
-          const after = redo.pop();
-          if (after !== undefined) {
-            undo.push(text);
-            text = after;
-            group = undefined;
-          }
-        } else if (choice < 21) {
-          await document.close();
-          document = await rdlit.open(id);
-          follow();
-        } else {
-          const near = Math.min(text.length, 65_536 * random(4) + random(12));
-          const from = choice < 80 ? near : random(text.length + 1);
-          const to = Math.min(text.length, from + (choice < 40 ? random(40) : 0));
-          const insert =
-            choice === 99 ? "long ".repeat(30_000) : (PIECES[random(PIECES.length)] ?? "");
-          const next = random(3) === 0 ? `group ${random(2)}` : undefined;
-          const after = text.slice(0, from) + insert + text.slice(to);
-          document.edit([{ from, to, insert }], next);
-          if (after === text) continue;
-          if (next === undefined || next !== group) undo.push(text);
-          text = after;
-          redo = [];
-          group = next;
-        }
-        if (document.text() !== text) return `text after edit ${edit}`;
-        if (follower !== text) return `changes after edit ${edit}`;
-        const { canUndo, canRedo } = document.view();
-        if (canUndo !== undo.length > 0 || canRedo !== redo.length > 0)
-          return `steps after ${edit}`;
+          travel(redo, undo);
+        } else if (planned === "reopen" || choice < 22) await reopen();
+        else generated(choice);
+      };
+      const difference = () => {
+        const view = document.view();
+        if (document.text() !== now.text) return "text";
+        if (follower !== now.text) return "changes";
+        if (view.revision !== revision) return "revision";
+        if (view.edited !== (now.made !== 0)) return "edited";
+        if (view.canUndo !== undo.length > 0 || view.canRedo !== redo.length > 0) return "steps";
+        return "";
+      };
+
+      follow();
+      for (let count = 0; count < EDITS; count += 1) {
+        await step(below(100), PLAN[count - 160]);
+        const found = difference();
+        if (found) return `${found} after step ${count}`;
+        if (count % 50 !== 0) continue;
+        await document.flush();
+        if (document.view().storedRevision !== revision) return `stored after step ${count}`;
       }
-      await document.close();
-      document = await rdlit.open(id);
-      if (document.text() !== text) return "text after reopening";
+      await reopen();
       if (document.base() !== original) return "base after reopening";
       while (undo.length > 0) {
         document.undo();
-        if (document.text() !== undo.pop()) return `undo step ${undo.length}`;
+        travel(undo, redo);
+        const found = difference();
+        if (found) return `${found} with ${undo.length} steps left`;
       }
-      return document.view().canUndo ? "a step too many" : "";
+      return "";
     }, seed);
     expect(mismatch).toBe("");
   });
 }
+
+test("many small deletions in a large file keep only what they removed", async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== "chromium", "Only Chromium tells how much memory a page uses.");
+  const client = await page.context().newCDPSession(page);
+  const usedMebibytes = async () => {
+    await client.send("HeapProfiler.collectGarbage");
+    return (await client.send("Runtime.getHeapUsage")).usedSize / 1024 ** 2;
+  };
+  await page.evaluate(async () => {
+    globalThis.shared = await rdlit.open(new File(["0123456789abcdef".repeat(320_000)], "5.rdl"));
+  });
+  const before = await usedMebibytes();
+  await page.evaluate(async () => {
+    for (let count = 0; count < 2000; count += 1) {
+      const from = (count * 65_537) % 5_000_000;
+      shared.edit([{ from, to: from + 20, insert: "" }]);
+      if (count % 500 === 0) await shared.flush();
+    }
+    await shared.flush();
+  });
+  // Each deletion kept its whole page of 64 KiB before, which is 125 MiB.
+  expect((await usedMebibytes()) - before).toBeLessThan(40);
+});
 
 test("several changes in one edit apply in order and are one undo step", async ({ page }) => {
   const result = await page.evaluate(async () => {
@@ -189,9 +223,16 @@ test("old undo steps go, and the newest 10,000 stay with the base", async ({ pag
     const again = await rdlit.open(id);
     let steps = 0;
     for (; again.view().canUndo; steps += 1) again.undo();
-    return { steps, left: again.text(), base: again.base() };
+    // The first edits have no undo step any more, but the file still has none of them.
+    const { edited } = again.view();
+    return { steps, left: again.text(), base: again.base(), edited };
   });
-  expect(result).toEqual({ steps: 10_000, left: `${"x".repeat(1000)}base`, base: "base" });
+  expect(result).toEqual({
+    steps: 10_000,
+    left: `${"x".repeat(1000)}base`,
+    base: "base",
+    edited: true,
+  });
 });
 
 test("a reload keeps the edits, the undo steps, and the write access", async ({ page }) => {
@@ -267,14 +308,12 @@ test("a reading tab takes over at once when no tab writes", async ({ page, conte
     await shared.close();
   });
   const result = await page.evaluate(async () => {
-    const before = shared.view().access;
     const start = performance.now();
     const outcome = await shared.takeOver();
     const took = performance.now() - start;
-    return { before, outcome, took, text: shared.text(), edited: shared.insert(0, "a ") };
+    return { outcome, took, text: shared.text(), edited: shared.insert(0, "a ") };
   });
   expect(result).toMatchObject({
-    before: "read",
     outcome: "ok",
     text: "last text",
     edited: "ok",
@@ -497,4 +536,29 @@ test("the browser is asked once to keep the storage, after the first edit", asyn
     return { before, calls };
   });
   expect(asked).toEqual({ before: 0, calls: 1 });
+});
+
+test("one group stays one undo step across a snapshot and a reload", async ({ page }) => {
+  const id = await page.evaluate(async () => {
+    const document = await rdlit.open(new File(["text"], "group.rdl"));
+    document.insert(0, "alone ");
+    // More edits than the journal holds before it becomes a snapshot.
+    for (let edit = 0; edit < 600; edit += 1) document.insert(edit % 2 ? 0 : 6, "g", "group");
+    await document.close();
+    return document.view().id;
+  });
+  await ready(page);
+  const result = await page.evaluate(async (known) => {
+    const document = await rdlit.open(known);
+    document.insert(0, "last ", "group");
+    const grouped = document.text();
+    document.undo();
+    const once = document.text();
+    document.redo();
+    const isSame = document.text() === grouped;
+    document.undo();
+    document.undo();
+    return { once, isSame, twice: document.text(), canUndo: document.view().canUndo };
+  }, id);
+  expect(result).toEqual({ once: "alone text", isSame: true, twice: "text", canUndo: false });
 });

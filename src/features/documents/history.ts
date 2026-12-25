@@ -21,10 +21,16 @@ export type Entry = { readonly seq: number } & (
   | { readonly act: "redo" }
 );
 
+/** The newest splice first, so that a long group grows in constant time. */
+export interface Chain {
+  readonly splice: Splice;
+  readonly before: Chain | undefined;
+}
+
 export interface Step {
   readonly first: number;
   readonly last: number;
-  readonly splices: readonly Splice[];
+  readonly splices: Chain | undefined;
 }
 
 interface Stack {
@@ -60,24 +66,38 @@ export function positionOf({ undo, floor }: History) {
   return undo?.step.last ?? floor;
 }
 
-function join(splices: readonly Splice[], next: Splice): readonly Splice[] {
-  const previous = splices.at(-1);
-  if (previous === undefined) return [next];
+export function chainOf(splices: readonly Splice[]) {
+  return splices.reduce<Chain | undefined>((before, splice) => ({ splice, before }), undefined);
+}
+
+/** The oldest splice first. */
+export function splicesOf({ splices }: Step): Splice[] {
+  const newestFirst: Splice[] = [];
+  for (let link = splices; link !== undefined; link = link.before) newestFirst.push(link.splice);
+  return newestFirst.toReversed();
+}
+
+function join(chain: Chain | undefined, next: Splice): Chain {
+  if (chain === undefined) return { splice: next, before: undefined };
+  const { splice: previous, before } = chain;
+  const { length } = previous.inserted;
   const offset = next.at - previous.at;
   const end = offset + next.removed.length;
-  if (offset < 0 || end > previous.inserted.length) return [...splices, next];
+  if (offset < 0 || end > length) return { splice: next, before: chain };
   const inserted =
-    previous.inserted.slice(0, offset) + next.inserted + previous.inserted.slice(end);
-  return [...splices.slice(0, -1), { ...previous, inserted }];
+    offset === length
+      ? previous.inserted + next.inserted
+      : previous.inserted.slice(0, offset) + next.inserted + previous.inserted.slice(end);
+  return { splice: { ...previous, inserted }, before };
 }
 
 function push(history: History, group: string | undefined, splices: readonly Splice[]): Stack {
   const seq = history.revision + 1;
   const { undo } = history;
   if (undo === undefined || group === undefined || group !== history.group) {
-    return { step: { first: seq, last: seq, splices }, below: undo };
+    return { step: { first: seq, last: seq, splices: chainOf(splices) }, below: undo };
   }
-  const joined = splices.reduce(join, undo.step.splices);
+  const joined = splices.reduce<Chain | undefined>(join, undo.step.splices);
   return { step: { first: undo.step.first, last: seq, splices: joined }, below: undo.below };
 }
 
@@ -137,7 +157,8 @@ function travel(history: History, act: "undo" | "redo"): Move | undefined {
   const from = history[act];
   const back = act === "undo" ? "redo" : "undo";
   if (from === undefined) return undefined;
-  const changes = act === "undo" ? backwards(from.step.splices) : forwards(from.step.splices);
+  const splices = splicesOf(from.step);
+  const changes = act === "undo" ? backwards(splices) : forwards(splices);
   const applied = apply(history.text, changes);
   if (applied === undefined) return undefined;
   const revision = history.revision + 1;
@@ -169,8 +190,8 @@ export function replay(history: History, entry: Entry): Move | undefined {
   return edit(history, forwards(entry.splices), entry.group);
 }
 
-function sizeOf({ splices }: Step) {
-  return splices.reduce(
+function sizeOf(step: Step) {
+  return splicesOf(step).reduce(
     (sum, { removed, inserted }) => sum + removed.length + inserted.length + SPLICE_OVERHEAD,
     0,
   );

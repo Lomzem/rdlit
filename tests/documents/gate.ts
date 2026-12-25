@@ -28,6 +28,12 @@ function count(transaction: IDBTransaction) {
   transaction.addEventListener("abort", end);
 }
 
+function abortForQuota(transaction: IDBTransaction) {
+  const error = new DOMException("Refused by the test", "QuotaExceededError");
+  Object.defineProperty(transaction, "error", { value: error });
+  transaction.abort();
+}
+
 function hold(transaction: IDBTransaction) {
   const commit = transaction.commit.bind(transaction);
   let free = false;
@@ -50,9 +56,7 @@ function hold(transaction: IDBTransaction) {
       return ended;
     },
     refuse: () => {
-      const error = new DOMException("Refused by the replay", "QuotaExceededError");
-      Object.defineProperty(transaction, "error", { value: error });
-      transaction.abort();
+      abortForQuota(transaction);
       return ended;
     },
     acknowledge: () => {
@@ -85,6 +89,77 @@ export function holdTransactions() {
         return transaction;
       },
   );
+}
+
+export async function nextTransaction() {
+  for (;;) {
+    if (held) return held;
+    await new Promise((resolve) => setTimeout(resolve));
+  }
+}
+
+let refusing = false;
+
+/** Ends each write transaction as the browser does when the quota is used up. */
+export function refuseTransactions(refuse: boolean) {
+  if (!refusing && refuse) {
+    wrap(
+      IDBDatabase.prototype,
+      "transaction",
+      (begin) =>
+        function (this: IDBDatabase, stores, mode, options) {
+          const transaction = begin.call(this, stores, mode, options);
+          const commit = transaction.commit.bind(transaction);
+          transaction.commit = () => {
+            if (refusing && mode === "readwrite") abortForQuota(transaction);
+            else commit();
+          };
+          return transaction;
+        },
+    );
+  }
+  refusing = refuse;
+}
+
+let away = false;
+
+/** The storage answers nothing, neither to reads nor to writes. */
+export function loseStorage(lose: boolean) {
+  if (!away && lose) {
+    wrap(
+      IDBDatabase.prototype,
+      "transaction",
+      (begin) =>
+        function (this: IDBDatabase, ...asked) {
+          if (away) this.close();
+          return begin.apply(this, asked);
+        },
+    );
+  }
+  away = lose;
+}
+
+/** Commits and acknowledges held transactions until the page goes away. */
+export function commitAll() {
+  setInterval(() => {
+    const transaction = held;
+    void transaction?.commit().then(transaction.acknowledge);
+  }, 20);
+}
+
+export function recordDurability() {
+  const seen = new Set<string>();
+  wrap(
+    IDBDatabase.prototype,
+    "transaction",
+    (begin) =>
+      function (this: IDBDatabase, stores, mode, options) {
+        const transaction = begin.call(this, stores, mode, options);
+        if (mode === "readwrite") seen.add(transaction.durability);
+        return transaction;
+      },
+  );
+  return seen;
 }
 
 export function endedReads() {
@@ -123,6 +198,10 @@ export function holdNews() {
   );
 }
 
+export function heldNews() {
+  return undelivered.length;
+}
+
 export function deliverNews() {
   const news = undelivered.splice(0);
   for (const deliver of news) deliver();
@@ -130,15 +209,21 @@ export function deliverNews() {
 }
 
 type FileStep = "opening" | "closed";
-let fileStep: { readonly at: FileStep; readonly go: () => void } | undefined;
+let fileStep:
+  | { readonly at: FileStep; readonly go: () => void; readonly fail: () => void }
+  | undefined;
 
 function stopAt(at: FileStep) {
-  return new Promise<void>((resolve) => {
+  return new Promise<void>((resolve, reject) => {
     fileStep = {
       at,
       go: () => {
         fileStep = undefined;
         resolve();
+      },
+      fail: () => {
+        fileStep = undefined;
+        reject(new DOMException("Refused by the test", "NotAllowedError"));
       },
     };
   });
@@ -166,7 +251,99 @@ export function heldFileStep() {
   return fileStep;
 }
 
+/** Waits until a file write stops at this step. */
+export async function fileStepAt(at: FileStep) {
+  for (;;) {
+    const step = heldFileStep();
+    if (step?.at === at) return step;
+    await new Promise((resolve) => setTimeout(resolve));
+  }
+}
+
+/** The next file write fails before it starts. */
+export function failFileWrite() {
+  let failed = false;
+  wrap(
+    FileSystemFileHandle.prototype,
+    "createWritable",
+    (create) =>
+      function (this: FileSystemFileHandle, options) {
+        if (failed) return create.call(this, options);
+        failed = true;
+        return Promise.reject(new DOMException("Refused by the test", "NotAllowedError"));
+      },
+  );
+}
+
 /** The user chooses this file in every save dialog from now on. No test can use the real dialog. */
 export function chooseInDialog(handle: FileSystemFileHandle) {
   Object.assign(globalThis, { showSaveFilePicker: () => Promise.resolve(handle) });
+}
+
+function changeStorage(change: (database: IDBDatabase) => void) {
+  return new Promise<void>((resolve) => {
+    const opening = indexedDB.open("rdlit");
+    opening.addEventListener("success", () => {
+      const { result } = opening;
+      change(result);
+      // This one starts after the change ended.
+      const after = result.transaction(result.objectStoreNames, "readwrite");
+      after.addEventListener("complete", () => {
+        result.close();
+        resolve();
+      });
+    });
+  });
+}
+
+/** Removes the first row of a document, as a damaged storage could. */
+export function deleteRow(store: string, id: string) {
+  return changeStorage((database) => {
+    const rows = database.transaction(store, "readwrite").objectStore(store);
+    const first = rows.getAllKeys(IDBKeyRange.bound([id], [id, []]), 1);
+    first.addEventListener("success", () => {
+      for (const key of first.result) rows.delete(key);
+    });
+  });
+}
+
+export function damageFileRow(document: string) {
+  return changeStorage((database) => {
+    database.transaction("files", "readwrite").objectStore("files").put({ document, file: 0 });
+  });
+}
+
+/** Leaves the save dialog open until the returned function chooses the file. */
+export function holdDialog(handle: FileSystemFileHandle) {
+  const { promise, resolve } = Promise.withResolvers<FileSystemFileHandle>();
+  Object.assign(globalThis, { showSaveFilePicker: () => promise });
+  return () => resolve(handle);
+}
+
+/** How many stored documents have each file. */
+export async function ownersOf(names: readonly string[]) {
+  const root = await navigator.storage.getDirectory();
+  const rows = await new Promise<unknown[]>((resolve) => {
+    void changeStorage((database) => {
+      const all = database.transaction("files").objectStore("files").getAll();
+      all.addEventListener("success", () => resolve(all.result));
+    });
+  });
+  const handles = rows.flatMap((row) =>
+    Predicate.hasProperty(row, "handle") && row.handle instanceof FileSystemFileHandle
+      ? [row.handle]
+      : [],
+  );
+  return Promise.all(
+    names.map(async (name) => {
+      const file = await root.getFileHandle(name);
+      const same = await Promise.all(handles.map((handle) => handle.isSameEntry(file)));
+      return same.filter(Boolean).length;
+    }),
+  );
+}
+
+export async function countLocks() {
+  const locks = await navigator.locks.query();
+  return (locks.held?.length ?? 0) + (locks.pending?.length ?? 0);
 }

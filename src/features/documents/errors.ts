@@ -4,8 +4,9 @@ import { Data } from "effect";
  * - `quota`: the browser refuses more data.
  * - `blocked`: another tab or a newer version of the app holds the storage.
  * - `gone`: the browser lost or refuses the storage.
+ * - `damaged`: the storage lost a part of the document.
  */
-export type StorageReason = "quota" | "blocked" | "gone";
+export type StorageReason = "quota" | "blocked" | "gone" | "damaged";
 
 export class StorageError extends Data.TaggedError("StorageError")<{
   readonly reason: StorageReason;
@@ -18,11 +19,12 @@ export class OutOfRange extends Data.TaggedError("OutOfRange") {}
 
 export class NotFound extends Data.TaggedError("NotFound") {}
 
+/** A tab has the document open, or the document that has the chosen file. */
 export class InUse extends Data.TaggedError("InUse") {}
 
-/** The writer keeps the document: it cannot store its last edits, or it does not answer. */
+/** The writer cannot store its last edits or does not answer, or this document is closed here. */
 export class TakeOverRefused extends Data.TaggedError("TakeOverRefused")<{
-  readonly reason: StorageReason | "no-answer";
+  readonly reason: StorageReason | "no-answer" | "closed";
 }> {}
 
 /**

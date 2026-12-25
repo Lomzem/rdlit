@@ -28,7 +28,7 @@
     "build:format": "vite build -c tests/format/vite.config.ts",
     "build:engine": "bun scripts/build-engine.ts",
     "measure:format": "bun run build:format && bun tests/format/measure.ts",
-    "test:documents": "playwright test -c tests/documents/playwright.config.ts --project=chromium documents.spec faults",
+    "test:documents": "playwright test -c tests/documents/playwright.config.ts --project=chromium documents.spec faults identity mixed saving tabs",
     "verify:formal": "bun run --sequential --no-exit-on-error verify:journal verify:progress verify:disk replay:journal replay:disk",
     "verify:journal": "bun scripts/verify-formal.ts Journal",
     "verify:progress": "bun scripts/verify-formal.ts JournalProgress",

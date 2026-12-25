@@ -2,8 +2,10 @@ import { Effect, Schema } from "effect";
 import { answer, transact, type StoreName } from "./database.ts";
 import { StorageError } from "./errors.ts";
 import {
+  chainOf,
   MAIN_FILE,
   replay,
+  splicesOf,
   stacksOf,
   timelineOf,
   type Entry,
@@ -23,6 +25,7 @@ const Handle = Schema.declare(
     "FileSystemFileHandle" in globalThis && value instanceof FileSystemFileHandle,
 );
 
+const Rows = Schema.Array(Schema.Unknown);
 const Pages = Schema.Array(Schema.Number);
 
 const DocumentRow = Schema.Struct({
@@ -50,6 +53,8 @@ const FileRow = Schema.Struct({
 const SnapshotRow = Schema.Struct({
   document: DocumentId,
   seq: Schema.Number,
+  /** With all steps counted, a lost one cannot go unnoticed. */
+  steps: Schema.Number,
   done: Schema.Number,
   floor: Schema.Number,
   group: Schema.optional(Schema.String),
@@ -134,13 +139,13 @@ function rowsAfter(document: DocumentId, seq: number) {
   return IDBKeyRange.bound([document, seq], [document, []], true);
 }
 
+const DAMAGED = new StorageError({ reason: "damaged" });
+
 function read<S extends Schema.Constraint & { readonly DecodingServices: never }>(
   schema: S,
   value: unknown,
 ) {
-  return Schema.decodeUnknownEffect(schema)(value).pipe(
-    Effect.mapError(() => new StorageError({ reason: "gone" })),
-  );
+  return Schema.decodeUnknownEffect(schema)(value).pipe(Effect.mapError(() => DAMAGED));
 }
 
 function entryOf({ seq, entry }: typeof JournalRow.Type): Entry {
@@ -151,7 +156,7 @@ const replayAll = Effect.fnUntraced(function* (history: History, entries: readon
   let current = history;
   for (const entry of entries) {
     const move = replay(current, entry);
-    if (move === undefined) return yield* new StorageError({ reason: "gone" });
+    if (move === undefined) return yield* DAMAGED;
     current = move.history;
   }
   return current;
@@ -181,15 +186,26 @@ export const load = Effect.fnUntraced(function* (database: IDBDatabase, id: Docu
   const journal = yield* read(Schema.Array(JournalRow), rows[4]);
 
   const numbered = new Map(pageRows.map(({ page, text }) => [page, { text }]));
+  const main = snapshot.files.find((entry) => entry.file === MAIN_FILE)?.pages;
+  const needed = [main, file.base?.pages, file.writing?.pages].flatMap((pages) => pages ?? []);
+  const count = stepRows.reduce((sum, { steps }) => sum + steps.length, 0);
+  if (!main || count !== snapshot.steps || needed.some((page) => !numbered.has(page))) {
+    return yield* DAMAGED;
+  }
   const textOfPages = (pages: readonly number[]) =>
     textFrom(pages.flatMap((page) => numbered.get(page) ?? []));
   const version = (row: typeof VersionRow.Type | undefined) =>
     row && { ...row, text: textOfPages(row.pages) };
-  const steps = stepRows.flatMap((row) => row.steps);
-  const main = snapshot.files.find((entry) => entry.file === MAIN_FILE);
+  const blocks = new Map(
+    stepRows.map(({ block, steps }) => [
+      block,
+      steps.map((step): Step => ({ ...step, splices: chainOf(step.splices) })),
+    ]),
+  );
+  const steps = [...blocks.values()].flat();
   const history = yield* replayAll(
     {
-      text: textOfPages(main?.pages ?? []),
+      text: textOfPages(main),
       revision: snapshot.seq,
       floor: snapshot.floor,
       group: snapshot.group,
@@ -204,34 +220,40 @@ export const load = Effect.fnUntraced(function* (database: IDBDatabase, id: Docu
       seq: snapshot.seq,
       pages: new Map(Array.from(numbered, ([number, page]) => [page, number])),
       nextPage: Math.max(-1, ...numbered.keys()) + 1,
-      blocks: new Map(stepRows.map((row) => [row.block, row.steps])),
+      blocks,
     },
   } satisfies Loaded;
 });
 
-/** The entries after `seq`, and the start of the journal. A snapshot replaces what is before. */
+function isStored(file: FileState, row: typeof FileRow.Type | undefined) {
+  return (
+    row !== undefined &&
+    row.name === file.name &&
+    (row.handle === undefined) === (file.handle === undefined) &&
+    row.base?.hash === file.base?.hash &&
+    row.base?.position === file.base?.position
+  );
+}
+
+/** The entries after those in memory, or nothing when only a full load can show what changed. */
 export const loadAfter = Effect.fnUntraced(function* (
   database: IDBDatabase,
   id: DocumentId,
-  seq: number,
+  { history: { revision }, file }: Loaded,
 ) {
   const stores: StoreName[] = ["files", "snapshots", "journal"];
   const rows = yield* transact(database, stores, "readonly", (transaction) =>
     Promise.all([
       answer(transaction.objectStore("files").get([id, MAIN_FILE])),
       answer(transaction.objectStore("snapshots").get(id)),
-      answer(transaction.objectStore("journal").getAll(rowsAfter(id, seq))),
+      answer(transaction.objectStore("journal").getAll(rowsAfter(id, revision))),
     ]),
   );
-  const file = yield* read(Schema.UndefinedOr(FileRow), rows[0]);
+  const row = yield* read(Schema.UndefinedOr(FileRow), rows[0]);
   const snapshot = yield* read(Schema.UndefinedOr(SnapshotRow), rows[1]);
   const journal = yield* read(Schema.Array(JournalRow), rows[2]);
-  return {
-    name: file?.name,
-    baseHash: file?.base?.hash,
-    start: snapshot?.seq ?? 0,
-    entries: journal.map(entryOf),
-  };
+  if (snapshot === undefined || snapshot.seq > revision || !isStored(file, row)) return undefined;
+  return journal.map(entryOf);
 });
 
 export interface Unsaved {
@@ -242,6 +264,8 @@ export interface Unsaved {
   readonly fileChanged: boolean;
   readonly entries: readonly Entry[];
   readonly compact: boolean;
+  /** Documents that lose their file to this one. They follow it in the list. */
+  readonly displaced: readonly DocumentId[];
 }
 
 function sameSteps(left: readonly Step[], right: readonly Step[] | undefined) {
@@ -277,6 +301,15 @@ export function store(database: IDBDatabase, unsaved: Unsaved, stored: Stored) {
         pages: numbersOf(version.text),
       };
 
+    for (const other of unsaved.displaced) {
+      const document = await answer(into("documents").get(other));
+      const row = await answer(into("files").get([other, MAIN_FILE]));
+      if (!Schema.is(DocumentRow)(document) || !Schema.is(FileRow)(row)) continue;
+      const opened = Math.max(document.opened, unsaved.opened - 1);
+      into("documents").put({ ...document, opened });
+      const { handle: _handle, writing: _writing, ...rest } = row;
+      into("files").put(rest);
+    }
     if (unsaved.fileChanged || !known) {
       into("documents").put({ id, main: MAIN_FILE, opened: unsaved.opened });
       into("files").put({
@@ -304,7 +337,8 @@ export function store(database: IDBDatabase, unsaved: Unsaved, stored: Stored) {
     const blocks = blocksOf(steps);
     for (const [block, inBlock] of blocks) {
       if (sameSteps(inBlock, before.blocks.get(block))) continue;
-      into("steps").put({ document: id, block, steps: inBlock });
+      const rows = inBlock.map((step) => ({ ...step, splices: splicesOf(step) }));
+      into("steps").put({ document: id, block, steps: rows });
     }
     for (const block of before.blocks.keys()) {
       if (!blocks.has(block)) into("steps").delete([id, block]);
@@ -312,6 +346,7 @@ export function store(database: IDBDatabase, unsaved: Unsaved, stored: Stored) {
     into("snapshots").put({
       document: id,
       seq: history.revision,
+      steps: steps.length,
       done,
       floor: history.floor,
       ...(history.group !== undefined && { group: history.group }),
@@ -329,8 +364,9 @@ const everyFile = Effect.fnUntraced(function* (database: IDBDatabase) {
       answer(transaction.objectStore("files").getAll()),
     ]),
   );
-  const documents = yield* read(Schema.Array(DocumentRow), rows[0]);
-  const files = yield* read(Schema.Array(FileRow), rows[1]);
+  // One damaged row must not hide the other documents.
+  const documents = (yield* read(Rows, rows[0])).filter(Schema.is(DocumentRow));
+  const files = (yield* read(Rows, rows[1])).filter(Schema.is(FileRow));
   return documents
     .toSorted((left, right) => right.opened - left.opened)
     .flatMap(({ id, main, opened }) => {
@@ -344,28 +380,32 @@ export const list = Effect.fnUntraced(function* (database: IDBDatabase) {
   return found.map(({ id, opened, file }): Summary => ({ id, opened, name: file.name }));
 });
 
+/** The last opened document first. */
 export const findByHandle = Effect.fnUntraced(function* (
   database: IDBDatabase,
   handle: FileSystemFileHandle,
 ) {
+  const found: DocumentId[] = [];
   for (const { id, file } of yield* everyFile(database)) {
     const known = file.handle;
     if (known === undefined) continue;
     const same = yield* Effect.tryPromise(() => handle.isSameEntry(known)).pipe(
       Effect.orElseSucceed(() => false),
     );
-    if (same) return id;
+    if (same) found.push(id);
   }
-  return undefined;
+  return found;
 });
 
+/** Never a document with a handle: the user did not give that file. */
 export const findByVersion = Effect.fnUntraced(function* (
   database: IDBDatabase,
   name: string,
   hash: string,
 ) {
   const found = yield* everyFile(database);
-  return found.find(({ file }) => file.name === name && file.base?.hash === hash)?.id;
+  return found.find(({ file }) => !file.handle && file.name === name && file.base?.hash === hash)
+    ?.id;
 });
 
 export function erase(database: IDBDatabase, id: DocumentId) {

@@ -1,6 +1,6 @@
 import { defineConfig } from "@playwright/test";
 
-const PORT = 4273;
+const PORT = process.env.PORT ?? 4273;
 const url = `http://127.0.0.1:${PORT}`;
 
 export default defineConfig({

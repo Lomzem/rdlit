@@ -1,5 +1,6 @@
 import { Effect, Semaphore } from "effect";
 import type { Connection } from "./database.ts";
+import type { Claim } from "./identity.ts";
 import { StorageError, type StorageReason } from "./errors.ts";
 import { trim, type Entry, type Move } from "./history.ts";
 import { store, type DocumentId, type FileState, type Loaded } from "./journal.ts";
@@ -8,11 +9,15 @@ import { lockNow, writerLock, type Lock } from "./tabs.ts";
 const ENTRIES_BEFORE_SNAPSHOT = 512;
 const UNITS_BEFORE_SNAPSHOT = 4 * 1024 * 1024;
 
-/** Whether browser storage holds every edit. `unsaved` edits stay in memory and are retried. */
+/**
+ * Whether browser storage holds every edit. `unsaved` edits stay in memory and are retried. A
+ * reading tab is `stale` while it cannot read what the writer stores.
+ */
 export type StorageState =
   | { readonly state: "saved" }
   | { readonly state: "saving" }
-  | { readonly state: "unsaved"; readonly reason: StorageReason };
+  | { readonly state: "unsaved"; readonly reason: StorageReason }
+  | { readonly state: "stale"; readonly reason: StorageReason };
 
 interface Listener {
   readonly changed: () => void;
@@ -38,8 +43,9 @@ export class Keeper {
   readonly #storing = Semaphore.makeUnsafe(1);
   readonly #opened = Date.now();
   #lock: Lock | undefined;
+  #claim: Claim | undefined;
   #loaded: Loaded;
-  #entries: readonly Entry[] = [];
+  readonly #entries: Entry[] = [];
   #units = 0;
   #losses = 0;
   #lossesChecked = 0;
@@ -64,7 +70,7 @@ export class Keeper {
     return this.#loaded;
   }
 
-  get state(): StorageState {
+  get storage(): StorageState {
     if (this.#lossesChecked === this.#losses && this.#entries.length === 0 && !this.#fileChanged) {
       return { state: "saved" };
     }
@@ -80,12 +86,19 @@ export class Keeper {
 
   record({ history, entry }: Move) {
     this.#loaded = { ...this.#loaded, history };
-    this.#entries = [...this.#entries, entry];
+    this.#entries.push(entry);
     this.#units += unitsOf(entry);
   }
 
   changeFile(file: FileState) {
     this.#loaded = { ...this.#loaded, file };
+    this.#fileChanged = true;
+  }
+
+  /** The other documents of the file stay locked until storage knows that this one has it. */
+  claim(claim: Claim) {
+    this.dropClaim();
+    this.#claim = claim;
     this.#fileChanged = true;
   }
 
@@ -95,13 +108,19 @@ export class Keeper {
   }
 
   release() {
+    this.dropClaim();
     this.#lock?.release();
     this.#lock = undefined;
   }
 
+  dropClaim() {
+    this.#claim?.release();
+    this.#claim = undefined;
+  }
+
   /** One attempt to store everything that memory holds now. */
   readonly flush = this.#storing.withPermit(
-    Effect.suspend(() => (this.state.state === "saved" ? Effect.void : this.#store)),
+    Effect.suspend(() => (this.storage.state === "saved" ? Effect.void : this.#store)),
   );
 
   readonly #store = Effect.gen({ self: this }, function* () {
@@ -119,16 +138,19 @@ export class Keeper {
       history,
       file,
       fileChanged: this.#fileChanged,
-      entries: this.#entries,
+      entries: compact ? [] : [...this.#entries],
       compact,
+      displaced: this.#claim?.displaced ?? [],
     };
-    const losses = this.#losses;
+    const count = this.#entries.length;
+    const [units, losses, claim] = [this.#units, this.#losses, this.#claim];
     const next = yield* this.#connection.use((database) => store(database, unsaved, stored));
     this.#loaded = { ...this.#loaded, stored: next };
-    this.#entries = this.#entries.filter(({ seq }) => seq > history.revision);
-    if (compact) this.#units = this.#entries.reduce((sum, entry) => sum + unitsOf(entry), 0);
+    this.#entries.splice(0, count);
+    if (compact) this.#units -= units;
     this.#fileChanged = this.#loaded.file !== file;
     this.#lossesChecked = losses;
+    if (this.#claim === claim) this.dropClaim();
     this.#failure = undefined;
     this.#listener.changed();
     this.#listener.stored();

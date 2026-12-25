@@ -2,13 +2,16 @@ import { Effect, Option, Queue, Schema } from "effect";
 import { StorageError } from "./errors.ts";
 import type { DocumentId } from "./journal.ts";
 
+const LOCK_LIMIT = "5 seconds";
+
+/** An attempt is one call of `takeOver`, so a late answer cannot end the next one. */
 const Message = Schema.Union([
   Schema.Struct({ type: Schema.Literal("stored") }),
-  Schema.Struct({ type: Schema.Literal("ask"), tab: Schema.String }),
+  Schema.Struct({ type: Schema.Literal("ask"), attempt: Schema.String }),
   Schema.Struct({
     type: Schema.Literal("refuse"),
-    tab: Schema.String,
-    reason: Schema.Literals(["quota", "blocked", "gone"]),
+    attempt: Schema.String,
+    reason: Schema.Literals(["quota", "blocked", "gone", "damaged"]),
   }),
 ]);
 export type Message = typeof Message.Type;
@@ -42,12 +45,12 @@ export interface QueuedLock extends Lock {
   readonly granted: Effect.Effect<void, StorageError>;
 }
 
-export function queueForLock(name: string): QueuedLock {
+export function queueForLock(name: string, mode: LockMode = "exclusive"): QueuedLock {
   const giveUp = new AbortController();
   let release: (() => void) | undefined;
   const granted = new Promise<void>((resolve, reject) => {
     navigator.locks
-      .request(name, { signal: giveUp.signal }, () => {
+      .request(name, { mode, signal: giveUp.signal }, () => {
         resolve();
         return new Promise<void>((done) => {
           release = done;
@@ -70,14 +73,73 @@ export function writerLock(id: DocumentId) {
   return `rdlit:write:${id}`;
 }
 
+function openLock(id: DocumentId) {
+  return `rdlit:open:${id}`;
+}
+
+/** Waits for a lock that other tabs hold only for a moment. */
+function holdLock(name: string, mode: LockMode) {
+  return Effect.acquireRelease(
+    Effect.sync(() => queueForLock(name, mode)),
+    ({ release }) => Effect.sync(release),
+  ).pipe(
+    Effect.tap(({ granted }) => granted),
+    Effect.timeoutOrElse({
+      duration: LOCK_LIMIT,
+      orElse: () => Effect.fail(new StorageError({ reason: "blocked" })),
+    }),
+  );
+}
+
+/** Tells other tabs that this one has the document open. */
+export function markOpen(id: DocumentId) {
+  return holdLock(openLock(id), "shared");
+}
+
+/** One tab at a time finds out which document has a file, or makes one for it. */
+export const identifying = holdLock("rdlit:identify", "exclusive");
+
+/** Locks a document that no tab has open. */
+export const lockClosed = Effect.fnUntraced(function* (id: DocumentId) {
+  const everyone = yield* lockNow(openLock(id));
+  const writer = everyone && (yield* lockNow(writerLock(id)));
+  if (writer === undefined) {
+    everyone?.release();
+    return undefined;
+  }
+  return {
+    release: () => {
+      everyone?.release();
+      writer.release();
+    },
+  } satisfies Lock;
+});
+
+function hasWriterLock(id: DocumentId, state: keyof LockManagerSnapshot) {
+  return Effect.promise(async () => {
+    const { [state]: locks = [] } = await navigator.locks.query();
+    return locks.some(({ name }) => name === writerLock(id));
+  });
+}
+
+/** Whether a tab still waits to become the writer. */
+export function isAwaited(id: DocumentId) {
+  return hasWriterLock(id, "pending");
+}
+
+export function isWritten(id: DocumentId) {
+  return hasWriterLock(id, "held");
+}
+
 export interface Channel {
-  readonly inbox: Queue.Dequeue<Message>;
   readonly send: (message: Message) => void;
 }
 
 /** Without data for this site there are no other tabs to talk to, so the channel stays silent. */
-export const joinChannel = Effect.fnUntraced(function* (id: DocumentId) {
-  const inbox = yield* Queue.unbounded<Message>();
+export const joinChannel = Effect.fnUntraced(function* (
+  id: DocumentId,
+  inbox: Queue.Queue<Message>,
+) {
   const channel = yield* Effect.acquireRelease(
     Effect.option(Effect.try(() => new BroadcastChannel(`rdlit:${id}`))),
     (opened) => Effect.sync(() => Option.getOrUndefined(opened)?.close()),
@@ -85,5 +147,5 @@ export const joinChannel = Effect.fnUntraced(function* (id: DocumentId) {
   channel?.addEventListener("message", ({ data }: MessageEvent<unknown>) => {
     if (Schema.is(Message)(data)) Queue.offerUnsafe(inbox, data);
   });
-  return { inbox, send: (message) => channel?.postMessage(message) } satisfies Channel;
+  return { send: (message) => channel?.postMessage(message) } satisfies Channel;
 });

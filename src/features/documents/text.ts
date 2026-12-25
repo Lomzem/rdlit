@@ -10,7 +10,10 @@ export interface Text {
   readonly length: number;
 }
 
-/** Offsets count UTF-16 units of the exact text, so a CRLF line break is two units. */
+/**
+ * Offsets count UTF-16 units of the exact text, so a CRLF line break is two units. A list of
+ * changes applies in order, each change to the result of the one before.
+ */
 export interface Change {
   readonly from: number;
   readonly to: number;
@@ -18,6 +21,11 @@ export interface Change {
 }
 
 const contents = new WeakMap<Text, string>();
+
+/** A slice can keep all of `whole` in memory. JSON makes a real copy of any string. */
+function detach(slice: string, whole: string): string {
+  return slice.length < whole.length / 2 ? String(JSON.parse(JSON.stringify(slice))) : slice;
+}
 
 function split(content: string): Page[] {
   if (content.length <= 2 * PAGE) return [{ text: content }];
@@ -71,7 +79,7 @@ export function replace(text: Text, { from, to, insert }: Change): { text: Text;
     .slice(first, end)
     .map((page) => page.text)
     .join("");
-  const removed = touched.slice(from - start, to - start);
+  const removed = detach(touched.slice(from - start, to - start), touched);
   const next = split(touched.slice(0, from - start) + insert + touched.slice(to - start));
   return {
     text: {
@@ -90,5 +98,6 @@ export function difference(before: string, after: string): Change[] {
   while (from < shorter && before[from] === after[from]) from += 1;
   let tail = 0;
   while (tail < shorter - from && before.at(-1 - tail) === after.at(-1 - tail)) tail += 1;
-  return [{ from, to: before.length - tail, insert: after.slice(from, after.length - tail) }];
+  const insert = detach(after.slice(from, after.length - tail), after);
+  return [{ from, to: before.length - tail, insert }];
 }

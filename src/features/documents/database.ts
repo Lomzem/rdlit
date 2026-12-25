@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Effect, Semaphore } from "effect";
 import { StorageError, type StorageReason } from "./errors.ts";
 
 const NAME = "rdlit";
@@ -108,8 +108,7 @@ export class Connection {
   }
 
   use<A>(run: (database: IDBDatabase) => Effect.Effect<A, StorageError>) {
-    const database = this.#database ? Effect.succeed(this.#database) : this.#open;
-    return Effect.flatMap(database, run).pipe(
+    return Effect.flatMap(this.#opened, run).pipe(
       Effect.tapError(() => Effect.sync(() => this.close())),
     );
   }
@@ -118,6 +117,10 @@ export class Connection {
     this.#database?.close();
     this.#database = undefined;
   }
+
+  readonly #opened = Semaphore.makeUnsafe(1).withPermit(
+    Effect.suspend(() => (this.#database ? Effect.succeed(this.#database) : this.#open)),
+  );
 
   readonly #open = Effect.map(connect, (database) => {
     const lose = () => {
