@@ -49,7 +49,10 @@ export class FileWork {
     this.#document = document;
     this.#view = $state.raw(document.view());
     this.#isRecovered = isRecovered && this.#view.edited;
-    document.subscribe(({ view }) => this.#follow(view));
+    document.subscribe(({ view, changes }) => {
+      this.#follow(view);
+      if (changes.length > 0) this.#forget();
+    });
     setTimeout(() => (this.#isSlow = true), SLOW);
   }
 
@@ -79,10 +82,15 @@ export class FileWork {
     this.#compareAgain();
   }
 
+  /** What a command said about the text from before is old. */
+  #forget() {
+    if (this.#attempt.is === "told" && !this.#attempt.fact.isWaiting) this.closeAnswer();
+  }
+
   /** A reading tab shows why it saves nothing, and a conflict needs a choice first. */
   save() {
     if (this.#view.access !== "write") this.refuse();
-    else if (this.#view.conflict) void this.compare();
+    else if (this.#view.conflict) this.#choose();
     else void this.#run(() => this.#document.save());
   }
 
@@ -132,6 +140,11 @@ export class FileWork {
   get #theirs() {
     if (this.#view.access !== "write") return undefined;
     return this.#view.conflict?.theirs ?? (this.#isRecovered ? this.#document.base() : undefined);
+  }
+
+  /** The user can be in the middle of the choices. */
+  #choose() {
+    if (!this.comparison) void this.compare();
   }
 
   /** Shows the other version of the file beside the text. */

@@ -1,8 +1,15 @@
 <script lang="ts">
   import BottomStrip from "#lib/ui/bottom-strip.svelte";
+  import { keyNames, type Shortcuts } from "./keys.ts";
   import type { Session } from "./session.svelte.ts";
 
-  let { session, level }: { session: Session; level: number } = $props();
+  interface Props {
+    session: Session;
+    shortcuts: Shortcuts;
+    level: number;
+  }
+
+  let { session, shortcuts, level }: Props = $props();
 
   const problem = $derived(session.problem);
   const isStopped = $derived(session.progress === "stopped");
@@ -24,12 +31,14 @@
       <button onclick={() => session.retry()}>Retry</button>
     {:else if problem}
       {#if problem.repair}
-        <button title="Ctrl ." onclick={() => session.repair()}>
+        <button title={keyNames(shortcuts.repair)[0]} onclick={() => session.repair()}>
           Insert {problem.repair.insert}
         </button>
       {/if}
       {#if canGo}
-        <button onclick={() => session.showNextProblem()}>Go to F8</button>
+        <button onclick={() => session.showNextProblem()}>
+          Go to {keyNames(shortcuts.nextError)[0]}
+        </button>
       {/if}
       {#if session.canUndo}
         <button onclick={() => session.undo()}>Undo</button>

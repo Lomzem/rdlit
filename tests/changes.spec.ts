@@ -125,6 +125,37 @@ test("a revert is one step of undo, and the last one leaves no change", async ({
   expect(await textOf(page)).toBe(OLD);
 });
 
+test("a revert tells before the click which others it changes", async ({ page }) => {
+  const field = "field { sw = rw; hw = r; }";
+  const inline = (reset: number) => `reg { ${field} EN[0:0] = ${reset}; }`;
+  const uses = ["P", "Q", "S"].map((name, at) => `r_t ${name} @ ${at * 4};`).join(" ");
+  const typed = (reset: number) =>
+    `reg r_t { ${field} EN[0:0] = ${reset}; };\n${map(uses, `${inline(reset)} T @ 0x10;`)}`;
+  await open(page, typed(1));
+  await replaceText(page, typed(0));
+  await page.keyboard.press("c");
+  await change(page, "P").click();
+  await expect(page.getByText("r_t × 3")).toBeVisible();
+  await page.getByRole("button", { name: "Revert EN Reset, r_t × 3" }).click();
+  await expect(change(page, "T")).toBeVisible();
+  await expect(page.locator("[id^=change-]")).toHaveCount(1);
+});
+
+test("a revert of a value that a type now shares changes one register only", async ({ page }) => {
+  const field = "field { sw = rw; hw = r; }";
+  const inline = (name: string, reset: number) => `reg { ${field} EN[0:0] = ${reset}; } ${name};`;
+  await open(page, map(inline("TX_CTRL", 1), inline("RX_CTRL", 0)));
+  const now = `reg ctrl_t { ${field} EN[0:0]; };\n${map("ctrl_t TX_CTRL;", "ctrl_t RX_CTRL;")}`;
+  await replaceText(page, now);
+  await page.keyboard.press("c");
+  await change(page, "TX_CTRL").click();
+  await page.getByRole("button", { name: "Revert EN Reset", exact: true }).click();
+  await expect(change(page, "TX_CTRL")).toHaveCount(0);
+  await expect(change(page, "RX_CTRL")).toContainText("0x0 → —");
+  await page.keyboard.press("Escape");
+  expect(await textOf(page)).toContain("TX_CTRL.EN->reset = 0x1;");
+});
+
 test("a revert that is not possible tells why, and changes nothing", async ({ page }) => {
   await open(page, map(register("R0", 0), register("R1", 4)));
   await replaceText(page, map(register("R0", 8), register("NEW", 0), register("R1", 4)));

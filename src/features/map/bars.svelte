@@ -1,4 +1,5 @@
 <script lang="ts">
+  import "./access.css";
   import type { Field, Sheet } from "#features/compile";
   import { markText, matchesField } from "./find.ts";
   import type { Underline } from "./change-marks.ts";
@@ -39,11 +40,11 @@
         <span
           class={[
             "block",
-            access,
             { active: field === active, hit: map.searching && matchesField(name, map.parsed) },
           ]}
           style:--column={column}
           style:--bits={bits}
+          data-access={access}
           data-field={field}
           data-short={label === name ? undefined : ""}
         >
@@ -67,8 +68,7 @@
 
 <style>
   .bars {
-    --stroke-ends: 3px;
-    --dash: 3px;
+    min-width: 0;
   }
   .numbers {
     height: 18px;
@@ -94,13 +94,8 @@
     background: var(--track);
   }
   .block {
-    position: relative;
     margin-right: 2px;
     overflow: hidden;
-    background: var(--bit);
-    box-shadow:
-      2px 0 light-dark(transparent, var(--bg)),
-      inset 0 0 0 1px light-dark(var(--block-edge, var(--bit-edge)), transparent);
     color: var(--bit-ink);
     font-size: var(--label-size);
     line-height: 26px;
@@ -120,38 +115,12 @@
   .unknown {
     background: var(--bad);
   }
-  .read,
-  .none {
-    --block-edge: var(--read-edge);
-    background: var(--read);
-  }
-  .read {
+  [data-access="read"] {
     line-height: 28px;
   }
-  .write,
-  .clear {
+  [data-access="write"],
+  [data-access="clear"] {
     line-height: 24px;
-  }
-  .read::after,
-  .write::after,
-  .clear::after {
-    position: absolute;
-    inset: var(--stroke-edge) var(--stroke-ends) auto;
-    height: 2px;
-    background: var(--bit-ink);
-    content: "";
-  }
-  .write::after,
-  .clear::after {
-    top: auto;
-    bottom: var(--stroke-edge);
-  }
-  .clear::after {
-    background: repeating-linear-gradient(
-      to right,
-      var(--bit-ink) 0 var(--dash),
-      transparent var(--dash) calc(var(--dash) + 2px)
-    );
   }
   .block:hover,
   .active {
@@ -171,11 +140,5 @@
   }
   .broken .block {
     opacity: 0.84;
-  }
-  @media (width < 960px) {
-    .bars {
-      --stroke-ends: 1px;
-      --dash: 2px;
-    }
   }
 </style>

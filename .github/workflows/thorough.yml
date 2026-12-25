@@ -25,7 +25,11 @@ jobs:
           - test:app:2
           - test:app:3
           - test:app:4
-          - test:app:firefox
+          - test:app:5
+          - test:app:6
+          - test:app:firefox:1
+          - test:app:firefox:2
+          - test:app:firefox:3
           - test:format
           - test:documents
           - test:tabs

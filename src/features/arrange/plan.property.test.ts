@@ -1,16 +1,15 @@
 import { expect, test } from "bun:test";
+import { Effect } from "effect";
 import { array, asyncProperty, assert, integer, nat, tuple, uniqueArray } from "fast-check";
 import type { Sheet } from "#features/compile";
-import { nodeNamed, nodesOf, sheetOf } from "../../../tests/support/sheet.ts";
+import { nodeNamed, nodesOf, sheetOf, startSheets } from "../../../tests/support/sheet.ts";
 import { destinationsOf, freeAddress, planMove } from "./plan.ts";
 
 const REG = "reg { field { sw = rw; hw = r; } value[8] = 0x5; }";
 
-/** A map with a register at each of these words. */
-function mapOf(words: readonly number[]) {
-  return sheetOf(
-    `addrmap top {\n${words.map((word) => `${REG} R${word} @ ${word * 4};`).join("\n")}\n};`,
-  );
+/** A register at each of these words. */
+function textOf(words: readonly number[]) {
+  return `addrmap top {\n${words.map((word) => `${REG} R${word} @ ${word * 4};`).join("\n")}\n};`;
 }
 
 const words = uniqueArray(nat(24), { minLength: 1, maxLength: 12 });
@@ -39,15 +38,17 @@ function checkMove(sheet: Sheet, mask: number, shift: number) {
   expect(plan.offsets.size).toBe(chosen.length + plan.count);
 }
 
-test("moved registers keep their distances, nothing overlaps, and only what is in the way moves", () =>
-  assert(
-    asyncProperty(words, moves, async (all, list) => {
-      const sheet = await mapOf(all);
+test("moved registers keep their distances, nothing overlaps, and only what is in the way moves", () => {
+  const checkAll = Effect.gen(function* () {
+    const read = yield* startSheets;
+    const holds = asyncProperty(words, moves, async (all, list) => {
+      const sheet = await Effect.runPromise(read(textOf(all)));
       for (const [mask, shift] of list) checkMove(sheet, mask, shift);
-    }),
-    // Each map starts a Worker, so there are few maps and many moves.
-    { numRuns: 15 },
-  ));
+    });
+    yield* Effect.promise(() => assert(holds, { numRuns: 100 }));
+  });
+  return Effect.runPromise(Effect.scoped(checkAll));
+});
 
 test("a move cannot push an array or go below its container", async () => {
   const sheet = await sheetOf(

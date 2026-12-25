@@ -27,7 +27,9 @@ import { FileWork, keepThumbnail, type Owner } from "#features/files";
 import { barsOf, MapState, thumbnailOf, type MapHost, type Place } from "#features/map";
 import type { Caret, Editor } from "#features/source";
 import { Cursor, Places } from "#features/selection";
+import { outdented } from "#lib/outdented.ts";
 import { remember } from "./tab.ts";
+import { Tools } from "./tools.svelte.ts";
 
 /** An error can last for a moment while the user types, so it shows only after a pause. */
 const PAUSE = 950;
@@ -74,6 +76,7 @@ export class Session implements MapHost {
   readonly map: MapState;
   readonly document: Editable;
   readonly files: FileWork;
+  readonly tools: Tools;
   readonly flush: Document["flush"];
   readonly #takeOver: Document["takeOver"];
   readonly #scope: Scope.Closeable;
@@ -111,6 +114,13 @@ export class Session implements MapHost {
     this.map = new MapState(this);
     this.document = editableOf(document);
     this.files = new FileWork(document, recovers === true);
+    this.tools = new Tools({
+      document: this.document,
+      files: this.files,
+      download: document.download,
+      registerInText: () => this.#registerInText(),
+      showMap: () => this.changes.close(),
+    });
     this.flush = document.flush;
     this.view = $state.raw(document.view());
     remember(this.view.id);
@@ -195,6 +205,7 @@ export class Session implements MapHost {
   /** Ends when storage has the last edits, or refused them. */
   readonly close = Effect.suspend(() => {
     clearTimeout(this.#pause);
+    this.tools.endFormat();
     return Scope.close(this.#scope, Exit.void);
   });
 
@@ -356,6 +367,20 @@ export class Session implements MapHost {
     ];
   });
 
+  /** A panel leaves room only for what came of the last command. */
+  readonly panelStrips = $derived(this.strips.filter((strip) => strip === "answer"));
+
+  #registerInText() {
+    const { sheet } = this;
+    const node = this.selected?.node ?? 0;
+    const register = Array.from({ length: (sheet?.size ?? 0) - node }, (_, at) => node + at).find(
+      (at) => sheet?.isRegister(at),
+    );
+    return register === undefined || !sheet
+      ? undefined
+      : this.#compiler.spanInText(sheet.typeSpan(register));
+  }
+
   /** The declaration with the start of its first line, which gives the indentation. */
   #spanOf(node: number): Span | undefined {
     const { compiler, document } = this.#live;
@@ -370,14 +395,9 @@ export class Session implements MapHost {
   declaration(node: number) {
     const span = this.#spanOf(node);
     if (!span) return "";
-    const text = this.#live.document.slice(span.from, span.to);
     const changes = node === this.selected?.node ? this.editing.changes : [];
-    const lines = changes.reduce(withChange, text).replaceAll("\r", "").split("\n");
-    const [, indent = ""] = /^([ \t]*)/u.exec(lines.at(-1) ?? "") ?? [];
-    return lines
-      .map((line) => (line.startsWith(indent) ? line.slice(indent.length) : line))
-      .join("\n")
-      .trimStart();
+    const text = this.#live.document.slice(span.from, span.to);
+    return outdented(changes.reduce(withChange, text)).trimStart();
   }
 
   #showPreview(edits: readonly MapEdit[], show: (changes: readonly Change[]) => void) {
@@ -482,6 +502,7 @@ export class Session implements MapHost {
 
   #makeRoomForChanges() {
     if (this.changes.isOpen) return;
+    this.tools.endFormat();
     this.editing.leave();
     this.arranging.forget();
     this.map.query = "";
@@ -506,6 +527,8 @@ export class Session implements MapHost {
 
   /** The strip with the question has its place below the map. */
   async askRegister() {
+    this.tools.endFormat();
+    this.files.closeComparison();
     this.changes.close();
     await this.hideSource();
     this.arranging.askRegister();
@@ -513,6 +536,7 @@ export class Session implements MapHost {
 
   /** Shows the source at the selected register, or at the marked hit, or at the first in view. */
   async showSource() {
+    this.files.closeComparison();
     if (this.#showsSource) return;
     const changed = this.changes.isOpen ? this.changes.node : -1;
     this.#beforeSource = this.#hideChanges() ?? this.#before();
@@ -539,7 +563,7 @@ export class Session implements MapHost {
   }
 
   toggleSource() {
-    return this.#showsSource ? this.hideSource() : this.showSource();
+    return this.source === "closed" ? this.showSource() : this.hideSource();
   }
 
   beginSearch() {
@@ -552,6 +576,34 @@ export class Session implements MapHost {
     this.find?.blur();
     if (before && this.map.searching) await this.#restore({ ...before, focus: "map" });
     else await this.map.focusSelected();
+  }
+
+  get hasPanel() {
+    return this.tools.formatting !== undefined || this.files.comparison !== undefined;
+  }
+
+  /** Whether something stands before the map. */
+  get isCovered() {
+    return this.tools.isShowingKeys || this.hasPanel;
+  }
+
+  /** Runs a command. The list of keys goes away first, so that the user sees what comes of it. */
+  async run(command: () => unknown) {
+    if (this.tools.isShowingKeys) {
+      this.tools.isShowingKeys = false;
+      await tick();
+    }
+    await command();
+  }
+
+  /** Closes one thing, the last one that opened first. */
+  goBack() {
+    if (this.tools.close()) return undefined;
+    if (this.files.comparison) return this.files.closeComparison();
+    if (this.arranging.isAsking || this.arranging.isBusy) return this.map.cancelCommand();
+    if (this.changes.isOpen) return this.changes.escape();
+    if (this.source !== "closed") return this.hideSource();
+    return this.open ? this.map.close() : this.files.dismiss();
   }
 
   /** Goes to the next error after the caret, and from the last one to the first. */

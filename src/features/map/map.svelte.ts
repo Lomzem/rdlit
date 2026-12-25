@@ -45,6 +45,10 @@ export interface MapHost {
   readonly closeRegister: () => void;
   /** What stands on the end of the map in place of its own strip. */
   readonly strips: readonly unknown[];
+  /** The strips below a panel. */
+  readonly panelStrips: readonly unknown[];
+  /** Whether a panel covers the map. Its own strip comes back after that. */
+  readonly hasPanel: boolean;
   /** The values of the open register that the user changes. */
   readonly editing: Editing;
   readonly arranging: Arranging;
@@ -217,6 +221,7 @@ export class MapState {
   readonly showsStrip = $derived.by(() => {
     const { arranging, strips, selected, source } = this.host;
     const notice = strips.length > 0;
+    if (this.host.hasPanel) return false;
     if (arranging.isActive) return true;
     if (this.focused && !notice && source === "closed") return true;
     if (notice || !selected || this.searching || (this.rows?.of(selected.node) ?? -1) < 0) {
@@ -233,7 +238,8 @@ export class MapState {
 
   /** How many strips cover the end of the page. The one with a command stands on the others. */
   readonly stripCount = $derived.by(() => {
-    const { arranging, strips } = this.host;
+    const { arranging, strips, panelStrips, hasPanel } = this.host;
+    if (hasPanel) return panelStrips.length;
     return strips.length + Number(arranging.isActive) || Number(this.showsStrip);
   });
 

@@ -1,4 +1,5 @@
 import { Effect } from "effect";
+import { download as downloadFile } from "#lib/download.ts";
 import { Cancelled, FileError, nameOf, type FileReason } from "./errors.ts";
 import { tellEveryone } from "./tabs.ts";
 
@@ -271,12 +272,7 @@ export function pickTarget(suggestedName: string) {
 }
 
 export function download(bytes: Uint8Array<ArrayBuffer>, name: string) {
-  return Effect.sync(() => {
-    const url = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = name;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
-  });
+  return Effect.sync(() =>
+    downloadFile(new Blob([bytes], { type: "application/octet-stream" }), name),
+  );
 }

@@ -256,6 +256,25 @@ test("touching all lines formats all", () =>
     RUNS,
   ));
 
+test("another indentation changes only the starts of lines, by its share", () =>
+  fc.assert(
+    fc.property(source, fc.constantFrom(2, 8), ({ text, tokens }, indent) => {
+      const answer = format(engine, text, undefined, indent);
+      const result =
+        typeof answer === "string" ? expect.unreachable(answer) : applied(text, answer);
+      const usual = layoutsAround(formatted(text), tokens);
+      const scaled = usual.map((layout) => {
+        const [blanks = ""] = /(?<=[\r\n]) +$/u.exec(layout) ?? [];
+        return (
+          layout.slice(0, layout.length - blanks.length) + " ".repeat((blanks.length / 4) * indent)
+        );
+      });
+      expect(layoutsAround(result, tokens)).toEqual(scaled);
+      expect(formatted(result)).toBe(formatted(text));
+    }),
+    RUNS,
+  ));
+
 test("a broken text is refused, or changes only in its layout", () => {
   const anything = fc.oneof(
     source

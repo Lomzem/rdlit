@@ -8,6 +8,7 @@ export { startCompiler, type Compiler } from "./compiler.ts";
 export { UNREAD, type Compiled, type Progress } from "./findings.ts";
 export type { Declared, MapEdit, PropertyValue } from "./edits.ts";
 export type { Issue, Repair } from "./issues.ts";
+export { memberOf, resetSourceOf, softwareCode } from "./instances.ts";
 export {
   addressParts,
   bitsText,

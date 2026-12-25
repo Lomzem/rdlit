@@ -1,5 +1,5 @@
 import type { FieldInstance, Instance, RegisterMap, SourceProvenance } from "@lomzem/rdl";
-import { EFFECT_PROPERTIES, READ_EFFECTS, WRITE_EFFECTS, type Software } from "./access.ts";
+import { codeOf, EFFECT_PROPERTIES, READ_EFFECTS, WRITE_EFFECTS, type Software } from "./access.ts";
 import { SEPARATOR } from "./columns.ts";
 
 /** An instance that has a node in the columns. */
@@ -45,6 +45,10 @@ export function softwareIn(field: FieldInstance): Software {
     onwrite: effectOf(field, "onwrite", WRITE_EFFECTS),
     onread: effectOf(field, "onread", READ_EFFECTS),
   };
+}
+
+export function softwareCode(field: FieldInstance) {
+  return codeOf(softwareIn(field));
 }
 
 /** The folder can also have the name of what is around the register, and then this has none. */

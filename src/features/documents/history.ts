@@ -1,4 +1,5 @@
-import { fits, replace, type Change, type Text } from "./text.ts";
+import { nextRun } from "./changes.ts";
+import { fits, replaceAll, type Change, type Text } from "./text.ts";
 
 const STEPS_KEPT = 10_000;
 const UNITS_KEPT = 16 * 1024 * 1024;
@@ -99,19 +100,21 @@ function push(history: History, group: string | undefined, splices: readonly Spl
 
 function apply(text: Text, changes: readonly Change[]) {
   let next = text;
-  const splices: Splice[] = [];
-  for (const change of changes) {
-    if (!fits(change, next)) return undefined;
-    const done = replace(next, change);
+  const removed: string[] = [];
+  while (removed.length < changes.length) {
+    const { atOnce, isDown } = nextRun(changes, removed.length);
+    const before = next;
+    if (!atOnce.every((change) => fits(change, before))) return undefined;
+    const done = replaceAll(before, atOnce);
     next = done.text;
-    if (done.removed === change.insert) continue;
-    splices.push({
-      at: change.from,
-      removed: done.removed,
-      inserted: change.insert,
-    });
+    for (const part of isDown ? done.removed.toReversed() : done.removed) removed.push(part);
   }
-  return { text: next, splices };
+  const splices = changes.map(({ from, insert }, index): Splice => ({
+    at: from,
+    removed: removed[index] ?? "",
+    inserted: insert,
+  }));
+  return { text: next, splices: splices.filter((one) => one.removed !== one.inserted) };
 }
 
 export function edit(

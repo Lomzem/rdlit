@@ -174,19 +174,25 @@ test("stops the work of a request that nobody waits for", async ({ page, disk })
   await worker.evaluate(() => {
     globalThis.checks = 0;
     const digest = crypto.subtle.digest.bind(crypto.subtle);
+    // The first object stays on its way until the Worker knows that nobody waits.
+    const cancelled = new Promise((resolve) => {
+      self.addEventListener("message", ({ data }: MessageEvent<{ request: { kind: string } }>) => {
+        if (data.request.kind === "cancel") setTimeout(resolve);
+      });
+    });
     crypto.subtle.digest = async (...options) => {
       checks += 1;
-      await new Promise((resolve) => setTimeout(resolve, 15));
+      await cancelled;
       return digest(...options);
     };
   });
-  await page.evaluate(() => repository.historyFor(60));
-  // The object that the Worker reads at that moment still arrives.
-  await page.waitForTimeout(40);
-  const checksThen = await worker.evaluate(() => checks);
+  await page.evaluate(() => {
+    globalThis.giveUp = repository.startHistory();
+  });
+  await expect.poll(() => worker.evaluate(() => checks)).toBe(1);
+  await page.evaluate(() => giveUp());
   await page.waitForTimeout(300);
-  expect(checksThen).toBeGreaterThan(0);
-  expect(await worker.evaluate(() => checks)).toBe(checksThen);
+  expect(await worker.evaluate(() => checks)).toBe(1);
   const ids = await page.evaluate(async () => {
     const history = await repository.history();
     return "value" in history ? history.value.map(({ id }) => id) : history.reason;

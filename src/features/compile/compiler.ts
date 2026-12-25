@@ -11,6 +11,8 @@ import type { Declaration, Span } from "./sheet.ts";
 const BASE_LIMIT = Duration.seconds(10);
 const LIMIT_PER_CHARACTER = Duration.micros(10n);
 const MOST_FAILURES = 3;
+/** The Worker takes a whole text faster than more changes than this. */
+const MOST_CHANGES = 1000;
 
 export interface Compiler {
   readonly compiled: () => Compiled;
@@ -81,6 +83,11 @@ const startWorker = Effect.gen(function* () {
     );
   });
 });
+
+/** What the Worker needs for the current text. */
+function sent(document: Editable, changes: readonly Change[] | undefined) {
+  return changes && changes.length <= MOST_CHANGES ? { changes } : { text: document.text() };
+}
 
 /** Other updates tell only what storage or another tab did. */
 function followText(document: Editable, listener: (update: Update) => void) {
@@ -180,7 +187,7 @@ export const startCompiler = Effect.fnUntraced(function* (
     const read = now();
     const change = queue.first;
     const request: Request = {
-      ...(unsent ? { changes: unsent } : { text: document.text() }),
+      ...sent(document, unsent),
       ...findings.known,
       number: findings.nextMap(),
       partial: findings.needsMap,
@@ -213,7 +220,7 @@ export const startCompiler = Effect.fnUntraced(function* (
 
   yield* followText(document, (update) => {
     findings.follow(update);
-    unsent?.push(...update.changes);
+    unsent = unsent?.concat(update.changes);
     queue.follow(update.changes);
     resume();
   });
