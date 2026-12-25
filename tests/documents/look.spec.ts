@@ -112,6 +112,27 @@ for (const [error, edit] of [
   });
 }
 
+test("a look that failed while a save replaced the file says nothing", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const file = await rdlit.fileOnDisk("replaced.rdl", "disk");
+    const document = await rdlit.open(file);
+    document.insert(0, "mine ");
+    const write = rdlit.gate.holdFileClose();
+    const saving = document.save();
+    await write.reached;
+    const read = rdlit.gate.holdFailedRead("NotFoundError");
+    document.look();
+    await read.reached;
+    write.release();
+    const { outcome } = await saving;
+    read.release();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const { unread, edited } = document.view();
+    return { outcome, unread, edited };
+  });
+  expect(result).toEqual({ outcome: "written", unread: undefined, edited: false });
+});
+
 test("the browser has to ask the user before it reads a file again", async ({ page }) => {
   const result = await page.evaluate(async () => {
     const file = await rdlit.fileOnDisk("asked.rdl", "disk");
