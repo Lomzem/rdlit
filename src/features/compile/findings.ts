@@ -1,0 +1,156 @@
+import type { Update } from "#features/documents";
+import { Bases, type Base, type Reviewed } from "./bases.ts";
+import { Drift } from "./drift.ts";
+import type { Declared } from "./edits.ts";
+import type { Issue } from "./issues.ts";
+import { declarationAt, registersAt } from "./ownership.ts";
+import type { BaseReading, Reading } from "./reader.ts";
+import { Sheet, type Declaration, type Span } from "./sheet.ts";
+
+/**
+ * - `reading`: the map or the errors belong to an older text.
+ * - `ready`: they belong to the current text.
+ * - `stopped`: the compiler gave up on this text. The next edit or `retry` starts it again.
+ */
+export type Progress = "reading" | "ready" | "stopped";
+
+export interface Compiled {
+  readonly progress: Progress;
+  /** The last map without errors, or an incomplete one if the page had none to show. */
+  readonly sheet: Sheet | undefined;
+  /** The errors of the last text that has an answer. */
+  readonly issues: readonly Issue[];
+  /** The revision that `issues` belongs to, or -1. */
+  readonly revision: number;
+  /** What the compiler knows about the older texts of `compareWith`. */
+  readonly reviewed: ReadonlyMap<Base, Reviewed>;
+}
+
+/** Before the first answer. */
+export const NO_ANSWER: Compiled = {
+  progress: "reading",
+  sheet: undefined,
+  issues: [],
+  revision: -1,
+  reviewed: new Map(),
+};
+
+function declaredIn(
+  sheet: Sheet | undefined,
+  drift: Drift,
+  { node, field }: Declaration,
+): Declared | undefined {
+  if (!sheet) return undefined;
+  const isField = field >= 0;
+  const own = drift.spanInText(isField ? sheet.fieldSpan(node, field) : sheet.span(node));
+  const type = drift.spanInText(isField ? sheet.fieldTypeSpan(node, field) : sheet.typeSpan(node));
+  const user = drift.spanInText(sheet.span(node));
+  if (!own || !type || !user) return undefined;
+  const place = { node, field };
+  return { own, type, user, name: sheet.nameOf(place), around: sheet.around(place) };
+}
+
+/** A text of the document. */
+export interface Edition {
+  readonly revision: number;
+  readonly length: number;
+}
+
+/** The answers of the compiler, and the way between their texts and the current one. */
+export class Findings {
+  readonly bases = new Bases();
+  readonly #listener: (compiled: Compiled) => void;
+  readonly #sheetDrift: Drift;
+  readonly #issueDrift: Drift;
+  #compiled: Compiled = NO_ANSWER;
+  /** The number of the shown map in the Worker in use. */
+  #map: number | undefined;
+  #hasMap = false;
+
+  constructor(length: number, listener: (compiled: Compiled) => void) {
+    this.#listener = listener;
+    this.#sheetDrift = new Drift(length);
+    this.#issueDrift = new Drift(length);
+  }
+
+  get compiled() {
+    return this.#compiled;
+  }
+
+  /** What each request tells the Worker. */
+  get known() {
+    return { map: this.#map, bases: this.bases.ids };
+  }
+
+  /** Whether the page has no map without errors, so an incomplete one is better than none. */
+  get needsMap() {
+    return !this.#hasMap;
+  }
+
+  follow(update: Update) {
+    this.#sheetDrift.add(update);
+    this.#issueDrift.add(update);
+  }
+
+  /** A new Worker has none of the maps. */
+  restart() {
+    this.#map = undefined;
+    this.bases.restart();
+  }
+
+  #show(next: Partial<Compiled>) {
+    this.#compiled = { ...this.#compiled, ...next, reviewed: this.bases.reviewed };
+    this.#listener(this.#compiled);
+  }
+
+  setProgress(progress: Progress) {
+    if (this.#compiled.progress !== progress) this.#show({ progress });
+  }
+
+  /** Shows the answer for the text that the Worker got. */
+  receive({ shown, issues }: Reading, { revision, length }: Edition, isCurrent: boolean) {
+    this.#issueDrift.settle(revision, length);
+    const sheet = shown ? new Sheet(shown.columns) : this.#compiled.sheet;
+    if (shown && sheet) {
+      this.#sheetDrift.settle(revision, length);
+      // A blank text has a map too, but that one is no reason to hide a later one.
+      this.#hasMap = issues.length === 0 && sheet.size > 0;
+      this.#map = shown.map;
+      this.bases.compare(shown.compared, sheet);
+    }
+    this.#show({ progress: isCurrent ? "ready" : "reading", sheet, issues, revision });
+  }
+
+  compareWith(bases: readonly Base[]) {
+    this.bases.set(bases);
+    this.#show({});
+  }
+
+  receiveBase(answer: BaseReading) {
+    this.bases.receive(answer, this.#compiled.sheet);
+    this.#show({});
+  }
+
+  /** Tells whether the Worker failed on an older text. */
+  failBase() {
+    const isBase = this.bases.fail();
+    if (isBase) this.#show({});
+    return isBase;
+  }
+
+  /** The way between the current text and the texts of the shown map and issues. */
+  readonly places = {
+    spanInText: (span: Span) => this.#sheetDrift.spanInText(span),
+    declarationAt: (position: number) => {
+      const { sheet } = this.#compiled;
+      return sheet && declarationAt(sheet, this.#sheetDrift, position);
+    },
+    declared: (declaration: Declaration) =>
+      declaredIn(this.#compiled.sheet, this.#sheetDrift, declaration),
+    registersAt: (error: Span) => {
+      const { sheet } = this.#compiled;
+      return sheet ? registersAt(sheet, this.#sheetDrift, error) : [];
+    },
+    toCurrent: (position: number) => this.#issueDrift.toText(position),
+  };
+}

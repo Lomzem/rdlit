@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ChangesScreen } from "#features/changes";
   import { FindBox, RegisterMap } from "#features/map";
   import FileMenu from "./file-menu.svelte";
   import { keysOf } from "./keys.ts";
@@ -16,6 +17,7 @@
   let { workbench, session, onpick }: Props = $props();
 
   const map = $derived(session.map);
+  const changes = $derived(session.changes);
   const showsSource = $derived(session.source !== "closed");
   const keydown = $derived(keysOf(session));
 
@@ -38,6 +40,17 @@
   />
   <div class="actions">
     <button
+      class="next"
+      title="Next break · B"
+      aria-label="Next break"
+      hidden={!changes.isOpen || changes.screen === "versions"}
+      disabled={!changes.canGoToBreak}
+      onpointerdown={keepFocus}
+      onclick={() => changes.nextBreak()}
+    >
+      Next<span class="more">&nbsp;break</span>
+    </button>
+    <button
       class={["source", { broken: session.notice }]}
       title="Full source · Ctrl E"
       aria-label="Full source"
@@ -56,10 +69,22 @@
     >
       <svg viewBox="0 0 24 24"><path d="M9 5 3 11l6 6M4 11h10q7 0 7 8" /></svg>
     </button>
+    <button
+      class="changes"
+      title="Changes · C"
+      aria-pressed={changes.isOpen}
+      onclick={() => session.toggleChanges()}
+    >
+      Changes
+    </button>
   </div>
 </header>
 <main>
-  <RegisterMap {map} reading={session.progress === "reading"} />
+  {#if changes.isOpen}
+    <ChangesScreen {changes} />
+  {:else}
+    <RegisterMap {map} reading={session.progress === "reading"} />
+  {/if}
   {#if showsSource}<SourcePane {session} proportional={workbench.proportional} />{/if}
   {#if session.notice}<Notice {session} />{/if}
 </main>
@@ -88,6 +113,26 @@
     height: 42px;
     place-items: center;
   }
+  .actions .next {
+    width: 86px;
+    color: var(--bad);
+    font-size: 14px;
+  }
+  .actions .next[hidden] {
+    display: grid;
+    visibility: hidden;
+  }
+  .actions .next:disabled {
+    color: inherit;
+  }
+  .next,
+  .changes {
+    white-space: pre;
+  }
+  .actions .changes {
+    width: 76px;
+    font-size: 15px;
+  }
   svg {
     width: 20px;
     height: 20px;
@@ -97,6 +142,7 @@
     stroke-linejoin: round;
     stroke-width: 1.7;
   }
+  .changes[aria-pressed="true"],
   .source[aria-pressed="true"] {
     box-shadow: inset 0 -2px var(--focus);
     color: var(--focus);
@@ -125,8 +171,18 @@
       grid-column: 1 / -1;
     }
     .actions button {
-      width: 40px;
+      width: 38px;
       height: 44px;
+    }
+    .actions .next {
+      width: 40px;
+    }
+    .actions .changes {
+      width: 67px;
+      font-size: 14px;
+    }
+    .more {
+      display: none;
     }
   }
 </style>

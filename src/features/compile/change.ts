@@ -1,11 +1,10 @@
 import { apply, prepare, type Analysis, type EditCandidate, type Project } from "@lomzem/rdl";
 import type { Change } from "#features/documents";
-import type { Columns } from "./columns.ts";
 import { differencesOf } from "./differences.ts";
 import { moved } from "./drift.ts";
 import { commandsOf, type MapEdit } from "./edits.ts";
 import { hintsOf } from "./hints.ts";
-import { pack } from "./pack.ts";
+import { pack, type Packed } from "./pack.ts";
 import { Sheet } from "./sheet.ts";
 import { hasUnreadUse } from "./renames.ts";
 import { strayOf } from "./strays.ts";
@@ -14,7 +13,7 @@ export interface Prepared {
   readonly project: Project;
   readonly analysis: Analysis;
   readonly changes: readonly Change[];
-  readonly columns: Columns | undefined;
+  readonly packed: Packed | undefined;
 }
 
 function errorsOf({ diagnostics }: Analysis) {
@@ -96,18 +95,18 @@ export function change(project: Project, edits: readonly MapEdit[]): Prepared | 
   if (added !== undefined) return added;
   const changes = changesOf(prepared.value);
   if (analysis.status === "failed") {
-    return { project: applied.value, analysis, changes, columns: undefined };
+    return { project: applied.value, analysis, changes, packed: undefined };
   }
   const stray = before.value.status !== "failed" && strayOf(before.value.map, analysis.map, edits);
   if (stray) return `Also moves ${stray}`;
-  const columns = pack(
+  const packed = pack(
     analysis.map,
     differencesOf(analysis.diagnostics),
     hintsOf(analysis.diagnostics),
   );
-  const sheet = new Sheet(columns);
+  const sheet = new Sheet(packed.columns);
   if (!edits.every((edit) => hasEffect(edit, sheet, changes))) return "Set elsewhere";
-  return { project: applied.value, analysis, changes, columns };
+  return { project: applied.value, analysis, changes, packed };
 }
 
 /** What the edits make of a part of the text that stands alone. It has no other declarations. */

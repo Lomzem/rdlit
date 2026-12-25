@@ -1,13 +1,25 @@
 import { describe, expect, test } from "bun:test";
 import { array, assert, constantFrom, nat, property, record } from "fast-check";
 import { nodesOf, sheetOf } from "../../../tests/support/sheet.ts";
+import type { Change } from "#features/documents";
 import { startReader } from "./reader.ts";
 import { addressParts, type Sheet } from "./sheet.ts";
 
 const REG = "reg { field { sw = rw; hw = r; } value[8] = 0x5; }";
 
+const NOTHING = { map: undefined, bases: [], partial: false };
+
 function read(text: string) {
-  return startReader().read({ text, partial: false });
+  return readWith(startReader(), { text });
+}
+
+function readWith(
+  { answer }: ReturnType<typeof startReader>,
+  request: { readonly text: string } | { readonly changes: readonly Change[] },
+) {
+  const reading = answer({ ...NOTHING, ...request });
+  if (!("shown" in reading)) return { columns: undefined, issues: [] };
+  return { columns: reading.shown?.columns, issues: reading.issues };
 }
 
 function list(sheet: Sheet) {
@@ -24,14 +36,14 @@ test("changes give the same answer as the whole text", () => {
   const change = record({ at: nat(), length: nat(3), insert: piece });
   return assert(
     property(array(change, { minLength: 1, maxLength: 6 }), (all) => {
-      const { read: incremental } = startReader();
-      incremental({ text: start, partial: false });
+      const reader = startReader();
+      readWith(reader, { text: start });
       let text = start;
       for (const { at, length, insert } of all) {
         const from = at % (text.length + 1);
         const to = Math.min(text.length, from + length);
         text = text.slice(0, from) + insert + text.slice(to);
-        const answer = incremental({ changes: [{ from, to, insert }], partial: false });
+        const answer = readWith(reader, { changes: [{ from, to, insert }] });
         expect(answer).toEqual(read(text));
       }
     }),

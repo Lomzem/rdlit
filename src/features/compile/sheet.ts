@@ -1,5 +1,6 @@
 import { ACCESSES, type Access } from "./access.ts";
 import { digitsOf, KINDS, SEPARATOR, type Columns, type Kind } from "./columns.ts";
+import { textAt } from "./strings.ts";
 
 export interface EnumMember {
   readonly name: string;
@@ -103,8 +104,7 @@ export class Sheet {
   }
 
   #string(place = 0) {
-    const { strings, stringEnds } = this.#columns;
-    return strings.slice(place === 0 ? 0 : stringEnds[place - 1], stringEnds[place]);
+    return textAt(this.#columns, place);
   }
 
   /** The columns of the search, which `find` reads as a whole. */

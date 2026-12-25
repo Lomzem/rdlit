@@ -1,6 +1,7 @@
 import {
   literal,
   type Analysis,
+  type RegisterMap,
   type AssignmentNode,
   type ComponentNode,
   type ComponentSpec,
@@ -181,14 +182,16 @@ interface Target extends Found {
   readonly nodes: readonly SyntaxNode[];
   /** Missing in a preview, which has no other declarations. */
   readonly shown: Instance | undefined;
+  readonly map: RegisterMap | undefined;
 }
 
 function propertyCommands(
-  { nodes, component, shown }: Target,
+  target: Target,
   name: string,
   value: PropertyValue | undefined,
 ): Translated {
-  const override = overrideOf(nodes, shown, name);
+  const { component } = target;
+  const override = overrideOf(target, name);
   if (!override) return component ? [property(component, name, value)] : NOT_WRITTEN;
   if (value === undefined) return [{ kind: "delete", target: override }];
   const expression = expressionOf(value, override.expression?.text) ?? "true";
@@ -197,7 +200,7 @@ function propertyCommands(
 
 function resetCommands(target: Target, value: bigint | undefined): Translated {
   const { reset } = target.instance;
-  if (!reset || overrideOf(target.nodes, target.shown, "reset")) {
+  if (!reset || overrideOf(target, "reset")) {
     return propertyCommands(target, "reset", value);
   }
   if (value === undefined) return NOT_WRITTEN;
@@ -213,7 +216,7 @@ function softwareCommands(target: Target, from: string, to: string): Translated 
   const [before, after] = [softwareOf(from), softwareOf(to)];
   const isWritten = (name: string) =>
     (component !== undefined && ownOf(component, name) !== undefined) ||
-    overrideOf(target.nodes, target.shown, name) !== undefined;
+    overrideOf(target, name) !== undefined;
   const effectCommands = (name: "onwrite" | "onread") => {
     if (before[name] === after[name]) return [];
     const word = after[name];
@@ -275,11 +278,11 @@ function folderCommands({ component, shown }: Target, path: readonly string[]): 
 }
 
 /** The instances that some parts of the text make, by the start of the part. */
-function instancesAt(analysis: Analysis | undefined, starts: ReadonlySet<number>) {
+function instancesAt(map: RegisterMap | undefined, starts: ReadonlySet<number>) {
   const found = new Map<number, Instance[]>();
-  if (!analysis || analysis.status === "failed" || starts.size === 0) return found;
-  for (const instance of analysis.map.walk()) {
-    const start = instance.source?.range.start ?? -1;
+  if (!map || starts.size === 0) return found;
+  for (const instance of map.walk()) {
+    const start = map.source(instance)?.range.start ?? -1;
     if (!starts.has(start)) continue;
     const same = found.get(start);
     if (same) same.push(instance);
@@ -300,14 +303,12 @@ function instanceOf(instances: readonly Instance[], at: Declared | undefined) {
 }
 
 /** An assignment from outside the type wins over it, so the edit changes that one. */
-function overrideOf(
-  nodes: readonly SyntaxNode[],
-  instance: Instance | undefined,
-  name: string,
-): AssignmentNode | undefined {
-  const value = instance?.properties[name];
-  if (value?.state !== "known" || value.origin !== "dynamic" || !value.provenance) return undefined;
-  const { start, end } = value.provenance.range;
+function overrideOf({ nodes, shown, map }: Target, name: string): AssignmentNode | undefined {
+  const value = shown?.properties[name];
+  if (!shown || value?.state !== "known" || value.origin !== "dynamic") return undefined;
+  const source = map?.propertySource(shown, name);
+  if (!source) return undefined;
+  const { start, end } = source.range;
   const node = pathTo(nodes, { from: start, to: end }).at(-1);
   return node?.kind === "assignment" ? node : undefined;
 }
@@ -412,9 +413,10 @@ export function commandsOf(
   const [source] = project.documents;
   if (!source) return STALE;
   const { nodes } = source;
+  const map = analysis?.status === "failed" ? undefined : analysis?.map;
   const found = edits.map(({ at }) => at && findIn(nodes, at));
   const starts = found.flatMap((one) => (one ? [one.instance.range.start] : []));
-  const instances = instancesAt(analysis, new Set(starts));
+  const instances = instancesAt(map, new Set(starts));
   const commands = joined(
     edits.map((edit, index) => {
       const one = found[index];
@@ -422,7 +424,7 @@ export function commandsOf(
       if (edit.at && !one) return STALE;
       if (edit.kind === "addRegister") return insertRegister(source, edit, shown);
       if (!one) return STALE;
-      return commandsFor(source, edit, { ...one, nodes, shown });
+      return commandsFor(source, edit, { ...one, nodes, shown, map });
     }),
   );
   if (typeof commands === "string") return commands;

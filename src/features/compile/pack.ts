@@ -6,32 +6,21 @@ import type {
   SourceProvenance,
 } from "@lomzem/rdl";
 import { NO_DIFFERENCES, placeOf, type Differences } from "./differences.ts";
-import { accessOf, ACCESSES, codeOf, READ_EFFECTS, WRITE_EFFECTS } from "./access.ts";
+import {
+  accessOf,
+  ACCESSES,
+  codeOf,
+  READ_EFFECTS,
+  WRITE_EFFECTS,
+  type Software,
+} from "./access.ts";
 import type { Hint } from "./hints.ts";
+import { Strings } from "./strings.ts";
 import { BREAK, digitsOf, KINDS, packed, SEPARATOR, type Columns } from "./columns.ts";
 
-type Node = Exclude<Instance, { kind: "field" | "signal" }>;
+/** An instance that has a node in the columns. */
+export type Node = Exclude<Instance, { kind: "field" | "signal" }>;
 type Span = readonly [from: number, to: number];
-
-class Strings {
-  readonly #places = new Map<string, number>([["", 0]]);
-  readonly #parts: string[] = [""];
-
-  place(text: string) {
-    const placed = this.#places.get(text);
-    if (placed !== undefined) return placed;
-    const place = this.#parts.length;
-    this.#places.set(text, place);
-    this.#parts.push(text);
-    return place;
-  }
-
-  finish() {
-    let end = 0;
-    const ends = Uint32Array.from(this.#parts, ({ length }) => (end += length));
-    return { strings: this.#parts.join(""), stringEnds: ends };
-  }
-}
 
 function known(instance: Instance, property: string) {
   const value = instance.properties[property];
@@ -65,12 +54,13 @@ function effectOf(
   return memberOf(field, property) ?? Object.keys(effects).find((own) => isSet(field, own));
 }
 
-function softwareCode(field: FieldInstance) {
-  return codeOf({
+/** What the properties of a field say about the software side. */
+export function softwareIn(field: FieldInstance): Software {
+  return {
     sw: memberOf(field, "sw") ?? "rw",
     onwrite: effectOf(field, "onwrite", WRITE_EFFECTS),
     onread: effectOf(field, "onread", READ_EFFECTS),
-  });
+  };
 }
 
 const NODE_SETTINGS = ["desc", "accesswidth", "shared"];
@@ -114,24 +104,28 @@ function contains([from, to]: Span, inner: Span) {
   return from <= inner[0] && inner[1] <= to;
 }
 
+/** The places of an instance belong to a map, because maps of later texts can share it. */
+type PlacedMap = Pick<RegisterMap, "roots" | "source" | "definition" | "propertySource">;
+
 /** An inline type and its instance are one declaration. A named type stands alone. */
-function declarationOf({ source, definition }: Instance): { own: Span; type: Span } {
-  const instance = spanOf(source) ?? spanOf(definition) ?? [0, 0];
-  const type = spanOf(definition) ?? instance;
-  return { own: contains(type, instance) ? type : instance, type };
+function declarationOf(map: PlacedMap, instance: Instance): { own: Span; type: Span } {
+  const definition = spanOf(map.definition(instance));
+  const place = spanOf(map.source(instance)) ?? definition ?? [0, 0];
+  const type = definition ?? place;
+  return { own: contains(type, place) ? type : place, type };
 }
 
 const EDITED = [...new Set(["reset", "sw", "hw", ...FIELD_SETTINGS])];
 
 /** What an instance has beside its type: the reset of a field, or an assignment to it. */
-function ownOf({ source, properties }: Instance, names: readonly string[]) {
-  const instance = spanOf(source);
+function ownOf(map: PlacedMap, instance: Instance, names: readonly string[]) {
+  const place = spanOf(map.source(instance));
   const own = names.flatMap((name) => {
-    const property = properties[name];
-    const span = property?.state === "known" && spanOf(property.provenance);
+    const property = instance.properties[name];
+    const span = property?.state === "known" && spanOf(map.propertySource(instance, name));
     if (!span) return [];
     if (property.origin === "dynamic") return [`${name}@${span[0]}`];
-    return instance && contains(instance, span) ? [name] : [];
+    return place && contains(place, span) ? [name] : [];
   });
   return own.join(SEPARATOR);
 }
@@ -141,7 +135,7 @@ function namedType({ name, typeName = "" }: Instance) {
   return typeName === name ? "" : typeName;
 }
 
-function isNode(instance: Instance): instance is Node {
+export function isNode(instance: Instance): instance is Node {
   return instance.kind !== "field" && instance.kind !== "signal";
 }
 
@@ -214,6 +208,7 @@ class Packer {
   readonly #strides: bigint[] = [];
   readonly #addressShifts: bigint[] = [];
   readonly #strideShifts: bigint[] = [];
+  readonly #map: PlacedMap;
   readonly #differences: Differences;
   readonly #enums = new Map<string, number>();
   readonly #enumStart = [0];
@@ -221,9 +216,12 @@ class Packer {
   readonly #memberValues = numbers();
   readonly #spans: { span: Span; node: number; field: number }[] = [];
   readonly #declared = new Set<string>();
+  readonly #instances: Node[] = [];
+  readonly #fieldInstances: FieldInstance[] = [];
   readonly #entries: { node: number; address: bigint; parts: readonly string[] }[] = [];
 
-  constructor(map: Pick<RegisterMap, "roots">, differences: Differences) {
+  constructor(map: PlacedMap, differences: Differences) {
+    this.#map = map;
     this.#differences = differences;
     for (const root of map.roots) {
       if (!isNode(root)) continue;
@@ -240,7 +238,7 @@ class Packer {
   #addAll({ children }: Node, around: Around, top: string) {
     let [distance, later] = [0n, 0];
     for (const child of children.filter(isNode)) {
-      const place = placeOf(child.source?.range.start ?? 0, child.name);
+      const place = placeOf(this.#map.source(child)?.range.start ?? 0, child.name);
       const shift = this.#differences.offsets.get(place);
       if (shift) [distance, later] = [shift.distance, shift.later];
       else if (later > 0) later -= 1;
@@ -258,21 +256,22 @@ class Packer {
     const shownDimensions = node.kind === "reg" ? dimensions : dimensionsOf(node);
     const stride = node.stride ?? around.stride;
     const msb0 = isFromMsb(node, around.msb0);
-    const { own, type } = declarationOf(node);
+    const { own, type } = declarationOf(this.#map, node);
 
+    this.#instances.push(node);
     this.#nodes.kind.push(KINDS.indexOf(node.kind));
     this.#nodes.parent.push(around.parent);
     this.#nodes.end.push(index + 1);
     this.#nodes.nameId.push(this.#strings.place(node.name));
     this.#nodes.count.push(node.dimensions.reduce((product, size) => product * Number(size), 1));
     this.#nodes.dimensionsId.push(this.#strings.place(shownDimensions));
-    this.#nodes.width.push(node.kind === "reg" ? Number(node.regWidth) : 0);
+    this.#nodes.width.push(node.kind === "reg" ? node.regWidth : 0);
     this.#nodes.msb0.push(Number(msb0));
     this.#nodes.folderId.push(this.#strings.place(folder));
     this.#nodes.flat.push(Number(flat));
     this.#nodes.fieldStart.push(this.#fields.msb.length);
     this.#nodes.nodeSettingsId.push(this.#strings.place(settingsOf(node, NODE_SETTINGS)));
-    this.#nodes.nodeOwnId.push(this.#strings.place(ownOf(node, NODE_SETTINGS)));
+    this.#nodes.nodeOwnId.push(this.#strings.place(ownOf(this.#map, node, NODE_SETTINGS)));
     this.#nodes.typeNameId.push(this.#strings.place(namedType(node)));
     this.#nodes.nodeFrom.push(own[0]);
     this.#nodes.nodeTo.push(own[1]);
@@ -280,7 +279,7 @@ class Packer {
     this.#nodes.typeTo.push(type[1]);
     this.#addresses.push(BigInt.asUintN(64, node.address));
     this.#strides.push(BigInt.asUintN(64, stride ?? node.size));
-    const place = placeOf(node.source?.range.start ?? 0, node.name);
+    const place = placeOf(this.#map.source(node)?.range.start ?? 0, node.name);
     this.#addressShifts.push(around.shift);
     this.#strideShifts.push(this.#differences.strides.get(place) ?? 0n);
     this.#declare(own, index, -1);
@@ -289,7 +288,7 @@ class Packer {
     if (node.kind === "reg") {
       const first = msb0 ? 1 : -1;
       const fields = node.children.filter(isField).toSorted((a, b) => first * (a.msb - b.msb));
-      const highest = Number(node.regWidth) - 1;
+      const highest = node.regWidth - 1;
       const fromLsb = (bit: number) => (msb0 ? Math.max(0, highest - bit) : bit);
       for (const field of fields) this.#addField(field, index, fromLsb);
       this.#addSearch(node, folder, fields, index);
@@ -309,8 +308,9 @@ class Packer {
 
   #addField(field: FieldInstance, node: number, fromLsb: (bit: number) => number) {
     const index = this.#fields.msb.length;
-    const code = softwareCode(field);
-    const { own, type } = declarationOf(field);
+    const code = codeOf(softwareIn(field));
+    const { own, type } = declarationOf(this.#map, field);
+    this.#fieldInstances.push(field);
     this.#fields.fieldNameId.push(this.#strings.place(field.name + dimensionsOf(field)));
     this.#fields.msb.push(fromLsb(field.msb));
     this.#fields.lsb.push(fromLsb(field.lsb));
@@ -320,7 +320,7 @@ class Packer {
     this.#fields.resetId.push(this.#strings.place(field.reset?.toString() ?? ""));
     this.#fields.fieldSettingsId.push(this.#strings.place(settingsOf(field, FIELD_SETTINGS)));
     this.#fields.fieldTypeNameId.push(this.#strings.place(namedType(field)));
-    this.#fields.fieldOwnId.push(this.#strings.place(ownOf(field, EDITED)));
+    this.#fields.fieldOwnId.push(this.#strings.place(ownOf(this.#map, field, EDITED)));
     this.#fields.resetSourceId.push(this.#strings.place(resetSourceOf(field)));
     this.#fields.enumeration.push(this.#enumOf(field));
     this.#fields.fieldFrom.push(own[0]);
@@ -400,6 +400,11 @@ class Packer {
     };
   }
 
+  /** What stands behind each place of the columns. */
+  get packed() {
+    return { nodes: this.#instances, fields: this.#fieldInstances };
+  }
+
   finish(): Omit<Columns, "hints"> {
     const nodes = this.#nodes;
     const fields = this.#fields;
@@ -462,10 +467,20 @@ function keyOf(name: string, members: readonly EnumMemberValue[]) {
   return JSON.stringify([name, members.map((member) => [member.name, member.value.toString()])]);
 }
 
+/** The columns of a map with the instances behind them, which cannot leave the Worker. */
+export interface Packed {
+  readonly map: RegisterMap;
+  readonly columns: Columns;
+  readonly nodes: readonly Node[];
+  /** By the places in the columns of the fields. */
+  readonly fields: readonly FieldInstance[];
+}
+
 export function pack(
-  map: Pick<RegisterMap, "roots">,
+  map: RegisterMap,
   differences = NO_DIFFERENCES,
   hints: readonly Hint[] = [],
-): Columns {
-  return { ...new Packer(map, differences).finish(), hints };
+): Packed {
+  const packer = new Packer(map, differences);
+  return { map, columns: { ...packer.finish(), hints }, ...packer.packed };
 }

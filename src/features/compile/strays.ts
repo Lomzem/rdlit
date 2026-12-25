@@ -1,7 +1,7 @@
 import type { Instance, RegisterMap } from "@lomzem/rdl";
 import type { MapEdit } from "./edits.ts";
 
-type Roots = Pick<RegisterMap, "roots">;
+type Placed = Pick<RegisterMap, "roots" | "source" | "definition">;
 
 /** What the edits change on purpose. The numbers are the starts of declarations in the old text. */
 interface Meant {
@@ -25,7 +25,8 @@ function meantBy(edits: readonly MapEdit[]): Meant {
 }
 
 /** The declaration starts at the instance, or at its type if that is inline. */
-function isAt(starts: ReadonlySet<number>, { source, definition }: Instance) {
+function isAt(starts: ReadonlySet<number>, map: Placed, instance: Instance) {
+  const [source, definition] = [map.source(instance), map.definition(instance)];
   const [start = -1, from = -1] = [source?.range.start, definition?.range.start];
   const isInline = from <= start && start < (definition?.range.end ?? 0);
   return starts.has(isInline ? from : start);
@@ -42,19 +43,20 @@ function isMoved(before: Instance, after: Instance) {
 }
 
 function strayIn(
+  map: Placed,
   before: readonly Instance[],
   after: readonly Instance[],
   meant: Meant,
 ): string | undefined {
   if (before === after) return undefined;
-  const kept = before.filter((one) => !isAt(meant.deleted, one));
+  const kept = before.filter((one) => !isAt(meant.deleted, map, one));
   const names = new Set(kept.map(({ name }) => name));
   const same = after.filter(({ name }) => !meant.added.has(name) || names.has(name));
   for (const [index, one] of kept.entries()) {
     const other = same[index];
-    if (one === other || isAt(meant.moved, one)) continue;
+    if (one === other || isAt(meant.moved, map, one)) continue;
     if (!other || isMoved(one, other)) return one.name;
-    const stray = strayIn(one.children, other.children, meant);
+    const stray = strayIn(map, one.children, other.children, meant);
     if (stray !== undefined) return stray;
   }
   return undefined;
@@ -64,6 +66,10 @@ function strayIn(
  * The name of something that the edits move by accident, or `undefined`. An address or a bit range
  * that the text leaves out follows from what stands before it.
  */
-export function strayOf(before: Roots, after: Roots, edits: readonly MapEdit[]) {
-  return strayIn(before.roots, after.roots, meantBy(edits));
+export function strayOf(
+  before: Placed,
+  after: Pick<RegisterMap, "roots">,
+  edits: readonly MapEdit[],
+) {
+  return strayIn(before, before.roots, after.roots, meantBy(edits));
 }

@@ -1,61 +1,22 @@
 import { Data, Deferred, Duration, Effect, Latch, Queue } from "effect";
 import type { Change, Editable, Update } from "#features/documents";
-import { Drift } from "./drift.ts";
+import type { Base } from "./bases.ts";
 import { EditQueue, type EditRefused, type Settle } from "./edit-queue.ts";
 import type { Declared, MapEdit } from "./edits.ts";
-import type { Issue } from "./issues.ts";
-import { declarationAt, registersAt } from "./ownership.ts";
+import { Findings, type Compiled, type Edition } from "./findings.ts";
 import type { Answer, Reading, Request } from "./reader.ts";
-import { Sheet, type Declaration, type Span } from "./sheet.ts";
-
-interface Shown {
-  readonly compiled: () => Compiled;
-  readonly sheetDrift: Drift;
-  readonly issueDrift: Drift;
-}
-
-/** The way between the current text and the texts of the shown map and issues. */
-function placesOf({ compiled, sheetDrift, issueDrift }: Shown) {
-  return {
-    spanInText: (span) => sheetDrift.spanInText(span),
-    declarationAt: (position) => {
-      const { sheet } = compiled();
-      return sheet && declarationAt(sheet, sheetDrift, position);
-    },
-    declared: (declaration) => declaredIn(compiled().sheet, sheetDrift, declaration),
-    registersAt: (error) => {
-      const { sheet } = compiled();
-      return sheet ? registersAt(sheet, sheetDrift, error) : [];
-    },
-    toCurrent: (position) => issueDrift.toText(position),
-  } satisfies Partial<Compiler>;
-}
+import type { Declaration, Span } from "./sheet.ts";
 
 /** Each limit that ends doubles the next one, so a slow computer gets its answer in the end. */
 const BASE_LIMIT = Duration.seconds(10);
 const LIMIT_PER_CHARACTER = Duration.micros(10n);
 const MOST_FAILURES = 3;
 
-/**
- * - `reading`: the map or the errors belong to an older text.
- * - `ready`: they belong to the current text.
- * - `stopped`: the compiler gave up on this text. The next edit or `retry` starts it again.
- */
-export type Progress = "reading" | "ready" | "stopped";
-
-export interface Compiled {
-  readonly progress: Progress;
-  /** The last map without errors, or an incomplete one if the page had none to show. */
-  readonly sheet: Sheet | undefined;
-  /** The errors of the last text that has an answer. */
-  readonly issues: readonly Issue[];
-  /** The revision that `issues` belongs to, or -1. */
-  readonly revision: number;
-}
-
 export interface Compiler {
   readonly compiled: () => Compiled;
   readonly retry: () => void;
+  /** Compares each map with these older texts from now on, and with no others. */
+  readonly compareWith: (bases: readonly Base[]) => void;
   /** Where a part of the text of `sheet` is now, or `undefined` if nothing of it is left. */
   readonly spanInText: (span: Span) => Span | undefined;
   /** The smallest declaration around a place, also at its two ends. Newer text belongs to none. */
@@ -78,17 +39,6 @@ export interface Compiler {
 
 function limitFor(length: number) {
   return Duration.sum(BASE_LIMIT, Duration.times(LIMIT_PER_CHARACTER, length));
-}
-
-function declaredIn(sheet: Sheet | undefined, drift: Drift, { node, field }: Declaration) {
-  if (!sheet) return undefined;
-  const isField = field >= 0;
-  const own = drift.spanInText(isField ? sheet.fieldSpan(node, field) : sheet.span(node));
-  const type = drift.spanInText(isField ? sheet.fieldTypeSpan(node, field) : sheet.typeSpan(node));
-  const user = drift.spanInText(sheet.span(node));
-  if (!own || !type || !user) return undefined;
-  const place = { node, field };
-  return { own, type, user, name: sheet.nameOf(place), around: sheet.around(place) };
 }
 
 class WorkerFailed extends Data.TaggedError("WorkerFailed")<{
@@ -151,6 +101,20 @@ function restart(run: Effect.Effect<never, WorkerFailed>, onfail: (failed: Worke
   );
 }
 
+type Ask = Effect.Success<typeof startWorker>;
+
+/** Asks for the next older text to compare with. */
+const readBase = Effect.fnUntraced(function* (
+  ask: Ask,
+  findings: Findings,
+  limitOf: (length: number) => Duration.Duration,
+) {
+  const base = findings.bases.ask();
+  if (!base) return;
+  const answer = yield* ask({ ...base, ...findings.known }, limitOf(base.text.length));
+  if ("base" in answer) findings.receiveBase(answer);
+});
+
 /**
  * Keeps the map of a document up to date in a Worker, until the scope closes. Only one text is in
  * work at a time, and the next one is always the newest. So answers come in the order of the
@@ -161,43 +125,30 @@ export const startCompiler = Effect.fnUntraced(function* (
   listener: (compiled: Compiled) => void,
 ) {
   const work = Latch.makeUnsafe(true);
-  const sheetDrift = new Drift(document.text().length);
-  const issueDrift = new Drift(document.text().length);
-  let compiled: Compiled = { progress: "reading", sheet: undefined, issues: [], revision: -1 };
-  let hasMap = false;
+  const findings = new Findings(document.text().length, listener);
+  const { bases } = findings;
   let failures = 0;
   let patience = 1;
   /** The edits since the last request to the Worker in use, or `undefined` before the first one. */
   let unsent: Change[] | undefined;
+  /** Whether the text or an edit waits for an answer, and not only an older text. */
+  let needsText = true;
   const queue = new EditQueue();
 
-  function show(next: Partial<Compiled>) {
-    compiled = { ...compiled, ...next };
-    listener(compiled);
+  function askText() {
+    needsText = true;
+    failures = 0;
+    work.openUnsafe();
   }
 
   function resume() {
-    failures = 0;
-    work.openUnsafe();
-    if (compiled.progress !== "reading") show({ progress: "reading" });
+    askText();
+    findings.setProgress("reading");
   }
 
   const now = () => ({ revision: document.view().revision, length: document.length() });
-
-  function receive({ columns, issues }: Reading, { revision, length }: ReturnType<typeof now>) {
-    issueDrift.settle(revision, length);
-    if (columns) {
-      sheetDrift.settle(revision, length);
-      // A blank text has a map too, but that one is no reason to hide a later one.
-      hasMap = issues.length === 0 && columns.kind.length > 0;
-    }
-    show({
-      progress: revision === now().revision ? "ready" : "reading",
-      sheet: columns ? new Sheet(columns) : compiled.sheet,
-      issues,
-      revision,
-    });
-  }
+  const isRead = () => findings.compiled.progress === "ready" && queue.isEmpty;
+  const isCurrent = ({ revision }: Edition) => revision === now().revision;
 
   /** The text and its map change together, unless the user dropped the edits. */
   function changeText(id: number, answer: Reading) {
@@ -207,47 +158,57 @@ export const startCompiler = Effect.fnUntraced(function* (
       change.settle("Read only");
       return;
     }
-    receive(answer, now());
+    findings.receive(answer, now(), true);
     change.settle(undefined);
   }
 
   function refuse({ reason }: WorkerFailed) {
-    failures += 1;
     if (reason === "timeout") patience *= 2;
+    if (findings.failBase()) return;
+    failures += 1;
     if (failures < MOST_FAILURES) return;
     work.closeUnsafe();
-    if (compiled.progress === "reading") show({ progress: "stopped" });
+    if (findings.compiled.progress === "reading") findings.setProgress("stopped");
     queue.refuseAll("Compiler stopped");
   }
+
+  const limitOf = (length: number) => Duration.times(limitFor(length), patience);
+
+  const readText = Effect.fnUntraced(function* (ask: Ask) {
+    const read = now();
+    const change = queue.first;
+    const request: Request = {
+      ...(unsent ? { changes: unsent } : { text: document.text() }),
+      ...findings.known,
+      partial: findings.needsMap,
+      ...(change && { edits: change.pending.edits }),
+    };
+    unsent = [];
+    const answer = yield* ask(request, limitOf(read.length));
+    failures = 0;
+    if ("base" in answer) return;
+    // After another edit of the text, the loop prepares the same edits again.
+    if ("refused" in answer) {
+      if (change && isCurrent(read)) queue.refuse(change.id, answer.refused);
+    } else if (!change) findings.receive(answer, read, isCurrent(read));
+    else if (isCurrent(read)) changeText(change.id, answer);
+  });
 
   const useWorker = Effect.gen(function* () {
     const ask = yield* startWorker;
     unsent = undefined;
+    findings.restart();
+    needsText = true;
     for (;;) {
       yield* work.await;
-      const read = now();
-      const change = queue.first;
-      const request: Request = {
-        ...(unsent ? { changes: unsent } : { text: document.text() }),
-        partial: !hasMap,
-        ...(change && { edits: change.pending.edits }),
-      };
-      unsent = [];
-      const answer = yield* ask(request, Duration.times(limitFor(read.length), patience));
-      failures = 0;
-      // After another edit of the text, the loop prepares the same edits again.
-      const isCurrent = read.revision === now().revision;
-      if ("refused" in answer) {
-        if (change && isCurrent) queue.refuse(change.id, answer.refused);
-      } else if (!change) receive(answer, read);
-      else if (isCurrent) changeText(change.id, answer);
-      if (compiled.progress === "ready" && queue.isEmpty) work.closeUnsafe();
+      yield* needsText ? readText(ask) : readBase(ask, findings, limitOf);
+      if (isRead()) needsText = false;
+      if (!needsText && bases.isEmpty) work.closeUnsafe();
     }
   });
 
   yield* followText(document, (update) => {
-    sheetDrift.add(update);
-    issueDrift.add(update);
+    findings.follow(update);
     unsent?.push(...update.changes);
     queue.follow(update.changes);
     resume();
@@ -255,15 +216,18 @@ export const startCompiler = Effect.fnUntraced(function* (
   yield* restart(Effect.andThen(work.await, Effect.scoped(useWorker)), refuse);
 
   return {
-    compiled: () => compiled,
+    compiled: () => findings.compiled,
     retry: resume,
-    ...placesOf({ compiled: () => compiled, sheetDrift, issueDrift }),
+    ...findings.places,
     change: (edits, settle) => {
       const drop = queue.add({ edits, settle });
-      failures = 0;
-      work.openUnsafe();
+      askText();
       return drop;
     },
     changed: queue.ended,
+    compareWith: (wanted) => {
+      findings.compareWith(wanted);
+      if (!bases.isEmpty && findings.compiled.progress !== "stopped") work.openUnsafe();
+    },
   } satisfies Compiler;
 });

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { MapEdit } from "./edits.ts";
-import { startReader } from "./reader.ts";
+import { startReader, type Answer } from "./reader.ts";
 import { Sheet, type Declaration } from "./sheet.ts";
 
 const FIELD = "field { sw = rw; hw = r; }";
@@ -8,15 +8,25 @@ const FIELD = "field { sw = rw; hw = r; }";
 type Distribute<T> = T extends unknown ? Omit<T, "at"> : never;
 type Wanted = Distribute<Exclude<MapEdit, { kind: "addRegister" }>>;
 
+const NOTHING = { map: undefined, bases: [], partial: false };
+
+function sheetIn(answer: Answer) {
+  return "shown" in answer && answer.shown ? new Sheet(answer.shown.columns) : undefined;
+}
+
+function read(text: string) {
+  return sheetIn(startReader().answer({ ...NOTHING, text }));
+}
+
 /** Changes the thing with a path such as `Q1.A` as the page does it. */
 function edit(text: string, path: string, wanted: Wanted) {
-  const { read, answer } = startReader();
-  const { columns } = read({ text, partial: false });
-  if (!columns) return "invalid";
-  const sheet = new Sheet(columns);
+  const { answer } = startReader();
+  const sheet = sheetIn(answer({ ...NOTHING, text }));
+  if (!sheet) return "invalid";
   const at = declared(sheet, path);
-  const result = answer({ changes: [], partial: false, edits: [{ ...wanted, at }] });
+  const result = answer({ ...NOTHING, changes: [], edits: [{ ...wanted, at }] });
   if ("refused" in result) return result.refused;
+  if ("base" in result) return "invalid";
   return (result.changes ?? []).reduce(
     (before, { from, to, insert }) => before.slice(0, from) + insert + before.slice(to),
     text,
@@ -83,12 +93,7 @@ describe("an edit changes only the smallest part of the text", () => {
 });
 
 test("the reset of a type stays below an override", () => {
-  const { read } = startReader();
-  const { columns } = read({
-    text: edit(SHARED, "Q0.A", { kind: "reset", value: 9n }),
-    partial: false,
-  });
-  const sheet = columns && new Sheet(columns);
+  const sheet = read(edit(SHARED, "Q0.A", { kind: "reset", value: 9n }));
   const resets = ["Q0.A", "Q1.A", "PORT.Q2.A"].map((path) => {
     const { node, field } = sheet ? find(sheet, path) : { node: -1, field: -1 };
     return sheet?.field(node, field).reset;
@@ -110,8 +115,7 @@ test("a new name reaches each use, or the text stays", () => {
 
 test("one statement can make several fields, and each has its own values", () => {
   const text = `addrmap top { reg { ${FIELD} A[4] = 1, B[4] = 2; } R; };`;
-  const { columns } = startReader().read({ text, partial: false });
-  const sheet = columns && new Sheet(columns);
+  const sheet = read(text);
   const uses = (property: string) =>
     sheet?.sharedBy(find(sheet, "R.A"), property).uses.map((use) => sheet.nameOf(use));
   expect(uses("name")).toEqual(["A"]);
@@ -122,15 +126,13 @@ test("one statement can make several fields, and each has its own values", () =>
 test("a register keeps its place in the map while another one gets a folder", () => {
   const text = `addrmap top { regfile { reg { ${FIELD} F; } A; reg { ${FIELD} F; } B; } BLOCK; };`;
   const changed = edit(text, "BLOCK.A", { kind: "folder", path: ["Clock"] });
-  const { columns } = startReader().read({ text: changed, partial: false });
-  const sheet = columns && new Sheet(columns);
+  const sheet = read(changed);
   const folders = ["BLOCK.A", "BLOCK.B"].map((path) => sheet?.folder(find(sheet, path).node));
   expect(folders).toEqual(["Clock", "BLOCK"]);
 });
 
 test("a value knows what else changes with it", () => {
-  const { columns } = startReader().read({ text: SHARED, partial: false });
-  const sheet = columns && new Sheet(columns);
+  const sheet = read(SHARED);
   const sharedBy = (path: string, property: string) => {
     const shared = sheet?.sharedBy(find(sheet, path), property);
     return `${shared?.type} × ${shared?.uses.length}`;

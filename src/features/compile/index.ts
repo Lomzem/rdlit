@@ -1,7 +1,10 @@
+export type { Base, Reviewed } from "./bases.ts";
+export { Comparison, type ChangedRow, type Difference, type Region } from "./comparison.ts";
 export { moved } from "./drift.ts";
 export { accessOf, type Access } from "./access.ts";
 export { digitsOf, packed, BREAK, type Kind } from "./columns.ts";
-export { startCompiler, type Compiled, type Compiler, type Progress } from "./compiler.ts";
+export { startCompiler, type Compiler } from "./compiler.ts";
+export { NO_ANSWER, type Compiled, type Progress } from "./findings.ts";
 export type { Declared, MapEdit, PropertyValue } from "./edits.ts";
 export type { Issue, Repair } from "./issues.ts";
 export {

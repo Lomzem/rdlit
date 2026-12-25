@@ -1,0 +1,106 @@
+import { describe, expect, test } from "bun:test";
+import { Comparison } from "./comparison.ts";
+import { startReader } from "./reader.ts";
+import { Sheet } from "./sheet.ts";
+
+/** Compares two texts as the page does, and lists what each row tells. */
+function compared(before: string, after: string) {
+  const { answer } = startReader();
+  const reading = answer({ text: after, partial: false, map: undefined, bases: [] });
+  const shown = "shown" in reading ? reading.shown : undefined;
+  const base = answer({ base: 1, text: before, map: shown?.map, bases: [1] });
+  if (!shown || !("base" in base) || !base.columns || !base.compared[0]) return undefined;
+  const [older, current] = [new Sheet(base.columns), new Sheet(shown.columns)];
+  return new Comparison(older, current, base.compared[0].comparison);
+}
+
+const MARKS = { breaking: "!", unknown: "?", ordinary: "" };
+
+function rowsOf(before: string, after: string) {
+  const comparison = compared(before, after);
+  if (!comparison) return undefined;
+  return Array.from({ length: comparison.size }, (_, index) => {
+    const row = comparison.row(index);
+    const fieldOf = (from: number, to: number) => {
+      if (to >= 0) return `.${comparison.after.field(row.after, to).name}`;
+      return from >= 0 ? `.${comparison.before.field(row.before, from).name}` : "";
+    };
+    const differences = row.differences.map(
+      ({ label, severity, old, now, before: from, after: to }) =>
+        `${MARKS[severity]}${label}${fieldOf(from, to)} ${old} → ${now}`,
+    );
+    return [row.name, ...differences];
+  });
+}
+
+function map(body: string) {
+  return `property doc_group { type = string[]; component = reg | regfile; };
+addrmap top {\n${body}\n};\n`;
+}
+
+const FIELD = "field { sw = rw; hw = r; }";
+const REG = `reg { ${FIELD} A[7:0] = 1; ${FIELD} B[15:8] = 0; }`;
+
+describe("the differences between two texts", () => {
+  test.each([
+    ["the same text", `${REG} R;`, `${REG} R;`, []],
+    ["a comment", `${REG} R;`, `// note\n${REG} R;`, []],
+    ["a reset", `${REG} R;`, `${REG.replace("= 1", "= 0x2F")} R;`, [["R", "Reset.A 0x1 → 0x2F"]]],
+    [
+      "a lost access and a moved field",
+      `${REG} R;`,
+      `${REG.replace("sw = rw", "sw = r").replace("[15:8]", "[16:9]")} R;`,
+      [["R", "!SW.A rw → r", "!Bits.B 15:8 → 16:9"]],
+    ],
+    ["a name", `${REG} OLD;`, `${REG} NEW;`, [["NEW", "Name OLD → NEW"]]],
+    [
+      "write-one-to-clear counts as one difference, however the text says it",
+      `${REG} R;`,
+      `${REG.replace("hw = r;", "hw = r; woclr;")} R;`,
+      [["R", "!SW.A rw → w1c"]],
+    ],
+    [
+      "a removed field, and the breaking change before the others",
+      `${REG} R;`,
+      `reg { ${FIELD} A[7:0] = 3; } R;`,
+      [["R", "!Removed.B 15:8 → —", "Reset.A 0x1 → 0x3"]],
+    ],
+    [
+      "breaking rows before the others, both in the order of the addresses",
+      `${REG} R0 @ 0; ${REG} R1 @ 4; ${REG} R2 @ 8;`,
+      `${REG.replace("= 1", "= 2")} R0 @ 0; ${REG} R1 @ 0x20; ${REG} R2 @ 0x30;`,
+      [
+        ["R1", "!Address 0x0000_0004 → 0x0000_0020"],
+        ["R2", "!Address 0x0000_0008 → 0x0000_0030"],
+        ["R0", "Reset.A 0x1 → 0x2"],
+      ],
+    ],
+    [
+      "a container that moved tells it for its registers",
+      `regfile { ${REG} R0; ${REG} R1; } F @ 0;`,
+      `regfile { ${REG} R0; ${REG.replace("= 1", "= 2")} R1; } F @ 0x100;`,
+      [
+        ["F", "!Address 0x0000_0000 → 0x0000_0100"],
+        ["F.R1", "Reset.A 0x1 → 0x2"],
+      ],
+    ],
+    [
+      "a new container tells it for its registers",
+      `${REG} R;`,
+      `${REG} R; regfile { ${REG} R0; } F @ 0x100;`,
+      [["F", "Added — → 0x0000_0100"]],
+    ],
+    ["a signal", `${REG} R;`, `${REG} R; signal {} reset_n;`, [["reset_n", "Added — → reset_n"]]],
+    [
+      "a folder that the map does not show as a container",
+      `regfile { ${REG} R0; } F @ 0;`,
+      `regfile { doc_group = '{"Port"}; ${REG} R0; } F @ 0x100;`,
+      [
+        ["R0", "!Address 0x0000_0000 → 0x0000_0100"],
+        ["F", "Folder — → Port"],
+      ],
+    ],
+  ])("%s", (_name, before, after, rows) => {
+    expect(rowsOf(map(before), map(after))).toEqual(rows);
+  });
+});

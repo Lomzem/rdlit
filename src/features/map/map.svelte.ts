@@ -5,7 +5,7 @@ import { propertyOf, type Box, type Editing } from "#features/edit";
 import { find, queryOf, type Hits } from "./find.ts";
 import { focusControl } from "./cells.ts";
 import { formHeight, frameOf, PANEL_ROWS, phoneDeclaration } from "./frame.ts";
-import { loadFonts, measureIn, wrapLines, type Family } from "./measure.ts";
+import { loadFonts, measureIn, wrapLines, type Family } from "#lib/ui/measure.ts";
 import { hex, resetValue } from "./numbers.ts";
 import { elementsOf, RowList, Rows } from "./rows.ts";
 import { balancedName, wordsOf } from "./strip.ts";

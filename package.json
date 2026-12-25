@@ -64,7 +64,7 @@
     "@codemirror/commands": "6.11.2",
     "@codemirror/state": "6.7.6",
     "@codemirror/view": "6.44.5",
-    "@lomzem/rdl": "file:vendor/lomzem-rdl-0.1.0-e7f1d5f.tgz",
+    "@lomzem/rdl": "file:vendor/lomzem-rdl-0.1.0-a0942bf.tgz",
     "@ui-sdk/core": "0.1.0-beta.26",
     "@ui-sdk/svelte": "0.1.0-beta.26",
     "effect": "4.2.2",

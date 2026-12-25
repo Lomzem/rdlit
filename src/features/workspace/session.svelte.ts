@@ -1,6 +1,7 @@
 import { Effect, Exit, Scope } from "effect";
 import { tick } from "svelte";
 import {
+  NO_ANSWER,
   startCompiler,
   startPreview,
   type Compiled,
@@ -20,6 +21,7 @@ import {
   type View,
 } from "#features/documents";
 import { Arranging } from "#features/arrange";
+import { Changes } from "#features/changes";
 import { Editing } from "#features/edit";
 import { MapState, type MapHost, type Place } from "#features/map";
 import type { Caret, Editor } from "#features/source";
@@ -71,14 +73,10 @@ export class Session implements MapHost {
   readonly #preview: Preview;
   readonly editing: Editing;
   readonly arranging: Arranging;
+  readonly changes: Changes;
 
   view: View;
-  #compiled = $state.raw<Compiled>({
-    progress: "reading",
-    sheet: undefined,
-    issues: [],
-    revision: -1,
-  });
+  #compiled = $state.raw<Compiled>(NO_ANSWER);
   selected = $state.raw<Declaration>();
   #chosen = $state.raw<readonly number[]>([]);
   caret = $state.raw<Caret>({ position: 0, line: 1, column: 1 });
@@ -89,6 +87,7 @@ export class Session implements MapHost {
   #editor: Editor | undefined;
   #beforeSource: Before | undefined;
   #beforeSearch: Before | undefined;
+  #beforeChanges: Before | undefined;
   #pause: ReturnType<typeof setTimeout> | undefined;
   #isPaused = true;
 
@@ -140,9 +139,22 @@ export class Session implements MapHost {
       askFolder: () => this.#askFolder(),
       editing: this.editing,
     });
+    this.changes = new Changes({
+      name: () => this.view.name,
+      saved: document.base,
+      file: document.handle,
+      compareWith: (bases) => this.#compiler.compareWith(bases),
+      reviewed: () => this.#compiled.reviewed,
+      openRegister: (node) => void this.#openChanged(node),
+      leave: () => (this.#beforeChanges = this.#before()),
+      comeBack: () => void this.#leaveChanges(),
+      scope: this.#scope,
+    });
+    this.changes.start();
     this.document.subscribe(({ view, changes }) => {
       if (view.id !== this.view.id) remember(view.id);
       this.view = view;
+      this.changes.choice.follow();
       this.takeFree();
       if (changes.length === 0) return;
       this.#update();
@@ -170,6 +182,7 @@ export class Session implements MapHost {
     const isNew = compiled.sheet !== this.#compiled.sheet;
     this.#compiled = compiled;
     if (isNew) this.#renew();
+    this.changes.choice.update();
     this.#showsIssues = compiled.issues.length > 0 && (this.#showsIssues || this.#isPaused);
     if (isNew && this.#editor) this.#followCaret();
     else this.#update();
@@ -374,6 +387,29 @@ export class Session implements MapHost {
     await this.map.restore(place);
     if (focus === "find") this.find?.focus();
     else if (focus === "map") await this.map.focusSelected();
+  }
+
+  async #leaveChanges() {
+    const before = this.#beforeChanges;
+    this.#beforeChanges = undefined;
+    if (before) await this.#restore(before);
+  }
+
+  async #openChanged(node: number) {
+    this.#beforeChanges = undefined;
+    await tick();
+    if (this.sheet?.isRegister(node)) await this.map.open(node);
+    else await this.map.show(node);
+  }
+
+  toggleChanges() {
+    if (!this.changes.isOpen) {
+      this.editing.leave();
+      this.arranging.forget();
+      this.map.query = "";
+      this.#showsSource = false;
+    }
+    this.changes.toggle();
   }
 
   /** The strip with the question has its place below the map. */
