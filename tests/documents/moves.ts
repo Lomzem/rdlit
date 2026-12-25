@@ -21,6 +21,7 @@ export const DiskState = Schema.Struct({
   step: Schema.Tuple([Schema.String, Schema.Number]),
   files: Schema.Array(Schema.Struct({ text: Schema.Number })),
   memory: Schema.Struct({ file: Schema.Number, text: Schema.Number, base: Schema.Number }),
+  shown: Schema.Number,
   save: Schema.Struct({
     at: Schema.Literals(["idle", "chosen", "ready", "written", "reading"]),
     seen: Schema.Number,
@@ -61,6 +62,7 @@ function expectedView({ mode, shown, queue, history }: typeof Tab.Type) {
   };
 }
 
+const NONE = -1;
 const EMPTY = -2;
 
 /** Texts are "T0", "T1" and so on, so that every file with a text has the same size. */
@@ -72,6 +74,7 @@ export function diskStep({
   step: [action, file],
   files,
   memory,
+  shown,
   save,
   used,
 }: typeof DiskState.Type) {
@@ -79,6 +82,7 @@ export function diskStep({
     text: nameOf(memory.text),
     base: nameOf(memory.base),
     edited: memory.text !== memory.base,
+    conflict: shown === NONE ? "none" : nameOf(shown),
     file: memory.file,
     files: files.map((held) => nameOf(held.text)),
   };

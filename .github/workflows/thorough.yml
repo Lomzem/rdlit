@@ -36,6 +36,7 @@ jobs:
           - verify:disk
           - verify:save
           - verify:owner
+          - verify:choice
           - verify:flush
           - verify:known
           - verify:moves

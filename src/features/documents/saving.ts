@@ -14,7 +14,12 @@ export function capture({ loaded: { history } }: Pick<Keeper, "loaded">): Captur
   return { position: positionOf(history), text: history.text };
 }
 
-function versionOnDisk({ content, hash }: Pick<Disk.DiskText, "content" | "hash">): Version {
+/** A document with the same text has no edits since this version. */
+function versionOnDisk(
+  { content, hash }: Pick<Disk.DiskText, "content" | "hash">,
+  mine: Captured,
+): Version {
+  if (contentOf(mine.text) === content) return { ...mine, hash };
   return { hash, position: NOWHERE, text: textOf(content) };
 }
 
@@ -48,7 +53,8 @@ function recognize(keeper: Keeper, disk: Disk.Found) {
   }
   const { history, file } = keeper.loaded;
   const isEmpty = disk.content === "";
-  const known = matching(file.base, disk) ?? (isEmpty ? versionOnDisk(disk) : undefined);
+  const empty = isEmpty ? versionOnDisk(disk, capture(keeper)) : undefined;
+  const known = matching(file.base, disk) ?? empty;
   const isKnown = known !== undefined || disk.content === contentOf(history.text);
   keeper.conflict = isKnown ? undefined : conflictOf(disk);
   return { known, bom: disk.bom || (isEmpty && file.bom) };
@@ -75,14 +81,12 @@ export function adopt(keeper: Keeper, disk: Disk.Found) {
  */
 export function settle(keeper: Keeper, mine: Captured, conflict: Conflict | undefined) {
   const { base } = keeper.loaded.file;
-  const seen = conflict
-    ? versionOnDisk({ content: conflict.theirs, hash: conflict.theirHash })
-    : base;
+  const last = base && { theirs: contentOf(base.text), theirHash: base.hash };
+  const seen = conflict ?? last;
   if (!seen) return;
-  const isSame = contentOf(seen.text) === contentOf(mine.text);
-  keeper.changeFile({ base: isSame ? { ...mine, hash: seen.hash } : seen });
+  keeper.changeFile({ base: versionOnDisk({ content: seen.theirs, hash: seen.theirHash }, mine) });
   // The next look can have found another version meanwhile.
-  if (keeper.conflict?.theirHash === seen.hash) keeper.conflict = undefined;
+  if (keeper.conflict?.theirHash === seen.theirHash) keeper.conflict = undefined;
 }
 
 /**
@@ -193,7 +197,7 @@ export const replaceChosen = Effect.fnUntraced(
     );
     if (isEmpty && (yield* Disk.isSameFile(handle, keeper.loaded.file.handle))) {
       const { hash } = yield* Disk.encode("", false);
-      keeper.changeFile({ base: versionOnDisk({ content: "", hash }) });
+      keeper.changeFile({ base: versionOnDisk({ content: "", hash }, next) });
     }
     yield* write(keeper, { writing: next }, () => replace);
     keeper.touch();

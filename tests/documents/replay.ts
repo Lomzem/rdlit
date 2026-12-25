@@ -1,5 +1,5 @@
 import type { DocumentId } from "#features/documents";
-import type { Conflict, Session } from "./harness.ts";
+import type { Session } from "./harness.ts";
 import type { DiskStep, JournalStep, Move } from "./moves.ts";
 
 const BIG = "#".repeat(4 * 1024 * 1024);
@@ -236,10 +236,43 @@ async function openRival(name: string) {
 }
 
 function shownBy(session: Session, nameOf: (file: number) => string, files: readonly string[]) {
-  const { edited, name, savesTo } = session.view();
+  const { edited, conflict, name, savesTo } = session.view();
   const known = [1, 2].find((number) => nameOf(number) === name);
   const file = savesTo === "file" ? known : 0;
-  return { text: session.text(), base: session.base(), edited, file, files };
+  const theirs = conflict?.theirs ?? "none";
+  return { text: session.text(), base: session.base(), edited, conflict: theirs, file, files };
+}
+
+async function saveCopy(session: Session) {
+  return { outcome: await session.saveCopy(), conflict: undefined };
+}
+
+/** The user settles the conflict that the document shows, or gives up the edits. */
+async function settle(session: Session, { action, expected }: DiskStep) {
+  const all = { from: 0, to: session.text().length, insert: expected.text };
+  const outcome = await session.resolve(
+    action === "KeepMine" ? [] : [all],
+    action === "Discard" ? undefined : session.view().conflict,
+  );
+  agree(action, outcome, "ok");
+  await session.flush();
+}
+
+async function filesOf(handles: readonly FileSystemFileHandle[]) {
+  const bytes = await Promise.all(handles.map((handle) => rdlit.bytesOf(handle)));
+  return bytes.map((held) => new TextDecoder().decode(held));
+}
+
+/** A document that lost its file has no name of one, and opens by its ID. */
+async function openDiskTab(name: string | undefined, id?: DocumentId) {
+  const { frame, inside } = await openFrame();
+  inside.gate.holdFileWrites();
+  inside.gate.watchWork();
+  // A handle belongs to the frame that made it.
+  const source = name === undefined && id ? id : await inside.fileOnDisk(name ?? "");
+  const session = await inside.open(source);
+  if (id) agree("the document of the file", session.view().id, id);
+  return { frame, inside, gate: inside.gate, session };
 }
 
 export async function replayDisk(moves: readonly Move<DiskStep>[]) {
@@ -251,26 +284,19 @@ export async function replayDisk(moves: readonly Move<DiskStep>[]) {
   ];
   const rival = await openRival(nameOf(2));
 
-  async function openTab(file: number, id?: DocumentId) {
-    const { frame, inside } = await openFrame();
-    inside.gate.holdFileWrites();
-    // A handle belongs to the frame that made it.
-    const source = file === 0 && id ? id : await inside.fileOnDisk(nameOf(file));
-    const session = await inside.open(source);
-    if (id) agree("the document of the file", session.view().id, id);
-    return { frame, inside, gate: inside.gate, session };
-  }
-  let tab = await openTab(1);
+  let tab = await openDiskTab(nameOf(1));
   const { id } = tab.session.view();
-  let saving: ReturnType<Session["save"]> | undefined;
-  let conflict: Conflict | undefined;
+  let saving:
+    | Promise<Pick<Awaited<ReturnType<Session["save"]>>, "outcome" | "conflict">>
+    | undefined;
 
   async function writeOutside(file: number, text: string) {
     await new Promise((resolve) => setTimeout(resolve, LONGER_THAN_A_TIMESTAMP));
     return rdlit.writeOutside(await rdlit.fileOnDisk(nameOf(file)), text);
   }
 
-  async function perform({ action, file, newest, expected }: DiskStep, stores: boolean) {
+  async function perform(step: DiskStep, stores: boolean) {
+    const { action, file, newest, expected } = step;
     const { frame, inside, gate, session } = tab;
     switch (action) {
       case "Edit":
@@ -291,15 +317,21 @@ export async function replayDisk(moves: readonly Move<DiskStep>[]) {
       case "Repeat":
         return writeOutside(file, expected.text);
       case "Save":
-      case "Accept":
-        saving = session.save(action === "Accept" ? conflict : undefined);
+        saving = session.save();
         return undefined;
       case "Choose":
+      case "Copy":
         // The real dialog empties the file too.
         await writeOutside(file, "");
         gate.chooseInDialog(await inside.fileOnDisk(nameOf(file)));
-        saving = session.save("elsewhere");
+        saving = action === "Copy" ? saveCopy(session) : session.save("elsewhere");
         return undefined;
+      case "Return":
+        return session.look();
+      case "KeepMine":
+      case "TakeTheirs":
+      case "Discard":
+        return settle(session, step);
       case "Replace":
       case "Record":
         return gate.heldFileStep()?.go();
@@ -308,7 +340,7 @@ export async function replayDisk(moves: readonly Move<DiskStep>[]) {
       case "Reopen":
         frame.remove();
         saving = undefined;
-        tab = await openTab(expected.file, id);
+        tab = await openDiskTab(expected.file === 0 ? undefined : nameOf(expected.file), id);
         return undefined;
       default:
         throw new Error(`Unknown action ${action}`);
@@ -321,7 +353,7 @@ export async function replayDisk(moves: readonly Move<DiskStep>[]) {
     } else if (saving) {
       const saved = await ended(at, saving);
       saving = undefined;
-      ({ conflict } = saved);
+      const { conflict } = saved;
       agree(at, conflict ? `Conflict ${conflict.theirs}` : saved.outcome, outcome);
       await tab.session.flush();
     }
@@ -333,15 +365,16 @@ export async function replayDisk(moves: readonly Move<DiskStep>[]) {
     await ended(at, perform(first, stores));
     await checkSave(at, last);
     const { session } = tab;
-    const files = await Promise.all(
-      handles.map(async (handle) => new TextDecoder().decode(await rdlit.bytesOf(handle))),
-    );
+    const files = await filesOf(handles);
     const wanted = JSON.stringify(last.expected);
     await until(at, () => JSON.stringify(shownBy(session, nameOf, files)) === wanted).catch(() =>
       agree(at, shownBy(session, nameOf, files), last.expected),
     );
-    // The first look at the disk ends after the opening, and can change what storage has to hold.
-    if (first.action === "Reopen") await session.flush();
+    // A look at the disk ends after the step, and can change what storage has to hold.
+    if (prompt.some(({ action }) => action === "Look")) {
+      await tab.gate.untilIdle();
+      await session.flush();
+    }
   }
   tab.frame.remove();
   await rival.close();
