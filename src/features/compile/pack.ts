@@ -142,15 +142,6 @@ function spansIn(map: PlacedMap, instance: Instance) {
 }
 
 const RANGE = /^[^[=]*\[[^\]]*:/u;
-const ALIGNMENT = /%=\s*(?:\d+'h|(?<prefix>0x))?(?<digits>[\da-f_]+)/iu;
-
-/** A number of the text. One that another place gives is not known here, and then it asks nothing. */
-function alignmentIn(place: string) {
-  const { prefix, digits } = ALIGNMENT.exec(place)?.groups ?? {};
-  if (digits === undefined) return 1;
-  const isHex = prefix !== undefined || place.includes("'h");
-  return Number.parseInt(digits.replaceAll("_", ""), isHex ? 16 : 10) || 1;
-}
 
 /** The property of a container is also for the ones inside it, up to the next address map. */
 function allocationIn(node: Node, around: Allocation | undefined): Allocation {
@@ -199,19 +190,20 @@ class Packer {
     this.#words = words;
   }
 
-  /** What the text says about the place of a node, and the rule for what it leaves out. */
+  /** What the source says about the place of a node, and the rule for what it leaves out. */
   #placeOf(node: Node, { mode, alignment, isBridge }: Allocation) {
     const range = this.#map.source(node)?.range;
     const place = range ? withoutComments(this.#text.slice(range.start, range.end)) : "";
     const isCompact = mode === "compact";
     const access = isCompact && node.kind === "reg" ? node.accessWidth / 8 : 1;
     const size = mode === "fullalign" && node.dimensions.length > 0 ? "span" : "size";
-    const unit = Math.max(alignment, access, alignmentIn(place));
+    const unit = Math.max(alignment, access, Number(node.alignment ?? 1n));
     const fit = isCompact ? "unit" : size;
     const step = () => stepOf({ unit: BigInt(unit), fit }, { size: node.size, span: spanOf(node) });
     return {
-      level: isBridge || place.includes("@") ? PLACED : levelOf(step()),
-      isStrided: Number(place.includes("+=")),
+      level: isBridge || node.explicitAddress ? PLACED : levelOf(step()),
+      // A distance from a macro is not in the text, but it shows if the elements leave a gap.
+      isStrided: Number(place.includes("+=") || (node.stride ?? node.size) !== node.size),
       unit,
       fit: FITS.indexOf(fit),
     };

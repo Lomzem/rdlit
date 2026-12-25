@@ -78,6 +78,13 @@ const REG = "reg { field { sw = rw; } f; }";
 const SMALL = "reg { regwidth = 16; accesswidth = 8; field { sw = rw; } f; }";
 const BYTE = "reg { regwidth = 8; field { sw = rw; } f; }";
 const GROUP = `regfile { ${REG} A; ${REG} B; } G[4]`;
+const PAIR = `regfile { ${REG} A; ${REG} B; }`;
+/** The text of a map can take the place of a node from here. */
+const MACROS = `\`define SIZE 64
+\`define ALIGN(n) %= n
+\`define AT(a) @ a
+\`define STEP(n) += n
+`;
 const ABSENT = "reg { ispresent = false; field { sw = rw; } f; } X;";
 const MEMORY = `external mem { mementries = 4; memwidth = 32; ${REG} A; ${REG} B; } M;`;
 
@@ -137,13 +144,28 @@ const cases: readonly (readonly [string, string, string, number, string, string]
     "10",
     "Elements overlap",
   ],
+  ["%= with a width", `${PAIR} G; ${PAIR} H %= 8'd64;`, "H.B", 0, "50", ""],
+  ["%= in brackets", `${PAIR} G; ${PAIR} H %= (64);`, "H.B", 0, "50", ""],
+  ["%= with a number from a macro", `${PAIR} G; ${PAIR} H %= \`SIZE;`, "H.B", 0, "50", ""],
+  ["%= from a macro", `${PAIR} G; ${PAIR} H \`ALIGN(64);`, "H.B", 0, "50", ""],
+  ["%= behind it", `${REG} A; ${REG} B \`ALIGN(16);`, "A", 0, "10", "+ B"],
+  ["@ from a macro behind it", `${REG} A; ${REG} B \`AT(0x40); ${REG} C;`, "A", 0, "10", ""],
+  [
+    "@ from a macro at the place",
+    `${REG} A; ${REG} B \`AT(0x40); ${REG} C @ 0x20;`,
+    "A",
+    0,
+    "40",
+    "In use",
+  ],
+  ["+= from a macro", `${PAIR} G[2] \`STEP(0x10);`, "G.B", 1, "18", ""],
   ["something absent", `${REG} A; ${ABSENT} ${REG} R;`, "A", 0, "10", "Hidden before R"],
 ];
 
 test("the page knows the rules of each container", () =>
   withMaps(async (readMap) => {
     for (const [name, body, path, element, text, wanted] of cases) {
-      const read = await readMap(`addrmap top { ${body} };`);
+      const read = await readMap(`${MACROS}addrmap top { ${body} };`);
       if (!read) {
         expect(name).toBe("a valid text");
         return;

@@ -18,6 +18,7 @@ import {
   isComponent,
   numberLike,
   pathTo,
+  reasonWithout,
   STALE,
   targetIn,
   type EnumContent,
@@ -206,7 +207,8 @@ function changed(
   const { at, from, to } = edit;
   const target = targetIn(project, at, analysis);
   const encode = target?.shown && known(target.shown, "encode");
-  if (!from || !target || encode?.kind !== "enumType" || encode.name !== from.name) return STALE;
+  if (!target) return reasonWithout(project, at);
+  if (!from || encode?.kind !== "enumType" || encode.name !== from.name) return STALE;
   const values = new Map(encode.members.map(({ name, value }) => [name, value]));
   const isSame =
     values.size === from.members.length &&

@@ -578,15 +578,21 @@ function commandsFor(
   ];
 }
 
+/** Why the text has no such declaration: a macro writes it, or the text is another one now. */
+export function reasonWithout({ documents: [source] }: Project, at: Declared | undefined) {
+  const written = at && source?.text.slice(at.user.from, at.user.to);
+  return written?.includes("`") === true ? NOT_WRITTEN : STALE;
+}
+
 /** The parts of the text that some edits are for, each once. */
 export function instancesFor(
-  { documents }: Project,
+  project: Project,
   edits: readonly MapEdit[],
 ): ReadonlyMap<InstanceNode, Declared> | string {
   const targets = new Map<InstanceNode, Declared>();
   for (const { at } of edits) {
-    const found = at && findIn(documents[0]?.nodes ?? [], at);
-    if (!found) return STALE;
+    const found = at && findIn(project.documents[0]?.nodes ?? [], at);
+    if (!found) return reasonWithout(project, at);
     targets.set(found.instance, at);
   }
   return targets;
@@ -624,7 +630,7 @@ export function commandsOf(
       const one = found[index];
       const same = (one && instances.get(one.instance.range.start)) ?? [];
       const shown = instanceOf(same, edit.at);
-      if (edit.at && !one) return STALE;
+      if (edit.at && !one) return reasonWithout(project, edit.at);
       if (edit.kind === "addRegister") return insertRegister(source, edit, shown);
       if (!one) return STALE;
       return commandsFor(source, edit, { ...one, nodes, shown, same, map });
