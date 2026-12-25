@@ -26,6 +26,7 @@ jobs:
           - replay:journal
           - replay:disk
           - verify:journal
+          - verify:close
           - verify:progress
           - verify:disk
     env:

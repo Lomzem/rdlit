@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 
 const Tab = Schema.Struct({
-  mode: Schema.Literals(["closed", "read", "write", "hand"]),
+  mode: Schema.Literals(["closed", "read", "taking", "write", "hand", "closing", "ended"]),
   opening: Schema.Boolean,
   shown: Schema.Literals(["saved", "saving", "unsaved"]),
   queue: Schema.Array(Schema.Unknown),
@@ -25,7 +25,7 @@ export const DiskState = Schema.Struct({
   save: Schema.Struct({
     at: Schema.Literals(["idle", "ready", "written", "reading"]),
     seen: Schema.Number,
-    outcome: Schema.Literals(["none", "written", "conflict", "changed"]),
+    outcome: Schema.Literals(["none", "written", "conflict", "changed", "inuse", "denied"]),
   }),
   used: Schema.Struct({ texts: Schema.Number }),
 });
@@ -69,8 +69,14 @@ export function diskStep({
     file: memory.file,
     files: files.map((held) => `T${held.text}`),
   };
-  const outcomes = { conflict: `Conflict T${save.seen}`, changed: "FileError:changed" };
-  const outcome = { none: "none", written: "written", ...outcomes }[save.outcome];
+  const outcome = {
+    none: "none",
+    written: "written",
+    conflict: `Conflict T${save.seen}`,
+    changed: "FileError:changed",
+    denied: "FileError:denied",
+    inuse: "InUse",
+  }[save.outcome];
   return { action, file, newest: `T${used.texts}`, at: save.at, outcome, expected };
 }
 export type DiskStep = ReturnType<typeof diskStep>;
@@ -82,7 +88,9 @@ export interface Move<Step> {
 }
 
 /** The module takes these steps by itself, right after the step that enables them. */
-const PROMPT = new Set(["Begin", "Hear", "Release", "Grant", "Follow", "Read"]);
+const PROMPT = new Set(
+  ["Begin", "Hear", "Release", "End", "Grant", "Own", "Follow"].concat("Flush", "Read"),
+);
 
 export function movesOf<Step extends { readonly action: string }>(steps: readonly Step[]) {
   const moves: Move<Step>[] = [];

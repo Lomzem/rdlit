@@ -8,7 +8,7 @@ const SHARDS = [1, 2, 3, 4];
 const MODELS = [
   {
     model: "Journal",
-    actions: 17,
+    actions: 20,
     options: { count: 25, depth: 45 },
     prepare: (trace: readonly unknown[]) => {
       const states = Schema.decodeUnknownSync(Schema.Array(JournalState))(trace);
@@ -22,7 +22,7 @@ const MODELS = [
   },
   {
     model: "Disk",
-    actions: 9,
+    actions: 17,
     options: { count: 50, depth: 30 },
     prepare: (trace: readonly unknown[]) => {
       const states = Schema.decodeUnknownSync(Schema.Array(DiskState))(trace);

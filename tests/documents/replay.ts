@@ -32,7 +32,7 @@ function hasHarness(inside: Window | null): inside is Window & typeof globalThis
 }
 
 /** Each tab is a frame, and removing the frame is a crash. */
-async function openFrame() {
+export async function openFrame() {
   const frame = document.createElement("iframe");
   frame.src = "/";
   document.body.append(frame);
@@ -50,6 +50,7 @@ class JournalTab {
   #before: string | undefined;
   #shown: string[] = [];
   #reads = 0;
+  #closing: Promise<void> | undefined;
   answer: Promise<string> | undefined;
 
   private constructor(frame: HTMLIFrameElement, inside: typeof rdlit, id: DocumentId) {
@@ -75,7 +76,8 @@ class JournalTab {
     if (!this.#opened) return undefined;
     const { access, storage, storedRevision, canUndo, canRedo } = this.#opened.view();
     const text = this.#opened.text().replaceAll(BIG, "").split(";").filter(Boolean).join(",");
-    return { access, storage: storage.state, storedRevision, text, canUndo, canRedo };
+    const shown = access === "free" ? "read" : access;
+    return { access: shown, storage: storage.state, storedRevision, text, canUndo, canRedo };
   }
 
   startMove() {
@@ -110,7 +112,10 @@ class JournalTab {
       case "Hear":
       case "Release":
       case "Grant":
+      case "Own":
         return undefined;
+      case "End":
+        return this.#closing;
       default:
         return this.#act(await this.#session, action, entry);
     }
@@ -129,6 +134,9 @@ class JournalTab {
         return session.redo();
       case "Ask":
         this.answer = session.takeOver();
+        return undefined;
+      case "Close":
+        this.#closing = session.close();
         return undefined;
       default:
         throw new Error(`Unknown action ${action}`);
@@ -149,9 +157,10 @@ async function checkAnswers(
 ) {
   for (const name of waiting.filter((other) => !last.waiting.includes(other))) {
     if (first.action === "Crash" && first.name === name) continue;
-    const granted = prompt.some((step) => step.action === "Grant" && step.name === name);
+    const granted = prompt.some((step) => step.action === "Own" && step.name === name);
     const answer = await ended(at, tabs.get(name)?.answer ?? Promise.resolve(undefined));
-    agree(`${at}: answer to ${name}`, answer, granted ? "ok" : "TakeOverRefused:quota");
+    const refusal = first.action === "Close" ? "TakeOverRefused:closed" : "TakeOverRefused:quota";
+    agree(`${at}: answer to ${name}`, answer, granted ? "ok" : refusal);
   }
 }
 
@@ -163,8 +172,10 @@ export async function replayJournal(moves: readonly Move<JournalStep>[]) {
 
   async function perform({ action, name, entry }: JournalStep) {
     if (action === "Fill" || action === "Free") return;
-    if (action === "Open") tabs.set(name, await JournalTab.open(id));
-    else if (action === "Crash") {
+    if (action === "Open") {
+      tabs.get(name)?.crash();
+      tabs.set(name, await JournalTab.open(id));
+    } else if (action === "Crash") {
       tabs.get(name)?.crash();
       tabs.delete(name);
     } else await tabs.get(name)?.perform(action, entry);
@@ -192,6 +203,40 @@ export async function replayJournal(moves: readonly Move<JournalStep>[]) {
 
 const HELD_AT = { ready: "opening", written: "closed" } as const;
 
+/** Replaces the whole text. The large way makes a new snapshot, which removes unused pages. */
+function rewrite(session: Session, text: string, large: boolean) {
+  const all = { from: 0, to: session.text().length };
+  session.edit(
+    large
+      ? [
+          { ...all, insert: BIG },
+          { from: 0, to: BIG.length, insert: text },
+        ]
+      : [{ ...all, insert: text }],
+  );
+}
+
+/** The other document, which has file 2 at first. */
+async function openRival(name: string) {
+  const first = await rdlit.open(await rdlit.fileOnDisk(name));
+  await first.close();
+  const { id } = first.view();
+  const isMarked = async () => {
+    const { held = [] } = await navigator.locks.query();
+    return held.some((lock) => lock.name === `rdlit:open:${id}`);
+  };
+  let session: Session | undefined;
+  return {
+    open: async () => {
+      session = await rdlit.open(id);
+    },
+    close: async () => {
+      await session?.close();
+      while (await isMarked());
+    },
+  };
+}
+
 export async function replayDisk(moves: readonly Move<DiskStep>[]) {
   const run = crypto.randomUUID();
   const nameOf = (file: number) => `${run}-${file}.rdl`;
@@ -199,27 +244,47 @@ export async function replayDisk(moves: readonly Move<DiskStep>[]) {
     await rdlit.fileOnDisk(nameOf(1), "T0"),
     await rdlit.fileOnDisk(nameOf(2), "T1"),
   ];
+  const rival = await openRival(nameOf(2));
 
-  async function openTab(file: number) {
+  async function openTab(file: number, id?: DocumentId) {
     const { frame, inside } = await openFrame();
     inside.gate.holdFileWrites();
     // A handle belongs to the frame that made it.
-    const session = await inside.open(await inside.fileOnDisk(nameOf(file)));
+    const source = file === 0 && id ? id : await inside.fileOnDisk(nameOf(file));
+    const session = await inside.open(source);
+    if (id) agree("the document of the file", session.view().id, id);
     return { frame, inside, gate: inside.gate, session };
   }
   let tab = await openTab(1);
+  const { id } = tab.session.view();
   let saving: ReturnType<Session["save"]> | undefined;
   let conflict: Conflict | undefined;
+
+  async function writeOutside(file: number, text: string) {
+    await new Promise((resolve) => setTimeout(resolve, LONGER_THAN_A_TIMESTAMP));
+    return rdlit.writeOutside(await rdlit.fileOnDisk(nameOf(file)), text);
+  }
 
   async function perform({ action, file, newest, expected }: DiskStep) {
     const { frame, inside, gate, session } = tab;
     switch (action) {
       case "Edit":
-        session.edit([{ from: 0, to: session.text().length, insert: newest }]);
+      case "EditLarge":
+        rewrite(session, newest, action === "EditLarge");
         return session.flush();
+      case "Fill":
+        return gate.loseStorage(true);
+      case "Free":
+        gate.loseStorage(false);
+        return agree("storage is back", await session.flush(), "ok");
+      case "RivalOpens":
+        return rival.open();
+      case "RivalCloses":
+        return rival.close();
       case "External":
-        await new Promise((resolve) => setTimeout(resolve, LONGER_THAN_A_TIMESTAMP));
-        return rdlit.writeOutside(await rdlit.fileOnDisk(nameOf(file)), newest);
+        return writeOutside(file, newest);
+      case "Repeat":
+        return writeOutside(file, expected.text);
       case "Save":
       case "Accept":
         saving = session.save(action === "Accept" ? conflict : undefined);
@@ -231,10 +296,12 @@ export async function replayDisk(moves: readonly Move<DiskStep>[]) {
       case "Replace":
       case "Record":
         return gate.heldFileStep()?.go();
+      case "Refuse":
+        return gate.heldFileStep()?.fail();
       case "Reopen":
         frame.remove();
         saving = undefined;
-        tab = await openTab(expected.file);
+        tab = await openTab(expected.file, id);
         return undefined;
       default:
         throw new Error(`Unknown action ${action}`);
@@ -258,12 +325,14 @@ export async function replayDisk(moves: readonly Move<DiskStep>[]) {
     await ended(at, perform(first));
     await checkSave(at, last);
     const { session } = tab;
-    const { edited, name } = session.view();
+    const { edited, name, savesTo } = session.view();
     const files = await Promise.all(
       handles.map(async (handle) => new TextDecoder().decode(await rdlit.bytesOf(handle))),
     );
-    const file = [1, 2].find((number) => nameOf(number) === name);
+    const known = [1, 2].find((number) => nameOf(number) === name);
+    const file = savesTo === "file" ? known : 0;
     agree(at, { text: session.text(), base: session.base(), edited, file, files }, last.expected);
   }
   tab.frame.remove();
+  await rival.close();
 }

@@ -15,7 +15,7 @@ interface Check {
 
 function checksOf(file: string, config: string): Check[] {
   const name = file.replace(".cfg", "");
-  const module = name.replace("Progress", "");
+  const module = name.replace(/Progress|Close|Owner/u, "");
   const rules = [...config.matchAll(/^(?:INVARIANT|PROPERTY) (\w+)$/gmu)];
   const model: Check = {
     name,
