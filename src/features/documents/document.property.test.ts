@@ -98,3 +98,52 @@ test("a document that refuses an edit says so, and nobody hears of a change", as
   expect(document.edit([{ from: 3, to: 3, insert: "file" }])).toBe(true);
   expect(heard).toEqual(["regfile"]);
 });
+
+/** Longer than the parts in which the document keeps its text. */
+const LINES = 30_000;
+const LINE = "  reg R;\n";
+
+test("an edit with many changes gives the text of the changes one after the other", () => {
+  const place = record({ line: nat(LINES - 1), at: nat(8), removed: nat(12), insert: text });
+  return assert(
+    asyncProperty(
+      array(place, { minLength: 2, maxLength: 12 }),
+      constantFrom("up", "down", "any"),
+      async (places, order) => {
+        const start = LINE.repeat(LINES);
+        const sign = { up: 1, down: -1, any: 0 }[order];
+        let now = start;
+        const changes = places
+          .toSorted((one, other) => sign * (one.line - other.line))
+          .map(({ line, at, removed, insert }): Change => {
+            const from = Math.min(now.length, line * LINE.length + at);
+            const change = { from, to: Math.min(now.length, from + removed), insert };
+            now = applied(now, [change]);
+            return change;
+          });
+        const document = await opened(start);
+        document.edit(changes);
+        expect(document.text() === now).toBe(true);
+        document.undo();
+        expect(document.text() === start).toBe(true);
+        document.redo();
+        expect(document.text() === now).toBe(true);
+      },
+    ),
+    { numRuns: 60 },
+  );
+});
+
+test("a new layout of a large text and its undo take no seconds", async () => {
+  const document = await opened(LINE.repeat(LINES));
+  const layout = Array.from({ length: LINES }, (_, index) => {
+    const from = (LINES - 1 - index) * LINE.length;
+    return { from, to: from + 2, insert: "    " };
+  });
+  const start = performance.now();
+  document.edit(layout);
+  expect(document.text() === `    reg R;\n`.repeat(LINES)).toBe(true);
+  document.undo();
+  expect(document.text() === LINE.repeat(LINES)).toBe(true);
+  expect(performance.now() - start).toBeLessThan(400);
+});
