@@ -155,10 +155,18 @@ function sorted(rows: readonly Row[]) {
   return byRank(placed, rowSeverity);
 }
 
-function titleOf(row: Row, before: Side, after: Side) {
-  const [side, instance] = row.after ? [after, row.after] : [before, row.before];
-  const node = side.node(instance);
-  return node < 0 ? (instance?.name ?? "") : side.title(node);
+/** Two registers can have one title, and then each one has the names of all containers around it. */
+function titlesOf(rows: readonly Row[], before: Side, after: Side): readonly string[] {
+  const placed = rows.map((row) => {
+    const [side, instance] = row.after ? [after, row.after] : [before, row.before];
+    const node = side.node(instance);
+    return { side, node, title: node < 0 ? (instance?.name ?? "") : side.title(node) };
+  });
+  const [once, twice] = [new Set<string>(), new Set<string>()];
+  for (const { title } of placed) (once.has(title) ? twice : once).add(title);
+  return placed.map(({ side, node, title }) =>
+    node >= 0 && twice.has(title) ? side.fullTitle(node) : title,
+  );
 }
 
 /** The differences behind the columns, in the same order. */
@@ -192,7 +200,7 @@ export function compare(before: Side, after: Side): Compared {
     isWhole: unlisted === "unchanged",
     rowBefore: Int32Array.from(rows, (row) => before.node(row.before)),
     rowAfter: Int32Array.from(rows, (row) => after.node(row.after)),
-    rowTitleId: Uint32Array.from(rows, (row) => place(titleOf(row, before, after))),
+    rowTitleId: Uint32Array.from(titlesOf(rows, before, after), (title) => place(title)),
     rowStart: Uint32Array.from([0, ...rows.map((row) => (end += row.drafts.length))]),
     labelId: Uint32Array.from(drafts, ({ label }) => place(label)),
     severity: Uint8Array.from(drafts, ({ severity }) => SEVERITIES.indexOf(severity)),

@@ -12,7 +12,7 @@ import {
 } from "#features/base";
 import type { Base, Comparison, Issue, Reviewed } from "#features/compile";
 import { Offers, type Many, type Named } from "./offers.svelte.ts";
-import { readOlder, type Kind, type Older } from "./older.ts";
+import { KINDS, readOlder, type Kind, type Older } from "./older.ts";
 import { factOf } from "./reasons.ts";
 
 export interface ChoiceHost {
@@ -43,7 +43,6 @@ interface Reading {
 }
 
 const DOT = "·";
-const KINDS: readonly Kind[] = ["saved", "head", "branch", "tag", "commit", "file", "paste"];
 
 function troubleIn(older: Older, { message, from }: Issue): Trouble {
   const lines = older.base.text.slice(0, from).split("\n");

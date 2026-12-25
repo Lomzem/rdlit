@@ -189,7 +189,7 @@ function changesShortcuts({ changes, map }: Session) {
 }
 
 function pageShortcuts(session: Session) {
-  const { arranging, document, files, tools } = session;
+  const { arranging, files, tools } = session;
   const hasSource = () => session.source !== "closed";
   return {
     source: {
@@ -236,7 +236,7 @@ function pageShortcuts(session: Session) {
       group: "File",
       label: "Redo",
       at: "any",
-      keys: { "mod+y": () => document.redo(), "mod+shift+z": () => document.redo() },
+      keys: { "mod+y": () => session.redo(), "mod+shift+z": () => session.redo() },
     },
     save: { group: "File", label: files.verb, at: "any", keys: { "mod+s": () => files.save() } },
     close: { group: "File", label: "Close", at: "any", keys: { Escape: () => session.goBack() } },
@@ -295,8 +295,9 @@ function isIn(event: KeyboardEvent, selector: string) {
 /** The places that an event has, with the narrowest one first. */
 function placesOf(event: KeyboardEvent, session: Session): readonly Place[] {
   const isText = isIn(event, "input, [data-text], [aria-label=Source], [aria-label=Declaration]");
-  // The strip with a question takes the other keys itself.
-  if (isText || session.arranging.hasQuestion) return ["any"];
+  // The strip with a question takes the other keys itself, unless the changes cover it.
+  const isAsked = session.arranging.hasQuestion && !session.changes.isOpen;
+  if (isText || isAsked) return ["any"];
   if (session.isCovered) return ["page", "any"];
   if (session.changes.isOpen) {
     if (session.changes.screen !== "changes") return ["page", "any"];
@@ -324,11 +325,10 @@ export function handlerOf(shortcuts: Shortcuts, session: Session) {
     if (event.defaultPrevented || isIn(event, "[role=menu]")) return;
     const name = nameOf(event);
     // A box of the strip can still have the focus while its command is on its way.
-    const isNative =
-      isIn(event, "input:not([data-key])") &&
-      !session.arranging.isBusy &&
-      /^mod\+(?:shift\+)?[zy]$/u.test(name);
-    if (isNative) return;
+    const isOwnText =
+      isIn(event, "[data-text]") ||
+      (isIn(event, "input:not([data-key])") && !session.arranging.isBusy);
+    if (isOwnText && /^mod\+(?:shift\+)?[zy]$/u.test(name)) return;
     const found = placesOf(event, session).flatMap((place) =>
       all.filter(
         ({ at, keys, when }) => at === place && Object.hasOwn(keys, name) && when?.() !== false,

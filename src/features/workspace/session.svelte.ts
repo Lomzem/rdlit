@@ -422,6 +422,11 @@ export class Session implements MapHost {
     if (!this.editing.cancel() && !this.#compiler.dropLast()) this.document.undo();
   }
 
+  /** A draft has no later step, and a step of the text would change what is behind it. */
+  redo() {
+    if (!this.editing.hasDraft) this.document.redo();
+  }
+
   select(declaration: Declaration, open: boolean) {
     if (declaration.node !== this.selected?.node) this.#leaveRegister();
     this.#cursor.select(declaration);
@@ -600,8 +605,10 @@ export class Session implements MapHost {
   goBack() {
     if (this.tools.close()) return undefined;
     if (this.files.comparison) return this.files.closeComparison();
-    if (this.arranging.isAsking || this.arranging.isBusy) return this.map.cancelCommand();
+    if (this.arranging.isBusy) return this.map.cancelCommand();
+    // They cover the map, and what it asks comes back after them.
     if (this.changes.isOpen) return this.changes.escape();
+    if (this.arranging.isAsking) return this.map.cancelCommand();
     if (this.source !== "closed") return this.hideSource();
     return this.open ? this.map.close() : this.files.dismiss();
   }

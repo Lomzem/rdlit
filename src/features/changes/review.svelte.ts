@@ -178,9 +178,9 @@ export class Review {
     await this.open((open + 1) % breaking);
   }
 
-  /** Follows a register that gets another name. */
+  /** Follows a register that gets another name, and so another key. */
   rename(from: string, to: string) {
-    if (this.#open === `+${from}`) this.#open = `+${to}`;
-    if (this.#focused === `+${from}`) this.#focused = `+${to}`;
+    if (this.#open === from) this.#open = to;
+    if (this.#focused === from) this.#focused = to;
   }
 }

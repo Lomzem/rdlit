@@ -47,7 +47,7 @@
       ({ msb, lsb, isGone }) => `${isGone ? "former " : ""}bits ${msb}:${lsb}`,
     );
     const severity = lead?.severity === "ordinary" ? [] : [lead?.severity];
-    return [changed.name, ...severity, ...kinds, ...bits, fact].join(", ");
+    return [changed.name, ...severity, ...new Set(kinds), ...bits, fact].join(", ");
   });
 
   function click() {

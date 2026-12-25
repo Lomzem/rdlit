@@ -17,6 +17,7 @@ addrmap chip {
   reg { field {} low[3:0] = 1; } E @ 0x240;
   reg inner_t { field {} low[3:0] = 1; } F @ 0x260;
   inner_t G @ 0x270;
+  reg { field {} a[4]; field {} b[2]; field {} c; } H @ 0x280;
   B.value->reset = 7;
   channel.CTRL.mode->reset = 1;
   C.lvl->reset = 2;

@@ -75,11 +75,14 @@ export class Versions {
   }
 
   /**
-   * A revert takes its difference away, brings no other one, and changes only the registers that the
-   * page named. Else this tells what it did. A value can have a second assignment, and other
+   * A revert takes its difference away, brings no other one, and changes only the registers
+   * and the fields that the page named. Else this tells what it did. A value can have a second assignment, and other
    * registers can have it from the same type.
    */
-  refusalOf({ map, base, row, difference, nodes }: Revert, shown: Shown): string | undefined {
+  refusalOf(
+    { map, base, row, difference, nodes, fields }: Revert,
+    shown: Shown,
+  ): string | undefined {
     const before = this.#bases.get(base);
     const [old, now] = [this.#maps.get(map), this.#maps.get(shown.map)];
     const [was, is] = [old, now].map((version) =>
@@ -91,7 +94,7 @@ export class Versions {
     const left = is.flat();
     const others = [
       ...left.filter(({ thing, values }) => thing !== wanted.thing && !known.has(thing + values)),
-      ...othersIn(old.side, now.side, new Set(nodes)),
+      ...othersIn(old.side, now.side, { nodes: new Set(nodes), fields: new Set(fields) }),
     ].map(({ name }) => name);
     if (others.length > 0) return `Also changes ${namesText([...new Set(others)])}`;
     return left.some(({ thing }) => thing === wanted.thing) ? "Set elsewhere" : undefined;
@@ -116,13 +119,26 @@ function toldBy({ before, after, drafts }: Row, side: Side): readonly Told[] {
   });
 }
 
-/** What an edit changed in the map beside these nodes. Something new belongs to what is around it. */
-function othersIn(old: Side, now: Side, nodes: ReadonlySet<number>) {
+interface Meant {
+  readonly nodes: ReadonlySet<number>;
+  readonly fields: ReadonlySet<string>;
+}
+
+/**
+ * What an edit changed in the map beside these nodes, and in them beside these fields. Something new
+ * belongs to what is around it.
+ */
+function othersIn(old: Side, now: Side, { nodes, fields }: Meant) {
   const around = new Set([...nodes].map((node) => old.node(old.around(node))));
-  return compare(old, now).rows.flatMap(({ before, after }) => {
+  return compare(old, now).rows.flatMap(({ before, after, drafts }) => {
     const isMeant = before
       ? nodes.has(old.node(before))
       : around.has(old.node(old.at(now.around(now.node(after))?.path)));
-    return isMeant ? [] : [{ name: (before ?? after)?.name ?? "" }];
+    if (!isMeant) return [{ name: (before ?? after)?.name ?? "" }];
+    if (!before || !after) return [];
+    return drafts.flatMap((draft) => {
+      const field = draft.before ?? draft.after;
+      return field && !fields.has(field.name) ? [{ name: field.name }] : [];
+    });
   });
 }

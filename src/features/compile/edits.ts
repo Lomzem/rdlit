@@ -97,6 +97,8 @@ export interface Revert {
   readonly isAlone: boolean;
   /** The nodes of the current map that change, as the page told the user. */
   readonly nodes: readonly number[];
+  /** The names of the fields that change in them. */
+  readonly fields: readonly string[];
 }
 
 /** The commands for an edit, or a short reason against it. */

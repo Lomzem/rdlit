@@ -1,4 +1,4 @@
-import type { ChangedRow, Comparison, Reverting, Settle } from "#features/compile";
+import type { Comparison, Difference, Reverting, Settle } from "#features/compile";
 import type { Review } from "./review.svelte.ts";
 
 export interface UndoingHost {
@@ -67,7 +67,7 @@ export class Undoing {
     const isAsked = this.#host.revert(reverting, (ending) => {
       this.isBusy = false;
       if (ending.how === "refused") refuse(ending.reason);
-      if (ending.how === "done") void this.#follow(changed, index, review.list.placeOf(row));
+      if (ending.how === "done") void this.#follow(key, difference, review.list.placeOf(row));
     });
     if (isAsked) return;
     this.isBusy = false;
@@ -75,12 +75,11 @@ export class Undoing {
   }
 
   /** A register that gets its old name stays open. */
-  #follow({ name, differences }: ChangedRow, index: number, place: number) {
+  #follow(key: string, difference: Difference | undefined, place: number) {
     const { review } = this.#host;
-    const difference = differences[index];
     if (difference?.label === "Name" && difference.after < 0) {
-      const around = name.slice(0, name.length - difference.now.length);
-      review.rename(name, around + difference.old);
+      const around = key.slice(0, key.length - difference.now.length);
+      review.rename(key, around + difference.old);
     }
     return review.settle(place);
   }

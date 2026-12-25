@@ -98,6 +98,15 @@ export class Side {
     return title;
   }
 
+  /** The name after the names of all containers around it but the top. */
+  fullTitle(node: number) {
+    let title = this.nodes[node]?.name ?? "";
+    for (let around = this.#parent[node] ?? -1; around >= 0; around = this.#parent[around] ?? -1) {
+      title = `${this.nodes[around]?.name}.${title}`;
+    }
+    return title;
+  }
+
   /** Whether the map has rows for the registers in it, but none for the container. */
   isSplit(node: number) {
     return this.#flat[node] === 1 && (this.#end[node] ?? 0) > node + 1;

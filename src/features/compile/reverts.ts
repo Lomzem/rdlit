@@ -142,6 +142,35 @@ export class Reverts {
     return [around, ...this.#followersOf(around), ...this.#stretchedBy(around)];
   }
 
+  /** The fields that move with one, because the text has their bits only behind it. */
+  #fieldsWith(declaration: Declaration, at: number): readonly string[] {
+    const { node, field } = declaration;
+    const { fieldBefore, rowBefore } = this.#columns;
+    const from = fieldBefore[at] ?? -1;
+    if (this.#label(at) !== LABELS.bits || field < 0 || from < 0) return [];
+    const old = this.#before.field(rowBefore[this.#rows.get(node) ?? -1] ?? -1, from);
+    const now = this.#after.field(node, field);
+    if (this.#after.isMsb0(node) ? old.lsb === now.lsb : old.msb === now.msb) return [];
+    const { fieldAfter } = this.#columns;
+    const moved = new Set(
+      this.#differencesOf(node)
+        .filter((other) => this.#label(other) === LABELS.bits)
+        .map((other) => fieldAfter[other]),
+    );
+    return this.#after
+      .fieldsBehind(declaration)
+      .filter((index) => moved.has(index))
+      .map((index) => this.#after.nameOf({ node, field: index }));
+  }
+
+  /** The field that has the difference, which can be gone. */
+  #fieldOf(row: number, at: number): readonly string[] {
+    const { rowBefore, rowAfter, fieldBefore, fieldAfter } = this.#columns;
+    const [from, to] = [fieldBefore[at] ?? -1, fieldAfter[at] ?? -1];
+    if (to >= 0) return [this.#after.nameOf({ node: rowAfter[row] ?? -1, field: to })];
+    return from < 0 ? [] : [this.#before.nameOf({ node: rowBefore[row] ?? -1, field: from })];
+  }
+
   /** The other nodes that move with some. */
   #movedWith(nodes: ReadonlySet<number>, at: number): readonly number[] {
     if (!this.#isPlace(at)) return [];
@@ -171,7 +200,8 @@ export class Reverts {
     const uses = isAlone ? [declaration] : shared.uses;
     const own = new Set(uses.map(({ node }) => node));
     const followers = isAlone ? [] : this.#movedWith(own, at);
-    const names = followers.map((node) => this.#after.name(node));
+    const fields = this.#fieldsWith(declaration, at);
+    const names = [...fields, ...followers.map((node) => this.#after.name(node))];
     const also = [
       ...(isAlone ? [] : [sharedText(shared)]),
       ...(names.length > 0 ? [`+ ${namesText(names)}`] : []),
@@ -185,6 +215,7 @@ export class Reverts {
         difference,
         isAlone,
         nodes: [...own, ...followers],
+        fields: [...this.#fieldOf(row, at), ...fields],
       },
       also: also.length > 0 ? also.join(" ") : undefined,
     };

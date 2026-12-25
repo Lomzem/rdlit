@@ -20,12 +20,15 @@ export interface Named {
 }
 
 const PAGE = 50;
+/** How many branches or tags the page reads to find one that has the file. */
+const MOST_READS = 20;
 const BY_NUMBER = new Intl.Collator("en", { numeric: true });
 
-/** A branch that the user did not name: the main one, or else the first. */
-function likelyBranch({ branch, branches, remoteBranches }: Versions) {
+/** The branches beside the one of HEAD. The main one comes first. */
+function likelyBranches({ branch, branches, remoteBranches }: Versions) {
   const others = [...branches, ...remoteBranches].filter((name) => name !== branch);
-  return others.find((name) => /\/(?:main|master)$/u.test(name)) ?? others[0];
+  const main = others.find((name) => /\/(?:main|master)$/u.test(name));
+  return main === undefined ? others : [main, ...others.filter((name) => name !== main)];
 }
 
 /** The one with the highest number comes first. */
@@ -53,14 +56,24 @@ export class Offers {
   openKind = $state<Many>();
   #size = $state(PAGE);
 
+  /** The kinds that the repository has, although the page can have no text of them. */
+  #kinds = $state.raw<readonly Many[]>([]);
+
   /** Calls the function for each version that the page can compare with. */
   constructor(onread: () => void) {
     this.#onread = onread;
   }
 
+  get kinds() {
+    return this.#kinds;
+  }
+
   isLong(kind: Kind): kind is Many {
     if (kind !== "branch" && kind !== "tag" && kind !== "commit") return false;
-    return this.#refs[kind].length > 1 || (kind === "commit" && this.#more !== undefined);
+    const isRead = this.read.some((older) => older.kind === kind);
+    return (
+      this.#refs[kind].length > (isRead ? 1 : 0) || (kind === "commit" && this.#more !== undefined)
+    );
   }
 
   toggle(kind: Many) {
@@ -90,18 +103,19 @@ export class Offers {
     function* (repository: Repository) {
       if ((yield* repository.permission) !== "granted") return;
       const versions = yield* repository.versions;
-      const { branches, remoteBranches } = versions;
-      const [branch, [tag]] = [likelyBranch(versions), sortedTags(versions)];
+      const [branches, tags] = [likelyBranches(versions), sortedTags(versions)];
       yield* this.#add(repository, "head", "HEAD", HEAD);
-      if (branch !== undefined) {
-        yield* this.#add(repository, "branch", shortRef(branch), { ref: branch });
-      }
-      if (tag !== undefined) yield* this.#add(repository, "tag", shortRef(tag), { ref: tag });
       this.#refs = {
-        branch: [...branches, ...remoteBranches].map(namedRef),
-        tag: sortedTags(versions).map(namedRef),
+        branch: [...versions.branches, ...versions.remoteBranches].map(namedRef),
+        tag: tags.map(namedRef),
         commit: [],
       };
+      this.#kinds = [
+        ...(branches.length > 0 ? (["branch"] as const) : []),
+        ...(tags.length > 0 ? (["tag"] as const) : []),
+      ];
+      yield* this.#addFirst(repository, "branch", branches);
+      yield* this.#addFirst(repository, "tag", tags);
       yield* this.#addHistory(repository.history(HEAD));
       while (this.#more && this.#refs.commit.length < 2) yield* this.#addHistory(this.#more);
       // The newest commit of the file has the text of HEAD.
@@ -120,14 +134,25 @@ export class Offers {
     },
   );
 
-  /** A version without a readable text is no reason to stop. */
+  /** The first one that has the file. */
+  readonly #addFirst = Effect.fnUntraced(
+    { self: this },
+    function* (repository: Repository, kind: Many, refs: readonly string[]) {
+      for (const ref of refs.slice(0, MOST_READS)) {
+        if (yield* this.#add(repository, kind, shortRef(ref), { ref })) return;
+      }
+    },
+  );
+
+  /** A version without a readable text is no reason to stop. Tells whether it has one. */
   #add(repository: Repository, kind: Kind, name: string, version: Version) {
     return readOlder(repository, kind, name, version).pipe(
       Effect.map((older) => {
         this.read = [...this.read, older];
         this.#onread();
+        return true;
       }),
-      Effect.ignore,
+      Effect.orElseSucceed(() => false),
     );
   }
 
@@ -135,6 +160,7 @@ export class Offers {
     this.read = [];
     this.#refs = { branch: [], tag: [], commit: [] };
     this.#more = undefined;
+    this.#kinds = [];
     this.openKind = undefined;
   }
 }

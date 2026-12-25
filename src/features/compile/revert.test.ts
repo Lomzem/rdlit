@@ -29,7 +29,13 @@ function toldBy(comparison: Comparison) {
 }
 
 /** Asks for a revert as the page does. */
-function revert(before: string, now: string, row: number, difference: number) {
+function revert(
+  before: string,
+  now: string,
+  row: number,
+  difference: number,
+  announced?: readonly string[],
+) {
   const { answer } = startReader();
   const comparison = comparedIn(answer, before, now);
   const reverting = comparison?.revertOf(row, difference);
@@ -44,13 +50,18 @@ function revert(before: string, now: string, row: number, difference: number) {
   const name = sheet.nameOf(declaration);
   const at = { own, type, user: sheet.span(node), name, around: sheet.around(declaration) };
   const known = { map: edit.map, bases: [edit.base], number: edit.map + 1, partial: false };
-  const result = answer({ ...known, changes: [], edits: [{ ...edit, at }] });
+  const result = answer({
+    ...known,
+    changes: [],
+    edits: [{ ...edit, at, ...(announced && { fields: ["A", ...announced] }) }],
+  });
   if ("refused" in result) return result.refused;
   if ("base" in result) return undefined;
   const changes = result.changes ?? [];
   return {
     also: reverting.also,
     nodes: edit.nodes.map((one) => sheet.path(one)),
+    fields: edit.fields,
     text: changes.reduce(
       (text, { from, to, insert }) => text.slice(0, from) + insert + text.slice(to),
       now,
@@ -79,6 +90,12 @@ describe("the text gets back", () => {
       `${all} P.A->reset = 5;`,
       all,
       `${type} r_t P @ 0; r_t Q @ 4; P.A->reset = 0x5;`,
+    ],
+    [
+      "the bits of a field",
+      `reg { ${FIELD} A[3:0]; ${FIELD} B[12:8]; } R;`,
+      `reg { ${FIELD} A[3:0]; ${FIELD} B[7:4]; } R;`,
+      `reg { ${FIELD} A[3:0]; ${FIELD} B[12:8]; } R;`,
     ],
     [
       "a register at its place in the container",
@@ -175,6 +192,31 @@ describe("a type has the value for more than one register", () => {
   });
 });
 
+const fields = (a: string, ...rest: readonly string[]) =>
+  top(`reg { ${[a, ...rest].map((one) => `${FIELD} ${one};`).join(" ")} } R;`);
+
+describe("the bits of a field that follow the ones before it", () => {
+  test.each<[string, string, string, string | undefined]>([
+    ["and take back their difference", fields("A[4]", "B[4]"), fields("A[8]", "B[4]"), "+ B"],
+    [
+      "up to the next one with a range",
+      fields("A[4]", "B[4]", "C", "D[31:28]", "E[27:24]"),
+      fields("A[8]", "B[4]", "C", "D[31:28]", "E[23:20]"),
+      "+ B, C",
+    ],
+    ["but only behind it", fields("A[4]", "B[4]"), fields("A[4]", "B[8]"), undefined],
+    ["but not with a range", fields("A[3:0]", "B[15:8]"), fields("A[7:0]", "B[15:8]"), undefined],
+  ])("move %s", (_name, before, now, also) => {
+    expect(revert(before, now, 0, 0)).toMatchObject({ also });
+  });
+
+  test("move without a word if nothing told it", () => {
+    const [before, now] = [fields("A[4]", "B[4]"), fields("A[8]", "B[4]")];
+    const result = revert(before, now, 0, 0, []);
+    expect(result).toBe("Also changes B");
+  });
+});
+
 function textAfter(text: string, all: readonly Step[]) {
   let last = text;
   for (const step of all) {
@@ -184,13 +226,23 @@ function textAfter(text: string, all: readonly Step[]) {
   return last;
 }
 
-/** The nodes that a change of the text gives another value. */
+/** The nodes that a change of the text gives another value, and the names of the fields. */
 function changedIn(before: string, now: string) {
   const comparison = comparedIn(startReader().answer, before, now);
-  return Array.from({ length: comparison?.size ?? 0 }, (_, row) => {
-    const node = comparison?.row(row).before ?? -1;
-    return comparison && node >= 0 ? [comparison.before.path(node)] : [];
-  }).flat();
+  const rows = Array.from({ length: comparison?.size ?? 0 }, (_, row) => comparison?.row(row));
+  const there = rows.flatMap((row) => (row && row.before >= 0 ? [row] : []));
+  return {
+    nodes: there.map((row) => comparison?.before.path(row.before) ?? ""),
+    fields: there
+      .filter(({ after }) => after >= 0)
+      .flatMap((row) =>
+        row.differences.flatMap((one) => {
+          const former =
+            one.before < 0 ? undefined : comparison?.before.field(row.before, one.before);
+          return (former ?? comparison?.fieldOf(row, one))?.name.split("[")[0] ?? [];
+        }),
+      ),
+  };
 }
 
 function placed(rows: readonly (readonly string[])[]) {
@@ -222,7 +274,8 @@ test("a revert takes its difference away, brings no other value, and changes wha
         const left = next ? toldBy(next).flat() : [];
         // What is new belongs to a node that was there.
         const isLone = /^\S+ (?:Added|Removed) -1 /u.test(key);
-        const changed = changedIn(now, result.text);
+        const { nodes: changed, fields: values } = changedIn(now, result.text);
+        expect(values.filter((name) => !result.fields.includes(name))).toEqual([]);
         expect(changed.filter((path) => !result.nodes.includes(path))).toEqual([]);
         if (!isLone) expect(result.nodes.filter((path) => !changed.includes(path))).toEqual([]);
         expect(left).not.toContain(key);

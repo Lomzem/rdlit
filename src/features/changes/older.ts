@@ -2,7 +2,9 @@ import { Effect } from "effect";
 import type { CommittedBase, Repository, Version } from "#features/base";
 import type { Base } from "#features/compile";
 
-export type Kind = "saved" | "head" | "branch" | "tag" | "commit" | "file" | "paste";
+/** In the order of the list. */
+export const KINDS = ["saved", "head", "branch", "tag", "commit", "file", "paste"] as const;
+export type Kind = (typeof KINDS)[number];
 
 /** An older text that the user can compare with. */
 export interface Older {

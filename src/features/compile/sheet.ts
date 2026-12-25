@@ -199,6 +199,18 @@ export class Sheet {
     return after;
   }
 
+  /** The fields whose bits follow from this one, because the text gives them none. */
+  fieldsBehind({ node, field }: Declaration): readonly number[] {
+    const { fieldStart, isRanged } = this.#columns;
+    const start = fieldStart[node] ?? 0;
+    const inText = Array.from({ length: this.fieldCount(node) }, (_, index) => index).toSorted(
+      (a, b) => this.fieldSpan(node, a).from - this.fieldSpan(node, b).from,
+    );
+    const after = inText.slice(inText.indexOf(field) + 1);
+    const end = after.findIndex((index) => isRanged[start + index] === 1);
+    return end < 0 ? after : after.slice(0, end);
+  }
+
   /** The nodes that start at an address. */
   atAddress(address: bigint): readonly number[] {
     const { address: addresses } = this.#columns;
@@ -288,10 +300,14 @@ export class Sheet {
 
   /** The hints for the fields of a register, each with the name of its field. */
   hintsOf(node: number) {
-    const { hints } = this.#columns;
+    const { hints, fieldStart } = this.#columns;
+    const start = fieldStart[node] ?? 0;
     return this.fields(node).flatMap(({ name }, index) => {
       const { from, to } = this.fieldSpan(node, index);
-      const inside = hints.filter((hint) => from <= hint.from && hint.from < to);
+      const inside = hints.filter(
+        (hint) =>
+          from <= hint.from && hint.from < to && (hint.fields?.includes(start + index) ?? true),
+      );
       return inside.map(({ fact }) => `${name} ${fact}`);
     });
   }

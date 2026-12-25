@@ -76,6 +76,8 @@ export interface Columns {
   readonly resetSourceId: Uint32Array;
   /** The enum of the field plus one, or 0. */
   readonly enumeration: Uint32Array;
+  /** 1 if the text says where the field is. Else it stands behind the field before it. */
+  readonly isRanged: Uint8Array;
   readonly enumStart: Uint32Array;
   readonly memberNameId: Uint32Array;
   readonly memberValueId: Uint32Array;

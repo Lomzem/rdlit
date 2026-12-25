@@ -41,6 +41,7 @@ addrmap top {\n${body}\n};\n`;
 
 const FIELD = "field { sw = rw; hw = r; }";
 const FIELD_REG = `reg { ${FIELD} A; }`;
+const FOLDER = `doc_group = '{"Port"};`;
 const LINES = (text: string) => `reg { desc = "${text}"; ${FIELD} A; } R;`;
 const INNER = `regfile { ${FIELD_REG} X; } inner[2] += 0x10;`;
 const REG = `reg { ${FIELD} A[7:0] = 1; ${FIELD} B[15:8] = 0; }`;
@@ -122,6 +123,15 @@ describe("the differences between two texts", () => {
         ["F.R1", "!Address 0x0000_0008 → 0x0000_010C"],
       ],
     ],
+    [
+      "two registers with one name in two folders",
+      `regfile { ${FOLDER} ${REG} R; } F; regfile { ${FOLDER} ${REG} R; } G;`,
+      `regfile { ${FOLDER} ${REG.replace("= 1", "= 2")} R; } F; regfile { ${FOLDER} ${REG.replace("= 1", "= 3")} R; } G;`,
+      [
+        ["F.R", "Reset.A 0x1 → 0x2"],
+        ["G.R", "Reset.A 0x1 → 0x3"],
+      ],
+    ],
     ["a signal", `${REG} R;`, `${REG} R; signal {} reset_n;`, [["reset_n", "Added — → reset_n"]]],
     [
       "a folder that the map does not show as a container",
@@ -135,6 +145,22 @@ describe("the differences between two texts", () => {
   ])("%s", (_name, before, after, rows) => {
     expect(rowsOf(map(before), map(after))).toEqual(rows);
   });
+});
+
+const twin = (name: string) => `regfile { ${FOLDER} ${REG} R; } ${name};`;
+
+test("each row has a key of its own", () => {
+  const [before, after] = [`${twin("F")} ${twin("G")}`, `${REG} Z @ 0x100;`].map(map);
+  const comparison = compared(before ?? "", after ?? "");
+  const rows = Array.from({ length: comparison?.size ?? 0 }, (_, row) => row);
+  expect(rows.length).toBeGreaterThan(1);
+  expect(rows.map((row) => comparison?.find(comparison.key(row)))).toEqual(rows);
+});
+
+test("a register that lost its upper half shows the bits of both", () => {
+  const wide = `reg { regwidth = 64; ${FIELD} A[7:0]; ${FIELD} B[63:32]; } R;`;
+  const row = compared(map(wide), map(`reg { ${FIELD} A[7:0]; } R;`))?.row(0);
+  expect(row?.width).toBe(64);
 });
 
 test("a map with an error can differ in more than the rows tell", () => {

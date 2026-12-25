@@ -1,5 +1,6 @@
 import type {
   Analysis,
+  Diagnostic,
   FieldInstance,
   Instance,
   Project,
@@ -73,6 +74,7 @@ const FIELD_COLUMNS = [
   "typeNameId",
   "resetSourceId",
   "enumeration",
+  "isRanged",
   ...SPANS,
 ] as const;
 
@@ -117,6 +119,8 @@ function spansIn(map: PlacedMap, instance: Instance) {
   };
 }
 
+const RANGE = /^[^[=]*\[[^\]]*:/u;
+
 class Packer {
   readonly #map: PlacedMap;
   readonly #text: string;
@@ -138,6 +142,12 @@ class Packer {
   #isPlaced(node: Node) {
     const place = this.#map.source(node)?.range;
     return place !== undefined && this.#text.slice(place.start, place.end).includes("@");
+  }
+
+  /** `A[4]` tells only the width. */
+  #isRanged(field: FieldInstance) {
+    const place = this.#map.source(field)?.range;
+    return place !== undefined && RANGE.test(this.#text.slice(place.start, place.end));
   }
 
   add(node: Node, around: Around) {
@@ -212,6 +222,7 @@ class Packer {
     this.#fieldInstances.push(field);
     this.#fields.add({
       ...spansIn(this.#map, field),
+      isRanged: Number(this.#isRanged(field)),
       nameId: words.text(field.name + dimensionsOf(field)),
       msb: fromLsb(field.msb),
       lsb: fromLsb(field.lsb),
@@ -394,13 +405,13 @@ interface Facts {
   readonly notes: Columns["notes"];
   /** The names that assignments from elsewhere refer to, in the order of the text. */
   readonly assigned: readonly number[];
-  readonly hints: Columns["hints"];
+  readonly diagnostics: readonly Diagnostic[];
 }
 
-const NO_FACTS: Facts = { toolPlaces: [], notes: [], assigned: [], hints: [] };
+const NO_FACTS: Facts = { toolPlaces: [], notes: [], assigned: [], diagnostics: [] };
 
 /** Buffers of their own, because the page takes them away. */
-function columnsOf(packing: Packing, { toolPlaces, notes, assigned, hints }: Facts): Columns {
+function columnsOf(packing: Packing, { toolPlaces, notes, assigned, diagnostics }: Facts): Columns {
   const { nodes, fields, addresses, strides, searches, nodeInstances, words } = packing;
   return {
     ...words.finish(),
@@ -412,7 +423,10 @@ function columnsOf(packing: Packing, { toolPlaces, notes, assigned, hints }: Fac
     stride: strides.slice(),
     ...shiftsOf(toolPlaces, nodeInstances),
     notes,
-    hints,
+    hints: hintsOf(diagnostics, {
+      fields: packing.fieldInstances,
+      starts: fields.get("placeFrom"),
+    }),
     count: new Uint32Array(nodes.get("count")),
     dimensionsId: new Uint32Array(nodes.get("dimensionsId")),
     width: new Uint32Array(nodes.get("width")),
@@ -442,6 +456,7 @@ function columnsOf(packing: Packing, { toolPlaces, notes, assigned, hints }: Fac
     fieldAssigned: countIn(assigned, fields.get("placeFrom"), fields.get("placeTo")),
     resetSourceId: new Uint32Array(fields.get("resetSourceId")),
     enumeration: new Uint32Array(fields.get("enumeration")),
+    isRanged: new Uint8Array(fields.get("isRanged")),
     fieldFrom: new Uint32Array(fields.get("from")),
     fieldTo: new Uint32Array(fields.get("to")),
     fieldTypeFrom: new Uint32Array(fields.get("typeFrom")),
@@ -485,7 +500,7 @@ export function packedOf(
     toolPlaces,
     notes: notesOf(diagnostics),
     assigned: assignedNames(project, analysis),
-    hints: hintsOf(diagnostics),
+    diagnostics,
   };
   const text = project.documents[0]?.text ?? "";
   // The names in a map with errors can repeat, and then a place does not tell a statement.

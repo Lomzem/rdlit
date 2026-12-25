@@ -26,6 +26,7 @@ export interface ChangedRow {
   readonly before: number;
   readonly after: number;
   readonly name: string;
+  /** The larger one of both. */
   readonly width: number;
   readonly differences: readonly Difference[];
 }
@@ -69,8 +70,10 @@ export class Comparison {
 
   /** Names a row in this comparison and in later ones. A removed register can have a new namesake. */
   key(row: number) {
-    const { rowAfter, rowTitleId } = this.#columns;
-    return `${(rowAfter[row] ?? -1) < 0 ? "-" : "+"}${textAt(this.#columns, rowTitleId[row])}`;
+    const { rowBefore, rowAfter, rowTitleId } = this.#columns;
+    const [before, after] = [rowBefore[row] ?? -1, rowAfter[row] ?? -1];
+    if (after >= 0) return `+${this.after.path(after)}`;
+    return `-${before < 0 ? textAt(this.#columns, rowTitleId[row]) : this.before.path(before)}`;
   }
 
   /** The row with this key, or -1. */
@@ -91,7 +94,11 @@ export class Comparison {
     const { rowBefore, rowAfter, rowTitleId, rowStart } = this.#columns;
     const [before, after] = [rowBefore[row] ?? -1, rowAfter[row] ?? -1];
     const [start, end] = [rowStart[row] ?? 0, rowStart[row + 1] ?? 0];
-    const width = after < 0 ? this.before.width(before) : this.after.width(after);
+    // The bits that a narrower register lost have a column too.
+    const width = Math.max(
+      before < 0 ? 0 : this.before.width(before),
+      after < 0 ? 0 : this.after.width(after),
+    );
     return {
       before,
       after,

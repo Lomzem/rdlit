@@ -89,13 +89,20 @@ function readProject(
   return { packed: shows ? packedOf(project, value, previous) : undefined, issues };
 }
 
+interface Opened {
+  readonly text: string;
+  readonly project: Project;
+}
+
 /** Reads and changes each text of one document. A project keeps its map, so none is read twice. */
 export function startReader() {
   let text = "";
   const versions = new Versions();
   /** The last map without errors. */
   let last: Packed | undefined;
-  let known: { readonly text: string; readonly project: Project } | undefined;
+  let known: Opened | undefined;
+  /** The text that came as a whole, and later the last base. A last save is most often one of both. */
+  let whole: Opened | undefined;
 
   /** A text that the library does not take gives its reason. */
   function open() {
@@ -145,18 +152,22 @@ export function startReader() {
       partial: request.partial,
       previous: last,
     });
+    if ("text" in request) whole = known;
     if (packed && issues.length === 0) last = packed;
     return { shown: packed && versions.show(request.number, packed), issues };
   }
 
   function readBase({ base, text: older, map }: BaseRequest): BaseReading {
+    const same = [known, whole].find((one) => one?.text === older);
+    if (same) whole = same;
     const openOlder = () => {
+      if (same) return same.project;
       const opened = openSource(older, { previous: known?.project });
       return opened.ok ? opened.value : opened.error.message;
     };
     const { packed, issues } = readProject(older, openOlder, {
       partial: false,
-      previous: undefined,
+      previous: same && last,
     });
     const compared = packed ? versions.add(base, packed, map) : [];
     return { base, columns: packed?.columns, issues, compared };

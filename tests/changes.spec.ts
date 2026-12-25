@@ -192,6 +192,106 @@ test("HEAD of a repository stays the base after a new commit, with its new text"
   rmSync(disk, { recursive: true });
 });
 
+function inFolders(one: number, other: number) {
+  const type = "property doc_group { type = string[]; component = reg | regfile; };\n";
+  const [first, second] = [one, other].map(
+    (reset, at) => `regfile { doc_group = '{"Port"}; ${register("CTRL", 0, { reset })} } P${at};`,
+  );
+  return type + map(first ?? "", second ?? "");
+}
+
+function withAccess(sw: string, hw: string) {
+  return map(`reg { field { sw = ${sw}; hw = ${hw}; } busy[0:0]; } R @ 0;`);
+}
+
+test("the branches and the tags stay if the likely one has no such file", async ({ page }) => {
+  const disk = scratch("versions");
+  const git = Git.init(disk);
+  git.commit({ "other.rdl": OLD });
+  git.run("branch", "empty");
+  git.run("tag", "v9");
+  git.commit({ "chip.rdl": OLD });
+  git.run("tag", "v1");
+  await start(page);
+  await dropFrom(page, disk, "chip.rdl");
+  await registerIn(page, "R0").waitFor();
+  await page.keyboard.press("c");
+  await page.getByRole("button", { name: "Compare with" }).click();
+  await chooseHead(page, disk);
+  await page.getByRole("button", { name: "Compare with" }).click();
+  await expect(page.getByRole("button", { name: "Tag v1" })).toBeVisible();
+  await page.getByRole("button", { name: "Other Tag" }).click();
+  await expect(page.getByRole("button", { name: "v9" })).toBeVisible();
+  await page.getByRole("button", { name: "Branch —" }).click();
+  await page.getByRole("button", { name: "empty" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "empty" })).toBeVisible();
+  rmSync(disk, { recursive: true });
+});
+
+test("two changed registers with one name in two folders each open", async ({ page }) => {
+  await open(page, inFolders(0, 0));
+  await replaceText(page, inFolders(1, 2));
+  await page.keyboard.press("c");
+  for (const [name, now] of [
+    ["P0.CTRL", "0x1"],
+    ["P1.CTRL", "0x2"],
+  ] as const) {
+    await change(page, name).click();
+    await expect(change(page, name)).toHaveAttribute("aria-expanded", "true");
+    await expect(page.locator(".details")).toContainText(now);
+  }
+});
+
+test("a register of 32 bits that had 64 has its lost field in view", async ({ page }) => {
+  const field = "field { sw = rw; hw = r; }";
+  await open(page, map(`reg { regwidth = 64; ${field} LO[7:0]; ${field} HI[63:32]; } R @ 0;`));
+  await replaceText(page, map(`reg { ${field} LO[7:0]; } R @ 0;`));
+  await page.keyboard.press("c");
+  const row = change(page, "R");
+  const bounds = await row.boundingBox();
+  const marks = row.locator("[style*=--from]");
+  await expect(marks.first()).toBeVisible();
+  for (const mark of await marks.all()) {
+    const { x = 0, width = 0 } = (await mark.boundingBox()) ?? {};
+    expect(x).toBeGreaterThanOrEqual(bounds?.x ?? 0);
+    expect(x + width).toBeLessThanOrEqual((bounds?.x ?? 0) + (bounds?.width ?? 0) + 1);
+  }
+});
+
+test("both accesses of one field have one name", async ({ page }) => {
+  await open(page, withAccess("rw", "r"));
+  await replaceText(page, withAccess("r", "rw"));
+  await page.keyboard.press("c");
+  expect((await changes(page))[0]?.match(/Access busy/gu)).toHaveLength(1);
+});
+
+test("the first Escape closes the changes, and the chosen registers stay", async ({ page }) => {
+  await openChanged(page);
+  await registerIn(page, "R1").focus();
+  await page.keyboard.press("Space");
+  const chosen = page.getByRole("group", { name: "Command" });
+  await expect(chosen).toBeVisible();
+  await page.keyboard.press("c");
+  await expect(change(page, "R1")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(change(page, "R1")).toHaveCount(0);
+  await expect(chosen).toContainText("1");
+});
+
+test("the changes take their keys while the map behind them asks something", async ({ page }) => {
+  await openChanged(page);
+  await registerIn(page, "R1").focus();
+  await page.keyboard.press("n");
+  await expect(box(page, "Register name")).toBeFocused();
+  await page.getByRole("button", { name: "Changes" }).click();
+  await page.keyboard.press("b");
+  await expect(change(page, "R1")).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(change(page, "R1")).toHaveCount(0);
+  await expect(box(page, "Register name")).toBeVisible();
+});
+
 test("an older text with an error shows where it is, and compares nothing", async ({ page }) => {
   await openChanged(page);
   await page.keyboard.press("c");

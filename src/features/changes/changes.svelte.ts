@@ -3,7 +3,7 @@ import type { Base, Reviewed, Reverting, Settle } from "#features/compile";
 import { canChooseRepository } from "#features/base";
 import { Choice } from "./choice.svelte.ts";
 import type { Many, Named } from "./offers.svelte.ts";
-import type { Kind, Older } from "./older.ts";
+import { KINDS, type Kind, type Older } from "./older.ts";
 import { Review } from "./review.svelte.ts";
 import { Undoing } from "./undoing.svelte.ts";
 
@@ -38,6 +38,7 @@ export interface Offer {
   readonly detail: string;
   /** The text, once the page has it. */
   readonly older: Older | undefined;
+  /** Without a text of a branch or a tag, this shows all of them. */
   readonly choose: () => void;
   /** Shows the other versions of its kind, if there are any. */
   readonly toggle: (() => void) | undefined;
@@ -119,12 +120,21 @@ export class Changes {
         toggle: offers.isLong(kind) ? () => offers.toggle(kind) : undefined,
       };
     });
-    const hasHead = versions.some(({ kind }) => kind === "head");
-    if (!this.#host.file() || !canChooseRepository || hasHead) return listed;
+    const isListed = (kind: Kind) => versions.some((older) => older.kind === kind);
+    const others = offers.kinds
+      .filter((kind) => !isListed(kind))
+      .map((kind): Offer => {
+        const toggle = () => offers.toggle(kind);
+        return { kind, detail: "—", older: undefined, choose: toggle, toggle };
+      });
+    const all = [...listed, ...others].toSorted(
+      (one, other) => KINDS.indexOf(one.kind) - KINDS.indexOf(other.kind),
+    );
+    if (!this.#host.file() || !canChooseRepository || isListed("head")) return all;
     const choose = () =>
       this.#choose(() => (repository ? this.choice.allow() : this.choice.openRepository()));
     const detail = repository ? "Allow…" : "Folder…";
-    return [...listed, { kind: "head", detail, older: undefined, choose, toggle: undefined }];
+    return [...all, { kind: "head", detail, older: undefined, choose, toggle: undefined }];
   });
 
   #choose(run: () => void) {

@@ -80,3 +80,28 @@ test("the map has the registers with their addresses, arrays and fields", async 
     { name: "value", msb: 7, lsb: 0, software: "rw", hardware: "r", reset: 5n },
   ]);
 });
+
+test("the loaded text is a base without a second reading, and with the same answer", () => {
+  const field = "field { sw = rw; hw = r; }";
+  const register = (_: unknown, i: number) => `reg { ${field} A[7:0] = 1; } R${i} @ ${i * 4};\n`;
+  const text = `addrmap top {\n${Array.from({ length: 1500 }, register).join("")}};\n`;
+  const at = text.indexOf("= 1") + 2;
+  const change = { from: at, to: at + 1, insert: "2" };
+  const later = { number: 2, partial: false, map: 1, bases: [] };
+
+  const { answer } = startReader();
+  answer({ text, number: 1, partial: false, map: undefined, bases: [] });
+  answer({ ...later, changes: [change] });
+  const other = startReader();
+  other.answer({ ...later, text: `${text.slice(0, at)}2${text.slice(at + 1)}` });
+
+  const asked = { base: 1, text, map: 2, bases: [1] };
+  const start = performance.now();
+  const kept = answer(asked);
+  const between = performance.now();
+  const again = other.answer(asked);
+  const comparedIn = (one: typeof again) => ("base" in one ? one.compared : undefined);
+  expect(comparedIn(kept)?.[0]?.comparison.rowAfter).toHaveLength(1);
+  expect(comparedIn(kept)).toEqual(comparedIn(again));
+  expect((between - start) * 2).toBeLessThan(performance.now() - between);
+});
