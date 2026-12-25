@@ -151,7 +151,7 @@ export function change(
   const packed = packedOf(step.project, analysis, previous);
   if (isRevert) return { project: step.project, analysis, changes, packed };
   const stray = before.value.status !== "failed" && strayOf(before.value.map, analysis.map, edits);
-  if (stray) return `Also moves ${stray}`;
+  if (stray) return stray;
   const sheet = new Sheet(packed.columns);
   if (!edits.every((edit) => hasEffect(edit, sheet, changes))) return "Set elsewhere";
   return { project: step.project, analysis, changes, packed };

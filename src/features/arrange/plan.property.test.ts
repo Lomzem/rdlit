@@ -2,15 +2,30 @@ import { expect, test } from "bun:test";
 import { Effect } from "effect";
 import { array, asyncProperty, assert, integer, nat, tuple, uniqueArray } from "fast-check";
 import { textOf as wordsOf, type Sheet } from "#features/compile";
+import { addressText } from "#features/edit";
 import { nodeNamed, nodesOf, sheetOf, startSheets } from "../../../tests/support/sheet.ts";
 import { edited, movedBetween } from "../../../tests/support/edited.ts";
-import { destinationsOf, freeAddress, movesFor, planDeletion, planMove } from "./plan.ts";
+import {
+  destinationsOf,
+  firstAddress,
+  firstOf,
+  freeOffset,
+  parseRegister,
+  planDeletion,
+  planMove,
+} from "./plan.ts";
 
 const REG = "reg { field { sw = rw; hw = r; } value[8] = 0x5; }";
 
 /** A register at each of these words. */
 function textOf(words: readonly number[]) {
   return `addrmap top {\n${words.map((word) => `${REG} R${word} @ ${word * 4};`).join("\n")}\n};`;
+}
+
+/** Moves some registers by a distance. */
+function movedBy(sheet: Sheet, nodes: readonly number[], distance: bigint) {
+  const address = sheet.address(firstOf(sheet, nodes)) + distance;
+  return planMove(sheet, nodes, { address, elementOf: () => 0 });
 }
 
 const words = uniqueArray(nat(24), { minLength: 1, maxLength: 12 });
@@ -21,7 +36,7 @@ function checkMove(sheet: Sheet, mask: number, shift: number) {
   const nodes = nodesOf(sheet);
   const chosen = nodes.filter((node) => node === mask % nodes.length || (mask >> node) % 2 === 1);
   const distance = BigInt(shift * 4);
-  const plan = planMove(sheet, chosen, distance);
+  const plan = movedBy(sheet, chosen, distance);
   if (typeof plan === "string") {
     expect(chosen.some((node) => sheet.address(node) + distance < 0n)).toBe(true);
     return;
@@ -55,11 +70,11 @@ test("a move cannot push an array or go below its container", async () => {
   const sheet = await sheetOf(
     `addrmap top { ${REG} A @ 0x0; ${REG} B[4] @ 0x10; regfile { ${REG} C; } F @ 0x100; };`,
   );
-  expect(planMove(sheet, [nodeNamed(sheet, "A")], 0x14n)).toBe("In use by B");
-  expect(planMove(sheet, [nodeNamed(sheet, "A")], 0x2n)).toBe("Align to 4 bytes");
-  expect(planMove(sheet, [nodeNamed(sheet, "C")], -4n)).toBe("Min 0x0000_0100");
-  expect(freeAddress(sheet, nodeNamed(sheet, "A"))).toBe(4n);
-  expect(freeAddress(sheet, nodeNamed(sheet, "B"))).toBe(0x20n);
+  expect(movedBy(sheet, [nodeNamed(sheet, "A")], 0x14n)).toBe("In use by B");
+  expect(movedBy(sheet, [nodeNamed(sheet, "A")], 0x2n)).toBe("Align to 4 bytes");
+  expect(movedBy(sheet, [nodeNamed(sheet, "C")], -4n)).toBe("Min 0x0000_0100");
+  expect(freeOffset(sheet, nodeNamed(sheet, "A"))).toBe(4n);
+  expect(freeOffset(sheet, nodeNamed(sheet, "B"))).toBe(0x20n);
 });
 
 test("a new register stays clear of the bytes after the last element of an array", async () => {
@@ -67,7 +82,7 @@ test("a new register stays clear of the bytes after the last element of an array
     reg { field { sw = rw; } a[8]; } A[2] @ 0x0 += 0x10;
     reg { field { sw = rw; } a[8]; } B @ 0x40;
   };`);
-  expect(freeAddress(sheet, nodeNamed(sheet, "A"))).toBe(0x20n);
+  expect(freeOffset(sheet, nodeNamed(sheet, "A"))).toBe(0x20n);
 });
 
 test("a register in an array without a row takes only its own bytes", async () => {
@@ -79,7 +94,7 @@ test("a register in an array without a row takes only its own bytes", async () =
     } TIMER[8] @ 0x0 += 0x20; };`);
   const load = nodeNamed(sheet, "LOAD");
   expect(sheet.extent(load)).toBe(4n);
-  expect(planMove(sheet, [load], 4n)).toMatchObject({ count: 0 });
+  expect(movedBy(sheet, [load], 4n)).toMatchObject({ count: 0 });
   expect(destinationsOf(sheet, [])).toMatchObject([{ path: "Timer", from: 0n, to: 0xebn }]);
 });
 
@@ -88,10 +103,16 @@ async function addBehind(text: string, path: string) {
   let announced = "";
   const result = await edited(text, (sheet, declared) => {
     const node = sheet.nodeAt(path);
-    const address = freeAddress(sheet, node);
-    const { label, told } = movesFor(sheet, node, address);
+    const first = firstAddress(sheet, node, () => 0);
+    const address = typeof first === "string" ? first : addressText(first);
+    const added = parseRegister(sheet, node, { name: "NEW", address, elementOf: () => 0 });
+    if ("wrong" in added) {
+      expect(added.error).toBe("");
+      return [];
+    }
+    const { offset, also } = added;
+    const { label, told } = also;
     announced = wordsOf(label);
-    const offset = address - sheet.address(sheet.parent(node));
     const place = declared({ node, field: -1 });
     return [{ kind: "addRegister", at: place, name: "NEW", offset, also: told }];
   });
@@ -122,7 +143,7 @@ test("a deletion tells what moves into the place", async () => {
   const text = `addrmap top {\n  ${REG} A;\n  ${REG} B;\n  ${REG} C @ 0x10;\n};\n`;
   const result = await edited(text, (sheet, declared) => {
     const plan = planDeletion(sheet, [sheet.nodeAt("A")]);
-    if ("last" in plan) return [];
+    if (typeof plan === "string" || "last" in plan) return [];
     expect(wordsOf(plan.also.label)).toBe("+ B");
     const place = declared({ node: plan.nodes[0] ?? -1, field: -1 });
     return [{ kind: "delete", at: place, also: plan.also.told }];

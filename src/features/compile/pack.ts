@@ -36,6 +36,8 @@ import {
   type PlacedMap,
 } from "./instances.ts";
 import { withoutComments } from "./strings.ts";
+import { withUnseen } from "./unseen.ts";
+import { newWidths } from "./new-width.ts";
 import { cutBetween, isKept, Rows, Table, type Cut, type Gap } from "./table.ts";
 import { Vocabulary } from "./vocabulary.ts";
 import { countIn, searchOf, shiftsOf, spansOf } from "./whole.ts";
@@ -61,6 +63,7 @@ const NODE_COLUMNS = [
   "isStrided",
   "unit",
   "fit",
+  "alignment",
   "nameEnd",
   "folderEnd",
   "digitsEnd",
@@ -169,6 +172,11 @@ function spanOf(node: Node) {
   return (node.stride ?? node.size) * BigInt(countOf(node) - 1) + node.size;
 }
 
+function widthOf(node: Node) {
+  if (node.kind === "reg") return node.regWidth;
+  return node.kind === "mem" ? Number((node.size * 8n) / node.memEntries) : 0;
+}
+
 class Packer {
   readonly #map: PlacedMap;
   readonly #text: string;
@@ -227,6 +235,7 @@ class Packer {
     const fields = isRegister
       ? children.filter(isField).toSorted((a, b) => first * (a.msb - b.msb))
       : [];
+    const allocation = allocationIn(node, around.allocation);
     const words = this.#words;
     const found = isRegister
       ? [packed(name), packed(folder), digitsOf(address).toLowerCase()].map((part) => part + BREAK)
@@ -242,7 +251,7 @@ class Packer {
       count: countOf(node),
       // A container names its own elements, and a register all the elements around it.
       dimensionsId: words.text(isRegister ? dimensions : dimensionsOf(node)),
-      width: isRegister ? node.regWidth : 0,
+      width: widthOf(node),
       msb0: Number(msb0),
       folderId: words.text(folder),
       flat: Number(flat),
@@ -251,6 +260,7 @@ class Packer {
       ownId: words.text(ownOf(this.#map, node, NODE_SETTINGS)),
       typeNameId: words.text(namedType(node)),
       ...this.#placeOf(node, around.allocation),
+      alignment: allocation.alignment,
       nameEnd,
       folderEnd: nameEnd + folderEnd,
       digitsEnd: nameEnd + folderEnd + digitsEnd,
@@ -275,7 +285,7 @@ class Packer {
       stride: flat ? stride : undefined,
       msb0,
       top: around.top,
-      allocation: allocationIn(node, around.allocation),
+      allocation,
     };
     for (const child of children.filter(isNode)) this.add(child, inner);
     this.#nodes.set("end", index, this.#nodes.length);
@@ -475,14 +485,23 @@ interface Facts {
   /** The names that assignments from elsewhere refer to, in the order of the text. */
   readonly assigned: readonly number[];
   readonly diagnostics: readonly Diagnostic[];
+  /** Where the text defines the map of the file, or -1. */
+  readonly start: number;
 }
 
-const NO_FACTS: Facts = { toolPlaces: [], notes: [], assigned: [], diagnostics: [] };
+const NO_FACTS: Facts = {
+  toolPlaces: [],
+  notes: [],
+  assigned: [],
+  diagnostics: [],
+  start: -1,
+};
 
 /** Buffers of their own, because the page takes them away. */
-function columnsOf(packing: Packing, { toolPlaces, notes, assigned, diagnostics }: Facts): Columns {
+function columnsOf(packing: Packing, facts: Facts): Columns {
   const { nodes, fields, sizes, searches, nodeInstances, words } = packing;
-  return {
+  const { toolPlaces, notes, assigned, diagnostics, start } = facts;
+  return withUnseen(packing.text, {
     ...words.finish(),
     kind: new Uint8Array(nodes.get("kind")),
     parent: new Int32Array(nodes.get("parent")),
@@ -510,6 +529,11 @@ function columnsOf(packing: Packing, { toolPlaces, notes, assigned, diagnostics 
     isStrided: new Uint8Array(nodes.get("isStrided")),
     unit: new Uint32Array(nodes.get("unit")),
     fit: new Uint8Array(nodes.get("fit")),
+    unseenEnd: new Uint32Array(),
+    alignment: new Uint32Array(nodes.get("alignment")),
+    topAlignment: packing.top?.around.allocation.alignment ?? 1,
+    isBridge: packing.top?.around.allocation.isBridge ?? false,
+    newWidth: newWidths(packing.text, [start, ...nodes.get("typeFrom")]),
     nodeFrom: new Uint32Array(nodes.get("from")),
     nodeTo: new Uint32Array(nodes.get("to")),
     typeFrom: new Uint32Array(nodes.get("typeFrom")),
@@ -534,7 +558,7 @@ function columnsOf(packing: Packing, { toolPlaces, notes, assigned, diagnostics 
     fieldTypeTo: new Uint32Array(fields.get("typeTo")),
     ...spansOf(nodes, fields),
     ...searchOf(sizes.address, searches, nodes),
-  };
+  });
 }
 
 /** The columns of a map with the instances behind them, which cannot leave the Worker. */
@@ -567,11 +591,14 @@ export function packedOf(
   previous?: Packed,
 ): Packed {
   const { map, diagnostics, toolPlaces } = analysis;
+  const [root] = map.roots;
+  const definition = root?.kind === "addrmap" ? map.definition(root) : undefined;
   const facts = {
     toolPlaces,
     notes: notesOf(diagnostics),
     assigned: assignedNames(project, analysis),
     diagnostics,
+    start: definition?.range.start ?? -1,
   };
   const text = project.documents[0]?.text ?? "";
   // The names in a map with errors can repeat, and then a place does not tell a statement.

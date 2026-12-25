@@ -11,7 +11,7 @@ test("new bits stay in the register, clear of other fields and wide enough for t
     `addrmap top { reg { ${FIELD} HIGH[11:8] = 0xA; ${FIELD} LOW[3:0] = 0x3; } R; };`,
   );
   const node = nodeNamed(sheet, "R");
-  const register = { node, name: "R", address: 0n, shift: 0n, fields: sheet.fields(node) };
+  const register = { node, name: "R", address: 0n, elementOf: () => 0, fields: sheet.fields(node) };
   const bits = (text: string) => trialOf(sheet, register, { field: 0, key: "bits" }, text);
   expect(["10:8", "11:3", "32:29", "8:11"].map((text) => bits(text).error)).toEqual([
     "Reset exceeds 0x7",
@@ -42,7 +42,7 @@ async function typed(text: string, path: string, key: BoxKey, value: string) {
     const node = sheet.nodeAt(isField ? around.toReversed().join(".") : path);
     const fields = sheet.fields(node);
     const field = isField ? fields.findIndex((one) => one.name === name) : -1;
-    const register = { node, name, address: sheet.address(node), shift: 0n, fields };
+    const register = { node, name, address: sheet.address(node), elementOf: () => 0, fields };
     const { assignment, also } = trialOf(sheet, register, { field, key }, value);
     if (!assignment) return [];
     announced = textOf(also ?? []);
@@ -139,24 +139,31 @@ test("an address that would put a register onto another one stays in the box", a
   const sheet = await sheetOf(text);
   const errorFor = (name: string, value: string) => {
     const node = nodeNamed(sheet, name);
-    const register = { node, name, address: sheet.address(node), shift: 0n, fields: [] };
+    const register = { node, name, address: sheet.address(node), elementOf: () => 0, fields: [] };
     return trialOf(sheet, register, { field: -1, key: "address" }, value).error;
   };
   expect(errorFor("B", "")).toBe("In use");
   const behind = await sheetOf(top(`${R} A;`, `${R} B;`, `${R} C @ 0x8;`));
   const node = nodeNamed(behind, "A");
-  const register = { node, name: "A", address: 0n, shift: 0n, fields: [] };
+  const register = { node, name: "A", address: 0n, elementOf: () => 0, fields: [] };
   expect(trialOf(behind, register, { field: -1, key: "address" }, "0x4").error).toBe(
     "B overlaps C",
   );
 });
 
-test("the address in the label counts what the edit adds to the containers before it", async () => {
+test("an address that the container cannot have after the edit stays in the box", async () => {
   const sheet = await sheetOf(top(...PORTS));
   const node = sheet.nodeAt("P1.B");
-  const register = { node, name: "B", address: 0xcn, shift: 0n, fields: [] };
-  const trial = trialOf(sheet, register, { field: -1, key: "address" }, "0x10");
-  expect(trial).toMatchObject({ note: "0x0000_0018", also: [{ text: "+ " }, { text: "P1" }] });
-  const { after } = await typed(top(...PORTS), "P1.B", "address", "0x10");
+  const register = { node, name: "B", address: 0xcn, elementOf: () => 0, fields: [] };
+  const trial = (text: string) => trialOf(sheet, register, { field: -1, key: "address" }, text);
+  // Each step for `B` makes `P0` larger, so `P1` moves with it.
+  expect(trial("0x10").error).toBe("Next 0x0000_0018");
+  expect(trial("0x4").error).toBe("In use");
+  expect(trial("0x18")).toMatchObject({
+    note: "0x0000_0018",
+    also: [{ text: "+ " }, { text: "P1" }],
+    assignment: { offset: 8n },
+  });
+  const { after } = await typed(top(...PORTS), "P1.B", "address", "0x18");
   expect(after?.address(after.nodeAt("P1.B"))).toBe(0x18n);
 });

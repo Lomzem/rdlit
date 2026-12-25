@@ -3,6 +3,7 @@ import {
   type Declaration,
   type Declared,
   type EditRefused,
+  type ElementOf,
   type Field,
   type MapEdit,
   type PropertyValue,
@@ -25,8 +26,8 @@ import {
 export interface EditHost {
   readonly sheet: () => Sheet | undefined;
   readonly selected: () => Declaration | undefined;
-  /** The address of a register with the open elements around it. */
-  readonly addressOf: (node: number) => bigint;
+  /** The open element of a container. */
+  readonly elementOf: ElementOf;
   /** Whether the selected register shows its boxes. */
   readonly isOpen: () => boolean;
   /** Whether the document takes edits. */
@@ -105,12 +106,13 @@ export class Editing {
   readonly #committed = $derived.by((): Register | undefined => {
     const sheet = this.#host.sheet();
     const node = this.#node;
+    const { elementOf } = this.#host;
     if (!sheet || node < 0) return undefined;
     let register: Register = {
       node,
       name: sheet.name(node),
-      address: this.#host.addressOf(node),
-      shift: this.#host.addressOf(node) - sheet.address(node),
+      address: sheet.addressIn(node, elementOf),
+      elementOf,
       fields: sheet.fields(node),
     };
     for (const sent of this.#sent) {

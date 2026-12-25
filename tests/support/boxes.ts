@@ -53,7 +53,7 @@ export const startBoxes = Effect.fnUntraced(function* (document: Editable, { onE
   const editing: Editing = new Editing({
     sheet: () => shown.sheet,
     selected: () => shown.selected,
-    addressOf: (node) => shown.sheet?.address(node) ?? 0n,
+    elementOf: () => 0,
     isOpen: () => true,
     canEdit: () => true,
     declared: (declaration) => compiler.declared(declaration),
@@ -77,7 +77,7 @@ export const startBoxes = Effect.fnUntraced(function* (document: Editable, { onE
       cursor.choose(nodes);
       shown.chosen = cursor.chosen;
     },
-    addressOf: (node) => shown.sheet?.address(node) ?? 0n,
+    elementOf: () => 0,
     declared: (declaration) => compiler.declared(declaration),
     change,
     select: (node) => {

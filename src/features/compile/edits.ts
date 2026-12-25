@@ -39,7 +39,7 @@ export type PropertyValue =
 
 /** An edit that can move other things. */
 interface Moving {
-  /** What else moves, as the page told the user. The Worker refuses an edit that moves more. */
+  /** What else moves, as the page told the user. The Worker refuses an edit that does it otherwise. */
   readonly also?: readonly Told[];
 }
 
@@ -51,6 +51,8 @@ export type MapEdit =
       readonly kind: "offset";
       readonly at: Declared;
       readonly offset: bigint | undefined;
+      /** The offset that the page told if the text gives none. */
+      readonly follows?: bigint;
     })
   | (Moving & {
       readonly kind: "bits";
@@ -86,6 +88,8 @@ export type MapEdit =
       readonly at: Declared | undefined;
       readonly name: string;
       readonly offset: bigint;
+      /** Its bits, if they are others than those of all new registers there. */
+      readonly width?: number;
     })
   /** Sets properties of this instance alone, and not of its type. */
   | {
@@ -404,7 +408,7 @@ function overrideOf({ nodes, shown, map }: Target, name: string): AssignmentNode
 
 function insertRegister(
   { nodes, id, text }: Project["documents"][number],
-  { at, name, offset }: Extract<MapEdit, { kind: "addRegister" }>,
+  { at, name, offset, width }: Extract<MapEdit, { kind: "addRegister" }>,
   neighbour: Instance | undefined,
 ): Translated {
   const path = folderOf(neighbour);
@@ -412,7 +416,10 @@ function insertRegister(
     kind: "reg",
     instance: name,
     address: hexOf(offset),
-    ...(path.length > 0 && { properties: { [FOLDER]: literal(path) } }),
+    properties: {
+      ...(width !== undefined && { regwidth: `${width}` }),
+      ...(path.length > 0 && { [FOLDER]: literal(path) }),
+    },
     children: [
       {
         kind: "field",

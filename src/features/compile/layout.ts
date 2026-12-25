@@ -1,4 +1,4 @@
-import type { Bits, Declaration, Sheet } from "./sheet.ts";
+import type { Bits, Declaration, ElementOf, Sheet } from "./sheet.ts";
 import { othersIn, type Part } from "./strings.ts";
 
 /** What a place is a multiple of beside its unit: nothing, the size of an element, or that of all. */
@@ -33,6 +33,8 @@ export function stepOf({ unit, fit }: Rule, { size, span }: Extent) {
 export const PLACED = 255;
 /** The level of a step that is no power of two. */
 const ODD = 254;
+/** The level of a node behind one that the map does not have, because `ispresent` is false for it. */
+export const UNSEEN = 253;
 
 /** The exponent of a step. A node keeps to its step if it moves by a distance of at least its level. */
 export function levelOf(step: bigint) {
@@ -101,6 +103,13 @@ export class Layout {
   readonly #runs = new Map<number, Run[]>();
   /** The arrays whose elements get another distance. */
   readonly stretched = new Set<number>();
+  /**
+   * A node whose place or size follows from something that the map does not have. No place in the
+   * layout is known then.
+   */
+  unseen: number | undefined;
+  /** A memory that is too small for what is in it. */
+  overflow: number | undefined;
 
   constructor(sheet: Sheet, placing: Placing) {
     this.#sheet = sheet;
@@ -152,6 +161,7 @@ export class Layout {
       const level = levelOf(distance & -distance);
       let count = 1;
       if (sheet.level(node) > level) {
+        if (sheet.level(node) === UNSEEN) this.unseen ??= node;
         const start = sheet.endOffset(last) + distance;
         distance = this.#offsetBehind(node, start) - sheet.offset(node);
         last = node;
@@ -184,17 +194,22 @@ export class Layout {
       }
       if (gone?.has(one) !== true) {
         const own = offsets?.has(one) || !sheet.isPlaced(one) ? undefined : sheet.offset(one);
+        if (offsets?.get(one) === undefined && sheet.level(one) === UNSEEN) this.unseen ??= one;
         const offset = own ?? offsets?.get(one) ?? this.#offsetBehind(one, end);
         const distance = offset - sheet.offset(one);
         if (distance !== 0n) runs.push({ first: one, last: one, count: 1, distance });
         end = offset + this.#extentOf(one).span;
         size = largest(size, end);
+      } else if (sheet.level(one) === UNSEEN && sheet.followersOf(one).length > 0) {
+        this.unseen ??= sheet.end(one);
       }
       ({ node, end } = this.#follow(one, changed[index + 1] ?? stop, end, runs));
       size = largest(size, end);
     }
     if (runs.length > 0) this.#runs.set(container, runs);
+    if (container >= 0 && isFixed && size > sheet.bytes(container)) this.overflow ??= container;
     if (isFixed) return false;
+    if (sheet.hasUnseenEnd(container)) this.unseen ??= container;
     if (node < stop) size = largest(size, sheet.largestEnd(node, stop));
     if (size === sheet.bytes(container)) return false;
     this.#sizes.set(container, size);
@@ -217,13 +232,26 @@ export class Layout {
     return this.#sheet.offset(node) + (this.#runOf(node)?.distance ?? 0n);
   }
 
-  /** The address with what moves the containers around the node. */
-  address(node: number) {
-    let address = 0n;
-    for (let around = node; around >= 0; around = this.#sheet.parent(around)) {
-      address += this.offset(around);
+  /** The distance of the elements of an array. */
+  stride(node: number) {
+    const size = this.#sheet.isStrided(node) ? undefined : this.#sizes.get(node);
+    return size ?? this.#sheet.stride(node);
+  }
+
+  /** The address in the open elements, with what moves the containers around the node. */
+  address(node: number, elementOf: ElementOf = () => 0) {
+    let address = node < 0 ? 0n : this.offset(node);
+    for (let around = this.#sheet.parent(node); around >= 0; around = this.#sheet.parent(around)) {
+      address += this.offset(around) + BigInt(elementOf(around)) * this.stride(around);
     }
     return address;
+  }
+
+  /** The same for the start of a container. */
+  start(container: number, elementOf?: ElementOf) {
+    if (container < 0) return 0n;
+    const element = BigInt(elementOf?.(container) ?? 0);
+    return this.address(container, elementOf) + element * this.stride(container);
   }
 
   /**
@@ -317,11 +345,13 @@ export function bitsAfter(
   return moved;
 }
 
-/** Some nodes or fields that stand one behind the other, from the one with this path. */
-export interface Told {
-  readonly path: string;
-  readonly count: number;
-}
+/**
+ * Some nodes or fields that stand one behind the other, from the one with this path, and how far
+ * they move. Or an array, and the new distance of its elements.
+ */
+export type Told =
+  | { readonly path: string; readonly count: number; readonly distance: bigint }
+  | { readonly path: string; readonly stride: bigint };
 
 /** What moves with an edit: for the user as `+ Q1, Q2, 5 more`, and for the Worker by path. */
 export interface Moves {
@@ -335,7 +365,12 @@ export function movesIn(
   layout: Layout,
   own: Pick<ReadonlySet<number>, "has"> = new Set(),
 ): Moves {
-  const arrays = [...layout.stretched].map((node) => ({ first: node, last: node, count: 1 }));
+  const arrays = [...layout.stretched].map((node) => ({
+    first: node,
+    last: node,
+    count: 1,
+    stride: layout.stride(node),
+  }));
   const runs = [...layout.runs, ...arrays]
     .filter(({ first, count }) => count > 1 || !own.has(first))
     .toSorted((one, other) => one.first - other.first);
@@ -353,22 +388,34 @@ export function movesIn(
       [...names.values().take(2)].map((id) => sheet.nameWith(id)),
       names.size,
     ),
-    told: runs.map(({ first, count }) => ({ path: sheet.path(first), count })),
+    told: runs.map((run) => {
+      const path = sheet.path(run.first);
+      return "stride" in run
+        ? { path, stride: run.stride }
+        : { path, count: run.count, distance: run.distance };
+    }),
   };
 }
 
-/** The same for the fields of some registers. */
+/** The same for the fields of some registers, each with its new bits. */
 export function fieldMovesIn(
   sheet: Sheet,
-  fields: Iterable<number>,
+  fields: ReadonlyMap<number, Bits>,
   nodes: readonly number[],
 ): Moves {
   const [first = -1] = nodes;
-  const names = [...fields].map((field) => sheet.nameOf({ node: first, field }));
+  const moved = [...fields].map(([field, { lsb }]) => ({
+    name: sheet.nameOf({ node: first, field }),
+    distance: BigInt(lsb - sheet.field(first, field).lsb),
+  }));
   return {
-    label: othersIn(names),
+    label: othersIn(moved.map(({ name }) => name)),
     told: nodes.flatMap((node) =>
-      names.map((name) => ({ path: `${sheet.path(node)}.${name}`, count: 1 })),
+      moved.map(({ name, distance }) => ({
+        path: `${sheet.path(node)}.${name}`,
+        count: 1,
+        distance,
+      })),
     ),
   };
 }

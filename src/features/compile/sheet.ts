@@ -40,6 +40,9 @@ export interface Declaration {
   readonly field: number;
 }
 
+/** The element of a container that is open. */
+export type ElementOf = (container: number) => number;
+
 /** What changes together with a value, and the name of the type that holds it. */
 export interface Shared {
   readonly type: string;
@@ -214,6 +217,15 @@ export class Sheet {
     return this.#columns.address[node] ?? 0n;
   }
 
+  /** The address in the open elements around a node. */
+  addressIn(node: number, elementOf: ElementOf) {
+    let address = this.address(node);
+    for (let around = this.parent(node); around >= 0; around = this.parent(around)) {
+      address += this.stride(around) * BigInt(elementOf(around));
+    }
+    return address;
+  }
+
   /** Whether the text gives the address. */
   isPlaced(node: number) {
     return this.#columns.level[node] === PLACED;
@@ -222,6 +234,43 @@ export class Sheet {
   /** How exact the place of a node without one is, or what `PLACED` says. */
   level(node: number) {
     return this.#columns.level[node] ?? PLACED;
+  }
+
+  /** Whether the size of a container follows from something that the map does not have. */
+  hasUnseenEnd(container: number) {
+    return this.#columns.unseenEnd.includes(container);
+  }
+
+  /** Whether something that the map does not have stands before a field that follows from it. */
+  isBehindUnseen({ node, field }: Declaration) {
+    const { fieldStart, isRanged } = this.#columns;
+    const isPlaced = isRanged[(fieldStart[node] ?? 0) + field] === 1;
+    return !isPlaced && this.startOf({ node, field }) !== this.field(node, field).lsb;
+  }
+
+  /** What all offsets in a container are a multiple of. */
+  alignment(container: number) {
+    const { alignment, topAlignment } = this.#columns;
+    return BigInt(container < 0 ? topAlignment : (alignment[container] ?? 1));
+  }
+
+  /** What the offset of a register in its container is a multiple of. */
+  registerStep(container: number, width: number) {
+    const [bytes, alignment] = [BigInt(width / 8), this.alignment(container)];
+    return bytes > alignment ? bytes : alignment;
+  }
+
+  /** Whether only maps can be at the top. */
+  get isBridge() {
+    return this.#columns.isBridge;
+  }
+
+  /** The bits of a new register in a container, and whether its text has to say so. */
+  newRegister(container: number) {
+    const width = this.#columns.newWidth[container + 1] ?? 32;
+    const isInMemory = container >= 0 && this.kind(container) === "mem";
+    const most = isInMemory ? this.width(container) : width;
+    return most < width ? { width: most, isWritten: true } : { width, isWritten: false };
   }
 
   /** Whether the text gives the stride. */
@@ -398,6 +447,7 @@ export class Sheet {
     return this.#columns.count[node] ?? 1;
   }
 
+  /** The bits of a register, or of an entry of a memory. */
   width(node: number) {
     return this.#columns.width[node] ?? 32;
   }

@@ -5,6 +5,7 @@ import {
   textOf,
   type Declaration,
   type Declared,
+  type ElementOf,
   type MapEdit,
   type Settle,
   type Sheet,
@@ -13,10 +14,11 @@ import { addressText, parseNumber, pathOf, type Editing } from "#features/edit";
 import {
   destinationsOf,
   distanceText,
-  freeAddress,
+  firstAddress,
+  firstOf,
   freeBit,
-  movesFor,
   parseRegister,
+  placeAfter,
   planDeletion,
   planMove,
   type Plan,
@@ -29,8 +31,8 @@ export interface ArrangeHost {
   /** The registers that the user chose, in the order of the text. */
   readonly chosen: () => readonly number[];
   readonly choose: (nodes: readonly number[]) => void;
-  /** The address of a register with the open elements around it. */
-  readonly addressOf: (node: number) => bigint;
+  /** The open element of a container. */
+  readonly elementOf: ElementOf;
   readonly declared: (declaration: Declaration) => Declared | undefined;
   readonly change: (edits: readonly MapEdit[], settle: Settle) => () => boolean;
   /** Selects a register without a move of the map. */
@@ -75,6 +77,11 @@ function plural(count: number, thing = "register") {
   return `${count} ${thing}${count === 1 ? "" : "s"}`;
 }
 
+/** The old and the new address of a pushed register, without the digits that they share. */
+function placesOf({ from, to }: NonNullable<Plan["pushed"]>) {
+  return { from: addressText(from).slice(-4), to: addressText(to).slice(-4) };
+}
+
 function isInside(folder: string, around: string) {
   return folder === around || folder.startsWith(`${around} / `);
 }
@@ -110,11 +117,7 @@ export class Arranging {
   /** The chosen register with the lowest address, which the others follow. */
   readonly first = $derived.by(() => {
     const sheet = this.#host.sheet();
-    if (!sheet) return -1;
-    return this.chosen.reduce(
-      (low, node) => (low < 0 || sheet.address(node) < sheet.address(low) ? node : low),
-      -1,
-    );
+    return sheet ? firstOf(sheet, this.chosen) : -1;
   });
 
   readonly #plan = $derived.by((): Plan | string | undefined => {
@@ -122,13 +125,14 @@ export class Arranging {
     if (!sheet || this.#prompt?.kind !== "move" || this.first < 0) return undefined;
     const parsed = parseNumber(this.#prompt.address, "hex");
     if ("error" in parsed) return parsed.error;
-    return planMove(sheet, this.chosen, parsed.value - this.#host.addressOf(this.first));
+    const { elementOf } = this.#host;
+    return planMove(sheet, this.chosen, { address: parsed.value, elementOf });
   });
   readonly #newRegister = $derived.by(() => {
     const sheet = this.#host.sheet();
     if (!sheet || this.#prompt?.kind !== "add") return undefined;
     const { after, name, address } = this.#prompt;
-    return parseRegister(sheet, after, { name, address, shift: this.#shiftOf(after) });
+    return parseRegister(sheet, after, { name, address, elementOf: this.#host.elementOf });
   });
 
   /** The registers that leave their place for a move, with the text of the button. */
@@ -162,7 +166,7 @@ export class Arranging {
   readonly losses = $derived.by((): readonly string[] => {
     const sheet = this.#host.sheet();
     const deletion = this.#deletion;
-    if (!sheet || !deletion || "last" in deletion) return [];
+    if (!sheet || !deletion || typeof deletion === "string" || "last" in deletion) return [];
     const { containers, assignments } = deletion;
     const all = containers.map((node) => sheet.name(node));
     const names = containers.map((node, index) => {
@@ -175,15 +179,16 @@ export class Arranging {
 
   /** What an address in the open register would push, if it is in use. */
   readonly push = $derived.by(() => {
-    const { editing, sheet, selected, addressOf } = this.#host;
+    const { editing, sheet, selected, elementOf } = this.#host;
     const node = selected()?.node ?? -1;
     const map = sheet();
-    if (!map || node < 0 || editing.takenAddress === undefined) return undefined;
-    const plan = planMove(map, [node], editing.takenAddress - addressOf(node));
+    const address = editing.takenAddress;
+    if (!map || node < 0 || address === undefined) return undefined;
+    const plan = planMove(map, [node], { address, elementOf });
     if (typeof plan === "string" || !plan.pushed) return undefined;
     return {
       name: map.name(plan.pushed.node),
-      ...this.#placesOf(plan.pushed),
+      ...placesOf(plan.pushed),
       text: this.#pushText(plan),
       plan,
     };
@@ -196,15 +201,12 @@ export class Arranging {
   });
   /** What moves with a command, because its place follows from what the command changes. */
   readonly #also = $derived.by(() => {
-    const [sheet, plan, register] = [this.#host.sheet(), this.#plan, this.#newRegister];
+    const [plan, register] = [this.#plan, this.#newRegister];
     if (this.push) return this.push.plan.also;
     if (typeof plan === "object") return plan.also;
     const deletion = this.#deletion;
-    if (deletion) return "last" in deletion ? undefined : deletion.also;
-    if (this.#prompt?.kind !== "add" || !sheet || !register || "wrong" in register)
-      return undefined;
-    const { after } = this.#prompt;
-    return movesFor(sheet, after, register.address - this.#shiftOf(after));
+    if (typeof deletion === "object") return "last" in deletion ? undefined : deletion.also;
+    return register && !("wrong" in register) ? register.also : undefined;
   });
   /** What else a command changes: `port_t × 2 + Q1`. The text of a register can make several. */
   readonly shared = $derived.by(() => {
@@ -267,16 +269,10 @@ export class Arranging {
     return sheet !== undefined && node >= 0 && freeBit(sheet, node) === undefined;
   });
 
-  /** The old and the new address of a pushed register, without the digits that they share. */
-  #placesOf({ node, from, to }: NonNullable<Plan["pushed"]>) {
-    const shift = this.#shiftOf(node);
-    return { from: addressText(from + shift).slice(-4), to: addressText(to + shift).slice(-4) };
-  }
-
   #pushText({ count, distance, pushed }: Plan) {
     if (!pushed) return undefined;
     if (distance !== undefined) return `Push ${count}\u3000${distanceText(distance)}`;
-    const { from, to } = this.#placesOf(pushed);
+    const { from, to } = placesOf(pushed);
     return `Push ${count}\u3000${from} → ${to}`;
   }
 
@@ -339,7 +335,9 @@ export class Arranging {
 
   askAddress() {
     if (!this.#host.editing.commit() || !this.#chooseSelected()) return;
-    this.#ask({ kind: "move", address: addressText(this.#host.addressOf(this.first)) });
+    const { sheet, elementOf } = this.#host;
+    const address = sheet()?.addressIn(this.first, elementOf) ?? 0n;
+    this.#ask({ kind: "move", address: addressText(address) });
   }
 
   askFolder() {
@@ -352,10 +350,10 @@ export class Arranging {
     if (!this.#host.editing.commit() || !this.#chooseSelected()) return;
     this.#ask({ kind: "delete" });
     const deletion = this.#deletion;
-    if (!deletion || !("last" in deletion)) return;
-    const { last = "" } = deletion;
+    if (!deletion || (typeof deletion === "object" && !("last" in deletion))) return;
     this.#leave();
-    this.say(last ? `Last register · ${last}` : "Last register", { isWrong: true });
+    if (typeof deletion === "string") this.say(deletion, { isWrong: true });
+    else this.say(["Last register", deletion.last].filter(Boolean).join(" · "), { isWrong: true });
   }
 
   /** Asks for a register after another one, or after the selected one. */
@@ -363,17 +361,16 @@ export class Arranging {
     const sheet = this.#host.sheet();
     if (!sheet || !this.#host.editing.commit()) return;
     this.#host.choose([]);
-    const place = after < 0 ? (sheet.membersOf(-1).at(-1) ?? -1) : after;
+    const place = placeAfter(sheet, after);
     const names = new Set(sheet.membersOf(sheet.parent(place)).map((node) => sheet.name(node)));
     let number = sheet.registers;
     while (names.has(`REG_${number}`)) number += 1;
-    const address = freeAddress(sheet, place) + this.#shiftOf(place);
+    const address = firstAddress(sheet, place, this.#host.elementOf);
+    if (typeof address === "string") {
+      this.say(address, { isWrong: true });
+      return;
+    }
     this.#ask({ kind: "add", after: place, name: `REG_${number}`, address: addressText(address) });
-  }
-
-  /** What the open elements around a register add to its address. */
-  #shiftOf(node: number) {
-    return node < 0 ? 0n : this.#host.addressOf(node) - (this.#host.sheet()?.address(node) ?? 0n);
   }
 
   /** A new value for one of the boxes of the question. */
@@ -493,7 +490,7 @@ export class Arranging {
     const { chosen, first } = this;
     const deletion = this.#deletion;
     const sheet = this.#host.sheet();
-    if (!sheet || !deletion || "last" in deletion || this.isBusy) return;
+    if (!sheet || typeof deletion !== "object" || "last" in deletion || this.isBusy) return;
     const last = chosen.at(-1) ?? first;
     const [next, previous] = [last + 1, chosen[0] ?? first];
     const isFree = (node: number) => sheet.isRegister(node) && !chosen.includes(node);
@@ -536,14 +533,12 @@ export class Arranging {
     this.#isTried = true;
     if ("wrong" in register) return;
     const { after } = this.#prompt;
-    const { name } = register;
-    const address = register.address - this.#shiftOf(after);
+    const { name, offset, width, also } = register;
     const at = after < 0 ? undefined : this.#host.declared({ node: after, field: -1 });
     const parent = after < 0 ? -1 : sheet.parent(after);
-    const offset = address - sheet.address(parent);
     const path = parent < 0 ? name : `${sheet.path(parent)}.${name}`;
-    const also = this.#also?.told ?? [];
-    const edit: MapEdit = { kind: "addRegister", at, name, offset, also };
+    const size = width === undefined ? {} : { width };
+    const edit: MapEdit = { kind: "addRegister", at, name, offset, ...size, also: also.told };
     this.#send([after >= 0 && !at ? undefined : edit], async () => {
       // Its container can have moved, so the address does not find it.
       const added = this.#host.sheet()?.nodeAt(path) ?? -1;
@@ -578,14 +573,17 @@ export class Arranging {
     return this.#host.open(node, field);
   }
 
-  /** What moves to the place of a field that goes away. */
+  /** What moves to the place of a field that goes away, or why that is not known. */
   movesWithout(field: number) {
     const map = this.#host.sheet();
     const node = this.#host.selected()?.node ?? -1;
     if (!map || node < 0) return undefined;
     const own = { node, field };
     const nodes = map.sharedBy(own, "bits").uses.map((use) => use.node);
-    return fieldMovesIn(map, bitsAfter(map, own, map.startOf(own)).keys(), nodes);
+    const behind = bitsAfter(map, own, map.startOf(own));
+    const unseen = [...behind.keys()].find((at) => map.isBehindUnseen({ node, field: at }));
+    if (unseen !== undefined) return `Hidden before ${map.nameOf({ node, field: unseen })}`;
+    return fieldMovesIn(map, behind, nodes);
   }
 
   removeField(field: number) {
@@ -601,8 +599,12 @@ export class Arranging {
     const at = declared({ node, field });
     const assignments = map.assignmentsTo([{ node, field }]);
     const lost = assignments > 0 ? ` · ${plural(assignments, "assignment")}` : "";
-    const also = this.movesWithout(field)?.told ?? [];
-    this.#send([at && { kind: "delete", at, also }], async () => {
+    const also = this.movesWithout(field);
+    if (typeof also === "string") {
+      this.say(also, { isWrong: true });
+      return;
+    }
+    this.#send([at && { kind: "delete", at, also: also?.told ?? [] }], async () => {
       const last = (this.#host.sheet()?.fieldCount(node) ?? 1) - 1;
       await this.#host.open(node, Math.min(field, last));
       this.say(`Removed ${name}${lost}`, { canUndo: true });

@@ -17,6 +17,7 @@ export {
   type Bits,
   countUpTo,
   type Declaration,
+  type ElementOf,
   type EnumMember,
   type Field,
   sharedText,

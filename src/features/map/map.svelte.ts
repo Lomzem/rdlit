@@ -405,33 +405,25 @@ export class MapState {
     document.getElementById(`branch-${node}-${run?.first ?? 0}`)?.focus({ preventScroll: true });
   }
 
-  /** The distance to the open elements around a node, for one stride of each container. */
-  #distance(node: number, strideOf: (around: number) => bigint) {
-    const sheet = this.host.sheet;
-    if (!sheet || this.searching) return 0n;
-    let distance = 0n;
-    for (let around = sheet.parent(node); around >= 0; around = sheet.parent(around)) {
-      if (sheet.isFlat(around)) continue;
-      distance += strideOf(around) * BigInt(Math.max(0, this.openElement(around)));
-    }
-    return distance;
+  /** The element whose addresses the registers in a container show. A search shows the first ones. */
+  elementOf(container: number) {
+    const isFirst = this.searching || this.host.sheet?.isFlat(container);
+    return isFirst ? 0 : Math.max(0, this.openElement(container));
   }
 
   /** The address of a node inside the open elements around it. */
   addressOf(node: number) {
-    const sheet = this.host.sheet;
-    if (!sheet) return 0n;
-    return sheet.address(node) + this.#distance(node, (around) => sheet.stride(around));
+    return this.host.sheet?.addressIn(node, (container) => this.elementOf(container)) ?? 0n;
   }
 
   /** The address that `systemrdl-compiler` gives to an element, if that is another one. */
   otherAddressOf(node: number, element = 0) {
     const sheet = this.host.sheet;
     if (!sheet) return undefined;
-    const shift =
-      sheet.addressShift(node) +
-      sheet.strideShift(node) * BigInt(element) +
-      this.#distance(node, (around) => sheet.strideShift(around));
+    let shift = sheet.addressShift(node) + sheet.strideShift(node) * BigInt(element);
+    for (let around = sheet.parent(node); around >= 0; around = sheet.parent(around)) {
+      shift += sheet.strideShift(around) * BigInt(this.elementOf(around));
+    }
     if (shift === 0n) return undefined;
     return this.addressOf(node) + sheet.stride(node) * BigInt(element) + shift;
   }

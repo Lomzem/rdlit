@@ -35,6 +35,7 @@ export interface Columns {
   readonly count: Uint32Array;
   /** `[8]`, or empty for one instance. */
   readonly dimensionsId: Uint32Array;
+  /** The bits of a register, or of an entry of a memory. */
   readonly width: Uint32Array;
   /** 1 if the text counts the bits of this register from the most significant one. */
   readonly msb0: Uint8Array;
@@ -55,13 +56,22 @@ export interface Columns {
   readonly fieldAssigned: Uint32Array;
   /** The name of a type that stands alone. Empty for an inline one. */
   readonly typeNameId: Uint32Array;
-  /** `PLACED` if the text gives the address. Else the level of what the address is a multiple of. */
+  /** `PLACED` if the text gives the address, or `UNSEEN`. Else the level of what the address is a multiple of. */
   readonly level: Uint8Array;
   /** 1 if the text gives the stride. Else it is the size of an element. */
   readonly isStrided: Uint8Array;
   /** What the address is a multiple of if the text does not give it: a number, and one of `FITS`. */
   readonly unit: Uint32Array;
   readonly fit: Uint8Array;
+  /** The containers whose size follows from something that the map does not have. */
+  readonly unseenEnd: Uint32Array;
+  /** What the offsets in a container are a multiple of, and those at the top. */
+  readonly alignment: Uint32Array;
+  readonly topAlignment: number;
+  /** Whether only maps can be at the top, each for a bus of its own. */
+  readonly isBridge: boolean;
+  /** The bits of a new register at the top, then in each node. Empty if they are 32 everywhere. */
+  readonly newWidth: Uint32Array;
 
   readonly fieldNameId: Uint32Array;
   /** Both count from the least significant bit, also in a register with `msb0`. */

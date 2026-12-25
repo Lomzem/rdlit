@@ -28,6 +28,10 @@ export function nodesOf(sheet: Sheet) {
   return Array.from({ length: sheet.size }, (_, node) => node);
 }
 
+export function registersOf(sheet: Sheet) {
+  return nodesOf(sheet).filter((node) => sheet.isRegister(node));
+}
+
 /** The node with this name, or -1. */
 export function nodeNamed(sheet: Sheet, name: string) {
   return nodesOf(sheet).findIndex((node) => sheet.name(node) === name);
