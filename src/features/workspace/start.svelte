@@ -13,7 +13,7 @@
 
 <header>
   <h1>rdlit</h1>
-  <div class="actions">
+  <div class={["actions", { ready: workbench.isReady }]}>
     <button onclick={onpick}>Open…</button>
     <button onclick={() => workbench.paste()}>Paste…</button>
     <button onclick={() => workbench.openSource("new.rdl")}>New</button>
@@ -43,6 +43,9 @@
     gap: 35px;
     color: var(--focus);
     font-size: 16px;
+  }
+  .actions:not(.ready) {
+    visibility: hidden;
   }
   button {
     height: 44px;

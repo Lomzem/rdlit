@@ -467,6 +467,27 @@ export class MapState {
     focusControl(form?.querySelector<HTMLElement>(`${place}[data-key="${key}"]`));
   }
 
+  /** Escape gives the box its value back, and then leaves the register. */
+  async leaveBox(control: EventTarget | null) {
+    const isChanged = this.host.editing.cancel();
+    await tick();
+    if (isChanged && control instanceof HTMLInputElement) control.select();
+    else await this.focusRegister(this.openNode);
+  }
+
+  /** Enter goes from the name to the address, and from there to the fields. */
+  async enterHeading(key: string | undefined) {
+    const { arranging, editing } = this.host;
+    if (key === "address" && arranging.push) {
+      document.querySelector<HTMLElement>("[data-push]")?.focus();
+      return;
+    }
+    if (!editing.commit()) return;
+    if (key === "name") await this.focusBox({ field: -1, key: "address" });
+    else if (key === "address") await this.#focus(this.openNode, 0);
+    else await this.focusBox({ field: -1, key: "name" });
+  }
+
   focusSelected() {
     const selected = this.host.selected;
     if (selected) return this.#focus(selected.node, this.host.open ? selected.field : -1);

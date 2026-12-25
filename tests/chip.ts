@@ -19,10 +19,10 @@ export function chip(count: number) {
   return `addrmap chip {\n${registers.join("")}};\n`;
 }
 
-/** The page shows its buttons before they work. */
+/** The page shows its buttons when they work. */
 export async function start(page: Page) {
   await page.goto("/");
-  await page.locator("#svelte-announcer").waitFor({ state: "attached" });
+  await page.getByRole("button", { name: "New" }).waitFor();
 }
 
 export async function open(page: Page, text: string) {

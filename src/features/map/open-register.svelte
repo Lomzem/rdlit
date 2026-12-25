@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { tick } from "svelte";
   import type { Field, Sheet } from "#features/compile";
   import { DraftLabel } from "#features/edit";
   import { moveInFields } from "./cells.ts";
@@ -53,11 +52,11 @@
 
   const panel = $derived(map.properties);
 
-  /** Escape gives the box its value back, and then leaves the form. */
+  /** The properties close before the register does. */
   function leave({ target }: KeyboardEvent) {
-    const isBox = target instanceof HTMLInputElement;
-    if (editing.cancel() && isBox) void tick().then(() => target.select());
-    else void map.focusRegister(node);
+    const isPanel = target instanceof Element && target.closest("[data-panel]") !== null;
+    if (isPanel && editing.box === undefined) void map.hideProperties();
+    else void map.leaveBox(target);
   }
 
   function keydown(event: KeyboardEvent) {

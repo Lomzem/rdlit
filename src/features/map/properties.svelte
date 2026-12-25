@@ -32,6 +32,7 @@
   class={["panel", { edge: field < 0 }]}
   role="group"
   data-field-row={field}
+  data-panel
   aria-label={field < 0 ? "Register properties" : "Field properties"}
 >
   <div class="line">
@@ -52,6 +53,7 @@
         <button
           data-key={name}
           aria-pressed={settings.has(name)}
+          aria-label={`${name} ${settings.get(name) ?? ""}`.trim()}
           disabled={!editing.canEdit}
           onclick={() => turn(name)}
         >

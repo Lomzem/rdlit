@@ -95,7 +95,10 @@ export class Arranging {
   readonly prompt = $derived(this.#prompt);
   /** Whether the strip waits for an answer. */
   readonly isAsking = $derived.by(
-    () => this.chosen.length > 0 || (this.#prompt !== undefined && this.#prompt.kind !== "said"),
+    () =>
+      this.chosen.length > 0 ||
+      this.push !== undefined ||
+      (this.#prompt !== undefined && this.#prompt.kind !== "said"),
   );
   readonly chosen = $derived.by(() => this.#host.chosen());
 

@@ -26,7 +26,7 @@
   <title>{workbench.session?.view.name ?? "rdlit"}</title>
 </svelte:head>
 
-<div class="contents" {@attach workbench.followSystem}>
+<div class="contents" {@attach workbench.attach}>
   {#if workbench.session}
     {#key workbench.session}
       <OpenFile {workbench} session={workbench.session} onpick={pick} />

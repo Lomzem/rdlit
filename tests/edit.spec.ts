@@ -1,0 +1,315 @@
+import { expect, test, type Page } from "@playwright/test";
+import { editor, fieldIn, open, registerIn, start } from "./chip.ts";
+
+const TEXT = `property doc_group { type = string[]; component = reg; };
+reg queue_t {
+  field { sw = rw; hw = r; } LEVEL[7:0] = 0x5; // the level
+  field { sw = rw; hw = r; } FLAG[12:12] = 0x0;
+};
+addrmap top {
+  queue_t Q0 @ 0x0;
+  queue_t Q1 @ 0x4;
+  queue_t Q2 @ 0x8;
+  reg { doc_group = '{"Timer"}; field { sw = rw; hw = r; } run[0:0] = 0x0; } LOAD @ 0x10;
+  reg { doc_group = '{"Timer"}; field { sw = rw; hw = r; } mode[3:0] = 0x2; } CTRL @ 0x14;
+  reg { doc_group = '{"Clock"}; field { sw = rw; hw = r; } div[7:0] = 0x1; } DIV @ 0x20;
+  Q1.LEVEL->reset = 0x9;
+};
+`;
+
+/** The text of the file, from the source beside the map. */
+async function textOf(page: Page) {
+  await page.keyboard.press("Control+e");
+  const lines = await editor(page).locator(".cm-line").allTextContents();
+  await page.keyboard.press("Control+e");
+  await expect(editor(page)).toHaveCount(0);
+  return lines.join("\n");
+}
+
+function box(page: Page, name: string) {
+  return page.getByRole("textbox", { name, exact: true });
+}
+
+function strip(page: Page) {
+  return page.locator(".foot");
+}
+
+/** The bits that the bar of a register gives to its fields. */
+function barOf(page: Page, name: string) {
+  return page
+    .locator(`section:has([id^=register-][aria-label^="${name},"]) .block`)
+    .evaluateAll((blocks) =>
+      blocks.map((block) => {
+        const { gridColumnStart, gridColumnEnd } = getComputedStyle(block);
+        return `${gridColumnStart} ${gridColumnEnd}`;
+      }),
+    );
+}
+
+test("a value shows at once, reaches the text with Enter, and is one step of undo", async ({
+  page,
+}) => {
+  await open(page, TEXT);
+  await registerIn(page, "Q0").click();
+  await box(page, "LEVEL reset").fill("18");
+  await expect(strip(page)).toContainText("0x00000012");
+  await expect(page.getByLabel("Declaration")).toContainText("LEVEL[7:0] = 0x12;");
+  await expect(page.getByRole("button", { name: "Undo" })).toBeDisabled();
+  await page.keyboard.press("Enter");
+  await expect(registerIn(page, "Q0")).toBeFocused();
+  await box(page, "FLAG name").fill("DONE");
+  await page.keyboard.press("Escape");
+  await expect(box(page, "FLAG name")).toHaveValue("FLAG");
+  await box(page, "FLAG name").fill("DONE");
+  await page.keyboard.press("Enter");
+  await expect(box(page, "LEVEL name")).toBeFocused();
+  await expect(fieldIn(page, "DONE")).toBeVisible();
+  const both = TEXT.replace("= 0x5", "= 0x12").replace("FLAG", "DONE");
+  expect(await textOf(page)).toBe(both);
+
+  await page.keyboard.press("Control+z");
+  await expect(fieldIn(page, "FLAG")).toBeVisible();
+  expect(await textOf(page)).toBe(TEXT.replace("= 0x5", "= 0x12"));
+  await page.keyboard.press("Control+z");
+  expect(await textOf(page)).toBe(TEXT);
+});
+
+test("a wrong value stands at its box, moves nothing and goes with the focus", async ({ page }) => {
+  await open(page, TEXT);
+  await registerIn(page, "Q0").click();
+  const below = registerIn(page, "Q2");
+  const place = await below.boundingBox();
+  await box(page, "FLAG bits").fill("7");
+  await page.keyboard.press("Enter");
+  await expect(box(page, "FLAG bits")).toBeFocused();
+  await expect(box(page, "FLAG bits")).toHaveAttribute("aria-invalid", "true");
+  await expect(page.getByText("Overlaps LEVEL")).toBeVisible();
+  expect(await below.boundingBox()).toEqual(place);
+
+  await box(page, "LEVEL reset").focus();
+  await expect(box(page, "FLAG bits")).toHaveValue("12");
+  expect(await textOf(page)).toBe(TEXT);
+});
+
+test("a value of a shared type shows its uses before it changes them", async ({ page }) => {
+  await open(page, TEXT);
+  await registerIn(page, "Q0").click();
+  const other = registerIn(page, "Q2");
+  const [before, place] = [await barOf(page, "Q2"), await other.boundingBox()];
+  await box(page, "FLAG bits").focus();
+  await expect(strip(page)).toContainText("queue_t × 3");
+  await box(page, "FLAG bits").fill("15:12");
+  await expect.poll(() => barOf(page, "Q2")).not.toEqual(before);
+  expect(await other.boundingBox()).toEqual(place);
+  await page.keyboard.press("Escape");
+  await expect.poll(() => barOf(page, "Q2")).toEqual(before);
+
+  // The value of an instance with an assignment of its own belongs to that one.
+  await box(page, "LEVEL reset").focus();
+  await expect(strip(page)).toContainText("queue_t × 2");
+  await registerIn(page, "Q1").click();
+  await box(page, "LEVEL reset").focus();
+  await expect(strip(page)).not.toContainText("queue_t");
+  await box(page, "LEVEL reset").fill("0xA");
+  await page.keyboard.press("Enter");
+  await expect(box(page, "LEVEL reset")).toHaveValue("0xA");
+  await box(page, "Register name").fill("SECOND");
+  await page.keyboard.press("Enter");
+  await expect(box(page, "Address")).toBeFocused();
+  await expect(registerIn(page, "SECOND")).toBeVisible();
+  expect(await textOf(page)).toBe(
+    TEXT.replace("reset = 0x9", "reset = 0xA")
+      .replace("queue_t Q1", "queue_t SECOND")
+      .replace("Q1.LEVEL", "SECOND.LEVEL"),
+  );
+});
+
+test("a field comes by key, takes the lowest free bit, and goes from its properties", async ({
+  page,
+}) => {
+  await open(page, TEXT);
+  await registerIn(page, "DIV").click();
+  await page.keyboard.press("f");
+  await expect(fieldIn(page, "FIELD_8")).toBeFocused();
+  await page.keyboard.type("GATE");
+  await page.keyboard.press("Tab");
+  await expect(fieldIn(page, "GATE")).toBeVisible();
+  await expect(box(page, "GATE bits")).toHaveValue("8");
+
+  await fieldIn(page, "GATE").focus();
+  await page.getByRole("button", { name: "Properties", exact: true }).click();
+  const panel = page.getByRole("group", { name: "Field properties" });
+  await panel.getByRole("button", { name: "onread" }).click();
+  await expect(panel.getByRole("button", { name: "onread rclr" })).toBeFocused();
+  await expect(page.getByLabel("Declaration")).toContainText("onread = rclr;");
+  await panel.getByRole("button", { name: "Remove field" }).click();
+  await expect(fieldIn(page, "GATE")).toHaveCount(0);
+  await expect(strip(page)).toContainText("Removed GATE");
+  await strip(page).getByRole("button", { name: "Undo" }).click();
+  await expect(fieldIn(page, "GATE")).toBeVisible();
+});
+
+test("a new register asks for its name and its address below the map", async ({ page }) => {
+  await open(page, TEXT);
+  await registerIn(page, "LOAD").focus();
+  await page.keyboard.press("n");
+  await expect(box(page, "Register name")).toBeFocused();
+  await expect(box(page, "New address")).toHaveValue("0x0000_0018");
+  await box(page, "Register name").fill("CTRL");
+  await page.keyboard.press("Enter");
+  await expect(strip(page)).toContainText("Name in use");
+  await expect(box(page, "Register name")).toBeFocused();
+  await page.keyboard.type("STATUS");
+  await page.keyboard.press("Enter");
+  await expect(box(page, "Register name")).toHaveValue("STATUS");
+  await expect(page.getByLabel("Declaration")).toContainText('doc_group = \'{"Timer"}');
+  await page.keyboard.press("Control+z");
+  await expect(registerIn(page, "STATUS")).toHaveCount(0);
+  expect(await textOf(page)).toBe(TEXT);
+});
+
+test("several registers move to a folder, and go away, each with one step of undo", async ({
+  page,
+}) => {
+  await open(page, TEXT);
+  await registerIn(page, "Q0").focus();
+  await page.keyboard.press("Shift+ArrowDown");
+  await page.keyboard.press("Shift+ArrowDown");
+  await expect(strip(page)).toContainText("3 registers");
+  await page.keyboard.press("m");
+  await expect(page.getByPlaceholder("Find folder")).toBeFocused();
+  await page.keyboard.type("clo");
+  await page.keyboard.press("Enter");
+  await expect(strip(page)).toContainText("Move 3 → Clock");
+  await expect(page.locator("h2")).toHaveText([/Clock/u, /Timer/u, /Clock/u]);
+  await expect(registerIn(page, "Q0")).toBeFocused();
+  await page.keyboard.press("Control+z");
+  await expect(page.locator("h2")).toHaveText([/top/u, /Timer/u, /Clock/u]);
+  expect(await textOf(page)).toBe(TEXT);
+
+  await registerIn(page, "LOAD").focus();
+  await page.keyboard.press("Space");
+  await registerIn(page, "DIV").click();
+  await expect(strip(page)).toContainText("2 registers");
+  await page.keyboard.press("Delete");
+  await page.keyboard.press("Enter");
+  await expect(registerIn(page, "DIV")).toHaveCount(0);
+  await expect(registerIn(page, "LOAD")).toHaveCount(0);
+  await page.keyboard.press("Control+z");
+  await expect(registerIn(page, "DIV")).toBeVisible();
+  expect(await textOf(page)).toBe(TEXT);
+});
+
+test("a register that moves to a used address pushes only after a second key", async ({ page }) => {
+  await open(page, TEXT);
+  await registerIn(page, "LOAD").focus();
+  await page.keyboard.press("@");
+  await page.keyboard.type("14");
+  await expect(strip(page)).toContainText("In use by CTRL");
+  await page.keyboard.press("Enter");
+  const push = page.getByRole("button", { name: /^Push 1/u });
+  await expect(push).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(strip(page)).toContainText("Move 1 → 0x0000_0014 · Push 1");
+  const moved = TEXT.replace("CTRL @ 0x14", "CTRL @ 0x18").replace("LOAD @ 0x10", "LOAD @ 0x14");
+  expect(await textOf(page)).toBe(moved);
+  await page.keyboard.press("Control+z");
+  expect(await textOf(page)).toBe(TEXT);
+
+  // The box of the open register asks in the same way.
+  await registerIn(page, "LOAD").click();
+  await box(page, "Address").fill("0x14");
+  await page.keyboard.press("Escape");
+  await expect(box(page, "Address")).toHaveValue("0x0000_0010");
+  await expect(box(page, "Address")).toBeFocused();
+  await box(page, "Address").fill("0x14");
+  await page.keyboard.press("Enter");
+  await expect(push).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(box(page, "Address")).toHaveValue("0x0000_0010");
+  await expect(box(page, "Address")).toBeFocused();
+  await box(page, "Address").fill("0x14");
+  await page.keyboard.press("Control+.");
+  await expect(strip(page)).toContainText("Push 1");
+  expect(await textOf(page)).toBe(moved);
+});
+
+test("a dragged register goes to the folder below the pointer", async ({ page }) => {
+  await open(page, TEXT);
+  await registerIn(page, "Q0").dragTo(registerIn(page, "DIV"));
+  await expect(strip(page)).toContainText("Move 1 → Clock");
+  expect(await textOf(page)).toContain('doc_group = \'{"Clock"}');
+  await page.keyboard.press("Control+z");
+  expect(await textOf(page)).toBe(TEXT);
+});
+
+test("Decode reads a value into the fields and leaves the text and the undo steps", async ({
+  page,
+}) => {
+  await open(page, TEXT);
+  await registerIn(page, "Q0").click();
+  await page.keyboard.press("d");
+  const word = box(page, "Hex value");
+  await expect(word).toBeFocused();
+  await expect(word).toHaveValue("0x00000005");
+  await word.fill("32'h0000_10ab");
+  await expect(box(page, "LEVEL value")).toHaveValue("0xAB");
+  await expect(box(page, "FLAG value")).toHaveValue("0x1");
+  await page.keyboard.press("Enter");
+  await box(page, "LEVEL value").fill("0xFF");
+  await page.keyboard.press("Enter");
+  await expect(word).toHaveValue("0x000010FF");
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect(box(page, "LEVEL reset")).toHaveValue("0x5");
+  await expect(page.getByRole("button", { name: "Undo" })).toBeDisabled();
+  expect(await textOf(page)).toBe(TEXT);
+});
+
+test("bits and values keep the numbers of an msb0 register", async ({ page }) => {
+  const field = "field { sw = rw; hw = r; }";
+  const text = `addrmap top {\n  msb0;\n  reg { ${field} HIGH[0:7] = 0x1; ${field} LOW[24:31] = 0x2; } R @ 0x0;\n};\n`;
+  await open(page, text);
+  await registerIn(page, "R").click();
+  await box(page, "LOW bits").fill("16:23");
+  await page.keyboard.press("Enter");
+  await expect(box(page, "LOW bits")).toHaveValue("16:23");
+  expect(await textOf(page)).toBe(text.replace("24:31", "16:23"));
+  await registerIn(page, "R").focus();
+  await page.keyboard.press("d");
+  await box(page, "Hex value").fill("AB00CD00");
+  await expect(box(page, "HIGH value")).toHaveValue("0xAB");
+  await expect(box(page, "LOW value")).toHaveValue("0xCD");
+});
+
+test("an unusual field has a line in the source and a fact in the strip, but no sign", async ({
+  page,
+}) => {
+  const field = "field { sw = rw; hw = r; }";
+  await open(
+    page,
+    `addrmap top {\n  reg { accesswidth = 8; ${field} WIDE[11:4] = 0x0; } R @ 0x0;\n  reg { ${field} A; } S @ 0x4;\n};\n`,
+  );
+  await registerIn(page, "R").click();
+  await expect(strip(page)).toContainText("WIDE crosses accesswidth");
+  await expect(page.getByText("≠")).toHaveCount(0);
+  await page.keyboard.press("Control+e");
+  await expect(editor(page).locator(".hint-place")).toHaveText("WIDE[11:4] = 0x0");
+});
+
+test("a chosen theme and font outlast a reload", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  await open(page, TEXT);
+  const menu = page.getByRole("button", { name: "chip.rdl" });
+  await menu.click();
+  await page.getByRole("menuitem", { name: "Dark" }).click();
+  await menu.click();
+  await page.getByRole("menuitem", { name: "Proportional source" }).click();
+  await start(page);
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await open(page, TEXT);
+  await menu.click();
+  await expect(page.getByRole("menuitem", { name: "Monospaced source" })).toBeVisible();
+  await page.getByRole("menuitem", { name: "Light" }).click();
+  await start(page);
+  await expect(page.locator("html")).not.toHaveAttribute("data-theme");
+});

@@ -51,6 +51,14 @@
     if (!isSelected && !map.isPressed) map.host.select({ node, field: -1 }, false);
   }
 
+  function keydown(event: KeyboardEvent) {
+    const { target, key } = event;
+    if (!(target instanceof HTMLInputElement) || (key !== "Enter" && key !== "Escape")) return;
+    event.preventDefault();
+    if (key === "Escape") void map.leaveBox(target);
+    else void map.enterHeading(target.dataset.key);
+  }
+
   const isChosen = $derived(map.host.arranging.chosen.includes(node));
 
   function click(event: MouseEvent) {
@@ -66,7 +74,7 @@
 
 {#if isOpen}
   <div class={["row open", { broken: isBroken }]} style:--height="{height}px">
-    <div class="heading">
+    <div class="heading" role="presentation" onkeydown={keydown}>
       <button class="fold" aria-label="Collapse register" onclick={() => map.close()}>
         {isBroken ? "!" : "⌄"}
       </button>

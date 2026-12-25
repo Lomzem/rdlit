@@ -1,4 +1,5 @@
 import { Data, Effect, Fiber } from "effect";
+import { prefer, preference } from "./preferences.ts";
 import { Session, type OpenFile } from "./session.svelte.ts";
 
 type Theme = "light" | "dark";
@@ -12,6 +13,8 @@ export class Workbench {
   unread = $state<string>();
   proportional = $state(false);
   isDark = $state(false);
+  /** Whether the buttons work. The page has its first paint before that. */
+  isReady = $state(false);
 
   /** The text that is on its way. Only the last one opens. */
   #reading: Fiber.Fiber<void> | undefined;
@@ -64,20 +67,27 @@ export class Workbench {
     const theme: Theme = this.isDark ? "light" : "dark";
     this.isDark = !this.isDark;
     const { dataset } = document.documentElement;
-    if (matchMedia("(prefers-color-scheme: dark)").matches === this.isDark) delete dataset.theme;
+    const isSystem = matchMedia("(prefers-color-scheme: dark)").matches === this.isDark;
+    if (isSystem) delete dataset.theme;
     else dataset.theme = theme;
+    prefer("theme", isSystem ? undefined : theme);
   }
 
   toggleFont() {
     this.proportional = !this.proportional;
+    prefer("font", this.proportional ? "proportional" : undefined);
   }
 
-  followSystem = () => {
+  /** Takes up the choices from before a reload, and follows the system where there are none. */
+  attach = () => {
     const system = matchMedia("(prefers-color-scheme: dark)");
     const follow = () => {
-      if (!document.documentElement.dataset.theme) this.isDark = system.matches;
+      const { theme } = document.documentElement.dataset;
+      this.isDark = theme ? theme === "dark" : system.matches;
     };
     follow();
+    this.proportional = preference("font") !== null;
+    this.isReady = true;
     system.addEventListener("change", follow);
     return () => system.removeEventListener("change", follow);
   };
