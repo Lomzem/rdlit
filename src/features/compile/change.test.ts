@@ -428,6 +428,40 @@ test("what the library has against an edit comes in the words of the page", () =
   );
 });
 
+const word = (value: string) => ({ word: value });
+test.each<[string, string, Wanted, string]>([
+  ["software access", "", { kind: "property", property: "sw", value: word("na") }, "Never read"],
+  ["access", "", { kind: "software", from: "rw", to: "w" }, "Never read"],
+  ["once", "", { kind: "property", property: "hw", value: word("w1") }, "Not for hw"],
+  [
+    "pulse",
+    "singlepulse;",
+    { kind: "bits", from: { msb: 0, lsb: 0 }, to: { msb: 1, lsb: 0 } },
+    "singlepulse needs 1 bit, reset 0",
+  ],
+  [
+    "narrower field",
+    "fieldwidth = 1;",
+    { kind: "bits", from: { msb: 0, lsb: 0 }, to: { msb: 1, lsb: 0 } },
+    "Width set elsewhere",
+  ],
+  [
+    "effect that only an external register can have",
+    "",
+    { kind: "property", property: "onread", value: word("ruser") },
+    "Needs external",
+  ],
+])("an edit of the %s tells what is against it", (_name, more, wanted, refusal) => {
+  const text = `addrmap top { reg { field { sw = rw; hw = w; we; ${more} } A[0:0] = 0; } R; };`;
+  expect(edit(text, "R.A", wanted)).toBe(refusal);
+});
+
+test("a width of the access is refused also if it is too small", () => {
+  const text = `addrmap top { reg { ${FIELD} A; } R; };`;
+  const wanted: Wanted = { kind: "property", property: "accesswidth", value: 4n };
+  expect(edit(text, "R", wanted)).toBe("accesswidth not possible");
+});
+
 /** Two registers of one type, with assignments to the second one. */
 function twoOf(properties: string, ...assignments: readonly string[]) {
   const lines = assignments.map((one) => `  ${one}\n`).join("");
