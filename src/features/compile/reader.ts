@@ -1,8 +1,7 @@
 import { createMap, openSource, type Project } from "@lomzem/rdl";
-import type { Change } from "#features/documents";
+import { withChanges, type Change } from "#features/documents";
 import { change, preview } from "./change.ts";
 import type { Columns } from "./columns.ts";
-import { withChanges } from "./drift.ts";
 import type { MapEdit, Revert } from "./edits.ts";
 import { issuesOf, refusalOf, type Issue } from "./issues.ts";
 import { packedBlank, packedOf, type Packed } from "./pack.ts";

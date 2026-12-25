@@ -1,4 +1,4 @@
-export { changeSetOf, changesOf } from "./changes.ts";
+export { changeSetOf, changesOf, withChanges } from "./changes.ts";
 export type { Document, Update, View } from "./document.ts";
 export { editableOf, type Editable } from "./editable.ts";
 export type { DocumentId, Summary } from "./journal.ts";
