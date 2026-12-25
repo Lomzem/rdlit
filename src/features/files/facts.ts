@@ -96,7 +96,7 @@ function recoveredFact({ view, isRecovered, hasBase }: Situation): Fact | undefi
   return {
     parts: ["Recovered", view.name],
     ...(view.changed && { time: view.changed }),
-    acts: hasBase ? ["compare", "discard", "keep"] : ["keep"],
+    acts: hasBase ? ["keep", "compare", "discard"] : ["keep"],
   };
 }
 

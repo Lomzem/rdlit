@@ -89,7 +89,7 @@ test("a dropped file shows the edits that it had, and the user can give them up"
   await showRecent(page);
   const again = async () => {
     await dropFile(page, chip(3));
-    await expectStrip(page, /Recovered · chip\.rdl\s+\d\d:\d\d/u, ["Compare", "Discard", "Keep"]);
+    await expectStrip(page, /Recovered · chip\.rdl\s+\d\d:\d\d/u, ["Keep", "Compare", "Discard"]);
   };
   await again();
   await page.getByRole("button", { name: "Keep" }).press("Enter");
@@ -121,7 +121,7 @@ test("a reload shows no recovery, but a crash does", async ({ page }) => {
 
   await page.evaluate(() => Object.assign(globalThis, { crashes: true }));
   await page.reload();
-  await expectStrip(page, /Recovered/u, ["Compare", "Discard", "Keep"]);
+  await expectStrip(page, /Recovered/u, ["Keep", "Compare", "Discard"]);
 });
 
 test("a tab that reads along says so, refuses typing visibly, and can take over", async ({
