@@ -21,6 +21,12 @@ const FIELD_TYPE = `reg f_t {
   field { sw = rw; hw = r; } low; field { sw = rw; hw = r; } high;
 };`;
 
+/** A macro makes one of the uses of `high`, so a new name cannot reach it. */
+const MACRO_USE = `\`define HIGH high
+${FIELD_TYPE}
+addrmap top { f_t R; R.\`HIGH->reset = 0; };
+`;
+
 /** The bits that the bar of a register gives to its fields. */
 function barOf(page: Page, name: string) {
   return page
@@ -143,11 +149,7 @@ test("two fields of one type in one register each show the value that goes", asy
 test("a value that the text refuses after the register closed shows its reason below the map", async ({
   page,
 }) => {
-  const text = `${FIELD_TYPE}
-addrmap other { f_t R; R.high->reset = 0; };
-addrmap top { f_t R; };
-`;
-  await open(page, text);
+  await open(page, MACRO_USE);
   await registerIn(page, "R").click();
   await fieldIn(page, "high").fill("top_bit");
   await page.evaluate(() => {
@@ -433,11 +435,7 @@ test("a folder that the text cannot have comes back into its box with the reason
 test("a refused value comes back into its box while the next one has the focus", async ({
   page,
 }) => {
-  const text = `${FIELD_TYPE}
-addrmap other { f_t R; R.high->reset = 0; };
-addrmap top { f_t R; };
-`;
-  await open(page, text);
+  await open(page, MACRO_USE);
   await registerIn(page, "R").click();
   await fieldIn(page, "high").fill("top_bit");
   await page.keyboard.press("Enter");
