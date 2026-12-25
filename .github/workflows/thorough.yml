@@ -38,11 +38,14 @@ jobs:
           - verify:moves
           - verify:takes
           - verify:returns
+          - test:base
+          - test:git
+          - verify:base
           - replay:compile
           - verify:compile
           - verify:settles
     env:
-      BROWSER: ${{ !startsWith(matrix.check, 'verify:') && matrix.check != 'replay:compile' }}
+      BROWSER: ${{ !startsWith(matrix.check, 'verify:') && matrix.check != 'replay:compile' && matrix.check != 'test:git' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
