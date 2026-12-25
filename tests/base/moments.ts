@@ -105,6 +105,10 @@ export class Disk {
 
   async operate(operation: Operation) {
     await this.gate(operation);
+    this.step();
+  }
+
+  step() {
     this.operations += 1;
     while ((this.changes[0] ?? Infinity) <= this.operations) {
       this.changes.shift();
@@ -152,6 +156,13 @@ class Entry {
     }
   }
 
+  /** Chromium looks whether something is there, and then for its kind, size and time. */
+  protected look(path = this.path) {
+    this.disk.step();
+    if (!this.disk.has(path)) throw new DOMException(path, "InvalidStateError");
+    return this.disk.at(path);
+  }
+
   isSameEntry(other: FileSystemHandle) {
     return Promise.resolve(other instanceof Entry && other.path === this.path);
   }
@@ -169,8 +180,9 @@ class DiskFileHandle extends Entry implements FileSystemFileHandle {
 
   async getFile() {
     await this.reach("open");
-    const opened = this.disk.at(this.path);
-    if (!opened) throw new DOMException(this.path, "NotFoundError");
+    if (!this.disk.has(this.path)) throw new DOMException(this.path, "NotFoundError");
+    const opened = this.look();
+    if (!opened) throw new DOMException(this.path, "TypeMismatchError");
     // Chromium refuses to read a file that changed since `getFile`.
     return new DiskFile(opened, this.disk.timeOf(opened), async () => {
       await this.disk.operate({ kind: "read", path: this.path });
@@ -235,7 +247,7 @@ class DiskDirectoryHandle extends Entry implements FileSystemDirectoryHandle {
     if (!this.disk.has(path) || this.disk.locked.has(this.path)) {
       throw new DOMException(path, "NotFoundError");
     }
-    if ((this.disk.at(path) !== undefined) !== file) {
+    if ((this.look(path) !== undefined) !== file) {
       throw new DOMException(path, "TypeMismatchError");
     }
     return open(path);

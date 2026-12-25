@@ -7,6 +7,7 @@ const REASONS: Readonly<Record<string, Reason>> = {
   // Chromium gives these when the operating system refuses.
   NotReadableError: "unreadable",
   NoModificationAllowedError: "unreadable",
+  InvalidStateError: "unreadable",
 };
 
 function nameOf(cause: unknown) {
@@ -27,6 +28,17 @@ export function isMissing(cause: unknown) {
 
 export function orMissing(cause: unknown) {
   return isMissing(cause) ? undefined : Promise.reject(cause);
+}
+
+/**
+ * Finds or opens something that git can delete. Chromium looks whether it is there, and then for its
+ * kind, size and time. If it goes away between the two, the error tells of an invalid state, and
+ * only another look says "not found".
+ */
+export function lookUp<A>(look: () => Promise<A>) {
+  return look().catch((cause: unknown) =>
+    nameOf(cause) === "InvalidStateError" ? look() : Promise.reject(cause),
+  );
 }
 
 export function refuse(reason: Reason): Promise<never> {
@@ -50,7 +62,8 @@ export async function contentOf(file: File, limit: number) {
 export async function contentAt(directory: FileSystemDirectoryHandle, name: string, limit: number) {
   const states = new Set<string>();
   for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
-    const file = await (await directory.getFileHandle(name)).getFile();
+    const handle = await lookUp(() => directory.getFileHandle(name));
+    const file = await lookUp(() => handle.getFile());
     const content = await contentOf(file, limit).catch((cause: unknown) => {
       const replaced = isMissing(cause) || nameOf(cause) === "NotReadableError";
       return replaced ? undefined : Promise.reject(cause);

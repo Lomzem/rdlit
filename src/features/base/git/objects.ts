@@ -6,6 +6,7 @@ import {
   checkAccess,
   contentOf,
   isMissing,
+  lookUp,
   noBaseOf,
   orMissing,
   refuse,
@@ -48,7 +49,9 @@ async function filesIn(
     handle.kind === "file" && isWanted(handle.name) ? [handle] : [],
   );
   return new Map(
-    await Promise.all(files.map(async (file) => [file.name, await file.getFile()] as const)),
+    await Promise.all(
+      files.map(async (file) => [file.name, await lookUp(() => file.getFile())] as const),
+    ),
   );
 }
 
