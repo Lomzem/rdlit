@@ -1,10 +1,11 @@
 import { apply, prepare, type Analysis, type EditCandidate, type Project } from "@lomzem/rdl";
-import type { Change } from "#features/document";
+import type { Change } from "#features/documents";
 import type { Columns } from "./columns.ts";
+import { differencesOf } from "./differences.ts";
+import { moved } from "./drift.ts";
 import { commandsOf, type MapEdit } from "./edits.ts";
 import { pack } from "./pack.ts";
 import { Sheet } from "./sheet.ts";
-import { moveSpan } from "./spans.ts";
 import { strayOf } from "./strays.ts";
 
 export interface Prepared {
@@ -27,7 +28,7 @@ export function changesOf({ edits }: EditCandidate): readonly Change[] {
 function hasEffect(edit: MapEdit, sheet: Sheet, changes: readonly Change[]) {
   if (edit.kind === "delete" || edit.kind === "addField" || edit.kind === "addRegister")
     return true;
-  const own = moveSpan(edit.at.own, changes);
+  const own = moved(edit.at.own, changes);
   const found = own && sheet.usesAt(own.from)[edit.at.instance];
   if (!found) return false;
   const { node, field: index } = found;
@@ -36,7 +37,10 @@ function hasEffect(edit: MapEdit, sheet: Sheet, changes: readonly Change[]) {
     return (field?.name.replace(/\[.*$/u, "") ?? sheet.name(node)) === edit.name;
   }
   if (edit.kind === "offset") return sheet.offset(node) === edit.offset;
-  if (edit.kind === "bits") return field?.msb === edit.to.msb && field.lsb === edit.to.lsb;
+  if (edit.kind === "bits") {
+    const bits = field && sheet.numbered(node, field);
+    return bits?.msb === edit.to.msb && bits.lsb === edit.to.lsb;
+  }
   if (edit.kind === "reset") return field?.reset === edit.value;
   if (edit.kind === "software") return field?.software === edit.to;
   if (edit.kind === "folder") {
@@ -90,7 +94,7 @@ export function change(project: Project, edits: readonly MapEdit[]): Prepared | 
   }
   const stray = before.value.status !== "failed" && strayOf(before.value.map, analysis.map, edits);
   if (stray) return `Also moves ${stray}`;
-  const columns = pack(analysis.map);
+  const columns = pack(analysis.map, differencesOf(analysis.diagnostics));
   const sheet = new Sheet(columns);
   if (!edits.every((edit) => hasEffect(edit, sheet, changes))) return "Set elsewhere";
   return { project: applied.value, analysis, changes, columns };

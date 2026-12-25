@@ -5,17 +5,9 @@ import type {
   RegisterMap,
   SourceProvenance,
 } from "@lomzem/rdl";
-import {
-  accessOf,
-  ACCESSES,
-  BREAK,
-  digitsOf,
-  KINDS,
-  packed,
-  SEPARATOR,
-  WRITE_CODES,
-  type Columns,
-} from "./columns.ts";
+import { NO_DIFFERENCES, placeOf, type Differences } from "./differences.ts";
+import { accessOf, ACCESSES, codeOf, READ_EFFECTS, WRITE_EFFECTS } from "./access.ts";
+import { BREAK, digitsOf, KINDS, packed, SEPARATOR, type Columns } from "./columns.ts";
 
 type Node = Exclude<Instance, { kind: "field" | "signal" }>;
 type Span = readonly [from: number, to: number];
@@ -63,11 +55,21 @@ function groupOf(instance: Instance) {
   return names.join(" / ");
 }
 
+/** Some effects have a property of their own beside `onread` and `onwrite`. */
+function effectOf(
+  field: FieldInstance,
+  property: string,
+  effects: Readonly<Record<string, string>>,
+) {
+  return memberOf(field, property) ?? Object.keys(effects).find((own) => isSet(field, own));
+}
+
 function softwareCode(field: FieldInstance) {
-  const code = memberOf(field, "sw") ?? "rw";
-  const effect =
-    memberOf(field, "onwrite") ?? ["woclr", "woset"].find((name) => isSet(field, name));
-  return (code.includes("w") && effect !== undefined && WRITE_CODES[effect]) || code;
+  return codeOf({
+    sw: memberOf(field, "sw") ?? "rw",
+    onwrite: effectOf(field, "onwrite", WRITE_EFFECTS),
+    onread: effectOf(field, "onread", READ_EFFECTS),
+  });
 }
 
 const NODE_SETTINGS = ["desc", "accesswidth", "shared"];
@@ -86,6 +88,21 @@ function settingsOf(instance: Instance, names: readonly string[]) {
     return value.kind === "integer" ? [[name, value.value.toString()]] : [[name, "…"]];
   });
   return set.flat().join(SEPARATOR);
+}
+
+/** The name of the signal or the field that gives the reset. */
+function resetSourceOf({ properties: { reset } }: FieldInstance) {
+  if (reset?.state !== "known" || reset.value.kind !== "reference") return "";
+  const { path, property } = reset.value;
+  const name = path.at(-1)?.name ?? "";
+  return property === undefined ? name : `${name}->${property}`;
+}
+
+/** The ranges of a register win over its address map, and a field of one bit does not tell. */
+function isFromMsb(node: Node, around: boolean) {
+  if (node.kind === "addrmap") return isSet(node, "msb0");
+  const wide = node.children.filter(isField).find(({ msb, lsb }) => msb !== lsb);
+  return wide ? wide.msb < wide.lsb : around;
 }
 
 function spanOf(provenance: SourceProvenance | undefined): Span | undefined {
@@ -145,6 +162,10 @@ interface Around {
   /** The array sizes and the stride of the containers that have no row. */
   readonly dimensions: string;
   readonly stride: bigint | undefined;
+  /** Whether the address map around it counts bits from the most significant one. */
+  readonly msb0: boolean;
+  /** How far `systemrdl-compiler` moves all of it. */
+  readonly shift: bigint;
 }
 
 class Packer {
@@ -157,6 +178,7 @@ class Packer {
     count: numbers(),
     dimensionsId: numbers(),
     width: numbers(),
+    msb0: numbers(),
     folderId: numbers(),
     flat: numbers(),
     fieldStart: numbers(),
@@ -178,6 +200,7 @@ class Packer {
     fieldSettingsId: numbers(),
     fieldTypeNameId: numbers(),
     fieldOwnId: numbers(),
+    resetSourceId: numbers(),
     enumeration: numbers(),
     fieldFrom: numbers(),
     fieldTo: numbers(),
@@ -186,6 +209,9 @@ class Packer {
   };
   readonly #addresses: bigint[] = [];
   readonly #strides: bigint[] = [];
+  readonly #addressShifts: bigint[] = [];
+  readonly #strideShifts: bigint[] = [];
+  readonly #differences: Differences;
   readonly #enums = new Map<string, number>();
   readonly #enumStart = [0];
   readonly #memberNames = numbers();
@@ -194,24 +220,41 @@ class Packer {
   readonly #declared = new Set<string>();
   readonly #entries: { node: number; address: bigint; parts: readonly string[] }[] = [];
 
-  constructor(map: Pick<RegisterMap, "roots">) {
+  constructor(map: Pick<RegisterMap, "roots">, differences: Differences) {
+    this.#differences = differences;
     for (const root of map.roots) {
       if (!isNode(root)) continue;
-      const around = { parent: -1, path: [], dimensions: "", stride: undefined };
+      const msb0 = isFromMsb(root, false);
+      const around = { parent: -1, path: [], dimensions: "", stride: undefined, msb0, shift: 0n };
       if (root.kind === "addrmap") {
-        for (const child of root.children) this.#add(child, around, root.name);
+        this.#addAll(root, around, root.name);
       } else this.#add(root, around, "");
     }
     this.#nodes.fieldStart.push(this.#fields.msb.length);
   }
 
-  #add(node: Instance, around: Around, top: string) {
-    if (!isNode(node)) return;
+  /** A declaration that moves takes its next siblings with it. */
+  #addAll({ children }: Node, around: Around, top: string) {
+    let [distance, later] = [0n, 0];
+    for (const child of children.filter(isNode)) {
+      const place = placeOf(child.source?.range.start ?? 0, child.name);
+      const shift = this.#differences.offsets.get(place);
+      if (shift) [distance, later] = [shift.distance, shift.later];
+      else if (later > 0) later -= 1;
+      else distance = 0n;
+      this.#add(child, { ...around, shift: around.shift + distance }, top);
+    }
+  }
+
+  #add(node: Node, around: Around, top: string) {
     const index = this.#nodes.kind.length;
     const flat = node.kind !== "reg" && hasGroup(node);
     const folder = groupOf(node) ?? (around.path.length > 0 ? around.path.join(" / ") : top);
     const dimensions = around.dimensions + dimensionsOf(node);
+    /** A container names its own elements, and a register all the elements around it. */
+    const shownDimensions = node.kind === "reg" ? dimensions : dimensionsOf(node);
     const stride = node.stride ?? around.stride;
+    const msb0 = isFromMsb(node, around.msb0);
     const { own, type } = declarationOf(node);
 
     this.#nodes.kind.push(KINDS.indexOf(node.kind));
@@ -219,8 +262,9 @@ class Packer {
     this.#nodes.end.push(index + 1);
     this.#nodes.nameId.push(this.#strings.place(node.name));
     this.#nodes.count.push(node.dimensions.reduce((product, size) => product * Number(size), 1));
-    this.#nodes.dimensionsId.push(this.#strings.place(dimensions));
+    this.#nodes.dimensionsId.push(this.#strings.place(shownDimensions));
     this.#nodes.width.push(node.kind === "reg" ? Number(node.regWidth) : 0);
+    this.#nodes.msb0.push(Number(msb0));
     this.#nodes.folderId.push(this.#strings.place(folder));
     this.#nodes.flat.push(Number(flat));
     this.#nodes.fieldStart.push(this.#fields.msb.length);
@@ -232,12 +276,18 @@ class Packer {
     this.#nodes.typeTo.push(type[1]);
     this.#addresses.push(BigInt.asUintN(64, node.address));
     this.#strides.push(BigInt.asUintN(64, stride ?? node.size));
+    const place = placeOf(node.source?.range.start ?? 0, node.name);
+    this.#addressShifts.push(around.shift);
+    this.#strideShifts.push(this.#differences.strides.get(place) ?? 0n);
     this.#declare(own, index, -1);
     this.#declare(type, index, -1);
 
     if (node.kind === "reg") {
-      const fields = node.children.filter(isField).toSorted((a, b) => b.msb - a.msb);
-      for (const field of fields) this.#addField(field, index);
+      const first = msb0 ? 1 : -1;
+      const fields = node.children.filter(isField).toSorted((a, b) => first * (a.msb - b.msb));
+      const highest = Number(node.regWidth) - 1;
+      const fromLsb = (bit: number) => (msb0 ? Math.max(0, highest - bit) : bit);
+      for (const field of fields) this.#addField(field, index, fromLsb);
       this.#addSearch(node, folder, fields, index);
       return;
     }
@@ -246,26 +296,29 @@ class Packer {
       path: flat ? around.path : [...around.path, node.name],
       dimensions: flat ? dimensions : "",
       stride: flat ? stride : undefined,
+      msb0,
+      shift: around.shift,
     };
-    for (const child of node.children) this.#add(child, inner, top);
+    this.#addAll(node, inner, top);
     this.#nodes.end[index] = this.#nodes.kind.length;
   }
 
-  #addField(field: FieldInstance, node: number) {
+  #addField(field: FieldInstance, node: number, fromLsb: (bit: number) => number) {
     const index = this.#fields.msb.length;
-    const software = softwareCode(field);
+    const code = softwareCode(field);
     const declaration = declarationOf(field);
     const { own, type } = declaration;
     this.#fields.fieldNameId.push(this.#strings.place(field.name + dimensionsOf(field)));
-    this.#fields.msb.push(field.msb);
-    this.#fields.lsb.push(field.lsb);
-    this.#fields.fieldAccess.push(ACCESSES.indexOf(accessOf(software)));
-    this.#fields.softwareId.push(this.#strings.place(software));
+    this.#fields.msb.push(fromLsb(field.msb));
+    this.#fields.lsb.push(fromLsb(field.lsb));
+    this.#fields.fieldAccess.push(ACCESSES.indexOf(accessOf(code)));
+    this.#fields.softwareId.push(this.#strings.place(code));
     this.#fields.hardwareId.push(this.#strings.place(memberOf(field, "hw") ?? "rw"));
     this.#fields.resetId.push(this.#strings.place(field.reset?.toString() ?? ""));
     this.#fields.fieldSettingsId.push(this.#strings.place(settingsOf(field, FIELD_SETTINGS)));
     this.#fields.fieldTypeNameId.push(this.#strings.place(namedType(field)));
     this.#fields.fieldOwnId.push(this.#strings.place(ownOf(field, declaration)));
+    this.#fields.resetSourceId.push(this.#strings.place(resetSourceOf(field)));
     this.#fields.enumeration.push(this.#enumOf(field));
     this.#fields.fieldFrom.push(own[0]);
     this.#fields.fieldTo.push(own[1]);
@@ -303,6 +356,14 @@ class Packer {
     const names = fields.map(({ name }) => packed(name)).join(BREAK);
     const parts = [packed(node.name), packed(folder), digits, names];
     this.#entries.push({ node: index, address: node.address, parts });
+  }
+
+  #shifted() {
+    let end = 0;
+    return this.#addressShifts.flatMap((shift, node) => {
+      if (this.#strideShifts[node] !== 0n) end = Math.max(end, this.#nodes.end[node] ?? 0);
+      return shift !== 0n || node < end ? [node] : [];
+    });
   }
 
   #sortedSearch() {
@@ -347,9 +408,14 @@ class Packer {
       nameId: Uint32Array.from(nodes.nameId),
       address: BigUint64Array.from(this.#addresses),
       stride: BigUint64Array.from(this.#strides),
+      addressShift: BigInt64Array.from(this.#addressShifts),
+      strideShift: BigInt64Array.from(this.#strideShifts),
+      shiftedNode: Uint32Array.from(this.#shifted()),
+      notes: this.#differences.notes,
       count: Uint32Array.from(nodes.count),
       dimensionsId: Uint32Array.from(nodes.dimensionsId),
       width: Uint32Array.from(nodes.width),
+      msb0: Uint8Array.from(nodes.msb0),
       folderId: Uint32Array.from(nodes.folderId),
       flat: Uint8Array.from(nodes.flat),
       fieldStart: Uint32Array.from(nodes.fieldStart),
@@ -369,6 +435,7 @@ class Packer {
       fieldSettingsId: Uint32Array.from(fields.fieldSettingsId),
       fieldTypeNameId: Uint32Array.from(fields.fieldTypeNameId),
       fieldOwnId: Uint32Array.from(fields.fieldOwnId),
+      resetSourceId: Uint32Array.from(fields.resetSourceId),
       enumeration: Uint32Array.from(fields.enumeration),
       fieldFrom: Uint32Array.from(fields.fieldFrom),
       fieldTo: Uint32Array.from(fields.fieldTo),
@@ -391,6 +458,6 @@ function keyOf(name: string, members: readonly EnumMemberValue[]) {
   return JSON.stringify([name, members.map((member) => [member.name, member.value.toString()])]);
 }
 
-export function pack(map: Pick<RegisterMap, "roots">): Columns {
-  return new Packer(map).finish();
+export function pack(map: Pick<RegisterMap, "roots">, differences = NO_DIFFERENCES): Columns {
+  return new Packer(map, differences).finish();
 }

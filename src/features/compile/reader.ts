@@ -1,9 +1,10 @@
-import { openSource, type Analysis, type Project } from "@lomzem/rdl";
-import type { Change } from "#features/document";
+import { openSource, type Project } from "@lomzem/rdl";
+import type { Change } from "#features/documents";
 import { change, preview } from "./change.ts";
 import type { Columns } from "./columns.ts";
+import { differencesOf } from "./differences.ts";
 import type { MapEdit } from "./edits.ts";
-import { issuesOf, type Issue } from "./issues.ts";
+import { issuesOf, refusalOf, type Issue } from "./issues.ts";
 import { pack } from "./pack.ts";
 
 /** A new Worker gets the whole text. Later, it gets only the changes. */
@@ -43,28 +44,24 @@ function changed(text: string, changes: readonly Change[]) {
   );
 }
 
-function analysisOf(project: Project | undefined): Analysis | undefined {
-  const [configuration] = project?.configurations ?? [];
-  const analysis = configuration && project?.analyze(configuration.id);
-  return analysis?.ok ? analysis.value : undefined;
-}
-
 /** Reads and changes each text of one document. A project keeps its map, so none is read twice. */
 export function startReader() {
   let text = "";
   let known: { readonly text: string; readonly project: Project } | undefined;
 
+  /** A text that the library does not take gives its reason. */
   function open() {
     if (known?.text === text) return known.project;
     const opened = openSource(text);
-    known = opened.ok ? { text, project: opened.value } : undefined;
-    return known?.project;
+    if (!opened.ok) return opened.error.message;
+    known = { text, project: opened.value };
+    return opened.value;
   }
 
   /** Prepares the edits for the text of the last request. */
   function changeText(edits: readonly MapEdit[], partial: boolean): Answer {
     const project = open();
-    if (!project) return { refused: "Not in source" };
+    if (typeof project === "string") return { refused: project };
     const prepared = change(project, edits);
     if (typeof prepared === "string") return { refused: prepared };
     const { changes, analysis, columns } = prepared;
@@ -83,12 +80,15 @@ export function startReader() {
     update(request);
     if (isBlank(text)) return { columns: pack({ roots: [] }), issues: [] };
     const project = open();
-    const analysis = analysisOf(project);
-    const [source] = project?.documents ?? [];
-    const issues = source && analysis ? issuesOf(source, analysis.diagnostics) : [];
-    const map = analysis?.status === "failed" ? undefined : analysis?.map;
+    if (typeof project === "string") return { columns: undefined, issues: [refusalOf(project)] };
+    const analyzed = project.analyze(project.configurations[0]?.id ?? "");
+    if (!analyzed.ok) return { columns: undefined, issues: [refusalOf(analyzed.error.message)] };
+    const { value } = analyzed;
+    const [source] = project.documents;
+    const issues = source ? issuesOf(source, value.diagnostics) : [];
+    const map = value.status === "failed" ? undefined : value.map;
     const shows = map && (issues.length === 0 || request.partial);
-    return { columns: shows ? pack(map) : undefined, issues };
+    return { columns: shows ? pack(map, differencesOf(value.diagnostics)) : undefined, issues };
   }
 
   function answer({ edits, ...request }: Request): Answer {

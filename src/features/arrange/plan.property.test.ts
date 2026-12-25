@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { asyncProperty, assert, integer, nat, uniqueArray } from "fast-check";
+import { array, asyncProperty, assert, integer, nat, tuple, uniqueArray } from "fast-check";
+import type { Sheet } from "#features/compile";
 import { nodeNamed, nodesOf, sheetOf } from "../../../tests/support/sheet.ts";
 import { freeAddress, planMove } from "./plan.ts";
 
@@ -14,33 +15,38 @@ function mapOf(words: readonly number[]) {
 
 const words = uniqueArray(nat(24), { minLength: 1, maxLength: 12 });
 
+const moves = array(tuple(nat(), integer({ min: -24, max: 24 })), { minLength: 20, maxLength: 20 });
+
+function checkMove(sheet: Sheet, mask: number, shift: number) {
+  const nodes = nodesOf(sheet);
+  const chosen = nodes.filter((node) => node === mask % nodes.length || (mask >> node) % 2 === 1);
+  const distance = BigInt(shift * 4);
+  const plan = planMove(sheet, chosen, distance);
+  if (typeof plan === "string") {
+    expect(chosen.some((node) => sheet.address(node) + distance < 0n)).toBe(true);
+    return;
+  }
+  for (const node of chosen) {
+    expect(plan.offsets.get(node)).toBe(sheet.address(node) + distance);
+  }
+  const after = nodes.map((node) => plan.offsets.get(node) ?? sheet.address(node));
+  expect(new Set(after).size).toBe(nodes.length);
+  const isFree = chosen.every((node) => {
+    const [owner = node] = sheet.atAddress(sheet.address(node) + distance);
+    return chosen.includes(owner);
+  });
+  expect(plan.count === 0).toBe(isFree);
+  expect(plan.offsets.size).toBe(chosen.length + plan.count);
+}
+
 test("moved registers keep their distances, nothing overlaps, and only what is in the way moves", () =>
   assert(
-    asyncProperty(words, nat(), integer({ min: -24, max: 24 }), async (all, mask, shift) => {
+    asyncProperty(words, moves, async (all, list) => {
       const sheet = await mapOf(all);
-      const nodes = nodesOf(sheet);
-      const chosen = nodes.filter(
-        (node) => node === mask % nodes.length || (mask >> node) % 2 === 1,
-      );
-      const distance = BigInt(shift * 4);
-      const plan = planMove(sheet, chosen, distance);
-      if (typeof plan === "string") {
-        expect(chosen.some((node) => sheet.address(node) + distance < 0n)).toBe(true);
-        return;
-      }
-      for (const node of chosen) {
-        expect(plan.offsets.get(node)).toBe(sheet.address(node) + distance);
-      }
-      const after = nodes.map((node) => plan.offsets.get(node) ?? sheet.address(node));
-      expect(new Set(after).size).toBe(nodes.length);
-      const isFree = chosen.every((node) => {
-        const [owner = node] = sheet.atAddress(sheet.address(node) + distance);
-        return chosen.includes(owner);
-      });
-      expect(plan.count === 0).toBe(isFree);
-      expect(plan.offsets.size).toBe(chosen.length + plan.count);
+      for (const [mask, shift] of list) checkMove(sheet, mask, shift);
     }),
-    { numRuns: 60 },
+    // Each map starts a Worker, so there are few maps and many moves.
+    { numRuns: 15 },
   ));
 
 test("a move cannot push an array or go below its container", async () => {

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { addressParts, type Sheet } from "#features/compile";
   import type { MapState } from "./map.svelte.ts";
-  import { bitsOf, hex, maskOf, resetWord } from "./numbers.ts";
+  import { hex, maskOf, otherFact, resetWord } from "./numbers.ts";
 
   let { map, sheet, node }: { map: MapState; sheet: Sheet; node: number } = $props();
 
@@ -11,10 +11,15 @@
 
   const fields = $derived(map.fieldsOf(node));
   const isOpen = $derived(map.openNode === node);
+  const isShortened = $derived(map.openName(node) !== sheet.name(node));
   const selected = $derived(map.host.selected?.field ?? -1);
   const field = $derived(fields[selected]);
   const members = $derived(selected < 0 ? [] : sheet.members(node, selected));
   const width = $derived(sheet.width(node));
+  const others = $derived.by(() => {
+    const other = map.otherAddressOf(node);
+    return [...(other === undefined ? [] : [addressParts(other).join("")]), ...sheet.notes(node)];
+  });
   const line = $derived(map.frame.phone ? 24 : 22);
   const page = $derived(Math.max(line, Math.floor(listHeight / line) * line));
   const content = $derived(listHeight && list ? list.scrollHeight : 0);
@@ -53,13 +58,17 @@
       onscroll={() => (scrolled = list?.scrollTop ?? 0)}
     >
       {#if isOpen}
+        {#if isShortened}<span class="item whole">{sheet.name(node)}</span>{/if}
+        {#each others as fact (fact)}
+          <span class="item">{otherFact(fact)}</span>
+        {/each}
         {#each members as { name, value } (name)}
           <span class="item"><span class="number">{hex(value)}</span>{name}</span>
         {/each}
       {:else}
         {#each fields as shown, index (index)}
           <button class="item" onclick={() => map.open(node, index)}>
-            <span class="number">[{bitsOf(shown)}]</span>
+            <span class="number">[{shown.bits}]</span>
             {shown.name}
           </button>
         {/each}
@@ -129,6 +138,11 @@
     line-height: 22px;
     white-space: nowrap;
   }
+  .item.whole {
+    height: auto;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
   .more {
     position: absolute;
     top: 12px;
@@ -149,6 +163,10 @@
     }
     .caption {
       gap: 0;
+    }
+    .caption:has(.array) > span {
+      height: 21px;
+      line-height: 21px;
     }
   }
   @media (width < 720px) {

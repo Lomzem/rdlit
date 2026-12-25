@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import type { Change } from "#features/document";
+import type { Change } from "#features/documents";
 import type { PreviewRequest } from "./reader.ts";
 
 /**

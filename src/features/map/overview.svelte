@@ -7,6 +7,7 @@
   let { map, sheet, rows }: { map: MapState; sheet: Sheet; rows: Rows } = $props();
 
   const PIXELS_PER_SAMPLE = 5;
+  const PIXELS_PER_SIGN = 14;
 
   const samples = $derived.by(() => {
     const count = Math.min(
@@ -24,19 +25,33 @@
     return { top: first / rows.length, height: (last - first + 1) / rows.length };
   });
 
+  /** The first of the registers near each place that another compiler has in another way. */
+  const signs = $derived.by(() => {
+    const places = new Map<number, number>();
+    for (const node of sheet.different) {
+      const row = rows.of(node);
+      const top = row / rows.length;
+      const place = Math.floor((top * map.viewHeight) / PIXELS_PER_SIGN);
+      if (row < 0 || places.has(place)) continue;
+      if ((map.otherAddressOf(node) ?? sheet.notes(node)[0]) !== undefined) places.set(place, top);
+    }
+    return [...places.values()];
+  });
+
   /** One path for each colour. Hundreds of samples would else be thousands of elements. */
   const paths = $derived.by(() => {
     const drawn = { track: "", bit: "", read: "" };
     for (const { top, node } of samples) {
       if (node === undefined) continue;
       const y = (top * map.viewHeight).toFixed(1);
-      const [word] = wordsOf(sheet.width(node)).toReversed();
+      const word = wordsOf(sheet.width(node), sheet.isMsb0(node)).at(-1);
       if (!word) continue;
       drawn.track += `M0 ${y}h32v4h-32z`;
       const fields = sheet.fields(node);
       for (const { field, column, bits } of blocksOf(fields, word)) {
         const access = fields[field]?.access;
-        drawn[access === "read" ? "read" : "bit"] += `M${column - 1} ${y}h${bits}v4h-${bits}z`;
+        drawn[access === "read" || access === "none" ? "read" : "bit"] +=
+          `M${column - 1} ${y}h${bits}v4h-${bits}z`;
       }
     }
     return drawn;
@@ -49,6 +64,7 @@
     <path class="bit" d={paths.bit} />
     <path class="read" d={paths.read} />
   </svg>
+  {#each signs as top (top)}<span class="other" style:--top={top}>≠</span>{/each}
   <span class="view" style:--top={view.top} style:--height={view.height}></span>
 </div>
 
@@ -77,6 +93,14 @@
   .read {
     --fill: var(--read);
     --stroke: var(--read-edge);
+  }
+  .other {
+    position: absolute;
+    top: calc(var(--top) * 100%);
+    right: calc(100% + 3px);
+    color: var(--quiet);
+    font-size: 13px;
+    line-height: 4px;
   }
   .view {
     position: absolute;

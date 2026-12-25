@@ -1,11 +1,11 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import type { Attachment } from "svelte/attachments";
-  import type { Document } from "#features/document";
+  import type { Editable } from "#features/documents";
   import { startEditor, type Caret, type Editor } from "./editor.ts";
 
   interface Props {
-    document: Document;
+    document: Editable;
     position: number;
     proportional: boolean;
     onready: (editor: Editor | undefined) => void;
@@ -15,7 +15,7 @@
   let { document, position, proportional, onready, oncaret }: Props = $props();
 
   /** Starts once and follows no state: a new editor for each edit would lose the focus. */
-  function start(of: Document, at: number): Attachment<HTMLElement> {
+  function start(of: Editable, at: number): Attachment<HTMLElement> {
     return (host) => {
       const editor = untrack(() =>
         startEditor(host, {
@@ -32,8 +32,7 @@
     };
   }
 
-  // svelte-ignore state_referenced_locally
-  const attach = start(document, position);
+  const attach = untrack(() => start(document, position));
 </script>
 
 <div class={["editor", { proportional }]} {@attach attach}></div>

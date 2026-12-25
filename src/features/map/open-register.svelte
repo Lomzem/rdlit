@@ -22,18 +22,18 @@
   let table = $state<HTMLElement>();
   let source = $state<HTMLElement>();
   let first = $state(0);
+  /** The lines of the source above its view. */
+  let above = $state(0);
 
   const shown = $derived(shownFields(fields.length));
   const isLong = $derived(!map.frame.phone && fields.length > shown);
   const { editing } = $derived(map.host);
   const selected = $derived(map.host.selected?.field ?? -1);
-  const extraWords = $derived(wordsOf(sheet.width(node)).length - 1);
+  const extraWords = $derived(wordsOf(sheet.width(node), sheet.isMsb0(node)).length - 1);
   const hasSource = $derived(map.host.source === "closed");
 
   const lines = $derived(shown + extraWords + 2);
-  const hasMore = $derived(
-    !map.frame.phone && map.declaration.length > lines && first + shown < fields.length,
-  );
+  const hasMore = $derived(!map.frame.phone && above + lines < map.declaration.length);
 
   function turn() {
     source?.scrollBy({ top: (lines - 1) * map.frame.fieldRow });
@@ -42,6 +42,7 @@
   /** Two lists of different lengths reach their ends together. */
   function follow(from: HTMLElement | undefined, to: HTMLElement | undefined) {
     if (table) first = Math.round(table.scrollTop / map.frame.fieldRow);
+    if (source) above = Math.round(source.scrollTop / map.frame.fieldRow);
     if (!from || !to) return;
     const range = from.scrollHeight - from.clientHeight;
     if (range <= 0) return;
@@ -146,16 +147,16 @@
     --row: 32px;
     display: grid;
     grid-template-columns: 46% minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
     gap: 2.5%;
     height: var(--height);
-    margin-left: -8px;
-    padding: 6px 14px 0 22px;
+    padding: 6px 14px 0;
     border-block: 1px solid var(--line);
     background: var(--pad);
   }
   .form.alone {
     grid-template-columns: minmax(0, 1fr);
-    padding-inline: 15px 7px;
+    padding-inline: 7px;
   }
   .cells {
     display: grid;
@@ -282,8 +283,10 @@
     .form {
       --row: 38px;
       gap: 0;
-      margin-left: 0;
-      padding: 5px 4px 0;
+      padding: 6px 4px 0;
+    }
+    .cells {
+      grid-template-columns: 13% minmax(0, 1fr) 9% 9% 14%;
     }
     .labels {
       height: 30px;

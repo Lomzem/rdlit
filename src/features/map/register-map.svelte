@@ -3,11 +3,11 @@
   import BranchRow from "./branch-row.svelte";
   import Folder from "./folder.svelte";
   import type { MapState } from "./map.svelte.ts";
-  import { bitsOf } from "./numbers.ts";
   import Overview from "./overview.svelte";
   import RegisterRow from "./register-row.svelte";
   import Ruler from "./ruler.svelte";
   import Strip from "./strip.svelte";
+  import { numbersOf } from "./strip.ts";
 
   let { map, reading }: { map: MapState; reading: boolean } = $props();
 
@@ -35,20 +35,17 @@
       return;
     }
     const node = Number(row.getAttribute("data-node"));
-    const { name, msb, lsb, software } = sheet.field(
-      node,
-      Number(block.getAttribute("data-field")),
-    );
+    const { name, bits, software } = sheet.field(node, Number(block.getAttribute("data-field")));
     const { left, width, top } = block.getBoundingClientRect();
     pointed = {
-      text: `${name} [${bitsOf({ msb, lsb })}] ${software}`,
+      text: `${name} [${bits}] ${software}`,
       left: left + width / 2,
       top,
     };
   }
 </script>
 
-<svelte:window bind:innerWidth={map.width} bind:innerHeight={map.height} />
+<svelte:window onresize={() => map.resize(innerWidth, innerHeight)} />
 
 <div
   class={["map", map.host.source]}
@@ -57,10 +54,13 @@
 >
   <div class={["axis", { blank: !rows?.length }]}>
     <span class="count" bind:clientWidth={map.nameWidth}>{count}</span>
-    <div bind:clientWidth={map.barWidth}><Ruler width={map.barWidth} /></div>
+    <div bind:clientWidth={map.barWidth}>
+      <Ruler width={map.barWidth} numbers={numbersOf(sheet?.msb0 ?? false)} />
+    </div>
   </div>
   <div
     class="viewport"
+    id="registers"
     role="presentation"
     bind:clientHeight={map.viewHeight}
     onscroll={(event) => {
@@ -216,8 +216,6 @@
     height: var(--strip);
     border-top: 1px solid var(--line);
     background: var(--bg);
-    /* The rows are 8 pixels wider at this side. */
-    box-shadow: -8px 1px var(--bg);
   }
   .bytes {
     display: flex;

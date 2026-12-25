@@ -45,8 +45,6 @@
     padding-top: 25px;
     border-top: 1px solid var(--line);
     background: var(--bg);
-    /* The rows are 8 pixels wider at this side. */
-    box-shadow: -8px 1px var(--bg);
     line-height: 22px;
   }
   .fact {

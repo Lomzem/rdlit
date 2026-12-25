@@ -4,7 +4,9 @@
   let { parts, onBar = false }: { parts: Marked; onBar?: boolean } = $props();
 </script>
 
-{parts[0]}{#if parts[1]}<mark class={{ "on-bar": onBar }}>{parts[1]}</mark>{parts[2]}{/if}
+{#each parts as part, index (index)}
+  {#if index % 2 === 1}<mark class={{ "on-bar": onBar }}>{part}</mark>{:else}{part}{/if}
+{/each}
 
 <style>
   mark {

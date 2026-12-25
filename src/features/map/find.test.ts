@@ -11,6 +11,8 @@ const REGISTERS = [
   { name: "DMA_STATUS", address: "0x0110", fields: ["busy", "ctrl_error"] },
   { name: "IRQ_MASK", address: "0x1100", fields: ["mask", "enable_all"] },
   { name: "FACE", address: "0x2000", fields: ["enable"] },
+  { name: "EARLY", address: "0x01000000", fields: ["enable"] },
+  { name: "LATE", address: "0x20211000", fields: ["enable"] },
 ] as const;
 
 const sheet = await sheetOf(
@@ -35,6 +37,7 @@ test.each([
   ["the words of a name in any order", "ext dma", "DMA_CTRL_EXT"],
   ["a name before a field", "mask", "IRQ_MASK"],
   ["a field", "burst", "DMA_CTRL"],
+  ["the last four digits before other places in an address", "1000", "LATE"],
   ["letters that are also digits, as a name", "face", "FACE"],
 ])("Enter opens %s", (_rule, text, name) => {
   expect(search(text).best).toBe(name);
@@ -78,4 +81,14 @@ test("the mark covers the match, also over the two parts of an address", () => {
     ["0x20", "21", "_"],
     ["", "01", "10"],
   ]);
+});
+
+test.each([
+  ["alert test", "ALERT_TEST", ["", "ALERT_TEST", ""]],
+  ["test alert", "ALERT_TEST", ["", "ALERT", "_", "TEST", ""]],
+  ["alert x", "ALERT_TEST", ["", "ALERT", "_TEST"]],
+  ["ert ale", "ALERT_TEST", ["", "ALE", "", "RT", "_TEST"]],
+  ["x", "ALERT_TEST", ["ALERT_TEST"]],
+])("%j marks what it finds in %s", (query, name, parts) => {
+  expect(markText(name, queryOf(query))).toEqual(parts);
 });

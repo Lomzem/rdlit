@@ -1,35 +1,8 @@
+import type { Note } from "./differences.ts";
+
 /** What a row of the map stands for. The numbers are the values in `Columns.kind`. */
 export const KINDS = ["reg", "regfile", "addrmap", "mem"] as const;
 export type Kind = (typeof KINDS)[number];
-
-/** How software reaches a field. The numbers are the values in `Columns.fieldAccess`. */
-export const ACCESSES = ["readWrite", "read", "write", "clear", "none"] as const;
-export type Access = (typeof ACCESSES)[number];
-
-/** The effect of a write as software people write it. The keys are the words of the language. */
-export const WRITE_CODES: Readonly<Record<string, string>> = {
-  woclr: "w1c",
-  woset: "w1s",
-  wot: "w1t",
-  wzc: "w0c",
-  wzs: "w0s",
-  wzt: "w0t",
-  wclr: "wc",
-  wset: "ws",
-};
-
-/** How the bits of a field with this access code look. */
-export function accessOf(code: string): Access {
-  if (code === "na") return "none";
-  if (code === "r") return "read";
-  if (code === "w1c") return "clear";
-  return code === "w" || code === "w1" ? "write" : "readWrite";
-}
-
-/** The value of `sw` below an access code. */
-export function baseCode(code: string) {
-  return Object.values(WRITE_CODES).includes(code) ? "rw" : code;
-}
 
 /**
  * A whole map in a few buffers, so the Worker can transfer it and the page creates objects only for
@@ -48,10 +21,19 @@ export interface Columns {
   readonly nameId: Uint32Array;
   readonly address: BigUint64Array;
   readonly stride: BigUint64Array;
+  /** What `systemrdl-compiler` adds to the address and to the stride. */
+  readonly addressShift: BigInt64Array;
+  readonly strideShift: BigInt64Array;
+  /** The nodes that `systemrdl-compiler` puts elsewhere, each or in some elements. */
+  readonly shiftedNode: Uint32Array;
+  /** What else it does with some fields. */
+  readonly notes: readonly Note[];
   readonly count: Uint32Array;
   /** `[8]`, or empty for one instance. */
   readonly dimensionsId: Uint32Array;
   readonly width: Uint32Array;
+  /** 1 if the text counts the bits of this register from the most significant one. */
+  readonly msb0: Uint8Array;
   /**
    * The folder of a register. A container has 1 if the map shows its registers in folders, so it
    * has no row of its own.
@@ -66,6 +48,7 @@ export interface Columns {
   readonly typeNameId: Uint32Array;
 
   readonly fieldNameId: Uint32Array;
+  /** Both count from the least significant bit, also in a register with `msb0`. */
   readonly msb: Uint32Array;
   readonly lsb: Uint32Array;
   readonly fieldAccess: Uint8Array;
@@ -80,6 +63,8 @@ export interface Columns {
    * an assignment to it that starts at this place of the text. `SEPARATOR` stands between them.
    */
   readonly fieldOwnId: Uint32Array;
+  /** The signal or the field that gives the reset, or empty. */
+  readonly resetSourceId: Uint32Array;
   /** The enum of the field plus one, or 0. */
   readonly enumeration: Uint32Array;
   readonly enumStart: Uint32Array;

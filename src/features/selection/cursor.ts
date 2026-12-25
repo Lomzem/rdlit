@@ -1,13 +1,7 @@
-import {
-  moveSpan,
-  type Compiler,
-  type Declaration,
-  type Sheet,
-  type Span,
-} from "#features/compile";
-import type { Change, Document } from "#features/document";
+import { moved, type Compiler, type Declaration, type Sheet, type Span } from "#features/compile";
+import type { Change, Editable } from "#features/documents";
 
-type Positions = Pick<Compiler, "compiled" | "toText" | "toSheet">;
+type Positions = Pick<Compiler, "compiled" | "spanInText" | "declarationAt">;
 
 interface Place {
   /** Where the text makes the register. */
@@ -19,9 +13,9 @@ interface Place {
 }
 
 function follow(place: Place | undefined, changes: readonly Change[]): Place | undefined {
-  const node = place && moveSpan(place.node, changes);
+  const node = place && moved(place.node, changes);
   if (!node) return undefined;
-  return { ...place, node, field: place.field && moveSpan(place.field, changes) };
+  return { ...place, node, field: place.field && moved(place.field, changes) };
 }
 
 /**
@@ -35,7 +29,7 @@ export class Cursor {
   #chosen: readonly Place[] = [];
   readonly #compiler: Positions;
 
-  constructor(document: Pick<Document, "subscribe">, compiler: Positions) {
+  constructor(document: Pick<Editable, "subscribe">, compiler: Positions) {
     this.#compiler = compiler;
     document.subscribe(({ changes }) => {
       this.#place = follow(this.#place, changes);
@@ -53,8 +47,7 @@ export class Cursor {
   }
 
   #nodeAt(sheet: Sheet, place: Place | undefined) {
-    if (!place) return undefined;
-    const found = sheet.declarationAt(this.#compiler.toSheet(place.node.from));
+    const found = place && this.#compiler.declarationAt(place.node.from);
     if (!found || !sheet.isRegister(found.node)) return undefined;
     return sheet.instancesOf(found.node)[place.instance] ?? found.node;
   }
@@ -75,26 +68,22 @@ export class Cursor {
   }
 
   #fieldOf(sheet: Sheet, node: number) {
-    if (this.#place?.field === undefined) return -1;
-    const start = this.#compiler.toSheet(this.#place.field.from);
+    const start = this.#place?.field?.from;
+    if (start === undefined) return -1;
     const fields = Array.from({ length: sheet.fieldCount(node) }, (_, index) => index);
-    return fields.findIndex((index) => sheet.fieldSpan(node, index).from === start);
-  }
-
-  /** Where a part of the compiled text is now, or `undefined` if an edit removed its start. */
-  #inText({ from, to }: Span): Span | undefined {
-    const start = this.#compiler.toText(from);
-    if (start === undefined) return undefined;
-    return { from: start, to: Math.max(start, this.#compiler.toText(to, -1) ?? start) };
+    return fields.findIndex((index) => {
+      const span = this.#compiler.spanInText(sheet.fieldSpan(node, index));
+      return span !== undefined && span.from <= start && start < span.to;
+    });
   }
 
   #placeOf(sheet: Sheet, { node, field }: Declaration): Place | undefined {
-    const place = this.#inText(sheet.span(node));
+    const place = this.#compiler.spanInText(sheet.span(node));
     return (
       place && {
         node: place,
         instance: sheet.instancesOf(node).indexOf(node),
-        field: field < 0 ? undefined : this.#inText(sheet.fieldSpan(node, field)),
+        field: field < 0 ? undefined : this.#compiler.spanInText(sheet.fieldSpan(node, field)),
       }
     );
   }
@@ -108,20 +97,20 @@ export class Cursor {
   /** Selects the register around a place in the text. Without one there, the selection stays. */
   selectAt(position: number) {
     const { sheet } = this.#compiler.compiled();
-    const found = sheet?.declarationAt(this.#compiler.toSheet(position));
+    const found = this.#compiler.declarationAt(position);
     if (!sheet || !found || !sheet.isRegister(found.node)) return;
-    // New text at the edge of a register has the same place in the compiled text as that edge.
-    const isAround = [sheet.span(found.node), sheet.typeSpan(found.node)].some((span) => {
-      const { from, to } = this.#inText(span) ?? { from: position, to: position };
-      return from <= position && position <= to;
-    });
-    if (!isAround) return;
     const current = this.selected;
     const isShared =
       current !== undefined &&
       sheet.typeSpan(current.node).from === sheet.typeSpan(found.node).from &&
-      position !== this.#compiler.toText(sheet.span(found.node).from);
+      position !== this.#compiler.spanInText(sheet.span(found.node))?.from;
     this.select(isShared ? { node: current.node, field: found.field } : found);
+  }
+
+  /** An edit can cut the start of the selected text. A new map tells where all of it is. */
+  renew() {
+    const { selected } = this;
+    if (selected) this.select(selected);
   }
 
   /** Remembers the selection. Edits move it too. */

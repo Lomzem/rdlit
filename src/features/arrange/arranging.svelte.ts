@@ -21,7 +21,7 @@ export interface ArrangeHost {
   /** The address of a register with the open elements around it. */
   readonly addressOf: (node: number) => bigint;
   readonly declared: (declaration: Declaration) => Declared | undefined;
-  readonly change: (edits: readonly MapEdit[], label: string, settle: Settle) => () => boolean;
+  readonly change: (edits: readonly MapEdit[], settle: Settle) => () => boolean;
   /** Selects a register without a move of the map. */
   readonly select: (node: number) => void;
   /** Brings a register into view and gives it the focus. */
@@ -295,7 +295,7 @@ export class Arranging {
     }
     this.isBusy = true;
     this.#refusal = undefined;
-    this.#host.change(placed, label, (refusal) => {
+    this.#host.change(placed, (refusal) => {
       this.isBusy = false;
       if (refusal === undefined) {
         this.#host.choose([]);
@@ -411,9 +411,10 @@ export class Arranging {
     const map = sheet();
     const node = selected()?.node;
     if (!map || node === undefined || !editing.commit()) return;
-    const bit = freeBit(map, node);
+    const free = freeBit(map, node);
     const at = declared({ node, field: -1 });
-    if (bit === undefined || !at) return;
+    if (free === undefined || !at) return;
+    const { msb: bit } = map.numbered(node, { msb: free, lsb: free });
     const names = new Set(map.fields(node).map(({ name }) => name));
     let name = `FIELD_${bit}`;
     while (names.has(name)) name += "_";

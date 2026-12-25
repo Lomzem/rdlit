@@ -3,7 +3,7 @@
   import { ValueBox } from "#features/edit";
   import AccessSelect from "./access-select.svelte";
   import type { MapState } from "./map.svelte.ts";
-  import { bitsOf, hex } from "./numbers.ts";
+  import { hex } from "./numbers.ts";
   import { balancedName } from "./strip.ts";
 
   interface Props {
@@ -23,6 +23,8 @@
   const { editing } = $derived(map.host);
   const isWrong = $derived(editing.isWrong({ field: index, key: "bits" }));
   const reset = $derived(field.reset === undefined ? "" : hex(field.reset));
+  /** A reset from a signal or another field has no number to edit. */
+  const source = $derived(field.resetSource || "—");
   const member = $derived(members.find(({ value }) => value === field.reset)?.name ?? "—");
   const short = $derived(balancedName(field.name, nameWidth - 10, map.measureField));
 </script>
@@ -31,13 +33,13 @@
   <ValueBox
     {editing}
     box={{ field: index, key: "bits" }}
-    value={bitsOf(field)}
+    value={field.bits}
     label="{field.name} bits"
     tabindex={-1}
     {disabled}
   />
 </span>
-<span class={["field", { covered: isWrong }]} role="cell">
+<span class={["field small", { covered: isWrong }]} role="cell">
   <span class="name" bind:clientWidth={nameWidth}>
     <ValueBox
       {editing}
@@ -52,7 +54,7 @@
   </span>
   {#if members.length > 0}<span class="member">{member}</span>{/if}
 </span>
-<span role="cell">
+<span class="small" role="cell">
   <AccessSelect
     key="software"
     value={field.software}
@@ -63,7 +65,7 @@
     onchange={(code) => editing.set({ field: index, key: "software" }, code)}
   />
 </span>
-<span role="cell">
+<span class="small" role="cell">
   <AccessSelect
     key="hardware"
     value={field.hardware}
@@ -80,7 +82,7 @@
     box={{ field: index, key: "reset" }}
     value={reset}
     label="{field.name} reset"
-    placeholder="—"
+    placeholder={source}
     tabindex={-1}
     {disabled}
     hasNote
@@ -133,6 +135,11 @@
     }
     span[role="cell"]:last-child {
       --box: 0 5px 0 4px;
+    }
+  }
+  @media (width < 720px) {
+    .small {
+      font-size: 12px;
     }
   }
 </style>

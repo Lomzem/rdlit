@@ -1,20 +1,19 @@
-import type { Change } from "#features/document";
+import type { Change } from "#features/documents";
 import type { MapEdit } from "./edits.ts";
-import { moveSpan } from "./spans.ts";
+import { moved } from "./drift.ts";
 
 /** Tells whether the text has the edits now. A refusal has a short reason, and changes nothing. */
 export type Settle = (refusal: string | undefined) => void;
 
 export interface Pending {
   readonly edits: readonly MapEdit[];
-  readonly label: string;
   readonly settle: Settle;
 }
 
 function follow(edit: MapEdit, changes: readonly Change[]): MapEdit | undefined {
   if (!edit.at) return edit;
-  const own = moveSpan(edit.at.own, changes);
-  const type = moveSpan(edit.at.type, changes);
+  const own = moved(edit.at.own, changes);
+  const type = moved(edit.at.type, changes);
   return own && type && { ...edit, at: { ...edit.at, own, type } };
 }
 
@@ -57,9 +56,9 @@ export class EditQueue {
   follow(changes: readonly Change[]) {
     for (const entry of this.#entries) {
       const { edits } = entry.pending;
-      const moved = edits.flatMap((edit) => follow(edit, changes) ?? []);
-      if (moved.length < edits.length) this.refuse(entry.id, "Source changed");
-      else entry.pending = { ...entry.pending, edits: moved };
+      const kept = edits.flatMap((edit) => follow(edit, changes) ?? []);
+      if (kept.length < edits.length) this.refuse(entry.id, "Source changed");
+      else entry.pending = { ...entry.pending, edits: kept };
     }
   }
 }

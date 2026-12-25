@@ -6,13 +6,14 @@
   import type { MapState } from "./map.svelte.ts";
   import Marked from "./marked.svelte";
   import OpenRegister from "./open-register.svelte";
-  import { bitsOf, resetOf } from "./numbers.ts";
-  import { balancedName, shortName } from "./strip.ts";
+  import { otherFact, resetOf } from "./numbers.ts";
+  import { shortName } from "./strip.ts";
 
   let { map, sheet, row }: { map: MapState; sheet: Sheet; row: number } = $props();
 
   const node = $derived(map.rows?.node(row) ?? 0);
-  const fields = $derived(map.fieldsOf(node));
+  const height = $derived(map.rows?.bodyHeight(row) ?? 0);
+  const fields = $derived(sheet.fields(node));
   const isOpen = $derived(map.openNode === node);
   const { editing } = $derived(map.host);
   const register = $derived(isOpen ? editing.register : undefined);
@@ -22,21 +23,21 @@
   const address = $derived(addressParts(map.addressOf(node)));
   const [, offset] = $derived(markAddress(address, map.parsed));
   const fullName = $derived(`${sheet.name(node)} ${sheet.dimensions(node)}`.trim());
-  const name = $derived(
-    shortName(fullName, map.nameWidth - map.frame.nameMargin - depthOf(node) * 19, map.measureName),
-  );
-  const openName = $derived(
-    balancedName(
-      register?.name ?? sheet.name(node),
-      map.nameWidth - map.frame.openMargin,
-      map.measureOpenName,
-    ),
-  );
+  const depth = $derived(map.searching ? 0 : sheet.depth(node));
+  const nameRoom = $derived(map.nameWidth - map.frame.nameMargin - depth * map.frame.indent);
+  const name = $derived(shortName(fullName, nameRoom, map.measureName));
+  /** What another compiler does with it. */
+  const others = $derived.by(() => {
+    const other = map.otherAddressOf(node);
+    const facts = other === undefined ? [] : [addressParts(other).join("")];
+    return [...facts, ...sheet.notes(node)].map(otherFact);
+  });
   const label = $derived(
     [
       fullName,
       address.join(""),
-      fields.map((field) => `${field.name} [${bitsOf(field)}]`).join(", "),
+      fields.map((field) => `${field.name} [${field.bits}]`).join(", "),
+      ...others,
     ].join(", "),
   );
   const hit = $derived.by(() => {
@@ -46,13 +47,10 @@
   });
   const activeField = $derived(isSelected ? (map.host.selected?.field ?? -1) : -1);
 
-  function depthOf(start: number) {
-    if (map.searching) return 0;
-    let depth = 0;
-    for (let around = sheet.parent(start); around >= 0; around = sheet.parent(around)) {
-      if (!sheet.isFlat(around)) depth += 1;
-    }
-    return depth;
+  /** The page moves with a selection, so a press of the mouse waits for the click. */
+  function focus({ currentTarget }: FocusEvent & { currentTarget: HTMLElement }) {
+    if (isSelected || !currentTarget.matches(":focus-visible")) return;
+    map.host.select({ node, field: -1 }, false);
   }
 
   function click(event: MouseEvent) {
@@ -66,7 +64,7 @@
 </script>
 
 {#if isOpen}
-  <div class={["row open", { broken: isBroken }]}>
+  <div class={["row open", { broken: isBroken }]} style:--height="{height}px">
     <div class="heading">
       <button class="fold" aria-label="Collapse register" onclick={() => map.close()}>
         {isBroken ? "!" : "⌄"}
@@ -76,7 +74,7 @@
           {editing}
           box={{ field: -1, key: "name" }}
           value={register?.name ?? sheet.name(node)}
-          short={openName}
+          short={map.openName(node)}
           label="Register name"
           disabled={isBroken}
         />
@@ -98,7 +96,7 @@
       aria-label={label}
       onclick={click}
     >
-      <Bars {map} {fields} width={sheet.width(node)} active={activeField} broken={isBroken} />
+      <Bars {map} {sheet} {node} {fields} active={activeField} broken={isBroken} />
     </button>
   </div>
   <OpenRegister {map} {sheet} {node} {fields} {isBroken} />
@@ -112,14 +110,22 @@
         marked: isTarget,
       },
     ]}
+    aria-current={isTarget || undefined}
     id="register-{node}"
+    style:--height="{height}px"
     aria-expanded="false"
     aria-label={label}
     onclick={click}
-    onfocus={() => !isSelected && map.host.select({ node, field: -1 }, false)}
+    onfocus={focus}
   >
-    <span class="identity" style:--depth={depthOf(node)}>
-      <span class="sign">{isBroken ? "!" : ""}</span>
+    <span class="identity" style:--depth={depth}>
+      {#if isBroken}
+        <span class="sign">!</span>
+      {:else}
+        <span class="other" title={others.join("\n") || undefined}>
+          {others.length > 0 ? "≠" : ""}
+        </span>
+      {/if}
       <span class="name">
         {#if name === fullName}<Marked parts={markText(name, map.parsed)} />{:else}{name}{/if}
       </span>
@@ -127,11 +133,11 @@
       {#if hit}
         <span class="preview">
           <Marked parts={markText(hit.name, map.parsed)} />
-          [{bitsOf(hit)}] · {hit.software} · {resetOf(hit)}
+          [{hit.bits}] · {hit.software} · {resetOf(hit)}
         </span>
       {/if}
     </span>
-    <Bars {map} {fields} width={sheet.width(node)} active={activeField} broken={isBroken} />
+    <Bars {map} {sheet} {node} {fields} active={activeField} broken={isBroken} />
   </button>
 {/if}
 
@@ -141,13 +147,7 @@
     grid-template-columns: var(--name) minmax(0, 1fr);
     align-items: center;
     width: 100%;
-    min-height: 42px;
-  }
-  .row:has(:global(.numbers)) {
-    min-height: 88px;
-  }
-  .row:has(.preview) {
-    min-height: 64px;
+    min-height: var(--height);
   }
   .row :global(.bars) {
     min-width: 0;
@@ -158,12 +158,9 @@
   .target.row:focus-visible,
   .target.row:hover {
     background: var(--hover);
-    box-shadow: -8px 0 var(--hover);
   }
   .marked {
-    box-shadow:
-      inset 2px 0 var(--focus),
-      -8px 0 var(--hover);
+    box-shadow: inset 2px 0 var(--focus);
   }
   .target:focus-visible {
     outline: none;
@@ -220,6 +217,10 @@
     font-size: 18px;
     font-weight: 600;
   }
+  .other {
+    color: var(--quiet);
+    font-size: 15px;
+  }
   .heading {
     display: grid;
     grid-template-columns: var(--gutter) minmax(0, 1fr) var(--whole-address, 100px);
@@ -255,13 +256,6 @@
       grid-template-columns: minmax(0, 1fr);
       gap: 5px;
       align-content: center;
-      min-height: 66px;
-    }
-    .row:has(:global(.numbers)) {
-      min-height: 112px;
-    }
-    .row:has(.preview) {
-      min-height: 88px;
     }
     .open {
       gap: 0;
@@ -273,7 +267,13 @@
       grid-template-columns: 24px minmax(0, 1fr) 100px;
       height: 34px;
       padding-bottom: 8px;
-      padding-right: 24px;
+      padding-right: 27px;
+    }
+    .fold {
+      margin-block: -5px;
+    }
+    :global(.below) .address {
+      padding-right: 7px;
     }
     .heading > .name,
     .heading > .address {

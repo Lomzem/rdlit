@@ -106,7 +106,7 @@
   .source.broken[aria-pressed="true"] {
     box-shadow: inset 0 -2px var(--bad);
   }
-  @media (width < 860px) {
+  @media (width <= 860px) {
     header {
       grid-template-columns: minmax(108px, 1fr) minmax(100px, 1.15fr) auto;
     }

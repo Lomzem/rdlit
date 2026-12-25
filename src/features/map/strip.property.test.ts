@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
   array,
   assert,
+  boolean,
   constantFrom,
   integer,
   property,
@@ -35,22 +36,27 @@ const layout = tuple(
 
 type Fields = (typeof layout extends Arbitrary<infer Value> ? Value : never)["fields"];
 
-/** The field and the bit of each cell of a strip, by its column. */
+/** The field and the bit number of each cell of a strip, by its column. */
 function cellsOf(fields: Fields, word: Word) {
+  const { first, step } = word.numbers;
   return blocksOf(fields, word).flatMap(({ field, column, bits }) => {
-    expect(column + bits).toBeLessThanOrEqual(33);
-    return numbers(bits).map((index) => `${field}:${word.low + 32 - column - index}`);
+    expect(column).toBeGreaterThanOrEqual(word.column);
+    expect(column + bits).toBeLessThanOrEqual(word.column + word.bits);
+    return numbers(bits).map((index) => `${field}:${first + step * (column - 1 + index)}`);
   });
 }
 
 test("each bit of a field has one cell, in the column of its number, and no other bit has one", () =>
   assert(
-    property(layout, ({ width, fields }) => {
-      const words = wordsOf(width);
+    property(layout, boolean(), ({ width, fields }, msb0) => {
+      const words = wordsOf(width, msb0);
       const cells = words.flatMap((word) => cellsOf(fields, word));
-      const bits = fields.flatMap(({ lsb, msb }, field) => bitsOf(field, lsb, msb));
+      const bits = fields.flatMap(({ lsb, msb }, field) =>
+        msb0 ? bitsOf(field, width - 1 - msb, width - 1 - lsb) : bitsOf(field, lsb, msb),
+      );
       expect(cells.toSorted()).toEqual(bits.toSorted());
       expect(words.reduce((sum, word) => sum + word.bits, 0)).toBe(width);
+      expect(words.at(-1)?.low).toBe(0);
     }),
   ));
 

@@ -1,11 +1,35 @@
 import { Data, Deferred, Duration, Effect, Latch, Queue } from "effect";
-import type { Change, Document, Update } from "#features/document";
+import type { Change, Editable, Update } from "#features/documents";
 import { Drift } from "./drift.ts";
 import { EditQueue, type Settle } from "./edit-queue.ts";
 import type { Declared, MapEdit } from "./edits.ts";
 import type { Issue } from "./issues.ts";
+import { declarationAt, registersAt } from "./ownership.ts";
 import type { Answer, Reading, Request } from "./reader.ts";
 import { Sheet, type Declaration, type Span } from "./sheet.ts";
+
+interface Shown {
+  readonly compiled: () => Compiled;
+  readonly sheetDrift: Drift;
+  readonly issueDrift: Drift;
+}
+
+/** The way between the current text and the texts of the shown map and issues. */
+function placesOf({ compiled, sheetDrift, issueDrift }: Shown) {
+  return {
+    spanInText: (span) => sheetDrift.spanInText(span),
+    declarationAt: (position) => {
+      const { sheet } = compiled();
+      return sheet && declarationAt(sheet, sheetDrift, position);
+    },
+    declared: (declaration) => declaredIn(compiled().sheet, sheetDrift, declaration),
+    registersAt: (error) => {
+      const { sheet } = compiled();
+      return sheet ? registersAt(sheet, sheetDrift, error) : [];
+    },
+    toCurrent: (position) => issueDrift.toText(position),
+  } satisfies Partial<Compiler>;
+}
 
 /** Each limit that ends doubles the next one, so a slow computer gets its answer in the end. */
 const BASE_LIMIT = Duration.seconds(10);
@@ -21,7 +45,7 @@ export type Progress = "reading" | "ready" | "stopped";
 
 export interface Compiled {
   readonly progress: Progress;
-  /** The last map without errors, or an incomplete one if there never was such a map. */
+  /** The last map without errors, or an incomplete one if the page had none to show. */
   readonly sheet: Sheet | undefined;
   /** The errors of the last text that has an answer. */
   readonly issues: readonly Issue[];
@@ -32,9 +56,12 @@ export interface Compiled {
 export interface Compiler {
   readonly compiled: () => Compiled;
   readonly retry: () => void;
-  /** From the text of `sheet` to the current one, or `undefined` if an edit removed the place. */
-  readonly toText: (position: number, side?: -1 | 1) => number | undefined;
-  readonly toSheet: (position: number) => number;
+  /** Where a part of the text of `sheet` is now, or `undefined` if nothing of it is left. */
+  readonly spanInText: (span: Span) => Span | undefined;
+  /** The smallest declaration around a place, also at its two ends. Newer text belongs to none. */
+  readonly declarationAt: (position: number) => Declaration | undefined;
+  /** The registers that an error belongs to. */
+  readonly registersAt: (error: Span) => readonly number[];
   /** From the text of `issues` to the current one. */
   readonly toCurrent: (position: number) => number;
   /** Where a declaration of `sheet` is in the current text, unless an edit removed it. */
@@ -44,7 +71,7 @@ export interface Compiler {
    * the text of that moment. If the text changes meanwhile, it prepares them again. The function
    * that it gives back drops the edits, and says whether the text did not have them yet.
    */
-  readonly change: (edits: readonly MapEdit[], label: string, settle: Settle) => () => boolean;
+  readonly change: (edits: readonly MapEdit[], settle: Settle) => () => boolean;
 }
 
 function limitFor(length: number) {
@@ -53,13 +80,9 @@ function limitFor(length: number) {
 
 function declaredIn(sheet: Sheet | undefined, drift: Drift, { node, field }: Declaration) {
   if (!sheet) return undefined;
-  const spanOf = ({ from, to }: Span): Span | undefined => {
-    const start = drift.toText(from);
-    return start === undefined ? undefined : { from: start, to: drift.toText(to, -1) ?? start };
-  };
   const isField = field >= 0;
-  const own = spanOf(isField ? sheet.fieldSpan(node, field) : sheet.span(node));
-  const type = spanOf(isField ? sheet.fieldTypeSpan(node, field) : sheet.typeSpan(node));
+  const own = drift.spanInText(isField ? sheet.fieldSpan(node, field) : sheet.span(node));
+  const type = drift.spanInText(isField ? sheet.fieldTypeSpan(node, field) : sheet.typeSpan(node));
   const name = isField ? sheet.field(node, field).name.replace(/\[.*$/u, "") : sheet.name(node);
   const instance = sheet
     .usesOf({ node, field })
@@ -106,7 +129,7 @@ const startWorker = Effect.gen(function* () {
   });
 });
 
-function subscribe(document: Document, listener: (update: Update) => void) {
+function follow(document: Editable, listener: (update: Update) => void) {
   return Effect.acquireRelease(
     Effect.sync(() => document.subscribe(listener)),
     (unsubscribe) => Effect.sync(unsubscribe),
@@ -128,7 +151,7 @@ function restart(run: Effect.Effect<never, WorkerFailed>, onfail: (failed: Worke
  * revisions, and an old one never replaces a newer one.
  */
 export const startCompiler = Effect.fnUntraced(function* (
-  document: Document,
+  document: Editable,
   listener: (compiled: Compiled) => void,
 ) {
   const work = Latch.makeUnsafe(true);
@@ -159,7 +182,8 @@ export const startCompiler = Effect.fnUntraced(function* (
     issueDrift.settle(revision, length);
     if (columns) {
       sheetDrift.settle(revision, length);
-      hasMap ||= issues.length === 0;
+      // A blank text has a map too, but that one is no reason to hide a later one.
+      hasMap = issues.length === 0 && columns.kind.length > 0;
     }
     show({
       progress: revision === now().revision ? "ready" : "reading",
@@ -173,7 +197,10 @@ export const startCompiler = Effect.fnUntraced(function* (
   function changeText(id: number, answer: Reading) {
     const change = queue.remove(id);
     if (!change) return;
-    document.edit(answer.changes ?? [], { label: change.label });
+    if (!document.edit(answer.changes ?? [])) {
+      change.settle("Read only");
+      return;
+    }
     receive(answer, now());
     change.settle(undefined);
   }
@@ -212,7 +239,7 @@ export const startCompiler = Effect.fnUntraced(function* (
     }
   });
 
-  yield* subscribe(document, (update) => {
+  yield* follow(document, (update) => {
     sheetDrift.add(update);
     issueDrift.add(update);
     unsent?.push(...update.changes);
@@ -224,12 +251,9 @@ export const startCompiler = Effect.fnUntraced(function* (
   return {
     compiled: () => compiled,
     retry: resume,
-    toText: (position, side) => sheetDrift.toText(position, side),
-    toSheet: (position) => sheetDrift.toSheet(position),
-    toCurrent: (position) => issueDrift.toText(position) ?? position,
-    declared: (declaration) => declaredIn(compiled.sheet, sheetDrift, declaration),
-    change: (edits, label, settle) => {
-      const id = queue.add({ edits, label, settle });
+    ...placesOf({ compiled: () => compiled, sheetDrift, issueDrift }),
+    change: (edits, settle) => {
+      const id = queue.add({ edits, settle });
       failures = 0;
       work.openUnsafe();
       return () => queue.remove(id) !== undefined;

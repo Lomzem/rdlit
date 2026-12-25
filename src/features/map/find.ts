@@ -5,7 +5,6 @@ const PARTS = 4;
 const [NAME, ADDRESS, FIELDS] = [0, 2, 3];
 
 export interface Query {
-  readonly text: string;
   readonly terms: readonly string[];
   /** All terms together, as in a full name. */
   readonly whole: string;
@@ -27,7 +26,7 @@ export function queryOf(text: string): Query {
   const [first = ""] = terms;
   const digits = /^(?:0x)?([\da-f]+)$/u.exec(first)?.[1] ?? "";
   const isAddress = terms.length === 1 && (first.length >= 4 || /\d/u.test(first));
-  return { text: text.trim(), terms, whole: terms.join(""), digits: isAddress ? digits : "" };
+  return { terms, whole: terms.join(""), digits: isAddress ? digits : "" };
 }
 
 /** Marks each entry of the index that contains `term`. */
@@ -119,18 +118,32 @@ export function matchesField(name: string, { terms }: Query) {
   return terms.some((term) => field.includes(term));
 }
 
-/** Splits a text at the match: before, match and after. */
-export type Marked = readonly [before: string, match: string, after: string];
+/** The pieces of a text. Each second one is a match. */
+export type Marked = readonly string[];
 
 function cut(text: string, from: number, to: number): Marked {
-  return to > from ? [text.slice(0, from), text.slice(from, to), text.slice(to)] : [text, "", ""];
+  return to > from ? [text.slice(0, from), text.slice(from, to), text.slice(to)] : [text];
 }
 
-export function markText(text: string, query: Query): Marked {
-  const at = query.text === "" ? -1 : text.toLowerCase().indexOf(query.text.toLowerCase());
-  if (at < 0) return [text, "", ""];
-  const end = at + query.text.length;
-  return [text.slice(0, at), text.slice(at, end), text.slice(end)];
+/** Marks the query, or else each of its words. As in a search, spaces, `_` and `/` do not count. */
+export function markText(text: string, { terms, whole }: Query): Marked {
+  if (terms.length === 0) return [text];
+  const letters = Array.from(text, (_, place) => ({ place, letter: packed(text[place] ?? "") }));
+  const kept = letters.filter(({ letter }) => letter !== "");
+  const name = kept.map(({ letter }) => letter).join("");
+  const words = (name.includes(whole) ? [whole] : terms).filter((word) => name.includes(word));
+  const matches = words.map((word) => {
+    const at = name.indexOf(word);
+    return [kept[at]?.place ?? 0, (kept[at + word.length - 1]?.place ?? 0) + 1] as const;
+  });
+  const parts: string[] = [];
+  let end = 0;
+  for (const [from, to] of matches.toSorted(([a], [b]) => a - b)) {
+    if (to <= end) continue;
+    parts.push(text.slice(end, Math.max(from, end)), text.slice(Math.max(from, end), to));
+    end = to;
+  }
+  return [...parts, text.slice(end)];
 }
 
 /** Marks digits in `0x2021_` and `0110`. A match can start in the first part and end in the second. */
@@ -141,11 +154,7 @@ export function markAddress(
   const address = (prefix.slice(2, -1) + offset).toLowerCase();
   const split = address.length - offset.length;
   const at = address.endsWith(digits) && digits.length === 4 ? split : address.indexOf(digits);
-  if (digits === "" || at < 0)
-    return [
-      [prefix, "", ""],
-      [offset, "", ""],
-    ];
+  if (digits === "" || at < 0) return [[prefix], [offset]];
   const end = at + digits.length;
   return [
     cut(prefix, at + 2, Math.min(end, split) + 2),

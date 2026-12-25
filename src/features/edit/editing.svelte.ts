@@ -6,7 +6,7 @@ import type {
   Settle,
   Sheet,
 } from "#features/compile";
-import type { Change } from "#features/document";
+import type { Change } from "#features/documents";
 import { trialOf, type Assignment, type Box, type Register } from "./register.ts";
 
 /** What the boxes need from the file around them. */
@@ -16,7 +16,7 @@ export interface EditHost {
   /** The address of a register with the open elements around it. */
   readonly addressOf: (node: number) => bigint;
   readonly declared: (declaration: Declaration) => Declared | undefined;
-  readonly change: (edits: readonly MapEdit[], label: string, settle: Settle) => () => boolean;
+  readonly change: (edits: readonly MapEdit[], settle: Settle) => () => boolean;
   /** Shows what the edits do to the declaration of the selected register. */
   readonly preview: (edits: readonly MapEdit[], show: (changes: readonly Change[]) => void) => void;
   /** Puts the focus into a box and selects its value. */
@@ -37,17 +37,6 @@ interface Sent extends Draft {
   readonly edit: MapEdit;
   readonly drop: () => boolean;
 }
-
-const LABELS = {
-  name: "Rename register",
-  address: "Move register",
-  field: "Rename field",
-  bits: "Move bits",
-  reset: "Edit reset",
-  software: "Edit SW",
-  hardware: "Edit HW",
-  desc: "Edit description",
-} as const;
 
 function valueOf(word: string | undefined): PropertyValue | undefined {
   if (word === undefined || word === "true") return word && true;
@@ -158,7 +147,7 @@ export class Editing {
   setProperty(field: number, property: string, word: string | undefined) {
     const edit = this.#placed({ kind: "property", property, value: valueOf(word) }, field);
     if (!edit) return;
-    this.#host.change([edit], `Edit ${property}`, (refusal) => {
+    this.#host.change([edit], (refusal) => {
       if (refusal !== undefined) this.#host.refuse(refusal);
     });
   }
@@ -187,7 +176,7 @@ export class Editing {
   #send(draft: Draft, assignment: Assignment) {
     const edit = this.#placed(assignment, draft.box.field);
     if (!edit) return;
-    const drop = this.#host.change([edit], LABELS[draft.box.key], (refusal) => {
+    const drop = this.#host.change([edit], (refusal) => {
       this.#sent = this.#sent.filter((sent) => sent !== entry);
       this.#changes = [];
       if (refusal !== undefined) this.#refuse(draft, refusal);

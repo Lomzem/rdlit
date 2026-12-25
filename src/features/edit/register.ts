@@ -1,4 +1,11 @@
-import { accessOf, type Field, type MapEdit, type Sheet } from "#features/compile";
+import {
+  accessOf,
+  bitsText,
+  type Bits,
+  type Field,
+  type MapEdit,
+  type Sheet,
+} from "#features/compile";
 import { addressText, hexOf, largest, parseBits, parseName, parseNumber } from "./numbers.ts";
 
 /** A register as the form shows it. With a draft, it has the values that a commit would give it. */
@@ -101,18 +108,27 @@ function isShared(one: Field, other: Field) {
   return (first === "r" && second === "w") || (first === "w" && second === "r");
 }
 
-function bitsTrial(width: number, field: Field, others: readonly Field[], text: string) {
-  const parsed = parseBits(text);
+/** The bits with their numbers in the text, and counted from the least significant one. */
+function bitsTrial(
+  { sheet, node }: { sheet: Sheet; node: number },
+  field: Field,
+  others: readonly Field[],
+  text: string,
+): { readonly error: string } | { readonly written: Bits; readonly place: Bits } {
+  const parsed = parseBits(text, sheet.isMsb0(node));
   if ("error" in parsed) return parsed;
-  const { msb, lsb } = parsed.value;
-  if (msb >= width) return { error: `Max bit ${width - 1}` };
+  const width = sheet.width(node);
+  const place = sheet.numbered(node, parsed.value);
+  const { msb, lsb } = place;
+  if (Math.max(parsed.value.msb, parsed.value.lsb) >= width)
+    return { error: `Max bit ${width - 1}` };
   const other = others.find((one) => one.lsb <= msb && lsb <= one.msb && !isShared(one, field));
   if (other) return { error: `Overlaps ${other.name}` };
   const most = largest(msb - lsb + 1);
   if (field.reset !== undefined && field.reset > most) {
     return { error: `Reset exceeds ${hexOf(most)}` };
   }
-  return parsed;
+  return { written: parsed.value, place };
 }
 
 /** The number in the notation that the user did not type. */
@@ -144,23 +160,19 @@ function fieldTrial(
     return withField({ name }, { kind: "name", name });
   }
   if (key === "bits") {
-    const parsed = bitsTrial(sheet.width(register.node), field, others, text);
-    if ("error" in parsed) return unset(register, parsed.error);
-    const { msb, lsb } = parsed.value;
-    if (msb === field.msb && lsb === field.lsb) return { register };
+    const trial = bitsTrial({ sheet, node: register.node }, field, others, text);
+    if ("error" in trial) return unset(register, trial.error);
+    const { written, place } = trial;
+    if (place.msb === field.msb && place.lsb === field.lsb) return { register };
     return withField(
-      { msb, lsb },
-      {
-        kind: "bits",
-        from: { msb: field.msb, lsb: field.lsb },
-        to: { msb, lsb },
-      },
+      { ...place, bits: bitsText(written) },
+      { kind: "bits", from: sheet.numbered(register.node, field), to: written },
     );
   }
   if (key === "reset") {
     if (text.trim() === "") {
-      if (field.reset === undefined) return { register };
-      return withField({ reset: undefined }, { kind: "reset", value: undefined });
+      if (field.reset === undefined && field.resetSource === "") return { register };
+      return withField({ reset: undefined, resetSource: "" }, { kind: "reset", value: undefined });
     }
     const parsed = parseNumber(text);
     if ("error" in parsed) return unset(register, parsed.error);
@@ -169,7 +181,7 @@ function fieldTrial(
     if (value > most) return unset(register, `Max ${hexOf(most)}`);
     const note = otherNotation(text, value);
     if (value === field.reset) return { register, note };
-    return withField({ reset: value }, { kind: "reset", value }, note);
+    return withField({ reset: value, resetSource: "" }, { kind: "reset", value }, note);
   }
   if (key === "software") {
     if (text === field.software) return { register };

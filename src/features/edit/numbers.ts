@@ -1,3 +1,5 @@
+import type { Bits } from "#features/compile";
+
 /** What a user typed, or the one fact that is wrong with it. */
 export type Parsed<T> = { readonly value: T } | { readonly error: string };
 
@@ -35,10 +37,12 @@ export function parseNumber(typed: string, radix: "any" | "hex" = "any"): Parsed
   return { value: BigInt(isHex ? `0x${digits}` : digits) };
 }
 
-export function parseBits(typed: string): Parsed<{ msb: number; lsb: number }> {
+/** Reads `7:0`, or `0:7` for a register that counts from the most significant bit. */
+export function parseBits(typed: string, isMsb0: boolean): Parsed<Bits> {
   const [, high = "", low = high] = /^\s*(\d{1,6})\s*(?::\s*(\d{1,6})\s*)?$/u.exec(typed) ?? [];
   if (high === "") return { error: "MSB:LSB" };
   const [msb, lsb] = [Number(high), Number(low)];
+  if (isMsb0) return msb > lsb ? { error: "MSB ≤ LSB" } : { value: { msb, lsb } };
   return msb < lsb ? { error: "MSB ≥ LSB" } : { value: { msb, lsb } };
 }
 

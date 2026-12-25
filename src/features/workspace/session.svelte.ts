@@ -9,7 +9,13 @@ import {
   type Preview,
   type Span,
 } from "#features/compile";
-import { openDocument, type Change, type Document, type View } from "#features/document";
+import {
+  editableOf,
+  openDocument,
+  type Change,
+  type Editable,
+  type View,
+} from "#features/documents";
 import { Editing } from "#features/edit";
 import { MapState, type MapHost, type Place } from "#features/map";
 import type { Caret, Editor } from "#features/source";
@@ -50,7 +56,7 @@ function withChange(text: string, { from, to, insert }: Change) {
 /** One open file: its text, its map, and the selection and the errors that both show. */
 export class Session implements MapHost {
   readonly map: MapState;
-  readonly document: Document;
+  readonly document: Editable;
   readonly #scope = Effect.runSync(Scope.make());
   readonly #compiler: Compiler;
   readonly #cursor: Cursor;
@@ -60,10 +66,10 @@ export class Session implements MapHost {
   view = $state.raw<View>({
     name: "",
     revision: 0,
+    access: "read",
     edited: false,
     canUndo: false,
     canRedo: false,
-    undoLabel: undefined,
   });
   #compiled = $state.raw<Compiled>({
     progress: "reading",
@@ -85,7 +91,7 @@ export class Session implements MapHost {
 
   constructor({ name, text, showSource }: OpenFile) {
     this.map = new MapState(this);
-    this.document = openDocument(name, text);
+    this.document = editableOf(openDocument(name, text));
     this.view = this.document.view();
     this.#compiler = Effect.runSync(
       startCompiler(this.document, (compiled) => this.#receive(compiled)).pipe(
@@ -99,7 +105,7 @@ export class Session implements MapHost {
       selected: () => this.selected,
       addressOf: (node) => this.map.addressOf(node),
       declared: (declaration) => this.#compiler.declared(declaration),
-      change: (edits, label, settle) => this.#compiler.change(edits, label, settle),
+      change: (edits, settle) => this.#compiler.change(edits, settle),
       preview: (edits, show) => this.#showPreview(edits, show),
       focus: (box) => void this.map.focusBox(box),
       refuse: () => undefined,
@@ -120,6 +126,7 @@ export class Session implements MapHost {
   #receive(compiled: Compiled) {
     const isNew = compiled.sheet !== this.#compiled.sheet;
     this.#compiled = compiled;
+    if (isNew) this.#cursor.renew();
     this.#showsIssues = compiled.issues.length > 0 && (this.#showsIssues || this.#isPaused);
     if (isNew && this.#editor) this.#followCaret();
     else this.#update();
@@ -159,33 +166,28 @@ export class Session implements MapHost {
   /** The short view above the source has no room for a form. */
   readonly open = $derived(this.#isOpen && this.source !== "below");
 
+  /** The registers of each error. */
   readonly #broken = $derived.by(() => {
-    const { sheet, issues } = this.#compiled;
-    if (!sheet || !this.#showsIssues) return [];
+    if (!this.#showsIssues) return [];
     const { compiler } = this.#live;
-    return issues.map((issue) => {
-      const found = sheet.declarationAt(compiler.toSheet(compiler.toCurrent(issue.from)));
-      return found && sheet.isRegister(found.node) ? found.node : -1;
-    });
+    return this.#compiled.issues.map(({ from, to }) =>
+      compiler.registersAt({ from: compiler.toCurrent(from), to: compiler.toCurrent(to) }),
+    );
   });
-  readonly broken = $derived(
-    new Set(
-      this.#broken.flatMap((node) => (node < 0 ? [] : (this.sheet?.instancesOf(node) ?? []))),
-    ),
-  );
+  readonly broken = $derived(new Set(this.#broken.flat()));
   readonly problems = $derived.by((): readonly Problem[] => {
     const { sheet, issues } = this.#compiled;
     if (!this.#showsIssues) return [];
     const { compiler, document, name } = this.#live;
     return issues.map(({ from, to, message, repair }, index) => {
       const start = compiler.toCurrent(from);
-      const node = this.#broken[index] ?? -1;
+      const node = this.#broken[index]?.[0];
       return {
         from: start,
         to: compiler.toCurrent(to),
         ...document.placeOf(start),
         message,
-        owner: node < 0 || !sheet ? name : sheet.name(node),
+        owner: node === undefined || !sheet ? name : sheet.name(node),
         repair: repair && {
           insert: repair.insert,
           run: () => {
@@ -204,13 +206,12 @@ export class Session implements MapHost {
 
   /** The declaration with the start of its first line, which gives the indentation. */
   #spanOf(node: number): Span | undefined {
-    const span = this.sheet?.typeSpan(node);
-    if (!span) return undefined;
     const { compiler, document } = this.#live;
-    const from = compiler.toText(span.from) ?? 0;
-    const line = from - document.placeOf(from).column + 1;
-    const isFirst = document.slice(line, from).trim() === "";
-    return { from: isFirst ? line : from, to: compiler.toText(span.to, -1) ?? from };
+    const span = this.sheet && compiler.spanInText(this.sheet.typeSpan(node));
+    if (!span) return undefined;
+    const line = span.from - document.placeOf(span.from).column + 1;
+    const isFirst = document.slice(line, span.from).trim() === "";
+    return { from: isFirst ? line : span.from, to: span.to };
   }
 
   /** The declaration of a register. A draft shows in the one of the open register. */
@@ -260,12 +261,7 @@ export class Session implements MapHost {
     const before = this.selected?.node;
     this.#cursor.selectAt(this.caret.position);
     this.#update();
-    if (this.selected && this.selected.node !== before) void this.#showSelected();
-  }
-
-  #showSelected() {
-    const node = this.selected?.node ?? -1;
-    return this.source === "below" ? this.map.anchor(node) : this.map.reveal(node);
+    if (this.selected && this.selected.node !== before) void this.map.show(this.selected.node);
   }
 
   moveCaret(caret: Caret, isUser: boolean) {
@@ -309,7 +305,7 @@ export class Session implements MapHost {
     }
     this.map.query = "";
     this.#showsSource = true;
-    await this.#showSelected();
+    if (this.selected) await this.map.show(this.selected.node);
   }
 
   async hideSource() {

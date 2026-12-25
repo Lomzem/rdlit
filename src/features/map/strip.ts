@@ -2,37 +2,65 @@ import type { Field } from "#features/compile";
 
 const WORD = 32;
 
+/** The bit numbers above the columns of a strip: 31 to 0, or 0 to 31 with `msb0`. */
+export interface Numbers {
+  readonly first: number;
+  readonly step: 1 | -1;
+}
+
+export function numbersOf(msb0: boolean): Numbers {
+  return msb0 ? { first: 0, step: 1 } : { first: WORD - 1, step: -1 };
+}
+
 /** One strip of bits. A register with more than 32 bits has several, with the high bits first. */
 export interface Word {
-  /** The number of its lowest bit. */
+  /** Its least significant bit, counted from the one of the register. */
   readonly low: number;
   /** The number of bits that the register has here. */
   readonly bits: number;
+  /** The column of its most significant bit. A strip is short at the end with the high numbers. */
+  readonly column: number;
+  readonly numbers: Numbers;
 }
 
 export interface Block {
   /** The place of the field in the register. */
   readonly field: number;
-  /** Columns from 1 for bit 31 to 32 for bit 0. */
+  /** From 1 to 32. */
   readonly column: number;
   readonly bits: number;
 }
 
-export function wordsOf(width: number): readonly Word[] {
+export function wordsOf(width: number, msb0: boolean): readonly Word[] {
   const count = Math.max(1, Math.ceil(width / WORD));
+  const { first, step } = numbersOf(msb0);
   return Array.from({ length: count }, (_, index) => {
-    const low = (count - 1 - index) * WORD;
-    return { low, bits: Math.min(WORD, width - low) };
+    // The strip that starts at a multiple of 32 in the numbers of the text.
+    const start = (msb0 ? index : count - 1 - index) * WORD;
+    const bits = Math.min(WORD, width - start);
+    return {
+      low: msb0 ? width - start - bits : start,
+      bits,
+      column: msb0 ? 1 : WORD - bits + 1,
+      numbers: { first: start + first, step },
+    };
   });
+}
+
+/** Whether the ruler above the map has other numbers than this strip. */
+export function needsNumbers({ numbers }: Word, map: { readonly msb0: boolean }) {
+  return numbers.first !== numbersOf(map.msb0).first;
 }
 
 export function blocksOf(
   fields: readonly Pick<Field, "msb" | "lsb">[],
-  { low, bits }: Word,
+  { low, bits, column }: Word,
 ): readonly Block[] {
   return fields.flatMap(({ msb, lsb }, field) => {
     const [first, last] = [Math.min(msb - low, bits - 1), Math.max(lsb - low, 0)];
-    return first < last ? [] : [{ field, column: WORD - first, bits: first - last + 1 }];
+    return first < last
+      ? []
+      : [{ field, column: column + bits - 1 - first, bits: first - last + 1 }];
   });
 }
 

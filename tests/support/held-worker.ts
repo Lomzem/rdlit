@@ -66,6 +66,7 @@ export class HeldWorker extends EventTarget {
   static remove() {
     real?.terminate();
     real = undefined;
+    waiting.length = 0;
     Object.assign(globalThis, { Worker: RealWorker });
   }
 }

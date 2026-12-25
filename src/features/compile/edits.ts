@@ -10,8 +10,8 @@ import {
   type Project,
   type SyntaxNode,
 } from "@lomzem/rdl";
-import { baseCode, WRITE_CODES } from "./columns.ts";
-import type { Span } from "./sheet.ts";
+import { softwareOf } from "./access.ts";
+import type { Bits, Span } from "./sheet.ts";
 
 /** Where the text declares a register or a field that the map shows. */
 export interface Declared {
@@ -38,6 +38,7 @@ export type MapEdit =
   | {
       readonly kind: "bits";
       readonly at: Declared;
+      /** Both have the numbers of the text, so `msb` is the smaller one with `msb0`. */
       readonly from: Bits;
       readonly to: Bits;
     }
@@ -69,11 +70,6 @@ export type MapEdit =
       readonly name: string;
       readonly offset: bigint;
     };
-
-export interface Bits {
-  readonly msb: number;
-  readonly lsb: number;
-}
 
 /** The commands for an edit, or a short reason against it. */
 type Translated = readonly EditCommand[] | string;
@@ -166,8 +162,9 @@ function bitCommands(target: InstanceNode, from: Bits, to: Bits): Translated {
         : [{ kind: "replaceExpression", target, slot, expression: String(to[slot]) } as const],
     );
   }
-  if (!bitWidth || from.lsb !== to.lsb) return NOT_WRITTEN;
-  const width = String(to.msb - to.lsb + 1);
+  // The language counts such a field from the bit with the smallest number.
+  if (!bitWidth || Math.min(from.msb, from.lsb) !== Math.min(to.msb, to.lsb)) return NOT_WRITTEN;
+  const width = String(Math.abs(to.msb - to.lsb) + 1);
   return [{ kind: "replaceExpression", target, slot: { dimension: 0 }, expression: width }];
 }
 
@@ -200,19 +197,28 @@ function resetCommands(target: Target, value: bigint | undefined): Translated {
   return [{ kind: "replaceExpression", target: target.instance, expression }];
 }
 
+/** Some effects have a property of their own beside `onread` and `onwrite`. */
+const OWN_PROPERTIES = { onwrite: ["woclr", "woset"], onread: ["rclr", "rset"] } as const;
+
 function softwareCommands(target: Target, from: string, to: string): Translated {
   const { component } = target;
-  const [effect] = Object.entries(WRITE_CODES).find(([, code]) => code === to) ?? [];
+  const [before, after] = [softwareOf(from), softwareOf(to)];
   const isWritten = (name: string) =>
     (component !== undefined && hasOwn(component, name)) ||
     overrideOf(target.nodes, target.shown, name) !== undefined;
-  const old = ["onwrite", "woclr", "woset"].filter(
-    (name) => isWritten(name) && (name !== "onwrite" || effect === undefined),
-  );
+  const effectCommands = (name: "onwrite" | "onread") => {
+    if (before[name] === after[name]) return [];
+    const word = after[name];
+    const others = word === undefined ? [name, ...OWN_PROPERTIES[name]] : OWN_PROPERTIES[name];
+    return [
+      ...others.filter(isWritten).map((own) => propertyCommands(target, own, undefined)),
+      word === undefined ? [] : propertyCommands(target, name, { word }),
+    ];
+  };
   return joined([
-    baseCode(from) === baseCode(to) ? [] : propertyCommands(target, "sw", { word: baseCode(to) }),
-    ...old.map((name) => propertyCommands(target, name, undefined)),
-    effect === undefined ? [] : propertyCommands(target, "onwrite", { word: effect }),
+    before.sw === after.sw ? [] : propertyCommands(target, "sw", { word: after.sw }),
+    ...effectCommands("onwrite"),
+    ...effectCommands("onread"),
   ]);
 }
 

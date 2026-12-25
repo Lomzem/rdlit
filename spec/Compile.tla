@@ -6,7 +6,7 @@
 EXTENDS Integers, FiniteSets
 CONSTANTS MaxEdits, MaxFaults, MaxRetries, Need, Replay, Mutant
 VARIABLES
-    text,     \* the registers of the document, and whether it has an error
+    text,     \* the registers of the document, whether it has an error, and whether it is blank
     rev,      \* the revision of that text
     worker,   \* what the Worker does, and the revision of the text that it holds
     asked,    \* the request in work: its revision, its text, and whether part of a map is enough
@@ -15,9 +15,9 @@ VARIABLES
     failures, \* how often a Worker failed since the last answer, edit or retry
     patience, \* the factor of the time limit
     ended,    \* the revisions that reached a limit, each with the factor of that limit
-    map,      \* the shown map: its revision and its registers
+    map,      \* the shown map: its revision, its registers, and whether it is the one of a blank text
     issues,   \* the revision of the shown errors, and whether there are any
-    hasMap,   \* a map without errors was there
+    hasMap,   \* the shown map is one without errors, so a map of a part does not replace it
     progress, \* what the page shows: "reading", "ready" or "stopped"
     sel,      \* the selected register
     late,     \* the request that the last stopped Worker had
@@ -29,11 +29,11 @@ vars == <<text, rev, loop, work, shown, progress, sel, used, step>>
 
 None == -1
 MostFailures == IF Mutant = "HealthyNeverStops" THEN 1 ELSE 3
-NoRequest == [rev |-> None, regs |-> {}, broken |-> FALSE, partial |-> FALSE]
+NoRequest == [rev |-> None, regs |-> {}, broken |-> FALSE, blank |-> FALSE, partial |-> FALSE]
 Did(name, reg) == step' = IF Replay THEN <<name, reg>> ELSE <<"", None>>
 
 Init ==
-    /\ text = [regs |-> {1, 2}, broken |-> FALSE]
+    /\ text = [regs |-> {1, 2}, broken |-> FALSE, blank |-> FALSE]
     /\ rev = 0
     /\ worker = [at |-> "none", has |-> None]
     /\ asked = NoRequest
@@ -42,7 +42,7 @@ Init ==
     /\ failures = 0
     /\ patience = 1
     /\ ended = {}
-    /\ map = [rev |-> None, regs |-> {}]
+    /\ map = [rev |-> None, regs |-> {}, blank |-> TRUE]
     /\ issues = [rev |-> None, any |-> FALSE]
     /\ hasMap = FALSE
     /\ progress = "reading"
@@ -70,9 +70,15 @@ Edit(next) ==
     /\ Resume
     /\ UNCHANGED <<worker, asked, patience, ended, late, shown>>
 
-Insert == Edit([text EXCEPT !.regs = @ \cup {rev + 3}]) /\ Did("Insert", rev + 3)
+Insert == ~text.blank /\ Edit([text EXCEPT !.regs = @ \cup {rev + 3}]) /\ Did("Insert", rev + 3)
 Remove == \E reg \in text.regs : Edit([text EXCEPT !.regs = @ \ {reg}]) /\ Did("Remove", reg)
-Break == ~text.broken /\ Edit([text EXCEPT !.broken = TRUE]) /\ Did("Break", None)
+Break == ~text.broken /\ ~text.blank /\ Edit([text EXCEPT !.broken = TRUE]) /\ Did("Break", None)
+\* Blank text has no registers and no errors. A paste brings both.
+Clear == ~text.blank /\ Edit([regs |-> {}, broken |-> FALSE, blank |-> TRUE]) /\ Did("Clear", None)
+Fill(broken, name) ==
+    /\ text.blank
+    /\ Edit([regs |-> {rev + 3}, broken |-> broken, blank |-> FALSE])
+    /\ Did(name, rev + 3)
 Repair == text.broken /\ Edit([text EXCEPT !.broken = FALSE]) /\ Did("Repair", None)
 
 Retry ==
@@ -104,16 +110,18 @@ Send ==
     /\ UNCHANGED used
     /\ IF worker.at = "dead" THEN Fail(FALSE) ELSE
         /\ worker' = [at |-> "busy", has |-> IF worker.at = "none" THEN rev ELSE worker.has + unsent]
-        /\ asked' = [rev |-> rev, regs |-> text.regs, broken |-> text.broken, partial |-> ~hasMap]
+        /\ asked' = [rev |-> rev, regs |-> text.regs, broken |-> text.broken, blank |-> text.blank,
+                     partial |-> ~hasMap]
         /\ unsent' = 0
         /\ UNCHANGED <<text, rev, work, failures, patience, ended, late, shown, progress, sel>>
 
 Show(answer) ==
     LET isNewest == answer.rev = rev \/ Mutant = "ReadyIsCurrent" IN
     /\ issues' = [rev |-> answer.rev, any |-> answer.broken]
-    /\ map' = IF answer.broken /\ ~answer.partial THEN map
-              ELSE [rev |-> answer.rev, regs |-> answer.regs]
-    /\ hasMap' = (hasMap \/ ~answer.broken)
+    /\ LET isMap == ~answer.broken \/ answer.partial IN
+       /\ map' = IF isMap THEN [rev |-> answer.rev, regs |-> answer.regs, blank |-> answer.blank] ELSE map
+       /\ hasMap' = IF Mutant = "BlankIsNoMap" THEN hasMap \/ ~answer.broken
+                    ELSE IF isMap THEN ~answer.broken /\ ~answer.blank ELSE hasMap
     /\ work' = ~(isNewest \/ Mutant = "Settles")
     /\ progress' = IF isNewest THEN "ready" ELSE "reading"
     /\ failures' = 0
@@ -173,6 +181,7 @@ SelectInSource == \E reg \in text.regs : Select(reg, "SelectInSource")
 
 Next ==
     \/ Insert \/ Remove \/ Break \/ Repair \/ Retry
+    \/ Clear \/ Fill(FALSE, "Fill") \/ Fill(TRUE, "FillBroken")
     \/ Send \/ Answer \/ AnswerLate \/ Timeout \/ Hang \/ Crash \/ CrashIdle
     \/ SelectInMap \/ SelectInSource
 \* The loop goes on, and each request ends by an answer or by its limit.
@@ -185,7 +194,9 @@ RightText == worker.at \in {"busy", "stuck"} => worker.has = asked.rev
 \* "ready" means that the page shows the current text, or its errors beside the last good map.
 ReadyIsCurrent ==
     progress = "ready" => /\ issues = [rev |-> rev, any |-> text.broken]
-                          /\ text.broken \/ map = [rev |-> rev, regs |-> text.regs]
+                          /\ text.broken \/ map = [rev |-> rev, regs |-> text.regs, blank |-> text.blank]
+\* A page without registers says "ready" only for a text without any.
+BlankIsNoMap == progress = "ready" => map.blank = text.blank
 \* No text gets a limit twice that was too short for it.
 LimitGrows == worker.at \in {"busy", "stuck"} => <<asked.rev, patience>> \notin ended
 \* A text that breaks each Worker does not start Workers without an end.

@@ -4,14 +4,27 @@ export function hex(value: bigint, digits = 0) {
   return `0x${value.toString(16).toUpperCase().padStart(digits, "0")}`;
 }
 
-export function bitsOf({ msb, lsb }: Pick<Field, "msb" | "lsb">) {
-  return msb === lsb ? String(msb) : `${msb}:${lsb}`;
+/** `[1][2]` for element 5 of `[2][3]`. The last index changes first. */
+export function elementOf(dimensions: string, element: number) {
+  let rest = element;
+  const sizes = (dimensions.match(/\d+/gu) ?? []).map(Number).toReversed();
+  const indices = sizes.map((size) => {
+    const index = rest % size;
+    rest = Math.floor(rest / size);
+    return `[${index}]`;
+  });
+  return indices.toReversed().join("");
+}
+
+/** The compiler that differs, and what it does. */
+export function otherFact(fact: string) {
+  return `systemrdl-compiler ${fact}`;
 }
 
 const UNSET = "—";
 
-export function resetOf({ reset }: Pick<Field, "reset">) {
-  return reset === undefined ? UNSET : hex(reset);
+export function resetOf({ reset, resetSource }: Pick<Field, "reset" | "resetSource">) {
+  return reset === undefined ? resetSource || UNSET : hex(reset);
 }
 
 function maskValue({ msb, lsb }: Pick<Field, "msb" | "lsb">) {

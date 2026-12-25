@@ -46,6 +46,16 @@ function unexpected(found = "") {
   return found === "" ? "Incomplete" : `Unexpected ${found}`;
 }
 
+/** Some errors end with advice for a programmer, which nobody can follow here. */
+function factOf(message: string) {
+  return message.replace(/ Raise \w+ to allow more\.$/u, "").replace(/\.$/u, "");
+}
+
+/** The library did not read the text at all. */
+export function refusalOf(message: string): Issue {
+  return { from: 0, to: 0, message: factOf(message), repair: undefined };
+}
+
 function issueOf(source: Source, { message, range }: Diagnostic): Issue {
   const place = { from: range?.start ?? 0, to: range?.end ?? 0, repair: undefined };
   const [, token = "", found] = MISSING.exec(message) ?? [];
@@ -56,7 +66,7 @@ function issueOf(source: Source, { message, range }: Diagnostic): Issue {
   }
   if (token !== "") return { ...place, message: unexpected(found) };
   const other = UNEXPECTED.exec(message);
-  return { ...place, message: other ? unexpected(other[1]) : message.replace(/\.$/u, "") };
+  return { ...place, message: other ? unexpected(other[1]) : factOf(message) };
 }
 
 function accepts({ id, text }: Source, { at, insert }: Repair) {
