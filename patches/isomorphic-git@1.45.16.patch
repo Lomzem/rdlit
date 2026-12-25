@@ -1,0 +1,12 @@
+diff --git a/index.js b/index.js
+index ab9805e59c14df81ac59e9c7e63c17613fc59b62..7463ed342d7edd74aef21416b0699f9e275c21a6 100644
+--- a/index.js
++++ b/index.js
+@@ -3989,6 +3989,7 @@ class GitPackIndex {
+   constructor(stuff) {
+     Object.assign(this, stuff);
+     this.offsetCache = {};
++    this.readDepth = 0;
+   }
+ 
+   static async fromIdx({ idx, getExternalRefDelta }) {
