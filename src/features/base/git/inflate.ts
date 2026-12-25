@@ -1,4 +1,5 @@
-import { Unzlib } from "fflate/browser";
+import { Result } from "effect";
+import { Unzlib, unzlibSync } from "fflate/browser";
 import { MAX_BYTES } from "../text.ts";
 
 export interface GitObject {
@@ -33,9 +34,23 @@ function startOf(packed: Uint8Array, size: number) {
   return { content, made };
 }
 
+/**
+ * The object if the first step holds all of it. Most objects are this small, and `Unzlib` takes
+ * some 400 KiB of memory for each.
+ */
+function smallIn(packed: Uint8Array, size: number) {
+  const out = new Uint8Array(size + 1);
+  const content = Result.try(() => unzlibSync(packed.subarray(0, CHUNK), { out }));
+  return Result.isSuccess(content) && content.success.length === size
+    ? out.subarray(0, size)
+    : undefined;
+}
+
 /** The first object in `packed`, or undefined if it does not have this size. */
 export function inflate(packed: Uint8Array, size: number) {
   if (size > packed.length * MOST) return undefined;
+  const small = size < CHUNK ? smallIn(packed, size) : undefined;
+  if (small) return small;
   const { content, made } = startOf(packed, size);
   return made === size ? content : undefined;
 }
