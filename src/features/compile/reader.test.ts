@@ -6,7 +6,13 @@ import { addressParts, type Sheet } from "./sheet.ts";
 const REG = "reg { field { sw = rw; hw = r; } value[8] = 0x5; }";
 
 function read(text: string) {
-  const reading = startReader().answer({ map: undefined, bases: [], partial: false, text });
+  const reading = startReader().answer({
+    map: undefined,
+    bases: [],
+    number: 1,
+    partial: false,
+    text,
+  });
   if (!("shown" in reading)) return { columns: undefined, issues: [] };
   return { columns: reading.shown?.columns, issues: reading.issues };
 }

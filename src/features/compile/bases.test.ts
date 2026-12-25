@@ -18,12 +18,14 @@ function open(reset: number) {
   const { answer } = startReader();
   const bases = new Bases();
   let [sheet, map]: [Sheet | undefined, number | undefined] = [undefined, undefined];
+  let number = 0;
   const ask = (request: Request) => answer(structuredClone(request));
   const isReading = (found: ReturnType<typeof ask>): found is Reading => "shown" in found;
   const isBase = (found: ReturnType<typeof ask>): found is BaseReading => "base" in found;
 
   function read(now: number) {
-    const found = ask({ text: chip(now), partial: false, map, bases: bases.ids });
+    number += 1;
+    const found = ask({ text: chip(now), number, partial: false, map, bases: bases.ids });
     if (!isReading(found) || !found.shown) return;
     sheet = new Sheet(found.shown.columns);
     map = found.shown.map;

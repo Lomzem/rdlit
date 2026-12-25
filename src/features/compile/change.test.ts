@@ -8,7 +8,7 @@ const FIELD = "field { sw = rw; hw = r; }";
 type Distribute<T> = T extends unknown ? Omit<T, "at"> : never;
 type Wanted = Distribute<Exclude<MapEdit, { kind: "addRegister" }>>;
 
-const NOTHING = { map: undefined, bases: [], partial: false };
+const NOTHING = { map: undefined, bases: [], number: 1, partial: false };
 
 function sheetIn(answer: Answer) {
   return "shown" in answer && answer.shown ? new Sheet(answer.shown.columns) : undefined;

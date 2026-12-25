@@ -6,7 +6,7 @@ import { Sheet } from "./sheet.ts";
 /** Compares two texts as the page does, and lists what each row tells. */
 function compared(before: string, after: string) {
   const { answer } = startReader();
-  const reading = answer({ text: after, partial: false, map: undefined, bases: [] });
+  const reading = answer({ text: after, number: 1, partial: false, map: undefined, bases: [] });
   const shown = "shown" in reading ? reading.shown : undefined;
   const base = answer({ base: 1, text: before, map: shown?.map, bases: [1] });
   if (!shown || !("base" in base) || !base.columns || !base.compared[0]) return undefined;

@@ -7,7 +7,7 @@ import { Sheet } from "./sheet.ts";
 
 function comparedIn(answer: ReturnType<typeof startReader>["answer"], before: string, now: string) {
   const ask = (request: Request) => structuredClone(answer(request));
-  const reading = ask({ text: now, partial: false, map: undefined, bases: [] });
+  const reading = ask({ text: now, number: 1, partial: false, map: undefined, bases: [] });
   const shown = "shown" in reading && reading.issues.length === 0 ? reading.shown : undefined;
   if (!shown) return undefined;
   const base = ask({ base: 1, text: before, map: shown.map, bases: [1] });
@@ -43,7 +43,7 @@ function revert(before: string, now: string, row: number, difference: number) {
       : [sheet.fieldSpan(node, field), sheet.fieldTypeSpan(node, field)];
   const name = sheet.nameOf(declaration);
   const at = { own, type, user: sheet.span(node), name, around: sheet.around(declaration) };
-  const known = { map: edit.map, bases: [edit.base], partial: false };
+  const known = { map: edit.map, bases: [edit.base], number: edit.map + 1, partial: false };
   const result = answer({ ...known, changes: [], edits: [{ ...edit, at }] });
   if ("refused" in result) return result.refused;
   if ("base" in result) return undefined;

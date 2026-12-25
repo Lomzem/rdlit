@@ -50,6 +50,7 @@ jobs:
           - verify:settles
           - verify:edits
           - verify:commits
+          - verify:changes
     env:
       BROWSER: ${{ !startsWith(matrix.check, 'verify:') && matrix.check != 'replay:compile' && matrix.check != 'test:git' }}
     runs-on: ubuntu-24.04

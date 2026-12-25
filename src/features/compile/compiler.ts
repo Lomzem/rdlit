@@ -149,7 +149,7 @@ export const startCompiler = Effect.fnUntraced(function* (
   }
 
   const now = () => ({ revision: document.view().revision, length: document.length() });
-  const isRead = () => findings.compiled.progress === "ready" && queue.isEmpty;
+  const isRead = () => findings.isRead && queue.isEmpty;
   const isCurrent = ({ revision }: Edition) => revision === now().revision;
 
   /** The text and its map change together, unless the user dropped the edits. */
@@ -166,8 +166,11 @@ export const startCompiler = Effect.fnUntraced(function* (
     if (findings.failBase()) return;
     failures += 1;
     if (failures < MOST_FAILURES) return;
-    work.closeUnsafe();
-    if (findings.compiled.progress === "reading") findings.setProgress("stopped");
+    // If the page has the answer for the text, the edit is to blame. Older texts can still wait.
+    const isEdit = findings.compiled.progress === "ready" && !queue.isEmpty;
+    if (!isEdit) findings.setProgress("stopped");
+    if (isEdit && !bases.isEmpty) failures = 0;
+    else work.closeUnsafe();
     queue.refuseAll("Compiler stopped");
   }
 
@@ -179,6 +182,7 @@ export const startCompiler = Effect.fnUntraced(function* (
     const request: Request = {
       ...(unsent ? { changes: unsent } : { text: document.text() }),
       ...findings.known,
+      number: findings.nextMap(),
       partial: findings.needsMap,
       ...(change && { edits: change.pending.edits }),
     };

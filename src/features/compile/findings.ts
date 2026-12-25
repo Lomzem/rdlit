@@ -66,8 +66,11 @@ export class Findings {
   readonly #sheetDrift: Drift;
   readonly #issueDrift: Drift;
   #compiled: Compiled = UNREAD;
-  /** The number of the shown map in the Worker in use. */
+  /** The number of the shown map, if the Worker in use made it. */
   #map: number | undefined;
+  #lastMap = 0;
+  /** Whether the Worker in use told about a text. Without that it has no map to compare. */
+  #hasAnswer = false;
   #hasMap = false;
 
   constructor(length: number, listener: (compiled: Compiled) => void) {
@@ -85,6 +88,17 @@ export class Findings {
     return { map: this.#map, bases: this.bases.ids };
   }
 
+  /** The number for the map of the next text. */
+  nextMap() {
+    this.#lastMap += 1;
+    return this.#lastMap;
+  }
+
+  /** Whether the page has the answer for the current text, and the Worker in use gave it. */
+  get isRead() {
+    return this.#hasAnswer && this.#compiled.progress === "ready";
+  }
+
   /** Whether the page has no map without errors, so an incomplete one is better than none. */
   get needsMap() {
     return !this.#hasMap;
@@ -98,6 +112,7 @@ export class Findings {
   /** A new Worker has none of the maps. */
   restart() {
     this.#map = undefined;
+    this.#hasAnswer = false;
     this.bases.restart();
   }
 
@@ -116,6 +131,7 @@ export class Findings {
 
   /** Shows the answer for the text that the Worker got. */
   receive({ shown, issues }: Reading, { revision, length }: Edition, isCurrent: boolean) {
+    this.#hasAnswer = true;
     this.#issueDrift.settle(revision, length);
     const sheet = shown ? new Sheet(shown.columns) : this.#compiled.sheet;
     if (shown && sheet) {

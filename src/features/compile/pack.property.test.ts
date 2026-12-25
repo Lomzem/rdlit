@@ -28,7 +28,7 @@ function meaningOf(columns: Columns): ReadonlyMap<string, unknown> {
 type Text = { readonly text: string } | { readonly changes: readonly Change[] };
 
 function answerOf(reader: ReturnType<typeof startReader>, text: Text) {
-  const answer = reader.answer({ map: undefined, bases: [], partial: false, ...text });
+  const answer = reader.answer({ map: undefined, bases: [], number: 1, partial: false, ...text });
   if (!("shown" in answer)) return { issues: [], shown: undefined };
   return { issues: answer.issues, shown: answer.shown && meaningOf(answer.shown.columns) };
 }

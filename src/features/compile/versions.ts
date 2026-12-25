@@ -29,7 +29,6 @@ interface Version {
 export class Versions {
   readonly #maps = new Map<number, Version>();
   readonly #bases = new Map<number, Side>();
-  #last = 0;
 
   /** Forgets what the page does not name. */
   keep(map: number | undefined, bases: readonly number[]) {
@@ -43,14 +42,14 @@ export class Versions {
     return { base, comparison: compared.columns };
   }
 
-  show(packed: Packed): Shown {
+  /** Compares a new map, which gets this number, with each base. */
+  show(map: number, packed: Packed): Shown {
     const version = { side: new Side(packed), rows: new Map() };
-    this.#last += 1;
-    this.#maps.set(this.#last, version);
+    this.#maps.set(map, version);
     const compared = Array.from(this.#bases, ([base, before]) =>
       this.#compare(version, base, before),
     );
-    return { map: this.#last, columns: packed.columns, compared };
+    return { map, columns: packed.columns, compared };
   }
 
   /** Compares a new base with the map that the page shows, if this Worker made that map. */

@@ -19,6 +19,8 @@ interface Known {
 /** A new Worker gets the whole text. Later, it gets only the changes. */
 export type TextRequest = Known &
   ({ readonly text: string } | { readonly changes: readonly Change[] }) & {
+    /** For the map of this text. The page counts, because a new Worker would start again. */
+    readonly number: number;
     /** The page has no map yet, so an incomplete one is better than none. */
     readonly partial: boolean;
     /** What to change in this text. The answer then belongs to the changed text. */
@@ -103,7 +105,10 @@ export function startReader() {
   }
 
   /** Prepares the edits for the text of the last request. */
-  function changeText(asked: readonly (MapEdit | Revert)[], partial: boolean): Answer {
+  function changeText(
+    asked: readonly (MapEdit | Revert)[],
+    { number, partial }: Pick<TextRequest, "number" | "partial">,
+  ): Answer {
     const project = open();
     if (typeof project === "string") return { refused: "Not valid here" };
     const revert = asked.find((edit) => edit.kind === "revert");
@@ -120,7 +125,7 @@ export function startReader() {
     const issues = source ? issuesOf(source, analysis.diagnostics) : [];
     if (packed && issues.length === 0) last = packed;
     const shows = packed && (issues.length === 0 || partial);
-    const shown = shows ? versions.show(packed) : undefined;
+    const shown = shows ? versions.show(number, packed) : undefined;
     if (!revert) return { changes, shown, issues };
     const refused = shown ? versions.refusalOf(revert, shown) : "Errors in source";
     return refused === undefined ? { changes, shown, issues } : { refused };
@@ -133,7 +138,7 @@ export function startReader() {
       previous: last,
     });
     if (packed && issues.length === 0) last = packed;
-    return { shown: packed && versions.show(packed), issues };
+    return { shown: packed && versions.show(request.number, packed), issues };
   }
 
   function readBase({ base, text: older, map }: BaseRequest): BaseReading {
@@ -154,7 +159,7 @@ export function startReader() {
     if ("base" in request) return readBase(request);
     if (!request.edits) return read(request);
     text = "text" in request ? request.text : withChanges(text, request.changes);
-    return changeText(request.edits, request.partial);
+    return changeText(request.edits, request);
   }
 
   return { answer };

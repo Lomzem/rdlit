@@ -6,7 +6,10 @@ const RealWorker = globalThis.Worker;
 let real: Worker | undefined;
 const waiting: ((data: unknown) => void)[] = [];
 
-/** One real Worker reads all texts. It may do so because the first request has the whole text. */
+/**
+ * One real Worker reads all texts. It may do so because the first request has the whole text. Only
+ * the numbers of its maps go on, so a test of those needs a real one for each held one.
+ */
 function ask(url: URL, request: unknown): Held {
   if (!real) {
     real = new RealWorker(url);
@@ -18,9 +21,16 @@ function ask(url: URL, request: unknown): Held {
   return { data: promise };
 }
 
+function stop() {
+  real?.terminate();
+  real = undefined;
+  waiting.length = 0;
+}
+
 /** Takes the place of `Worker`. A test says when it answers and when it crashes. */
 export class HeldWorker extends EventTarget {
   static current: HeldWorker | undefined;
+  static #isShared = true;
   readonly #url: URL;
   #held: Held | undefined;
   #isNew = true;
@@ -57,16 +67,16 @@ export class HeldWorker extends EventTarget {
   terminate() {
     this.#held = undefined;
     if (HeldWorker.current === this) HeldWorker.current = undefined;
+    if (!HeldWorker.#isShared) stop();
   }
 
-  static install() {
+  static install({ isShared = true } = {}) {
+    HeldWorker.#isShared = isShared;
     Object.assign(globalThis, { Worker: HeldWorker });
   }
 
   static remove() {
-    real?.terminate();
-    real = undefined;
-    waiting.length = 0;
+    stop();
     Object.assign(globalThis, { Worker: RealWorker });
   }
 }
