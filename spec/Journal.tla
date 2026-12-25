@@ -150,14 +150,14 @@ GrantNow(t) ==
     /\ waiting' = Tail(waiting)
     /\ UNCHANGED <<disk, full, log, acked, used>>
 
-\* document.ts: #ownWith loads the text and starts to write
+\* document.ts: #writeWith loads the text and starts to write
 CanOwn(t) == tab[t].mode = "taking" /\ ~(Replay /\ Busy)
 OwnNow(t) ==
     /\ CanOwn(t)
     /\ tab' = [tab EXCEPT ![t] = Opened(t)]
     /\ UNCHANGED <<lock, waiting, disk, full, log, acked, used>>
 
-\* document.ts: #catchUp
+\* document.ts: #follow
 CanFollow(t) == tab[t].mode = "read" /\ tab[t].told /\ ~Waits(t) /\ ~(Replay /\ Busy)
 FollowNow(t) ==
     /\ CanFollow(t)

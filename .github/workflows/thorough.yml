@@ -29,6 +29,9 @@ jobs:
           - verify:close
           - verify:progress
           - verify:disk
+          - verify:save
+          - verify:owner
+          - verify:flush
     env:
       BROWSER: ${{ !startsWith(matrix.check, 'verify:') }}
     runs-on: ubuntu-24.04

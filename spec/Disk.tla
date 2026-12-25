@@ -64,7 +64,7 @@ Written(f, text) == [files EXCEPT ![f] = [text |-> text, held |-> @.held \cup {t
 RivalBlocks == rival.owns /\ rival.open
 
 ----
-\* keeper.ts: #store, after document.ts: #identified for a file that storage does not know yet.
+\* keeper.ts: #turn finds out who has the file and then stores. The model Flush splits both.
 \* A snapshot deletes the pages that no version uses.
 Unstored == memory # stored \/ link # "known" \/ compact
 CanFlush == works /\ Unstored
@@ -122,7 +122,7 @@ RivalCloses ==
     /\ UNCHANGED <<files, memory, link, compact, stored, pages, works, save, accepted, history, used>>
 
 ----
-\* document.ts: #save captures the text. It first tries to identify a loose file.
+\* document.ts: #saveOwn first tries to identify a loose file.
 CanSave == save.at = "idle" /\ (works => link = "known")
 Start == [Idle EXCEPT !.at = "reading", !.file = memory.file, !.text = memory.text,
                       !.blind = link = "loose"]
@@ -140,7 +140,7 @@ Accept ==
     /\ save' = Start
     /\ UNCHANGED <<files, memory, link, compact, storage, history, used>>
 
-\* document.ts: #write. The save continues also when storage cannot keep the intention.
+\* saving.ts: write. The save continues also when storage cannot keep the intention.
 Intend(m) ==
     /\ memory' = m
     /\ IF works /\ link = "known"
@@ -155,7 +155,7 @@ Choose(f) ==
     /\ save' = [Idle EXCEPT !.at = "chosen", !.file = f, !.chosen = TRUE, !.text = memory.text]
     /\ UNCHANGED <<memory, link, compact, storage, history, used>>
 
-\* document.ts: #saveChosen and #replaceChosen. An open document keeps its file. The file gets only
+\* document.ts: #saveChosen, and saving.ts: replaceChosen. An open document keeps its file. The file gets only
 \* a copy of the text if it is empty, and otherwise the save is refused.
 Take ==
     LET f == save.file
@@ -182,7 +182,7 @@ Finish ==
     /\ save' = [Idle EXCEPT !.outcome = "written"]
     /\ accepted' = None
 
-\* document.ts: #replace reads the file and finds what it holds.
+\* saving.ts: replaceOnce reads the file and finds what it holds.
 Read ==
     LET text == files[save.file].text
         known == text \in {memory.base, memory.writing}
@@ -207,7 +207,7 @@ Read ==
                     !.writing = IF Mutant = "NoFalseConflict" THEN @ ELSE save.text])
              /\ UNCHANGED <<link, accepted, settled>>
 
-\* document.ts: #write forgets the intention when the file did not change.
+\* saving.ts: write forgets the intention when the file did not change.
 Forget ==
     memory' = IF save.copies THEN memory ELSE [memory EXCEPT !.base = save.base,
                              !.writing = IF Mutant = "FailedSaveForgotten" THEN @ ELSE None]
