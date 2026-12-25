@@ -53,6 +53,7 @@ const NODE_COLUMNS = [
   "settingsId",
   "ownId",
   "typeNameId",
+  "isPlaced",
   "nameEnd",
   "folderEnd",
   "digitsEnd",
@@ -118,6 +119,7 @@ function spansIn(map: PlacedMap, instance: Instance) {
 
 class Packer {
   readonly #map: PlacedMap;
+  readonly #text: string;
   readonly #words: Vocabulary;
   readonly #nodes = new Rows(NODE_COLUMNS);
   readonly #fields = new Rows(FIELD_COLUMNS);
@@ -127,9 +129,15 @@ class Packer {
   readonly #nodeInstances: Node[] = [];
   readonly #fieldInstances: FieldInstance[] = [];
 
-  constructor(map: PlacedMap, words: Vocabulary) {
+  constructor(map: PlacedMap, text: string, words: Vocabulary) {
     this.#map = map;
+    this.#text = text;
     this.#words = words;
+  }
+
+  #isPlaced(node: Node) {
+    const place = this.#map.source(node)?.range;
+    return place !== undefined && this.#text.slice(place.start, place.end).includes("@");
   }
 
   add(node: Node, around: Around) {
@@ -168,6 +176,7 @@ class Packer {
       settingsId: words.text(settingsOf(node, NODE_SETTINGS)),
       ownId: words.text(ownOf(this.#map, node, NODE_SETTINGS)),
       typeNameId: words.text(namedType(node)),
+      isPlaced: Number(this.#isPlaced(node)),
       nameEnd,
       folderEnd: nameEnd + folderEnd,
       digitsEnd: nameEnd + folderEnd + digitsEnd,
@@ -255,8 +264,8 @@ interface Packing extends Piece {
   readonly top: Top | undefined;
 }
 
-function pieceOf(map: PlacedMap, words: Vocabulary, tops: readonly Top[]) {
-  const packer = new Packer(map, words);
+function pieceOf(map: PlacedMap, text: string, words: Vocabulary, tops: readonly Top[]) {
+  const packer = new Packer(map, text, words);
   for (const { around, statements } of tops) {
     for (const statement of statements) packer.add(statement, around);
   }
@@ -339,7 +348,7 @@ function repacked(old: Packing, map: RegisterMap, text: string, top: Top): Packi
   }
   const cut = cutBetween(old.text, text);
   const { gap, statements } = changedIn(old, old.top.statements, top.statements, cut);
-  const piece = pieceOf(map, words, [{ ...top, statements }]);
+  const piece = pieceOf(map, text, words, [{ ...top, statements }]);
   const fieldGap = { start: fieldAt(old, gap.start), end: fieldAt(old, gap.end) };
   const by = {
     row: piece.nodes.length - (gap.end - gap.start),
@@ -375,7 +384,7 @@ function packingOf(map: RegisterMap, text: string, previous: Packing | undefined
   const next = previous && top && repacked(previous, map, text, top);
   if (next) return next;
   const words = new Vocabulary();
-  const piece = pieceOf(map, words, tops);
+  const piece = pieceOf(map, text, words, tops);
   return { ...piece, text, words, firstSize: words.size, top };
 }
 
@@ -415,6 +424,7 @@ function columnsOf(packing: Packing, { toolPlaces, notes, assigned, hints }: Fac
     nodeOwnId: new Uint32Array(nodes.get("ownId")),
     nodeAssigned: countIn(assigned, nodes.get("placeFrom"), nodes.get("placeTo")),
     typeNameId: new Uint32Array(nodes.get("typeNameId")),
+    isPlaced: new Uint8Array(nodes.get("isPlaced")),
     nodeFrom: new Uint32Array(nodes.get("from")),
     nodeTo: new Uint32Array(nodes.get("to")),
     typeFrom: new Uint32Array(nodes.get("typeFrom")),

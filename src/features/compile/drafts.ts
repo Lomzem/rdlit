@@ -13,6 +13,7 @@ import type {
 import { codeOf, softwareOf } from "./access.ts";
 import { digitsOf } from "./columns.ts";
 import { softwareIn } from "./instances.ts";
+import { TITLE } from "./sheet.ts";
 
 /** What a change does to software for the old map. The numbers are the values in the columns. */
 export const SEVERITIES = ["ordinary", "breaking", "unknown"] as const;
@@ -29,6 +30,13 @@ export interface Draft {
   readonly before?: FieldInstance;
   readonly after?: FieldInstance;
   readonly cause?: Cause;
+}
+
+/** What a change of the text would have to change, in the words of `Sheet.sharedBy`. */
+export function propertyIn({ cause }: Draft) {
+  if (typeof cause !== "object") return cause === "software" ? "sw" : "";
+  if (cause.kind === "property") return cause.name === "name" ? TITLE : cause.name;
+  return cause.kind === "resized" ? "bits" : cause.kind;
 }
 
 export type Component = Exclude<Instance, FieldInstance>;
@@ -132,6 +140,9 @@ export const LABELS: Readonly<Record<Exclude<Difference["kind"], "property">, st
   enumMember: "Enum",
 };
 
+/** The same for what is only in one of the maps. */
+export const LONE = { added: "Added", removed: "Removed" } as const;
+
 type PlainDifference = Exclude<Difference, { kind: "property" }>;
 
 /** The text of one side of a difference that is not in a property. */
@@ -209,10 +220,10 @@ function joinSoftware(
 function loneDraft({ status, impact }: Lone, text: string): Draft {
   const severity = severityOf(impact);
   if (status === "added") {
-    return { label: "Added", severity, old: UNSET, now: text, cause: status };
+    return { label: LONE.added, severity, old: UNSET, now: text, cause: status };
   }
   if (status === "removed") {
-    return { label: "Removed", severity, old: text, now: UNSET, cause: status };
+    return { label: LONE.removed, severity, old: text, now: UNSET, cause: status };
   }
   return { label: UNKNOWN, severity, old: UNKNOWN, now: UNKNOWN };
 }

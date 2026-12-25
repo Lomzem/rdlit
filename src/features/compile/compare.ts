@@ -2,6 +2,7 @@ import { compareMaps, type Instance } from "@lomzem/rdl";
 import {
   isAddressable,
   LABELS,
+  propertyIn,
   rowsOf,
   SEVERITIES,
   strictest,
@@ -12,7 +13,7 @@ import {
 } from "./drafts.ts";
 import type { Side } from "./side.ts";
 import { Strings } from "./strings.ts";
-import { undoOf } from "./undo.ts";
+import { undoAlone, undoOf } from "./undo.ts";
 
 /**
  * What differs between two maps, in buffers like those of a map. A row is a register or a container
@@ -37,8 +38,12 @@ export interface ComparisonColumns {
   /** The places of the field in the register of each map, or -1 for what belongs to no field. */
   readonly fieldBefore: Int32Array;
   readonly fieldAfter: Int32Array;
-  /** Whether an edit takes the difference back. */
+  /** What a change of the value changes, as `Sheet.sharedBy` names it. */
+  readonly propertyId: Uint32Array;
+  /** 1 if an edit takes the difference back where the text has the value. */
   readonly canRevert: Uint8Array;
+  /** 1 if an edit takes it back for this instance alone, and not for others with the same type. */
+  readonly canRevertAlone: Uint8Array;
 }
 
 /** A container that moved, came or went stands for all in it that did the same. */
@@ -175,7 +180,9 @@ export function compare(before: Side, after: Side): Compared {
       ...draft,
       from: before.field(draft.before, from),
       to: after.field(draft.after, to),
+      property: propertyIn(draft),
       canRevert: undoOf(draft, row, before, after) !== undefined,
+      canRevertAlone: undoAlone(draft, row) !== undefined,
     }));
   });
   const strings = new Strings();
@@ -193,7 +200,9 @@ export function compare(before: Side, after: Side): Compared {
     nowId: Uint32Array.from(drafts, ({ now }) => place(now)),
     fieldBefore: Int32Array.from(drafts, ({ from }) => from),
     fieldAfter: Int32Array.from(drafts, ({ to }) => to),
+    propertyId: Uint32Array.from(drafts, ({ property }) => place(property)),
     canRevert: Uint8Array.from(drafts, ({ canRevert }) => Number(canRevert)),
+    canRevertAlone: Uint8Array.from(drafts, ({ canRevertAlone }) => Number(canRevertAlone)),
   };
   return { rows, columns: { ...columns, ...strings.finish() } };
 }

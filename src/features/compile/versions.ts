@@ -4,7 +4,8 @@ import type { Row } from "./drafts.ts";
 import type { MapEdit, Revert } from "./edits.ts";
 import type { Packed } from "./pack.ts";
 import { Side } from "./side.ts";
-import { undoOf } from "./undo.ts";
+import { namesText } from "./strings.ts";
+import { undoAlone, undoOf } from "./undo.ts";
 
 /** What differs from the base with this number. */
 export interface Compared {
@@ -59,58 +60,69 @@ export class Versions {
     return after ? [this.#compare(after, base, before)] : [];
   }
 
-  /** The edit behind a revert, unless the page has another map now. */
-  undo({ at, map, base, row, difference }: Revert): MapEdit | undefined {
+  /**
+   * The edits behind a revert, unless the page has another map now. If the first one is not
+   * possible, the next one tells why.
+   */
+  undos({ at, map, base, row, difference, isAlone }: Revert): readonly MapEdit[] {
     const [before, after] = [this.#bases.get(base), this.#maps.get(map)];
     const found = after?.rows.get(base)?.[row];
     const draft = found?.drafts[difference];
-    const undo = before && after && draft && undoOf(draft, found, before, after.side);
-    return undo && { ...undo, at };
+    if (!before || !after || !draft) return [];
+    const alone = isAlone ? undoAlone(draft, found) : undefined;
+    const undos = [alone, undoOf(draft, found, before, after.side)];
+    return undos.flatMap((undo) => (undo ? [{ ...undo, at }] : []));
   }
 
   /**
-   * A revert takes its difference away and brings no other one. Else this tells what it did. A value
-   * can have a second assignment, and other registers can have it from the same type.
+   * A revert takes its difference away, brings no other one, and changes only the registers that the
+   * page named. Else this tells what it did. A value can have a second assignment, and other
+   * registers can have it from the same type.
    */
-  refusalOf({ map, base, row, difference }: Revert, shown: Shown): string | undefined {
+  refusalOf({ map, base, row, difference, nodes }: Revert, shown: Shown): string | undefined {
     const before = this.#bases.get(base);
-    const [old, now] = [map, shown.map].map((id) =>
-      this.#maps
-        .get(id)
-        ?.rows.get(base)
-        ?.map((one) => (before ? toldBy(one, before) : [])),
+    const [old, now] = [this.#maps.get(map), this.#maps.get(shown.map)];
+    const [was, is] = [old, now].map((version) =>
+      version?.rows.get(base)?.map((one) => (before ? toldBy(one, before) : [])),
     );
-    const wanted = old?.[row]?.[difference];
-    if (!old || !now || !wanted) return "Source changed";
-    const known = new Set(
-      old.flat().flatMap(({ thing, label, isLost }) => (isLost ? thing : thing + label)),
-    );
-    const isKnown = ({ thing, label }: Told) => known.has(thing) || known.has(thing + label);
-    const other = now.flat().find((one) => !isKnown(one));
-    if (other) return `Also changes ${other.name}`;
-    const isThere = now
-      .flat()
-      .some((one) => one.thing === wanted.thing && one.label === wanted.label);
-    return isThere ? "Set elsewhere" : undefined;
+    const wanted = was?.[row]?.[difference];
+    if (!old || !now || !was || !is || !wanted) return "Source changed";
+    const known = new Set(was.flat().map(({ thing, values }) => thing + values));
+    const left = is.flat();
+    const others = [
+      ...left.filter(({ thing, values }) => !known.has(thing + values)),
+      ...othersIn(old.side, now.side, new Set(nodes)),
+    ].map(({ name }) => name);
+    if (others.length > 0) return `Also changes ${namesText([...new Set(others)])}`;
+    return left.some(({ thing }) => thing === wanted.thing) ? "Set elsewhere" : undefined;
   }
 }
 
 interface Told {
-  /** Names a register or a field in each comparison with the same base. */
+  /** Names a value of a register or a field in each comparison with the same base. */
   readonly thing: string;
-  readonly label: string;
-  /** Whether it is gone. If it comes back with another name, that is no new difference. */
-  readonly isLost: boolean;
-  readonly name: string | undefined;
+  readonly values: string;
+  readonly name: string;
 }
 
 function toldBy({ before, after, drafts }: Row, side: Side): readonly Told[] {
   const node = side.node(before);
-  const { name } = after ?? before ?? {};
-  return drafts.map(({ label, cause, ...draft }) => {
+  const { name = "" } = after ?? before ?? {};
+  const row = node < 0 ? `+${(after ?? before)?.path}` : node;
+  return drafts.map(({ label, old, now, ...draft }) => {
     const field = side.field(draft.before, node);
     const own = field < 0 ? (draft.after?.name ?? "") : field;
-    const thing = `${node < 0 ? `+${name}` : node} ${own} `;
-    return { thing, label, isLost: cause === "removed", name };
+    return { thing: `${row} ${own} ${label}`, values: ` ${old} → ${now}`, name };
+  });
+}
+
+/** What an edit changed in the map beside these nodes. Something new belongs to what is around it. */
+function othersIn(old: Side, now: Side, nodes: ReadonlySet<number>) {
+  const around = new Set([...nodes].map((node) => old.node(old.around(node))));
+  return compare(old, now).rows.flatMap(({ before, after }) => {
+    const isMeant = before
+      ? nodes.has(old.node(before))
+      : around.has(old.node(old.at(now.around(now.node(after))?.path)));
+    return isMeant ? [] : [{ name: (before ?? after)?.name ?? "" }];
   });
 }

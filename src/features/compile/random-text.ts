@@ -71,6 +71,9 @@ const STEPS: Readonly<Record<string, (text: string, at: number, other: number) =
       const moving = lines.splice(line, 1);
       lines.splice(2 + (other % (lines.length - 4)), 0, ...moving);
     }),
+  share: (text, at, other) =>
+    replaced(text, /\breg \{.*\}(?= [A-Z]\b)/gu, at, () => (other % 2 ? "inner_t" : "shared_t")),
+  loose: (text, at) => replaced(text, / @ \w+/gu, at, () => ""),
   any: (text, at, other) => {
     const from = at % text.length;
     return text.slice(0, from) + (";}x{"[other % 5] ?? "") + text.slice(from + (other % 3));

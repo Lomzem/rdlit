@@ -103,11 +103,20 @@ export function declarationOf(map: PlacedMap, instance: Instance): { own: Span; 
 const EFFECTS = Object.values(EFFECT_PROPERTIES).flat();
 export const EDITED = [...new Set(["reset", "sw", "hw", ...EFFECTS, ...FIELD_SETTINGS])];
 
-/** What an instance has beside its type: the reset of a field, or an assignment to it. */
+/**
+ * What an instance has beside its type: the reset of a field, and all assignments to it. Of the
+ * values at the instance itself, this has only those with these names.
+ */
 export function ownOf(map: PlacedMap, instance: Instance, names: readonly string[]) {
   const place = spanOf(map.source(instance));
-  const own = names.flatMap((name) => {
-    const property = instance.properties[name];
+  const { properties } = instance;
+  const isDynamic = (name: string) => {
+    const property = properties[name];
+    return property?.state === "known" && property.origin === "dynamic";
+  };
+  const others = Object.keys(properties).filter((name) => isDynamic(name) && !names.includes(name));
+  const own = [...names, ...others].flatMap((name) => {
+    const property = properties[name];
     const span = property?.state === "known" && spanOf(map.propertySource(instance, name));
     if (!span) return [];
     if (property.origin === "dynamic") return [`${name}@${span[0]}`];

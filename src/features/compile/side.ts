@@ -74,6 +74,11 @@ export class Side {
     };
   }
 
+  /** The node with this path. */
+  at(path: string | undefined) {
+    return path === undefined ? undefined : this.nodes.find((node) => node.path === path);
+  }
+
   around(node: number): Node | undefined {
     return this.nodes[this.#parent[node] ?? -1];
   }

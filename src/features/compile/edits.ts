@@ -93,6 +93,10 @@ export interface Revert {
   readonly base: number;
   readonly row: number;
   readonly difference: number;
+  /** Whether only this instance gets the value back, and not the others with the same type. */
+  readonly isAlone: boolean;
+  /** The nodes of the current map that change, as the page told the user. */
+  readonly nodes: readonly number[];
 }
 
 /** The commands for an edit, or a short reason against it. */

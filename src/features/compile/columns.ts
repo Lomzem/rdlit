@@ -53,6 +53,8 @@ export interface Columns {
   readonly fieldAssigned: Uint32Array;
   /** The name of a type that stands alone. Empty for an inline one. */
   readonly typeNameId: Uint32Array;
+  /** 1 if the text gives the address. Else it follows from what stands before the node. */
+  readonly isPlaced: Uint8Array;
 
   readonly fieldNameId: Uint32Array;
   /** Both count from the least significant bit, also in a register with `msb0`. */

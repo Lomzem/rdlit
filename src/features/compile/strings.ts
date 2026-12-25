@@ -27,6 +27,12 @@ export class Strings {
   }
 }
 
+/** `Q0, Q1, 5 more`. */
+export function namesText(names: readonly string[]) {
+  const more = names.length - 2;
+  return [...names.slice(0, 2), ...(more > 0 ? [`${more} more`] : [])].join(", ");
+}
+
 export function textAt(
   { strings, stringEnds }: { readonly strings: string; readonly stringEnds: Uint32Array },
   place = 0,

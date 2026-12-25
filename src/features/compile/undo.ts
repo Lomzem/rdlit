@@ -62,21 +62,54 @@ function isFromOutside(property: PropertyValue | undefined) {
   return property?.state === "known" && property.origin === "dynamic";
 }
 
+type Holder = Component | FieldInstance;
+
 /** The old text set these properties for this instance alone, and now the type gives them. */
-function assignedUndo(
-  names: readonly string[],
-  before: Component | FieldInstance,
-  after: Component | FieldInstance,
-): Undo | undefined {
-  if (!names.some((name) => isFromOutside(before.properties[name]))) return undefined;
-  if (names.some((name) => isFromOutside(after.properties[name]))) return undefined;
+function wasAlone(names: readonly string[], before: Holder, after: Holder) {
+  const isIn = ({ properties }: Holder) => names.some((name) => isFromOutside(properties[name]));
+  return isIn(before) && !isIn(after);
+}
+
+function isDerived(property: PropertyValue | undefined) {
+  return property?.state === "known" && property.origin === "derived";
+}
+
+/** An assignment can give each value but none. */
+function assigned(names: readonly string[], before: Holder, after: Holder): Undo | undefined {
   const values = names.flatMap((name) => {
-    const property = before.properties[name];
-    if (property?.state !== "known" || !isWritten(property)) return [];
-    const expression = expressionOf(property.value);
-    return expression === undefined ? [] : [[name, expression] as const];
+    const [old, now] = [before.properties[name], after.properties[name]];
+    // Another one of the properties gives it.
+    if (isDerived(old) || (old?.state !== "known" && isDerived(now))) return [];
+    const isSet = old?.state === "known";
+    const [text, other] = [old, now].map((one) =>
+      one?.state === "known" ? expressionOf(one.value) : undefined,
+    );
+    if (isSet ? text === other && text !== undefined : now?.state !== "known") return [];
+    return [[name, isSet ? text : undefined] as const];
   });
-  return { kind: "assign", values: Object.fromEntries<string>(values) };
+  const written = values.flatMap(([name, text]) =>
+    text === undefined ? [] : [[name, text] as const],
+  );
+  if (written.length < values.length || written.length === 0) return undefined;
+  return { kind: "assign", values: Object.fromEntries<string>(written) };
+}
+
+/** The properties that make a difference, with what has them. */
+function valuesOf(
+  { cause, before, after }: Draft,
+  row: Row,
+): readonly [names: readonly string[], before: Holder, after: Holder] | undefined {
+  const [old, now] = [before ?? row.before, after ?? row.after];
+  if (!old || !now) return undefined;
+  if (cause === "software") return [[...SOFTWARE], old, now];
+  const isValue = typeof cause === "object" && cause.kind === "property" && cause.name !== FOLDER;
+  return isValue ? [[cause.name], old, now] : undefined;
+}
+
+/** The edit that takes a difference back for this instance, and leaves its type as it is. */
+export function undoAlone(draft: Draft, row: Row): Undo | undefined {
+  const values = valuesOf(draft, row);
+  return values && assigned(...values);
 }
 
 function propertyUndo(
@@ -161,8 +194,6 @@ function valueUndo(
   const [old, now] = [before ?? row.before, after ?? row.after];
   if (!old || !now) return undefined;
   if (difference.kind === "property") {
-    const assigned = difference.name !== FOLDER && assignedUndo([difference.name], old, now);
-    if (assigned) return assigned;
     return propertyUndo(difference.name, difference.before, difference.after);
   }
   if (difference.kind === "bits" || difference.kind === "resized") {
@@ -172,16 +203,15 @@ function valueUndo(
   return difference.kind === "name" ? { kind: "name", name: sides.before.written(old) } : undefined;
 }
 
-/** The edit that takes a difference back, if the map has one for it. */
+/** The edit that takes a difference back where the text has the value now, if there is one. */
 export function undoOf(draft: Draft, row: Row, before: Side, after: Side): Undo | undefined {
   const { cause } = draft;
-  if (cause === undefined) return undefined;
+  const values = valuesOf(draft, row);
+  if (cause === undefined || (values && wasAlone(...values))) return undefined;
   if (cause === "added") return { kind: "delete" };
   if (cause === "removed") return restored(draft, row, before);
   if (cause !== "software") return valueUndo(cause, draft, row, { before, after });
   if (!draft.before || !draft.after) return undefined;
-  const assigned = assignedUndo([...SOFTWARE], draft.before, draft.after);
-  if (assigned) return assigned;
   const [to, from] = [draft.before, draft.after].map((field) => codeOf(softwareIn(field)));
   return from !== undefined && to !== undefined ? { kind: "software", from, to } : undefined;
 }

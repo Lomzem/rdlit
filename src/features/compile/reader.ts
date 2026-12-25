@@ -35,6 +35,8 @@ export interface BaseRequest extends Known {
 
 export type Request = TextRequest | BaseRequest;
 
+type Asked = Pick<TextRequest, "number" | "partial">;
+
 export interface Reading {
   /** Without a map, the page keeps the one it has. */
   readonly shown: Shown | undefined;
@@ -104,18 +106,24 @@ export function startReader() {
     return opened.value;
   }
 
+  /** The page takes one difference back at a time. */
+  function revertText(revert: Revert, asked: Asked): Answer {
+    let made: Answer = { refused: "Source changed" };
+    for (const undo of versions.undos(revert)) {
+      made = changeText([undo], asked, revert);
+      if (!("refused" in made)) return made;
+    }
+    return made;
+  }
+
   /** Prepares the edits for the text of the last request. */
   function changeText(
-    asked: readonly (MapEdit | Revert)[],
-    { number, partial }: Pick<TextRequest, "number" | "partial">,
+    edits: readonly MapEdit[],
+    { number, partial }: Asked,
+    revert?: Revert,
   ): Answer {
     const project = open();
     if (typeof project === "string") return { refused: "Not valid here" };
-    const revert = asked.find((edit) => edit.kind === "revert");
-    const edits = asked.flatMap((edit) =>
-      edit.kind === "revert" ? (versions.undo(edit) ?? []) : [edit],
-    );
-    if (edits.length < asked.length) return { refused: "Source changed" };
     const prepared = change(project, edits, { previous: last, isRevert: revert !== undefined });
     if (typeof prepared === "string") return { refused: prepared };
     const { changes, analysis, packed } = prepared;
@@ -159,7 +167,14 @@ export function startReader() {
     if ("base" in request) return readBase(request);
     if (!request.edits) return read(request);
     text = "text" in request ? request.text : withChanges(text, request.changes);
-    return changeText(request.edits, request);
+    const { edits } = request;
+    const [revert] = edits.filter((edit) => edit.kind === "revert");
+    return revert
+      ? revertText(revert, request)
+      : changeText(
+          edits.filter((edit) => edit.kind !== "revert"),
+          request,
+        );
   }
 
   return { answer };

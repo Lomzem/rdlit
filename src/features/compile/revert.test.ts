@@ -21,9 +21,9 @@ function comparedIn(answer: ReturnType<typeof startReader>["answer"], before: st
 function toldBy(comparison: Comparison) {
   return Array.from({ length: comparison.size }, (_, index) => {
     const { before, after, name, differences } = comparison.row(index);
-    return differences.map(({ label, before: from, after: to }) => {
+    return differences.map(({ label, before: from, after: to, old, now }) => {
       const field = from < 0 && to >= 0 ? comparison.after.field(after, to).name : from;
-      return [before < 0 ? name.split(".").at(-1) : before, label, field].join(" ");
+      return [before < 0 ? name : before, label, field, old, "→", now].join(" ");
     });
   });
 }
@@ -49,6 +49,8 @@ function revert(before: string, now: string, row: number, difference: number) {
   if ("base" in result) return undefined;
   const changes = result.changes ?? [];
   return {
+    also: reverting.also,
+    nodes: edit.nodes.map((one) => sheet.path(one)),
     text: changes.reduce(
       (text, { from, to, insert }) => text.slice(0, from) + insert + text.slice(to),
       now,
@@ -92,13 +94,55 @@ describe("the text gets back", () => {
   });
 });
 
-test("a revert that also changes another use of the type names it", () => {
-  const map = (reset: number, more = "") =>
-    `reg r_t { ${FIELD} A[8] = ${reset}; }; addrmap top { r_t P @ 0; r_t Q @ 4; ${more} };`;
-  expect(revert(map(1), map(2, "Q.A->reset = 1;"), 0, 0)).toHaveProperty("text");
-  expect(revert(map(1, "P.A->reset = 2;"), map(1), 0, 0)).toHaveProperty("text");
-  const one = `reg r_t #(longint V = 1) { ${FIELD} A[8] = V; }; addrmap top { r_t #(.V(2)) P; r_t Q; };`;
-  expect(revert(one, one.replace("#(.V(2)) ", ""), 0, 0)).toBe("Also changes Q");
+const top = (body: string) => `addrmap top { ${body} };`;
+const inline = (field: string) => `reg { ${field} } `;
+const shared = (field: string, more = "") =>
+  `reg c_t { ${field} }; ${top(`c_t TX @ 0; c_t RX @ 4; ${more}`)}`;
+const pair = (one: string, other: string) => top(`${inline(one)}TX @ 0; ${inline(other)}RX @ 4;`);
+const bit = (reset: string) => `${FIELD} EN[1]${reset};`;
+const access = (sw: string) => `field { sw = ${sw}; hw = rw; } EN[1];`;
+const range = (bits: string) => `${FIELD} A[${bits}];`;
+
+describe("a type has the value for more than one register", () => {
+  test.each<[string, string, string, string]>([
+    ["a reset", pair(bit(" = 1"), bit(" = 0")), shared(bit("")), "TX.EN->reset = 0x1;"],
+    ["an access", pair(access("rw"), access("r")), shared(access("w")), "TX.EN->sw = rw;"],
+  ])("the register gets %s alone if the others had another one", (_name, before, now, wanted) => {
+    const result = revert(before, now, 0, 0);
+    expect(result).toHaveProperty("text");
+    if (typeof result !== "object") return;
+    expect(result.also).toBeUndefined();
+    expect(result.text.replaceAll(/\s+/gu, " ")).toBe(now.replace("4;  }", `4; ${wanted} }`));
+  });
+
+  test.each<[string, string, string, string]>([
+    ["bits", pair(range("3:0"), range("7:4")), shared(range("11:8")), "Also changes RX"],
+    [
+      "a reset that was not there",
+      pair(bit(""), bit(" = 0")),
+      shared(bit(" = 1")),
+      "Also changes RX",
+    ],
+  ])("but not %s, which only the type can have", (_name, before, now, wanted) => {
+    expect(revert(before, now, 0, 0)).toBe(wanted);
+  });
+
+  test("the page tells before the revert how many it changes", () => {
+    const [before, now] = [shared(bit(" = 1")), shared(bit(" = 0"))];
+    expect(revert(before, now, 0, 0)).toMatchObject({ also: "c_t × 2" });
+    const own = "RX.EN->reset = 1;";
+    expect(revert(before, shared(bit(" = 0"), own), 0, 0)).toMatchObject({ also: undefined });
+    const parameter = `reg r_t #(longint V = 1) { ${FIELD} A[8] = V; }; ${top("r_t #(.V(2)) P; r_t Q;")}`;
+    const plain = parameter.replace("#(.V(2)) ", "");
+    expect(revert(parameter, plain, 0, 0)).toMatchObject({ also: undefined });
+  });
+
+  test("the page names the registers that follow a moved one", () => {
+    const four = ["R0", "R1", "R2", "R3"].map((name) => `${inline(bit(""))}${name};`);
+    const now = top(four.toSpliced(1, 1).join(" "));
+    expect(revert(top(four.join(" ")), now, 0, 0)).toMatchObject({ also: "+ R2, R3" });
+    expect(revert(top(four.join(" ")), now, 1, 0)).toMatchObject({ also: "+ R3" });
+  });
 });
 
 function textAfter(text: string, all: readonly Step[]) {
@@ -110,19 +154,20 @@ function textAfter(text: string, all: readonly Step[]) {
   return last;
 }
 
+/** The nodes that a change of the text gives another value. */
+function changedIn(before: string, now: string) {
+  const comparison = comparedIn(startReader().answer, before, now);
+  return Array.from({ length: comparison?.size ?? 0 }, (_, row) => {
+    const node = comparison?.row(row).before ?? -1;
+    return comparison && node >= 0 ? [comparison.before.path(node)] : [];
+  }).flat();
+}
+
 function placed(rows: readonly (readonly string[])[]) {
   return rows.flatMap((keys, row) => keys.map((key, index) => ({ key, row, index })));
 }
 
-/** What is not in the first list. A lost thing can come back with another name, and differs in that. */
-function newIn(left: readonly string[], told: readonly string[]) {
-  return left.filter(
-    (key) => !told.includes(key) && !told.includes(key.replace(/ \w+ /u, " Removed ")),
-  );
-}
-
-test("a revert takes its difference away and brings no other one, or tells why not", () => {
-  const refusals: string[] = [];
+test("a revert takes its difference away, brings no other value, and changes what the page told", () => {
   let done = 0;
   const checked = assert(
     property(steps(0, 4), steps(1, 5), (older, newer) => {
@@ -135,19 +180,25 @@ test("a revert takes its difference away and brings no other one, or tells why n
       for (const { key, row, index } of all) {
         const result = revert(before, now, row, index);
         if (typeof result !== "object") {
-          refusals.push(`${result} · ${key}`);
+          // The page shows this reason, so it is never empty.
+          expect(result).toMatch(/^[A-Z]/u);
           continue;
         }
         done += 1;
         const next = comparedIn(startReader().answer, before, result.text);
         expect(next).toBeDefined();
         const left = next ? toldBy(next).flat() : [];
+        // What is new belongs to a node that was there.
+        const isLone = /^\S+ (?:Added|Removed) -1 /u.test(key);
+        const changed = changedIn(now, result.text);
+        expect(changed.filter((path) => !result.nodes.includes(path))).toEqual([]);
+        if (!isLone) expect(result.nodes.filter((path) => !changed.includes(path))).toEqual([]);
         expect(left).not.toContain(key);
-        expect(newIn(left, told)).toEqual([]);
+        expect(left.filter((one) => !told.includes(one))).toEqual([]);
       }
     }),
     { numRuns: Number(process.env["RUNS"] ?? 8) },
   );
-  expect(done).toBeGreaterThan(refusals.length);
+  expect(done).toBeGreaterThan(0);
   return checked;
 });

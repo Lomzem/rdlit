@@ -64,6 +64,8 @@ export function timesText(name: string, count: number) {
 
 /** They belong to an instance. The other values belong to its type. */
 const OF_INSTANCE = new Set(["name", "address", "bits"]);
+/** The property `name` is a title, and not the name of the instance. */
+export const TITLE = "title";
 
 const EFFECTS = ["onwrite", "onread"] as const;
 
@@ -184,6 +186,17 @@ export class Sheet {
 
   address(node: number) {
     return this.#columns.address[node] ?? 0n;
+  }
+
+  /** The nodes after this one whose addresses follow from it, because the text gives them none. */
+  followersOf(node: number): readonly number[] {
+    const { isPlaced } = this.#columns;
+    const after: number[] = [];
+    const end = this.parent(node) < 0 ? this.size : this.end(this.parent(node));
+    for (let next = this.end(node); next < end && isPlaced[next] === 0; next = this.end(next)) {
+      after.push(next);
+    }
+    return after;
   }
 
   /** The nodes that start at an address. */
@@ -398,7 +411,9 @@ export class Sheet {
   /** Where a register or a field has this property if not in its type. */
   #ownPlace(owns: Uint32Array, place: number, property: string) {
     const names = this.#string(owns[place]).split(SEPARATOR);
-    const forms = isEffect(property) ? EFFECT_PROPERTIES[property] : [property];
+    if (OF_INSTANCE.has(property)) return undefined;
+    const own = property === TITLE ? "name" : property;
+    const forms = isEffect(own) ? EFFECT_PROPERTIES[own] : [own];
     return names.find((name) => forms.some((form) => form === name.split("@")[0]));
   }
 

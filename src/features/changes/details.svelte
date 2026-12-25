@@ -16,6 +16,7 @@
 
 {#each changed.differences as difference, index (index)}
   {const field = $derived(comparison.fieldOf(changed, difference)?.name)}
+  {const reverting = $derived(undoing.of(row, index))}
   <div class="difference">
     <span class={["what", { inner: field !== undefined }]}>
       {#if field !== undefined}<span class="field">{field}</span>{/if}
@@ -26,15 +27,19 @@
       <span aria-hidden="true">→</span>
       <strong>{difference.now}</strong>
     </span>
-    {#if undoing.has(row, index)}
-      <button
-        class="revert"
-        aria-label="Revert {field ?? changed.name} {difference.label}"
-        aria-disabled={undoing.isBusy}
-        onclick={() => undoing.revert(row, index)}
-      >
-        Revert
-      </button>
+    {#if reverting}
+      {const name = $derived(`Revert ${field ?? changed.name} ${difference.label}`)}
+      <span class="way">
+        {#if reverting.also}<span class="also" aria-hidden="true">{reverting.also}</span>{/if}
+        <button
+          class="revert"
+          aria-label={reverting.also ? `${name}, ${reverting.also}` : name}
+          aria-disabled={undoing.isBusy}
+          onclick={() => undoing.revert(row, index)}
+        >
+          Revert
+        </button>
+      </span>
     {/if}
   </div>
 {/each}
@@ -72,6 +77,19 @@
     color: var(--fg);
     font-weight: 500;
   }
+  .way {
+    display: flex;
+    gap: 9px;
+    align-items: center;
+  }
+  .also {
+    max-width: 260px;
+    overflow: hidden;
+    color: var(--quiet);
+    font-size: 14px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .revert {
     min-height: 40px;
     padding: 0 15px;
@@ -104,6 +122,13 @@
       gap: 4px 8px;
       padding-left: 8px;
       font-size: 14px;
+    }
+    .way {
+      gap: 4px;
+    }
+    .also {
+      max-width: 150px;
+      font-size: 13px;
     }
     .revert {
       min-height: 44px;
