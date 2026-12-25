@@ -1,22 +1,28 @@
 <script lang="ts">
   import { Effect } from "effect";
-  import type { DocumentId } from "#features/documents";
+  import type { DocumentId, Summary } from "#features/documents";
   import { numbersOf, Ruler, ThumbnailBars } from "#features/map";
   import BottomStrip from "#lib/ui/bottom-strip.svelte";
+  import VirtualList from "#lib/ui/virtual-list.svelte";
   import FileStrip from "./file-strip.svelte";
-  import type { Fact } from "./facts.ts";
+  import { timeOf, type Fact } from "./facts.ts";
   import { RecentFiles } from "./recent-files.svelte.ts";
+  import { thumbnailFor } from "./thumbnails.ts";
 
   interface Props {
     /** What the page tells about the last file. */
     fact: Fact | undefined;
+    /** Another number means that the stored documents changed. */
+    changes: number;
     onopen: (id: DocumentId, name: string) => void;
+    onclose: () => void;
   }
 
-  let { fact, onopen }: Props = $props();
+  let { fact, changes, onopen, onclose }: Props = $props();
 
   const recent = new RecentFiles();
   const numbers = numbersOf(false);
+  const number = new Intl.NumberFormat("en-US");
   let width = $state(0);
 
   function refresh() {
@@ -26,50 +32,62 @@
   /** The question stands at the end of the page, and Escape says no. */
   function ask(button: HTMLButtonElement) {
     button.focus();
-    return () => undefined;
   }
 
-  const number = new Intl.NumberFormat("en-US");
+  function keydown({ key }: KeyboardEvent) {
+    if (key !== "Escape") return;
+    if (recent.asked || recent.inUse) recent.keep();
+    else onclose();
+  }
 </script>
 
 <svelte:document onvisibilitychange={refresh} />
-<svelte:window onkeydown={(event) => event.key === "Escape" && recent.keep()} />
+<svelte:window onkeydown={keydown} />
 
-<div class="recent" {@attach refresh}>
-  {#if recent.files.length > 0}
+{#snippet row(file: Summary)}
+  {const { id, name, edited, opened } = $derived(file)}
+  {const thumbnail = $derived(thumbnailFor(id))}
+  {const time = $derived(timeOf(opened))}
+  <div class="row">
+    <button
+      class="file"
+      aria-label={[
+        name,
+        ...(edited ? ["unsaved"] : []),
+        ...(thumbnail ? [`${number.format(thumbnail.registers)} registers`] : []),
+        time,
+      ].join(", ")}
+      onclick={() => onopen(id, name)}
+    >
+      <span class="name">{name}</span>
+      <span class="dot">{edited ? "•" : ""}</span>
+      <span class="count">{thumbnail ? number.format(thumbnail.registers) : ""}</span>
+      <time datetime={opened.toISOString()}>{time}</time>
+      <span class="bars">
+        {#if thumbnail}<ThumbnailBars bars={thumbnail.bars} />{/if}
+      </span>
+    </button>
+    <button class="remove" aria-label="Remove {name}" onclick={() => recent.remove(file)}>×</button>
+  </div>
+{/snippet}
+
+{#key changes}<div hidden {@attach refresh}></div>{/key}
+{#if recent.files.length > 0}
+  <div class="recent">
     <div class="axis">
       <h2 id="recent">Recent files</h2>
       <span class="registers" aria-hidden="true">Registers</span>
       <div class="ruler" bind:clientWidth={width}><Ruler {width} {numbers} /></div>
     </div>
-    <ul aria-labelledby="recent">
-      {#each recent.files as file (file.id)}
-        {const { id, name, edited, thumbnail } = $derived(file)}
-        <li>
-          <button
-            class="file"
-            aria-label={[
-              name,
-              ...(edited ? ["unsaved"] : []),
-              ...(thumbnail ? [`${number.format(thumbnail.registers)} registers`] : []),
-            ].join(", ")}
-            onclick={() => onopen(id, name)}
-          >
-            <span class="name">{name}</span>
-            <span class="dot">{edited ? "•" : ""}</span>
-            <span class="count">{thumbnail ? number.format(thumbnail.registers) : ""}</span>
-            <span class="bars">
-              {#if thumbnail}<ThumbnailBars bars={thumbnail.bars} />{/if}
-            </span>
-          </button>
-          <button class="remove" aria-label="Remove {name}" onclick={() => recent.remove(file)}>
-            ×
-          </button>
-        </li>
-      {/each}
-    </ul>
-  {/if}
-</div>
+    <VirtualList
+      items={recent.files}
+      keyOf={({ id }) => id}
+      estimate={130}
+      {row}
+      labelledby="recent"
+    />
+  </div>
+{/if}
 {#if recent.asked}
   <BottomStrip>
     {#snippet fact()}
@@ -81,21 +99,21 @@
     {/snippet}
   </BottomStrip>
 {:else if recent.inUse}
-  <BottomStrip>
+  <BottomStrip onclose={() => recent.keep()}>
     {#snippet fact()}
       <span>{recent.inUse?.name}</span> <span aria-hidden="true">·</span>
       <span>Open in another tab</span>
     {/snippet}
   </BottomStrip>
 {:else if fact}
-  <FileStrip {fact} />
+  <FileStrip {fact} {onclose} />
 {/if}
 
 <style>
   .recent {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
     height: 100%;
-    overflow: auto;
-    scrollbar-width: none;
   }
   .axis,
   .file {
@@ -104,9 +122,6 @@
     column-gap: var(--name-gap);
   }
   .axis {
-    position: sticky;
-    top: 0;
-    z-index: 2;
     grid-template-columns: auto minmax(0, 1fr);
     align-items: center;
     height: var(--ruler);
@@ -128,14 +143,10 @@
   .ruler {
     grid-column: 2;
   }
-  ul {
-    display: grid;
-    gap: 10px;
-    padding-bottom: var(--strip);
-  }
-  li {
+  .row {
     display: grid;
     grid-template-columns: minmax(0, 1fr) var(--edge);
+    margin-bottom: 10px;
   }
   .file {
     grid-template-rows: auto minmax(0, 1fr);
@@ -145,7 +156,7 @@
     min-height: 72px;
     padding: 12px 0 12px var(--inset);
   }
-  .file:hover,
+  .row:hover,
   .file:focus-visible {
     background: var(--hover);
   }
@@ -167,6 +178,12 @@
     color: var(--quiet);
     font-size: 15px;
   }
+  time {
+    grid-row: 2;
+    grid-column: 1;
+    color: var(--quiet);
+    font-size: 14px;
+  }
   .bars {
     grid-row: 1 / span 2;
     grid-column: 4;
@@ -184,8 +201,8 @@
     text-align: center;
     opacity: 0;
   }
-  li:hover .remove,
-  li:focus-within .remove {
+  .row:hover .remove,
+  .row:focus-within .remove {
     opacity: 1;
   }
   @media (hover: none) {
@@ -200,12 +217,12 @@
     .ruler {
       display: none;
     }
-    ul {
-      gap: 4px;
+    .row {
+      margin-bottom: 4px;
     }
     .file {
       grid-template-columns: auto minmax(20px, 1fr) auto;
-      gap: 8px 0;
+      gap: 4px 0;
     }
     .name {
       font-size: 16px;
@@ -215,11 +232,11 @@
       font-size: 14px;
     }
     .bars {
-      grid-row: 2;
+      grid-row: 3;
       grid-column: 1 / -1;
     }
     .remove {
-      width: 26px;
+      width: 100%;
     }
   }
 </style>

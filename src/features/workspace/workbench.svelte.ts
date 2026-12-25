@@ -4,12 +4,12 @@ import {
   dropped,
   FileError,
   pick,
+  NotFound,
   recent,
-  remove,
+  StorageError,
   type DocumentId,
-  type FileReason,
 } from "#features/documents";
-import { unreadFact, type Fact } from "#features/files";
+import { unreadFact, waitingFact, type Fact, type Reason } from "#features/files";
 import { openSession, type Opening, type Session } from "./session.svelte.ts";
 import { forget, remembered } from "./tab.ts";
 
@@ -17,12 +17,36 @@ type Theme = "light" | "dark";
 
 /** What the user waits for before another file opens. A slow disk goes on in the background. */
 const PATIENCE = "1 second";
+/** What opens sooner shows nothing. */
+const SLOW = 250;
+
+function reasonOf(error: Effect.Error<ReturnType<typeof openSession>>): Reason {
+  if (error instanceof FileError || error instanceof StorageError) return error.reason;
+  return error instanceof NotFound ? "removed" : "failed";
+}
+
+/** Two new files must not look the same in the list. */
+function freeName(base: string) {
+  return Effect.map(
+    Effect.orElseSucceed(recent, () => []),
+    (all) => {
+      const taken = new Set(all.map(({ name }) => name));
+      let name = `${base}.rdl`;
+      for (let count = 2; taken.has(name); count += 1) name = `${base}-${count}.rdl`;
+      return name;
+    },
+  );
+}
 
 /** The page: at most one open file, and what the user chose for all files. */
 export class Workbench {
   session = $state.raw<Session>();
   /** The file that the browser could not read. */
   unread = $state.raw<Fact>();
+  /** Shows that a file takes long to open. */
+  waiting = $state.raw<Fact>();
+  /** How many files ended after the page showed the list, which changes with that. */
+  ended = $state(0);
   /** Whether the document from before a reload is on its way. */
   isRestoring = $state(true);
   proportional = $state(false);
@@ -30,6 +54,8 @@ export class Workbench {
 
   /** The file that is on its way. Only the last one opens. */
   #opening: Fiber.Fiber<void> | undefined;
+  /** The files that still end, because a save runs. */
+  readonly #ending = new Set<DocumentId>();
 
   /**
    * Closes the open file, whose edits stay in the list of files. If the browser cannot store them,
@@ -39,15 +65,17 @@ export class Workbench {
     const { session } = this;
     if (!session) return true;
     const isSafe =
-      !session.view.edited ||
-      session.view.access !== "write" ||
-      (yield* Effect.isSuccess(Effect.timeout(session.flush, PATIENCE)));
+      !session.view.edited || (yield* Effect.isSuccess(Effect.timeout(session.flush, PATIENCE)));
     if (!isSafe && !globalThis.confirm("Discard edits?")) return false;
     const { id } = session.view;
-    const closing = yield* Effect.forkDetach(
-      Effect.andThen(session.close, session.isUnused ? Effect.ignore(remove(id)) : Effect.void),
-      { startImmediately: true },
-    );
+    this.#ending.add(id);
+    const end = Effect.sync(() => {
+      this.#ending.delete(id);
+      this.ended += 1;
+    });
+    const closing = yield* Effect.forkDetach(Effect.ensuring(session.close, end), {
+      startImmediately: true,
+    });
     yield* Effect.ignore(Effect.timeout(Fiber.join(closing), PATIENCE));
     return true;
   });
@@ -57,23 +85,41 @@ export class Workbench {
     { self: this },
     function* (opening: Opening) {
       if (!(yield* this.#leave)) return;
-      this.session = yield* Effect.interruptible(openSession(opening)).pipe(
-        Effect.onError(() => Effect.sync(() => (this.session = undefined))),
-        Effect.tapError((error) =>
-          this.#refuse(opening.name, error instanceof FileError ? error.reason : "failed"),
-        ),
-      );
       this.unread = undefined;
+      this.session = yield* this.#whileWaiting(
+        opening,
+        Effect.interruptible(openSession(opening)),
+      ).pipe(
+        Effect.onError(() => Effect.sync(() => (this.session = undefined))),
+        Effect.tapError((error) => this.#refuse(opening.name, reasonOf(error))),
+      );
     },
     Effect.uninterruptible,
   );
 
-  #refuse(name: string, reason: FileReason) {
+  #refuse(name: string, reason: Reason) {
     return Effect.sync(() => {
-      const fact = unreadFact(name, reason);
-      if (this.session) this.session.files.tell(fact);
-      else this.unread = fact;
+      if (this.session) this.session.files.tellUnopened(name, reason);
+      else this.unread = unreadFact(name, reason);
     });
+  }
+
+  /** A document that this tab still saves opens after that. */
+  #whileWaiting<A, E>({ name, source }: Opening, work: Effect.Effect<A, E>) {
+    const isSaving = typeof source === "string" && this.#ending.has(source);
+    return Effect.acquireUseRelease(
+      Effect.sync(() =>
+        setTimeout(() => {
+          this.waiting = waitingFact(isSaving ? "Saving" : "Opening", name);
+        }, SLOW),
+      ),
+      () => work,
+      (timer) =>
+        Effect.sync(() => {
+          clearTimeout(timer);
+          this.waiting = undefined;
+        }),
+    );
   }
 
   #go<E>(next: Effect.Effect<void, E>) {
@@ -114,12 +160,16 @@ export class Workbench {
   }
 
   open(id: DocumentId, name: string) {
-    this.#open(Effect.succeed({ name, source: id }));
+    this.#open(Effect.succeed({ name, source: id, reads: true }));
   }
 
   create() {
-    const name = "new.rdl";
-    this.#open(Effect.succeed({ name, source: { newFile: name } }));
+    this.#open(
+      Effect.map(freeName("new"), (name) => ({
+        name,
+        source: { newFile: name },
+      })),
+    );
   }
 
   /** Without a permission for the clipboard, the user can paste in the empty source. */
@@ -129,9 +179,8 @@ export class Workbench {
       () => "",
     ),
   ) {
-    const name = "untitled.rdl";
     this.#open(
-      Effect.map(reading, (pasted) => ({
+      Effect.zipWith(reading, freeName("untitled"), (pasted, name) => ({
         name,
         source: { newFile: name },
         pasted,

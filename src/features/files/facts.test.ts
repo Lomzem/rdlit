@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { Conflict, type FileError } from "#features/documents";
-import { factOf, timeOf, type Situation } from "./facts.ts";
+import { answerOf, factOf, timeOf, unreadFact, type Fact, type Situation } from "./facts.ts";
 
 const conflict = new Conflict({ theirs: "", theirHash: "", modified: new Date(0) });
 
@@ -12,6 +12,7 @@ const CALM: Situation["view"] = {
   edited: true,
   changed: undefined,
   conflict: undefined,
+  unread: undefined,
 };
 
 function situation(
@@ -19,29 +20,33 @@ function situation(
   rest: Partial<Omit<Situation, "view">> = {},
 ): Situation {
   return {
-    attempt: { is: "none" },
     takeOver: "none",
     isRecovered: false,
     hasBase: true,
+    isSlow: false,
     ...rest,
     view: { ...CALM, ...view },
   };
 }
 
-function told(...given: Parameters<typeof situation>) {
-  const fact = factOf(situation(...given));
+function sayOf(fact: Fact | undefined) {
   return fact && [fact.parts.join(" · "), ...fact.acts];
 }
 
+function told(...given: Parameters<typeof situation>) {
+  return sayOf(factOf(situation(...given)));
+}
+
 function refusedFor(cause: Pick<FileError, "reason" | "emptied">) {
-  return told({}, { attempt: { is: "refused", cause } })?.[0];
+  return sayOf(answerOf({ is: "refused", cause }, "chip.rdl"))?.[0];
 }
 
 const full = { storage: { state: "unsaved", reason: "quota" } } as const;
 
 test("a file without a problem tells nothing", () => {
   expect(told({})).toBeUndefined();
-  expect(told({}, { attempt: { is: "saving", isSlow: false } })).toBeUndefined();
+  expect(answerOf({ is: "saving", isSlow: false }, "chip.rdl")).toBeUndefined();
+  expect(told({ unread: "reading" })).toBeUndefined();
   expect(told({ storage: { state: "saving" } })).toBeUndefined();
 });
 
@@ -50,18 +55,34 @@ test("storage matters only for edits that exist nowhere else", () => {
   expect(told({ ...full, edited: false })).toBeUndefined();
 });
 
-test("the most urgent fact comes first", () => {
-  const all = { ...full, conflict, access: "read" } as const;
+test("the most important fact comes first", () => {
   const recovers = { isRecovered: true };
-  const refused = { is: "refused", cause: { reason: "denied" } } as const;
-  expect(told(all, { ...recovers, attempt: refused })?.[0]).toBe(
-    "Save refused · Browser permission",
-  );
-  expect(told(all, recovers)?.[0]).toBe("Changed on disk");
-  expect(told({ ...all, conflict: undefined }, recovers)?.[0]).toBe(
+  const all = { ...full, conflict, access: "read", unread: "missing" } as const;
+  const order: Partial<Situation["view"]>[] = [
+    all,
+    { ...all, access: "write" },
+    { ...all, access: "write", conflict: undefined },
+    { unread: "missing" },
+    { unread: "denied" },
+  ];
+  expect(order.map((view) => told(view, recovers)?.[0])).toEqual([
     "Read only · Open in another tab",
-  );
-  expect(told(full, recovers)?.[0]).toBe("Recovered · chip.rdl");
+    "Changed on disk",
+    "Browser storage full",
+    "File not found",
+    "Recovered · chip.rdl",
+  ]);
+});
+
+test("a text that can be older than its file says so", () => {
+  expect(told({ unread: "denied" })).toEqual(["File not read · Browser permission", "read"]);
+  expect(told({ unread: "no-answer" })).toEqual(["File not read · Disk does not answer", "read"]);
+  expect(told({ unread: "reading" }, { isSlow: true })).toEqual(["Reading chip.rdl…"]);
+});
+
+test("a file that did not open says why, with a name only if it has one", () => {
+  expect(sayOf(unreadFact("a.rdl", "blocked"))).toEqual(["a.rdl · Browser storage blocked"]);
+  expect(sayOf(unreadFact("", "denied"))).toEqual(["Browser permission"]);
 });
 
 test("a save without an answer is not refused, and an emptied file says so", () => {

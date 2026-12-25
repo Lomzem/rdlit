@@ -37,6 +37,8 @@ export interface Opening {
   readonly showSource?: boolean;
   /** Whether the user can expect the text of the disk, and not stored edits. */
   readonly recovers?: boolean;
+  /** Whether a click opened it, so that the browser can ask for the file. */
+  readonly reads?: boolean;
 }
 
 /** Where the user was before a search or the source took the focus. */
@@ -51,7 +53,6 @@ export class Session implements MapHost {
   readonly map: MapState;
   readonly document: Editable;
   readonly files: FileWork;
-  readonly #base: Document["base"];
   readonly flush: Document["flush"];
   readonly #takeOver: Document["takeOver"];
   readonly #scope: Scope.Closeable;
@@ -88,7 +89,6 @@ export class Session implements MapHost {
     this.map = new MapState(this);
     this.document = editableOf(document);
     this.files = new FileWork(document, recovers === true);
-    this.#base = document.base;
     this.flush = document.flush;
     this.view = $state.raw(document.view());
     remember(this.view.id);
@@ -152,11 +152,6 @@ export class Session implements MapHost {
     if (this.sheet) keepThumbnail(this.view.id, thumbnailOf(this.sheet));
   }
 
-  /** Nobody misses a new file that never had a text. */
-  get isUnused() {
-    return this.view.revision === 0 && this.#base() === undefined;
-  }
-
   /** Keeps the object if it has the same content, so the map does no work. */
   #update() {
     const { selected } = this.#cursor;
@@ -165,16 +160,17 @@ export class Session implements MapHost {
     if (!isSame) this.selected = selected;
   }
 
-  /** The field or register at a place, with the bars of the register. */
+  /** The register and the field at a place, with the bars of the register. */
   ownerAt(position: number): Owner {
     const { sheet } = this;
     const { line } = this.document.placeOf(position);
     const at = this.#compiler.declarationAt(position);
-    if (!sheet || !at) return { line, name: undefined, bars: [] };
+    if (!sheet || !at) return { line, register: undefined, field: undefined, bars: [] };
     const { node, field } = at;
     return {
       line,
-      name: field < 0 ? sheet.name(node) : sheet.field(node, field).name,
+      register: sheet.name(node),
+      field: field < 0 ? undefined : sheet.field(node, field).name,
       bars: sheet.isRegister(node) ? barsOf(sheet, node, true) : [],
     };
   }
@@ -235,7 +231,10 @@ export class Session implements MapHost {
   );
   readonly notice = $derived.by(
     () =>
-      this.files.fact !== undefined || this.problem !== undefined || this.progress === "stopped",
+      this.files.fact !== undefined ||
+      this.files.answer !== undefined ||
+      this.problem !== undefined ||
+      this.progress === "stopped",
   );
 
   declaration(node: number) {
@@ -367,7 +366,9 @@ export const openSession = Effect.fnUntraced(function* (opening: Opening) {
   return yield* Effect.gen(function* () {
     const document = yield* openDocument(source);
     if (pasted) yield* document.edit([{ from: 0, to: 0, insert: pasted }]);
-    return new Session(document, scope, opening);
+    const session = new Session(document, scope, opening);
+    if (opening.reads) session.files.read();
+    return session;
   }).pipe(
     Scope.provide(scope),
     Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),

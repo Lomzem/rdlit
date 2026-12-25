@@ -5,10 +5,12 @@
   interface Props {
     fact: Fact;
     flash?: number;
+    isRaised?: boolean;
     onact?: (act: Act) => void;
+    onclose?: () => void;
   }
 
-  let { fact: shown, flash = 0, onact }: Props = $props();
+  let { fact: shown, flash = 0, isRaised = false, onact, onclose }: Props = $props();
 
   const { parts, time, isBad, isWaiting, acts } = $derived(shown);
 
@@ -20,14 +22,16 @@
     copy: "Save copy",
     discard: "Discard",
     keep: "Keep",
+    read: "Read file",
+    elsewhere: "Save as…",
   };
 </script>
 
-<BottomStrip isBad={isBad === true} {flash}>
+<BottomStrip isBad={isBad === true} {flash} {isRaised} onclose={isWaiting ? undefined : onclose}>
   {#snippet fact()}
     {#if isWaiting && acts.length === 0}<span aria-hidden="true">◷</span>{/if}
-    {#each parts as part, index (part)}
-      {#if index > 0}{" "}<span>·</span>{" "}{/if}<span>{part}</span>
+    {#each parts as part, index (index)}
+      {#if index > 0}{" "}<span aria-hidden="true">·</span>{" "}{/if}<span>{part}</span>
     {/each}
     {" "}{#if time}<time datetime={time.toISOString()}>{timeOf(time)}</time>{/if}
   {/snippet}

@@ -23,7 +23,12 @@
 </header>
 <main class={{ dragging: isDragging }} tabindex="-1">
   {#if !workbench.isRestoring}
-    <Recent fact={workbench.unread} onopen={(id, name) => workbench.open(id, name)} />
+    <Recent
+      fact={workbench.waiting ?? workbench.unread}
+      changes={workbench.ended}
+      onopen={(id, name) => workbench.open(id, name)}
+      onclose={() => (workbench.unread = undefined)}
+    />
   {/if}
 </main>
 

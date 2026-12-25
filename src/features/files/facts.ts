@@ -6,9 +6,21 @@ import type {
   View,
 } from "#features/documents";
 
-export type Act = "retry" | "take-over" | "compare" | "reload" | "copy" | "discard" | "keep";
+export type Act =
+  | "retry"
+  | "take-over"
+  | "compare"
+  | "reload"
+  | "copy"
+  | "discard"
+  | "keep"
+  | "read"
+  | "elsewhere";
 
-/** One line at the bottom of the page: what is the case, and what the user can do. */
+/**
+ * One line at the bottom of the page: what is the case, and what the user can do. The user can close
+ * one that is only an answer.
+ */
 export interface Fact {
   readonly parts: readonly string[];
   readonly time?: Date;
@@ -17,28 +29,37 @@ export interface Fact {
   readonly acts: readonly Act[];
 }
 
+export type Cause = Pick<FileError, "reason" | "emptied"> | "in-use";
+
+/** What came of the last thing that the user did with a file. */
 export type Attempt =
   | { readonly is: "none" | "copied" }
   | { readonly is: "saving"; readonly isSlow: boolean }
-  | { readonly is: "refused"; readonly cause: Pick<FileError, "reason" | "emptied"> | "in-use" };
+  | { readonly is: "refused"; readonly cause: Cause }
+  /** Another file did not open. */
+  | { readonly is: "unopened"; readonly name: string; readonly reason: Reason };
 
 export type TakeOver = "none" | "asking" | TakeOverRefused["reason"];
 
 export interface Situation {
-  readonly view: Pick<View, "name" | "access" | "storage" | "edited" | "changed" | "conflict">;
-  readonly attempt: Attempt;
+  readonly view: Pick<
+    View,
+    "name" | "access" | "storage" | "edited" | "changed" | "conflict" | "unread"
+  >;
   readonly takeOver: TakeOver;
   readonly isRecovered: boolean;
   readonly hasBase: boolean;
+  /** Whether the first read of the file takes long. */
+  readonly isSlow: boolean;
 }
 
 const IN_USE = "Open in another tab";
 
 const FILE: Readonly<Record<FileReason, string>> = {
-  "read-only": "File is read-only",
   "not-utf8": "Not UTF-8",
   "not-encodable": "Broken character",
   denied: "Browser permission",
+  "read-only": "File is read-only",
   missing: "File not found",
   "no-answer": "Disk does not answer",
   changed: "Changed on disk",
@@ -52,13 +73,17 @@ const STORAGE: Readonly<Record<StorageReason, string>> = {
   damaged: "Browser storage damaged",
 };
 
+/** Why a file or a stored document does not open. */
+export type Reason = FileReason | StorageReason | "removed";
+const REASONS: Readonly<Record<Reason, string>> = { ...FILE, ...STORAGE, removed: "Removed" };
+
 const TAKE_OVER: Readonly<Record<Exclude<TakeOver, "none" | "asking">, string>> = {
   ...STORAGE,
   "no-answer": "Other tab does not answer",
   closed: IN_USE,
 };
 
-function refusal(cause: (Attempt & { readonly is: "refused" })["cause"]): Fact {
+function refusal(cause: Cause): Fact {
   const acts: readonly Act[] = ["retry", "copy"];
   if (cause === "in-use") return { parts: ["Save refused", IN_USE], isBad: true, acts };
   // Without an answer of the disk, nobody refused the save, and it can still end.
@@ -67,12 +92,16 @@ function refusal(cause: (Attempt & { readonly is: "refused" })["cause"]): Fact {
   return { parts, isBad: true, acts };
 }
 
-function savingFact({ attempt, view }: Situation): Fact | undefined {
-  if (attempt.is === "saving" && attempt.isSlow) {
-    return { parts: [`Saving ${view.name}…`], isWaiting: true, acts: [] };
-  }
+/** The answer to the last thing that the user did. It stands beside `factOf` and hides none. */
+export function answerOf(attempt: Attempt, name: string): Fact | undefined {
   if (attempt.is === "refused") return refusal(attempt.cause);
-  return attempt.is === "copied" ? { parts: ["Copy saved", IN_USE], acts: [] } : undefined;
+  if (attempt.is === "unopened") return unreadFact(attempt.name, attempt.reason);
+  if (attempt.is === "copied") return { parts: ["Copy saved", IN_USE], acts: [] };
+  return attempt.is === "saving" && attempt.isSlow ? waitingFact("Saving", name) : undefined;
+}
+
+export function waitingFact(what: "Saving" | "Opening" | "Reading", name: string): Fact {
+  return { parts: [`${what} ${name}…`], isWaiting: true, acts: [] };
 }
 
 function readerFact({ view, takeOver }: Situation): Fact | undefined {
@@ -107,19 +136,33 @@ function conflictFact({ view: { conflict } }: Situation): Fact | undefined {
   return { parts: ["Changed on disk"], time: conflict.modified, acts };
 }
 
-/** What the user needs to know first about the file. */
+function goneFact({ view }: Situation): Fact | undefined {
+  if (view.unread !== "missing") return undefined;
+  return { parts: [FILE.missing], isBad: true, acts: ["elsewhere"] };
+}
+
+/** The text can be older than the file. */
+function staleFact({ view: { name, unread }, isSlow }: Situation): Fact | undefined {
+  if (unread === undefined) return undefined;
+  if (unread === "reading") return isSlow ? waitingFact("Reading", name) : undefined;
+  return { parts: ["File not read", FILE[unread]], acts: ["read"] };
+}
+
+/** What the user needs to know first about the open file, the most important fact first. */
 export function factOf(situation: Situation): Fact | undefined {
   return (
-    savingFact(situation) ??
-    conflictFact(situation) ??
     readerFact(situation) ??
+    conflictFact(situation) ??
+    storageFact(situation) ??
+    goneFact(situation) ??
     recoveredFact(situation) ??
-    storageFact(situation)
+    staleFact(situation)
   );
 }
 
-export function unreadFact(name: string, reason: FileReason): Fact {
-  return { parts: [name, FILE[reason]], isBad: true, acts: [] };
+/** Without a name if the user did not choose a file yet. */
+export function unreadFact(name: string, reason: Reason): Fact {
+  return { parts: name ? [name, REASONS[reason]] : [REASONS[reason]], isBad: true, acts: [] };
 }
 
 /** `14:02`, with the day if it is not today. */

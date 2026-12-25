@@ -1,18 +1,15 @@
-import { presentableDiff } from "@codemirror/merge";
-import type { Change } from "#features/documents";
+import { pairsOf, type Pair } from "./pairs.ts";
 
-/** Beyond these limits, larger parts of the texts count as one difference. */
-const PRECISION = { scanLimit: 2_000, timeout: 200 };
-const MOST_HUNKS = 100;
-
-/** A place where the two texts differ. `changes` make mine equal to theirs there. */
+/** A place where the two texts differ. */
 export interface Hunk {
   readonly from: number;
+  readonly to: number;
   readonly mine: string;
   readonly theirs: string;
   /** What the text describes at this place, as far as the text before it tells. */
   readonly property: string | undefined;
-  readonly changes: readonly Change[];
+  /** Whether this is about the end of each line, and not about a place. */
+  readonly isEndings?: boolean;
 }
 
 /** From the end of the statement before to this place. */
@@ -24,14 +21,6 @@ function propertyBefore(text: string) {
   const [, name] = /(\w+)[^=\n]*=[^=\n]*$/u.exec(statement) ?? [];
   // `} name[7:0] = 0x1` gives a reset, and `sw = rw` a property.
   return name !== undefined && text[start] === "}" ? "Reset" : name;
-}
-
-/** A part of mine that stands for a part of theirs. */
-interface Pair {
-  readonly fromA: number;
-  readonly toA: number;
-  readonly fromB: number;
-  readonly toB: number;
 }
 
 const isWord = (character = "") => /[\w']/u.test(character);
@@ -59,31 +48,54 @@ function joined(pairs: readonly Pair[]) {
   return all;
 }
 
+type Ending = "LF" | "CRLF";
+
+/** Nothing if the text has no line breaks, or both kinds. */
+function endingOf(text: string): Ending | undefined {
+  if (!text.includes("\n")) return undefined;
+  if (!text.includes("\r\n")) return "LF";
+  return /(?<!\r)\n/u.test(text) ? undefined : "CRLF";
+}
+
+/** `ending` is what a difference of the endings has as its text. */
+export function withEnding(text: string, ending: string) {
+  return text.replaceAll(/\r?\n/gu, ending === "LF" ? "\n" : "\r\n");
+}
+
+/** Another ending of all lines is one difference, and the others do not depend on it. */
 export function hunksOf(mine: string, theirs: string): readonly Hunk[] {
-  const pairs = joined(
-    presentableDiff(mine, theirs, PRECISION).map((pair) => wholeWords(mine, theirs, pair)),
-  );
-  const all = pairs.map(({ fromA, toA, fromB, toB }): Hunk => {
-    const insert = theirs.slice(fromB, toB);
-    return {
-      from: fromA,
-      mine: mine.slice(fromA, toA),
-      theirs: insert,
-      property: propertyBefore(mine.slice(Math.max(0, fromA - 500), fromA)),
-      changes: [{ from: fromA, to: toA, insert }],
-    };
-  });
-  const [first, ...rest] = all.slice(MOST_HUNKS);
-  if (!first) return all;
-  const changes = [first, ...rest].flatMap((hunk) => hunk.changes);
-  return [...all.slice(0, MOST_HUNKS), { ...first, property: undefined, changes }];
+  const [own, other] = [endingOf(mine), endingOf(theirs)];
+  if (own === undefined || other === undefined || own === other) return placesOf(mine, theirs);
+  const endings = {
+    from: 0,
+    to: 0,
+    mine: own,
+    theirs: other,
+    property: "Line endings",
+    isEndings: true,
+  };
+  return [endings, ...placesOf(mine, withEnding(theirs, own))];
+}
+
+function placesOf(mine: string, theirs: string) {
+  const pairs = joined(pairsOf(mine, theirs).map((pair) => wholeWords(mine, theirs, pair)));
+  return pairs.map(({ fromA, toA, fromB, toB }): Hunk => ({
+    from: fromA,
+    to: toA,
+    mine: mine.slice(fromA, toA),
+    theirs: theirs.slice(fromB, toB),
+    property: propertyBefore(mine.slice(Math.max(0, fromA - 500), fromA)),
+  }));
 }
 
 const LONGEST = 24;
+const MOST_READ = 1000;
 
-/** One short line of a text, or a dash for nothing. */
+/** One short line of a text, the number of its lines, or a dash for nothing. */
 export function shortened(text: string) {
-  const line = text.replaceAll(/\s+/gu, " ").trim();
+  const line = text.slice(0, MOST_READ).replaceAll(/\s+/gu, " ").trim();
   if (line === "") return text === "" ? "—" : "␣";
-  return line.length <= LONGEST ? line : `${line.slice(0, LONGEST - 1)}…`;
+  if (line.length <= LONGEST) return line;
+  const lines = text.trim().split("\n").length;
+  return lines > 1 ? `${lines} lines` : `${line.slice(0, LONGEST - 1)}…`;
 }

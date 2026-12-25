@@ -11,23 +11,13 @@ import {
   openRecent,
   showRecent,
   start,
+  typeFirst,
+  untilStored,
 } from "./chip.ts";
 
 async function type(page: Page, text: string) {
-  await page.keyboard.press("Control+e");
-  await expect(editor(page)).toBeFocused();
-  await page.keyboard.press("Control+Home");
-  await page.keyboard.type(text);
+  await typeFirst(page, text);
   await expect(fileIn(page)).toHaveAccessibleName("chip.rdl, unsaved");
-}
-
-function canClose() {
-  return dispatchEvent(new Event("beforeunload", { cancelable: true }));
-}
-
-/** The page asks before it closes as long as storage does not have the last edits. */
-function untilStored(page: Page) {
-  return expect.poll(() => page.evaluate(canClose)).toBe(true);
 }
 
 test("unsaved work stays in the list, and only a question removes it", async ({ page }) => {
@@ -65,7 +55,7 @@ test("a file without edits leaves the list at once, but not while a tab has it",
   await start(other);
   const remove = other.getByRole("button", { name: "Remove chip.rdl" });
   await remove.click();
-  await expectStrip(other, "chip.rdl · Open in another tab", []);
+  await expectStrip(other, "chip.rdl · Open in another tab", ["×"]);
   await showRecent(page);
   await remove.click();
   await expect(remove).toHaveCount(0);
@@ -260,14 +250,115 @@ test("without the file API, a download is no save until the user opens it", asyn
 test("a file that the browser cannot read leaves the page as it is", async ({ page }) => {
   await start(page);
   await dropFile(page, Buffer.from([0xff, 0xfe, 0x00]), "bytes.rdl");
-  await expectStrip(page, "bytes.rdl · Not UTF-8", []);
+  await expectStrip(page, "bytes.rdl · Not UTF-8", ["×"]);
   await dropFile(page, chip(3));
   await page.locator("[data-node]").first().waitFor();
   await type(page, "// mine\n");
   await dropFile(page, Buffer.from([0xff, 0xfe, 0x00]), "bytes.rdl");
-  await expectStrip(page, "bytes.rdl · Not UTF-8", []);
+  await expectStrip(page, "bytes.rdl · Not UTF-8", ["×"]);
   await editor(page).press("Escape");
   await page.keyboard.press("Escape");
   await expectNoStrip(page);
   await expect(fileIn(page)).toHaveAccessibleName("chip.rdl, unsaved");
+});
+
+test("an error on the start page can be closed, also when its name reads like an error", async ({
+  page,
+}) => {
+  await start(page);
+  const drop = () => dropFile(page, Buffer.from([0xff, 0xfe, 0x00]), "Not UTF-8");
+  await drop();
+  await expectStrip(page, "Not UTF-8 · Not UTF-8", ["×"]);
+  await page.keyboard.press("Escape");
+  await expectNoStrip(page);
+  await drop();
+  await page.getByRole("button", { name: "Close" }).click();
+  await expectNoStrip(page);
+});
+
+test("the focus stays on the page after the question about a file", async ({ page }) => {
+  await open(page, chip(3));
+  await type(page, "// mine\n");
+  await showRecent(page);
+  for (const key of ["Escape", "Enter"]) {
+    await page.getByRole("button", { name: "Remove chip.rdl" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await page.keyboard.press(key);
+    await expectNoStrip(page);
+    await expect(page.locator("main")).toBeFocused();
+  }
+});
+
+test("a stored document that does not open says what is wrong with the storage", async ({
+  page,
+}) => {
+  await open(page, chip(3));
+  await showRecent(page);
+  await page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const opening = indexedDB.open("rdlit");
+        opening.addEventListener("success", () => {
+          const rows = opening.result
+            .transaction("snapshots", "readwrite")
+            .objectStore("snapshots");
+          rows.clear().addEventListener("success", resolve);
+        });
+      }),
+  );
+  await page.getByRole("button", { name: /^chip\.rdl/u }).click();
+  await expectStrip(page, "chip.rdl · Browser storage damaged", ["×"]);
+});
+
+test("two new files have two names", async ({ page }) => {
+  await start(page);
+  for (const text of ["// one", "// two"]) {
+    await page.getByRole("button", { name: "New", exact: true }).click();
+    await expect(editor(page)).toBeFocused();
+    await page.keyboard.type(text);
+    await showRecent(page);
+  }
+  await expect(page.locator(".file .name")).toHaveText(["new-2.rdl", "new.rdl"]);
+});
+
+/** Repeats the stored document with other days, which would take a user years. */
+async function repeatDocument(times: number) {
+  const opening = indexedDB.open("rdlit");
+  await new Promise((resolve) => opening.addEventListener("success", resolve));
+  const change = opening.result.transaction("documents", "readwrite");
+  const rows = change.objectStore("documents");
+  const reading: IDBRequest<unknown[]> = rows.getAll();
+  await new Promise((resolve) => reading.addEventListener("success", resolve));
+  const [row] = reading.result;
+  const id = String(Reflect.get(Object(row), "id"));
+  const opened = Number(Reflect.get(Object(row), "opened"));
+  const picture = localStorage.getItem(`thumbnail:${id}`) ?? "";
+  for (let at = 1; at <= times; at += 1) {
+    localStorage.setItem(`thumbnail:copy-${at}`, picture);
+    const day = opened - at * 86_400_000;
+    rows.put({ ...Object(row), id: `copy-${at}`, opened: day });
+  }
+  await new Promise((resolve) => change.addEventListener("complete", resolve));
+}
+
+test("the list has only what is in view, and tells files with one name apart by their time", async ({
+  page,
+}) => {
+  await open(page, chip(3));
+  await showRecent(page);
+  await page.evaluate(repeatDocument, 200);
+  await page.reload();
+  const files = page.getByRole("listitem");
+  await expect(files.first()).toHaveAttribute("aria-setsize", "201");
+  expect(await files.count()).toBeLessThan(30);
+  const names = await files
+    .locator(".file")
+    .evaluateAll((all) => all.map((file) => file.getAttribute("aria-label")));
+  expect(new Set(names).size).toBe(names.length);
+  await page
+    .getByRole("list")
+    .locator("..")
+    .evaluate((list) => list.scrollTo(0, 1e6));
+  await expect(files.last()).toHaveAttribute("aria-posinset", "201");
 });

@@ -18,6 +18,12 @@
   const map = $derived(session.map);
   const showsSource = $derived(session.source !== "closed");
   const keydown = $derived(keysOf(session));
+  /** Whether the strip at the bottom of the page is in use. */
+  const isTold = $derived(
+    session.files.fact !== undefined ||
+      session.problem !== undefined ||
+      session.progress === "stopped",
+  );
 
   /** The register, field or Find box keeps the focus, so that closing the source gives it back. */
   function keepFocus(event: PointerEvent) {
@@ -88,14 +94,24 @@
       onapply={() => session.files.applyComparison()}
       onclose={() => session.files.closeComparison()}
     />
-  {:else if session.files.fact}
-    <FileStrip
-      fact={session.files.fact}
-      flash={session.files.refusals}
-      onact={(act) => session.files.act(act)}
-    />
-  {:else if session.notice}
-    <Notice {session} />
+  {:else}
+    {#if session.files.fact}
+      <FileStrip
+        fact={session.files.fact}
+        flash={session.files.refusals}
+        onact={(act) => session.files.act(act)}
+      />
+    {:else if session.problem || session.progress === "stopped"}
+      <Notice {session} />
+    {/if}
+    {#if session.files.answer}
+      <FileStrip
+        fact={session.files.answer}
+        isRaised={isTold}
+        onact={(act) => session.files.act(act)}
+        onclose={() => session.files.closeAnswer()}
+      />
+    {/if}
   {/if}
 </main>
 

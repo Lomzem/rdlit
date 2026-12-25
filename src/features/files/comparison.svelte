@@ -1,5 +1,6 @@
 <script lang="ts">
   import { returnFocus } from "#lib/ui/return-focus.ts";
+  import VirtualList from "#lib/ui/virtual-list.svelte";
   import { ThumbnailBars, type MapState, type Thumbnail } from "#features/map";
   import type { Comparison } from "./comparison.svelte.ts";
   import { timeOf } from "./facts.ts";
@@ -8,7 +9,8 @@
   /** What a place in the text belongs to. */
   export interface Owner {
     readonly line: number;
-    readonly name: string | undefined;
+    readonly register: string | undefined;
+    readonly field: string | undefined;
     readonly bars: Thumbnail["bars"];
   }
 
@@ -25,24 +27,44 @@
 
   const HEADER = 46;
   const EDGE = 8;
+  /** The room for two differences. */
+  const LEAST = 280;
+  const number = new Intl.NumberFormat("en-US");
 
   let bodyHeight = $state(0);
 
-  /** Covers whole rows of the map, and scrolls if there are more differences than room. */
+  const count = $derived(comparison.hunks?.length ?? 0);
+
+  /** Leaves a few rows of the map above it if there is room, and covers only whole ones below. */
   const place = $derived.by(() => {
     const limit = map.viewHeight - EDGE;
+    const wanted = HEADER + bodyHeight + 2;
     const ends = map.rowEnds.filter((end) => end > 0 && end <= limit);
-    const above = map.height <= 600 ? 1 : 3;
-    const top = ends[(map.frame.phone ? Math.min(above, 2) : above) - 1] ?? 0;
-    const bottom = top + HEADER + bodyHeight + 2;
-    const end = ends.find((row) => row >= bottom) ?? (bottom <= limit ? bottom : ends.at(-1));
-    return { top, height: Math.min(limit, end ?? limit) - top };
+    const least = Math.min(wanted, LEAST);
+    const above = map.frame.phone ? 2 : 3;
+    const top =
+      ends.slice(0, map.height <= 600 ? 1 : above).findLast((end) => limit - end >= least) ?? 0;
+    const bottom = Math.min(limit, top + wanted);
+    return { top, height: (ends.find((end) => end >= bottom) ?? bottom) - top };
   });
-  const entries = $derived(comparison.hunks.map((hunk) => ({ hunk, owner: ownerAt(hunk.from) })));
 
-  function focusFirst(panel: HTMLElement) {
-    panel.querySelector<HTMLElement>(".choices button")?.focus();
-    return () => undefined;
+  /** The register and what differs in it, or the line of a text that belongs to none. */
+  function describe({ from, property = "", isEndings }: Hunk) {
+    if (isEndings) return { title: property, detail: "", bars: [] };
+    const { line, register, field, bars } = ownerAt(from);
+    if (register === undefined) return { title: `Line ${line}`, detail: property, bars };
+    const what = property || `Line ${line}`;
+    return { title: register, detail: field ? `${field} ${what}` : what, bars };
+  }
+
+  function focusPanel(panel: HTMLElement) {
+    panel.focus();
+  }
+
+  /** The user can be at a button of the header by then. */
+  function focusFirst(body: HTMLElement) {
+    if (document.activeElement !== body.closest("section")) return;
+    body.querySelector<HTMLElement>(".choices button")?.focus({ preventScroll: true });
   }
 </script>
 
@@ -50,48 +72,66 @@
   {const text = $derived(isDisk ? hunk.theirs : hunk.mine)}
   <button
     aria-pressed={comparison.isTaken(hunk) === isDisk}
-    title={text}
+    title={text.slice(0, 1000)}
     onclick={() => comparison.take(hunk, isDisk)}
   >
     {isDisk ? "Disk" : "Current"} <span class="value">{shortened(text)}</span>
   </button>
 {/snippet}
 
+{#snippet row(hunk: Hunk)}
+  {const { title, detail, bars } = $derived(describe(hunk))}
+  <div class="row">
+    <span class="name">{title}</span>
+    {#if bars.length > 0}
+      <div><ThumbnailBars {bars} isLarge /></div>
+    {/if}
+    <span class="detail">{detail}</span>
+    <div class="choices" role="group" aria-label="{title} {detail}">
+      {@render choice(hunk, false)}
+      {@render choice(hunk, true)}
+    </div>
+  </div>
+{/snippet}
+
 <section
   aria-label="Compare {name}"
+  aria-busy={comparison.hunks === undefined}
+  tabindex="-1"
   style:--panel-top="{place.top}px"
   style:--panel-height="{place.height}px"
   {@attach returnFocus}
-  {@attach focusFirst}
+  {@attach focusPanel}
 >
   <header>
     <h2>{name}</h2>
-    {#if comparison.time}
+    {#if comparison.versions.time}
       <span aria-hidden="true">·</span>
-      <time datetime={comparison.time.toISOString()}>{timeOf(comparison.time)}</time>
+      <time datetime={comparison.versions.time.toISOString()}>
+        {timeOf(comparison.versions.time)}
+      </time>
     {/if}
-    <button class="apply" onclick={onapply}>Apply</button>
+    {#if comparison.hunks}
+      <span class="count">
+        {number.format(count)}
+        {count === 1 ? "difference" : "differences"}
+      </span>
+    {/if}
+    <button class="apply" disabled={!comparison.hunks} onclick={onapply}>Apply</button>
     <button class="close" aria-label="Close" onclick={onclose}>×</button>
   </header>
-  <div class="scroll">
-    <ul bind:clientHeight={bodyHeight}>
-      {#each entries as { hunk, owner } (hunk)}
-        {const label = $derived(owner.name ?? `Line ${owner.line}`)}
-        {const property = $derived(hunk.property ?? (owner.name ? `Line ${owner.line}` : ""))}
-        <li>
-          <span class="name">{label}</span>
-          <span class="property">{property}</span>
-          {#if owner.bars.length > 0}
-            <span class="bars"><ThumbnailBars bars={owner.bars} isLarge /></span>
-          {/if}
-          <div class="choices" role="group" aria-label="{label} {property}">
-            {@render choice(hunk, false)}
-            {@render choice(hunk, true)}
-          </div>
-        </li>
-      {/each}
-    </ul>
-  </div>
+  {#if comparison.hunks}
+    <div class="body" {@attach focusFirst}>
+      <VirtualList
+        items={comparison.hunks}
+        keyOf={(hunk) => hunk}
+        estimate={map.frame.phone ? 158 : 94}
+        {row}
+        label="Differences"
+        bind:height={bodyHeight}
+      />
+    </div>
+  {/if}
 </section>
 
 <style>
@@ -104,6 +144,7 @@
     left: var(--inset);
     z-index: 10;
     grid-template-rows: 46px minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
     height: var(--panel-height);
     border: 1px solid var(--line);
     background: var(--pad);
@@ -133,47 +174,46 @@
     font-size: 20px;
     text-align: center;
   }
-  .scroll {
-    overflow: auto;
-    scrollbar-width: none;
+  section:focus {
+    outline: none;
   }
-  ul {
-    display: grid;
-    gap: 14px;
-    padding: 12px 0;
-  }
-  li {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto minmax(
-        0,
-        calc(100% - var(--name) + var(--text-inset) + 1px)
-      );
-    align-items: center;
-    padding-left: var(--text-inset);
-  }
-  .name {
+  .count {
     overflow: hidden;
+    color: var(--quiet);
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .property {
-    margin-right: calc(var(--name-gap) + 2px);
+  .body {
+    min-height: 0;
+  }
+  .row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(
+        0,
+        calc(100% - var(--name) + var(--text-inset) + 1px)
+      );
+    column-gap: calc(var(--name-gap) + 2px);
+    align-items: center;
+    padding: 12px 0 6px var(--text-inset);
+  }
+  .name,
+  .detail {
+    overflow: hidden;
+    line-height: 26px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .detail {
+    grid-column: 1;
     color: var(--quiet);
     font-size: 14px;
-    line-height: 26px;
-  }
-  .bars {
-    grid-column: 3;
   }
   .choices {
     display: flex;
-    grid-column: 3;
+    grid-column: 2;
     flex-wrap: wrap;
     gap: 8px;
-    margin-top: 10px;
-  }
-  .bars + .choices {
-    grid-row: 2;
+    margin: 6px 0;
   }
   .choices button {
     height: 38px;
@@ -192,18 +232,22 @@
     section {
       --text-inset: 8px;
     }
-    li {
-      grid-template-columns: minmax(0, 1fr) auto;
+    header {
+      gap: 10px;
+    }
+    header > [aria-hidden] {
+      display: none;
+    }
+    .apply {
+      padding: 0 6px;
+    }
+    .row {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 4px 0;
       padding-right: var(--text-inset);
     }
-    .property {
-      margin-right: 0;
-    }
-    .bars,
-    .choices,
-    .bars + .choices {
-      grid-row: auto;
-      grid-column: 1 / -1;
+    .choices {
+      grid-column: 1;
     }
   }
 </style>

@@ -1,42 +1,63 @@
 import { expect, test } from "bun:test";
-import { array, assert, constantFrom, property } from "fast-check";
-import type { Change } from "#features/documents";
-import { hunksOf, shortened } from "./hunks.ts";
+import { array, assert, boolean, constantFrom, property } from "fast-check";
+import { hunksOf, shortened, withEnding, type Hunk } from "./hunks.ts";
 
-function changed(text: string, changes: readonly Change[]) {
-  return changes.reduceRight(
-    (now, { from, to, insert }) => now.slice(0, from) + insert + now.slice(to),
+/** Mine with the text of theirs at each place, from the last one to the first. */
+function changed(text: string, hunks: readonly Hunk[]) {
+  return hunks.reduceRight(
+    (now, { from, to, theirs, isEndings }) =>
+      isEndings ? withEnding(now, theirs) : now.slice(0, from) + theirs + now.slice(to),
     text,
   );
 }
 
-const word = constantFrom("0x1", "0x3", "0", "10", "ab", "a", " ", " = ", ";", "\r\n", "[7:0]");
-const textOf = array(word, { maxLength: 30 }).map((words) => words.join(""));
+const word = constantFrom("0x1", "0x3", "0", "10", "ab", "a", " ", " = ", ";", "\n", "[7:0]");
+const line = array(word, { maxLength: 6 }).map((words) => words.join(""));
+const textOf = array(line, { maxLength: 20 }).map((lines) => lines.join("\n"));
 
 test("all differences make one text the other, in order and without an overlap", () => {
   void assert(
-    property(textOf, textOf, (mine, theirs) => {
-      const changes = hunksOf(mine, theirs).flatMap((hunk) => hunk.changes);
-      for (const [index, { from, to }] of changes.entries()) {
+    property(textOf, textOf, boolean(), (mine, other, hasReturns) => {
+      const theirs = hasReturns ? other.replaceAll("\n", "\r\n") : other;
+      const hunks = hunksOf(mine, theirs);
+      const places = hunks.filter(({ isEndings }) => !isEndings);
+      for (const [index, { from, to }] of places.entries()) {
         expect(from).toBeLessThanOrEqual(to);
-        expect(from).toBeGreaterThanOrEqual(changes[index - 1]?.to ?? 0);
+        expect(from).toBeGreaterThanOrEqual(places[index - 1]?.to ?? 0);
       }
-      expect(changed(mine, changes)).toBe(theirs);
+      expect(changed(mine, hunks)).toBe(theirs);
     }),
   );
 });
 
-test("many differences end in one that has all the rest", () => {
-  const mine = Array.from({ length: 300 }, (_, line) => `line ${line} = 1;\n`).join("");
-  const theirs = mine.replaceAll("= 1", "= 2");
-  const hunks = hunksOf(mine, theirs);
-  expect(hunks).toHaveLength(101);
+test("each of many differences stands alone", () => {
+  const mine = Array.from({ length: 3000 }, (_, at) => `reg R${at} { reset = 1; };\n`);
+  const theirs = mine.map((text) => text.replace("= 1", "= 2"));
+  const hunks = hunksOf(mine.join(""), theirs.join(""));
+  expect(hunks).toHaveLength(3000);
+  expect(new Set(hunks.map((hunk) => `${hunk.mine} ${hunk.theirs}`))).toEqual(new Set(["1 2"]));
+});
+
+test("a difference has only the lines that differ, also after a line that moved", () => {
+  const lines = Array.from({ length: 3000 }, (_, at) => `line ${at};\n`);
+  const theirs = [...lines.slice(1, 1500), "new;\n", ...lines.slice(1500), "line 0;\n"];
   expect(
-    changed(
-      mine,
-      hunks.flatMap(({ changes }) => changes),
-    ),
-  ).toBe(theirs);
+    hunksOf(lines.join(""), theirs.join("")).map(({ mine, theirs: to }) => [mine, to]),
+  ).toEqual([
+    ["line 0;\n", ""],
+    ["", "new;\n"],
+    ["", "line 0;\n"],
+  ]);
+});
+
+test("another ending of all lines is one difference", () => {
+  const mine = "reg A;\nreg B;\n";
+  const endings = { mine: "LF", theirs: "CRLF", property: "Line endings" };
+  expect(hunksOf(mine, mine.replaceAll("\n", "\r\n"))).toMatchObject([endings]);
+  expect(hunksOf(mine, "reg A;\r\nreg C;\r\n")).toMatchObject([
+    endings,
+    { mine: "B", theirs: "C" },
+  ]);
 });
 
 test("a difference has whole numbers and names what they describe", () => {
@@ -54,4 +75,5 @@ test("a value is one short line", () => {
   expect(shortened("\n")).toBe("␣");
   expect(shortened("  a\n  b ")).toBe("a b");
   expect(shortened("x".repeat(30))).toHaveLength(24);
+  expect(shortened("one long line;\nanother long line;\n")).toBe("2 lines");
 });

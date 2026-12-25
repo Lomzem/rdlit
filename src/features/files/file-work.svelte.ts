@@ -8,9 +8,17 @@ import {
   type View,
 } from "#features/documents";
 import { Comparison } from "./comparison.svelte.ts";
-import { factOf, type Act, type Attempt, type Fact, type TakeOver } from "./facts.ts";
+import {
+  answerOf,
+  factOf,
+  type Act,
+  type Attempt,
+  type Cause,
+  type Reason,
+  type TakeOver,
+} from "./facts.ts";
 
-/** A save that ends sooner shows nothing. */
+/** What ends sooner shows nothing. */
 const SLOW = 250;
 
 type Saving = Effect.Effect<
@@ -25,12 +33,12 @@ export class FileWork {
   #attempt = $state.raw<Attempt>({ is: "none" });
   #takeOver = $state.raw<TakeOver>("none");
   #isRecovered = $state(false);
-  /** What happened to another file. */
-  #told = $state.raw<Fact>();
+  #isSlow = $state(false);
   #retry: () => void = () => this.save();
   /** How often a reading tab refused to type, so that the page can show each time. */
   refusals = $state(0);
-  #isComparing = $state(false);
+  /** Nothing while the user compares nothing. */
+  comparison = $state.raw<Comparison>();
   /**
    * Puts a value that the user still types into the text. False means that the value is wrong and
    * stays in its box, and then the file stays as it is.
@@ -42,37 +50,35 @@ export class FileWork {
     this.#document = document;
     this.#view = $state.raw(document.view());
     this.#isRecovered = isRecovered && this.#view.edited;
-    document.subscribe(({ view }) => {
-      this.#view = view;
-      if (view.access === "write") this.#takeOver = "none";
-    });
+    document.subscribe(({ view }) => this.#follow(view));
+    setTimeout(() => (this.#isSlow = true), SLOW);
   }
 
-  readonly fact = $derived.by(
-    () =>
-      this.#told ??
-      factOf({
-        view: this.#view,
-        attempt: this.#attempt,
-        takeOver: this.#takeOver,
-        isRecovered: this.#isRecovered,
-        hasBase: this.#document.base() !== undefined,
-      }),
+  readonly fact = $derived.by(() =>
+    factOf({
+      view: this.#view,
+      takeOver: this.#takeOver,
+      isRecovered: this.#isRecovered,
+      hasBase: this.#document.base() !== undefined,
+      isSlow: this.#isSlow,
+    }),
   );
-  readonly #conflict = $derived.by(() => this.#view.conflict);
-  readonly #revision = $derived.by(() => this.#view.revision);
-  /** Begins again if one of the two texts changes, because the choices are about both. */
-  readonly comparison = $derived.by(() => {
-    if (!this.#isComparing || this.#revision < 0) return undefined;
-    const { text, base } = this.#document;
-    const theirs = this.#conflict?.theirs ?? (this.#isRecovered ? base() : undefined);
-    if (theirs === undefined) return undefined;
-    return new Comparison(text(), theirs, this.#conflict?.modified);
-  });
+  /** What came of the last thing that the user did. */
+  readonly answer = $derived.by(() => answerOf(this.#attempt, this.#view.name));
   readonly canSave = $derived.by(
     () => this.#view.access === "write" && this.#attempt.is !== "saving",
   );
   readonly verb = $derived.by(() => (this.#view.savesTo === "download" ? "Download" : "Save"));
+
+  #follow(view: View) {
+    const before = this.#view;
+    this.#view = view;
+    if (view.access === "write") this.#takeOver = "none";
+    if (before.edited && !view.edited) this.#isRecovered = false;
+    if (this.#attempt.is === "refused" && isOver(this.#attempt.cause, before, view))
+      this.#attempt = { is: "none" };
+    this.#compareAgain();
+  }
 
   /** A reading tab shows why it saves nothing, and a conflict needs a choice first. */
   save() {
@@ -90,12 +96,18 @@ export class FileWork {
     this.refusals += 1;
   }
 
-  tell(fact: Fact) {
-    this.#told = fact;
+  /** Another file did not open, and this one stays. A save that still runs has its own answer. */
+  tellUnopened(name: string, reason: Reason) {
+    if (this.#attempt.is !== "saving") this.#attempt = { is: "unopened", name, reason };
   }
 
   look() {
     Effect.runSync(this.#document.look);
+  }
+
+  /** Asks the user for the file, if the browser has to. */
+  read() {
+    Effect.runFork(this.#document.read);
   }
 
   act(act: Act) {
@@ -107,32 +119,53 @@ export class FileWork {
       copy: () => this.#run(() => Effect.as(this.#document.saveCopy, "downloaded" as const)),
       discard: () => this.#goOnWith(this.#document.base()),
       keep: () => (this.#isRecovered = false),
+      read: () => this.read(),
+      elsewhere: () => this.saveElsewhere(),
     };
     acts[act]();
   }
 
+  /** The other version of the text, if the user has a choice about one. */
+  get #theirs() {
+    return this.#view.conflict?.theirs ?? (this.#isRecovered ? this.#document.base() : undefined);
+  }
+
   /** Shows the other version of the file beside the text. */
   compare() {
-    this.#isComparing = true;
+    this.closeComparison();
+    const theirs = this.#theirs;
+    if (theirs === undefined) return;
+    const time = this.#view.conflict?.modified;
+    this.comparison = new Comparison({ mine: this.#document.text(), theirs, time });
+  }
+
+  /** Begins again if one of the two texts changes, because the choices are about both. */
+  #compareAgain() {
+    if (!this.comparison) return;
+    const { mine, theirs } = this.comparison.versions;
+    if (theirs !== this.#theirs || mine !== this.#document.text()) this.compare();
   }
 
   /** Takes what the user chose from the disk. The rest stays an edit of that version. */
   applyComparison() {
-    const { comparison } = this;
+    const changes = this.comparison?.changes;
     this.closeComparison();
-    if (comparison) this.#resolve(comparison.changes);
+    if (changes) this.#resolve(changes);
   }
 
   closeComparison() {
-    this.#isComparing = false;
+    this.comparison?.stop();
+    this.comparison = undefined;
+  }
+
+  closeAnswer() {
+    if (this.#attempt.is !== "saving") this.#attempt = { is: "none" };
   }
 
   /** Whether there was something that the user only had to see. */
   dismiss() {
-    const isSeen = this.#attempt.is === "refused" || this.#attempt.is === "copied";
     if (this.comparison) this.closeComparison();
-    else if (this.#told) this.#told = undefined;
-    else if (isSeen) this.#attempt = { is: "none" };
+    else if (this.answer) this.closeAnswer();
     else if (!this.#isRecovered) return false;
     else this.#isRecovered = false;
     return true;
@@ -144,8 +177,9 @@ export class FileWork {
   }
 
   #resolve(changes: readonly Change[]) {
+    const { conflict } = this.#view;
     this.#isRecovered = false;
-    Effect.runFork(Effect.ignore(this.#document.resolve(changes, this.#view.conflict)));
+    Effect.runFork(Effect.ignore(this.#document.resolve(changes, conflict)));
   }
 
   async #write() {
@@ -158,7 +192,6 @@ export class FileWork {
   async #run(work: () => Saving) {
     if (this.#attempt.is === "saving") return;
     this.#retry = () => void this.#run(work);
-    this.#told = undefined;
     this.#attempt = { is: "saving", isSlow: false };
     // While a dialog of the browser is open, the page has no focus, and nothing is slow yet.
     const slow = setInterval(() => {
@@ -185,4 +218,12 @@ export class FileWork {
       }),
     );
   }
+}
+
+/** Whether a refusal is old: the file has the text, another tab writes, or a look says the same. */
+function isOver(cause: Cause, before: View, now: View) {
+  if (cause !== "in-use" && cause.emptied) return false;
+  const isSaved = before.edited && !now.edited;
+  const isKnown = cause !== "in-use" && now.unread === cause.reason;
+  return isSaved || now.access !== "write" || isKnown;
 }

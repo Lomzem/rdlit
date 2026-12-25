@@ -67,7 +67,12 @@ export function expectNoStrip(page: Page) {
   return expect(stripIn(page)).toHaveCount(0);
 }
 
-/** What the strip at the bottom says and offers. */
+/** What several strips say, from the bottom up. */
+export function expectStrips(page: Page, facts: readonly (string | RegExp)[]) {
+  return expect(stripIn(page).getByRole("status")).toHaveText([...facts]);
+}
+
+/** What the only strip at the bottom says and offers. */
 export async function expectStrip(page: Page, fact: string | RegExp, actions: readonly string[]) {
   const strip = stripIn(page);
   await expect(strip.getByRole("status")).toHaveText(fact);
@@ -86,4 +91,21 @@ export function registerIn(page: Page, name: string) {
 
 export function editor(page: Page) {
   return page.getByRole("textbox", { name: "SystemRDL" });
+}
+
+/** Types at the start of the text. */
+export async function typeFirst(page: Page, text: string) {
+  if ((await editor(page).count()) === 0) await page.keyboard.press("Control+e");
+  await editor(page).focus();
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.type(text);
+}
+
+function canClose() {
+  return dispatchEvent(new Event("beforeunload", { cancelable: true }));
+}
+
+/** The page asks before it closes as long as storage does not have the last edits. */
+export function untilStored(page: Page) {
+  return expect.poll(() => page.evaluate(canClose)).toBe(true);
 }
