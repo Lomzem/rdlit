@@ -213,6 +213,24 @@ test("the selected register stays in view when the window gets narrow", async ({
     .toBe(true);
 });
 
+test("the selected register stays in view when the window gets low", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, chip(400));
+  await registerIn(page, "DMA0_CTRL").focus();
+  for (let row = 0; row < 14; row += 1) await page.keyboard.press("ArrowDown");
+  const register = registerIn(page, "DMA1_COUNT");
+  await expect(register).toBeFocused();
+  await expect(register).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 1440, height: 500 });
+  await expect
+    .poll(async () => {
+      const row = await register.boundingBox();
+      const strip = await page.locator(".foot").boundingBox();
+      return row !== null && strip !== null && row.y > 0 && row.y + row.height <= strip.y;
+    })
+    .toBe(true);
+});
+
 test("an open register with a long name shows all of it in the strip", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const name = `INTERRUPT_${"CONTROLLER_".repeat(6)}ENABLE`;

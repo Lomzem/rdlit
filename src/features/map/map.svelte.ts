@@ -238,7 +238,9 @@ export class MapState {
   }
 
   async #revealRow(row: number) {
-    if (!this.rows || row < 0) return;
+    if (!this.rows || !this.#viewport || row < 0) return;
+    // After a new window size, the binding still has the old height.
+    this.viewHeight = this.#viewport.clientHeight;
     const top = this.rows.top(row);
     const bottom = this.rows.bottom(row);
     const height = this.host.source === "below" ? this.viewHeight : this.usableHeight;
