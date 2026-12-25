@@ -11,6 +11,7 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: true,
   reporter: "list",
+  workers: process.env.CI ? "100%" : "50%",
   use: { baseURL: url },
   projects: [
     { name: "chromium", use: { browserName: "chromium", channel: "chromium" } },
