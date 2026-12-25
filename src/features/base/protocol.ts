@@ -7,6 +7,7 @@ export const ObjectId = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/u))
   Schema.brand("ObjectId"),
 );
 export type ObjectId = typeof ObjectId.Type;
+export const isObjectId = Schema.is(ObjectId);
 
 /** `HEAD` or a full name from `Versions`, or a commit by a hash of at least 4 digits. */
 export const Version = Schema.Union([
@@ -44,6 +45,8 @@ export const Committed = Schema.Struct({
 /** A part of a history. The history goes on after it unless `ended`. */
 export const Part = Schema.Struct({
   start: ObjectId,
+  /** Changes with everything that decides which commits the history has. */
+  key: Schema.String,
   commits: Schema.Array(Commit),
   ended: Schema.Boolean,
 });
@@ -51,12 +54,21 @@ export const Part = Schema.Struct({
 export const Request = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("read"), version: Version }),
   Schema.Struct({ kind: Schema.Literal("versions") }),
-  Schema.Struct({ kind: Schema.Literal("history"), version: Version, skip: Schema.Number }),
+  Schema.Struct({
+    kind: Schema.Literal("history"),
+    version: Version,
+    /** Goes on after this many commits of the history with this key. */
+    after: Schema.UndefinedOr(Schema.Struct({ key: Schema.String, skip: Schema.Number })),
+  }),
   Schema.Struct({ kind: Schema.Literal("resolve"), version: Version }),
 ]);
 export type Request = typeof Request.Type;
 
-export const Call = Schema.Struct({ id: Schema.Number, request: Request });
+export const Call = Schema.Struct({
+  id: Schema.Number,
+  request: Schema.Union([Request, Schema.Struct({ kind: Schema.Literal("cancel") })]),
+});
+export type Call = typeof Call.Type;
 
 export const Reply = Schema.Struct({
   id: Schema.Number,

@@ -3,29 +3,44 @@ import { ObjectId } from "../protocol.ts";
 
 const SPACE = 0x20;
 const NUL = 0;
+const ZERO = 0x30;
+const SEVEN = 0x37;
 const ID_LENGTH = 20;
+const KIND = 0o170000;
+const KINDS: Readonly<Record<number, TreeEntry["kind"]>> = {
+  0o040000: "directory",
+  0o100000: "file",
+};
 
 function headerOf(content: Uint8Array) {
   const [header = ""] = new TextDecoder().decode(content).split("\n\n", 1);
   return header;
 }
 
-function idsIn(header: string, field: "tree" | "parent" | "object") {
-  return Array.from(header.matchAll(new RegExp(`^${field} ([0-9a-f]{40})$`, "gmu")), ([, id]) =>
-    ObjectId.make(id ?? ""),
-  );
+function idIn(line: string | undefined, field: "tree" | "parent" | "object") {
+  const [, id] = new RegExp(`^${field} ([0-9a-f]{40})$`, "u").exec(line ?? "") ?? [];
+  return id === undefined ? undefined : ObjectId.make(id);
 }
 
+/** Undefined for a commit that git refuses. */
 export function parseCommit(content: Uint8Array) {
   const header = headerOf(content);
-  const [tree] = idsIn(header, "tree");
+  const [first, ...lines] = header.split("\n");
+  const tree = idIn(first, "tree");
+  const parents: ObjectId[] = [];
+  for (const line of lines) {
+    if (!line.startsWith("parent ")) break;
+    const parent = idIn(line, "parent");
+    if (!parent) return undefined;
+    parents.push(parent);
+  }
   const seconds = Number(/^committer .*> (-?\d+)(?: [+-]\d+)?$/mu.exec(header)?.[1] ?? 0);
-  return { tree, parents: idsIn(header, "parent"), seconds };
+  return tree && { tree, parents, seconds };
 }
 
-/** The object that an annotated tag names. */
+/** The object that an annotated tag names, or undefined for a tag that git refuses. */
 export function parseTag(content: Uint8Array) {
-  return idsIn(headerOf(content), "object")[0];
+  return idIn(headerOf(content).split("\n", 1)[0], "object");
 }
 
 export function messageOf(content: Uint8Array) {
@@ -43,26 +58,59 @@ export interface TreeEntry {
   readonly identity: string;
 }
 
-function entryOf(mode: string, id: ObjectId): TreeEntry {
-  if (mode === "40000") return { kind: "directory", id, identity: id };
-  if (!mode.startsWith("100")) return { kind: "other", id, identity: `${mode} ${id}` };
-  const executable = (Number.parseInt(mode, 8) & 0o100) !== 0;
-  return { kind: "file", id, identity: `${executable ? "executable" : "file"} ${id}` };
+function entryOf(mode: number, id: ObjectId): TreeEntry {
+  const kind = KINDS[mode & KIND] ?? "other";
+  const executable = kind === "file" && (mode & 0o100) !== 0;
+  return { kind, id, identity: `${mode & KIND} ${executable} ${id}` };
 }
 
-/** https://git-scm.com/book/en/v2/Git-Internals-Git-Objects#_tree_objects */
-export function findInTree(content: Uint8Array, name: string): TreeEntry | undefined {
-  const wanted = new TextEncoder().encode(name);
-  for (let start = 0; start < content.length;) {
-    const space = content.indexOf(SPACE, start);
-    const end = content.indexOf(NUL, space);
-    const next = end + 1 + ID_LENGTH;
-    const found = content.subarray(space + 1, end);
-    if (found.length === wanted.length && found.every((byte, index) => byte === wanted[index])) {
-      const mode = new TextDecoder().decode(content.subarray(start, space));
-      return entryOf(mode, ObjectId.make(content.subarray(end + 1, next).toHex()));
-    }
-    start = next;
+function modeIn(digits: Uint8Array) {
+  let mode = 0;
+  for (const digit of digits) {
+    if (digit < ZERO || digit > SEVEN) return undefined;
+    mode = mode * 8 + digit - ZERO;
   }
-  return undefined;
+  return digits.length > 0 ? mode : undefined;
+}
+
+/** The entry from `start`, or undefined for bytes that git refuses. */
+function entryFrom(content: Uint8Array, start: number) {
+  const space = content.indexOf(SPACE, start);
+  const end = content.indexOf(NUL, start);
+  const next = end + 1 + ID_LENGTH;
+  if (space === -1 || end <= space + 1 || next > content.length) return undefined;
+  const mode = modeIn(content.subarray(start, space));
+  if (mode === undefined) return undefined;
+  return {
+    mode,
+    name: content.subarray(space + 1, end),
+    id: content.subarray(end + 1, next),
+    next,
+  };
+}
+
+/** Like git, which stops at the first entry that comes after the wanted name. */
+function orderOf(wanted: Uint8Array, name: Uint8Array) {
+  if (name.length > wanted.length) return 1;
+  const other = name.findIndex((byte, index) => byte !== wanted[index]);
+  if (other === -1) return wanted.length - name.length;
+  return (wanted[other] ?? 0) - (name[other] ?? 0);
+}
+
+/**
+ * Looks for the entry with this name. Undefined for a tree that git refuses.
+ * https://git-scm.com/book/en/v2/Git-Internals-Git-Objects#_tree_objects
+ */
+export function findInTree(content: Uint8Array, name: string) {
+  const wanted = new TextEncoder().encode(name);
+  let found: TreeEntry | undefined;
+  let order = 1;
+  for (let start = 0; start < content.length;) {
+    const next = entryFrom(content, start);
+    if (!next) return undefined;
+    if (order > 0) order = orderOf(wanted, next.name);
+    if (order === 0) found ??= entryOf(next.mode, ObjectId.make(next.id.toHex()));
+    start = next.next;
+  }
+  return { entry: found };
 }

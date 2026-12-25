@@ -1,7 +1,9 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { deflateSync } from "node:zlib";
 
 export type Content = string | Uint8Array;
 
@@ -57,6 +59,15 @@ export class Git {
     writeFileSync(file, content);
   }
 
+  /** Stores an object without the checks of git, and returns the hash. */
+  store(type: string, content: Content) {
+    const body = Buffer.from(content);
+    const whole = Buffer.concat([Buffer.from(`${type} ${body.length}\0`), body]);
+    const id = createHash("sha1").update(whole).digest("hex");
+    this.write(`.git/objects/${id.slice(0, 2)}/${id.slice(2)}`, deflateSync(whole, { level: 1 }));
+    return id;
+  }
+
   /** Commits exactly these bytes, whatever the line-end settings are, and returns the hash. */
   commit(files: Readonly<Record<string, Content>>, message = "change") {
     this.time += 60;
@@ -72,6 +83,16 @@ export class Git {
 
 export function scratch(name: string) {
   return mkdtempSync(join(tmpdir(), `rdlit-${name}-`));
+}
+
+/** Changes some bytes of a healthy file, or cuts it. */
+export function harm(content: Buffer, { below, pick }: ReturnType<typeof randomFrom>) {
+  const at = below(content.length + 1);
+  const [before, after] = [content.subarray(0, at), content.subarray(at + below(4))];
+  const others = Buffer.from(Array.from({ length: below(4) }, () => below(256)));
+  const flipped = Buffer.from(content);
+  flipped[at] = (flipped[at] ?? 0) ^ (1 << below(8));
+  return pick([before, flipped, Buffer.concat([before, others, after])]);
 }
 
 /** The same choices for the same seed. */

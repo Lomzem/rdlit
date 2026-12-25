@@ -11,6 +11,7 @@ const PART_MS = 200;
  * https://git-scm.com/docs/git-log#_history_simplification
  */
 export class History {
+  readonly key: string;
   readonly #graph: Graph;
   readonly #path: readonly string[];
   readonly #shallow: ReadonlySet<string>;
@@ -23,8 +24,14 @@ export class History {
 
   constructor(
     start: CommitNode,
-    options: { graph: Graph; path: readonly string[]; shallow: ReadonlySet<string> },
+    options: {
+      key: string;
+      graph: Graph;
+      path: readonly string[];
+      shallow: ReadonlySet<string>;
+    },
   ) {
+    this.key = options.key;
     this.#graph = options.graph;
     this.#path = options.path;
     this.#shallow = options.shallow;
@@ -46,6 +53,7 @@ export class History {
         if (performance.now() > until) break;
       }
       return {
+        key: this.key,
         commits: this.#found.slice(skip, skip + PART),
         ended: this.#queue.length === 0 && this.#found.length <= skip + PART,
       };

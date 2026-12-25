@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { Effect, Result } from "effect";
 
 /** The files by path. A directory has no content. */
 export type Snapshot = ReadonlyMap<string, Uint8Array<ArrayBuffer> | undefined>;
@@ -57,11 +58,21 @@ export class Disk {
   /** The operations at which the disk goes to its next state. */
   changes: number[] = [];
   closesAt = Infinity;
+  /** The operating system does not let the browser read these. */
+  readonly locked = new Set<string>();
+  readonly #written = new Map<Uint8Array, number>();
 
   constructor(readonly states: readonly Snapshot[]) {}
 
   at(path: string) {
     return this.states[this.now]?.get(path);
+  }
+
+  /** Another content was written at another time. */
+  timeOf(content: Uint8Array) {
+    const time = this.#written.get(content) ?? this.#written.size;
+    this.#written.set(content, time);
+    return time;
   }
 
   has(path: string) {
@@ -89,17 +100,17 @@ export class Disk {
 class DiskFile extends File {
   readonly #read: () => Promise<Uint8Array<ArrayBuffer>>;
 
-  constructor(content: Uint8Array<ArrayBuffer>, read: () => Promise<Uint8Array<ArrayBuffer>>) {
-    super([content], "file");
+  constructor(
+    content: Uint8Array<ArrayBuffer>,
+    lastModified: number,
+    read: () => Promise<Uint8Array<ArrayBuffer>>,
+  ) {
+    super([content], "file", { lastModified });
     this.#read = read;
   }
 
   override async arrayBuffer() {
     return (await this.#read()).slice().buffer;
-  }
-
-  override async text() {
-    return new TextDecoder().decode(await this.#read());
   }
 }
 
@@ -122,7 +133,7 @@ function unused(): never {
   throw new Error("The feature must only read");
 }
 
-export class DiskFileHandle extends Entry implements FileSystemFileHandle {
+class DiskFileHandle extends Entry implements FileSystemFileHandle {
   readonly kind = "file";
   readonly createWritable = unused;
   readonly createSyncAccessHandle = unused;
@@ -133,17 +144,18 @@ export class DiskFileHandle extends Entry implements FileSystemFileHandle {
     const opened = this.disk.at(this.path);
     if (!opened) throw new DOMException(this.path, "NotFoundError");
     // Chromium refuses to read a file that changed since `getFile`.
-    return new DiskFile(opened, async () => {
+    return new DiskFile(opened, this.disk.timeOf(opened), async () => {
       await this.disk.operate();
       const content = this.disk.at(this.path);
       if (!content) throw new DOMException(this.path, "NotFoundError");
-      if (content !== opened) throw new DOMException(this.path, "NotReadableError");
+      if (content !== opened || this.disk.locked.has(this.path))
+        throw new DOMException(this.path, "NotReadableError");
       return content;
     });
   }
 }
 
-export class DiskDirectoryHandle extends Entry implements FileSystemDirectoryHandle {
+class DiskDirectoryHandle extends Entry implements FileSystemDirectoryHandle {
   readonly kind = "directory";
   readonly removeEntry = unused;
 
@@ -164,7 +176,13 @@ export class DiskDirectoryHandle extends Entry implements FileSystemDirectoryHan
   > {
     await this.disk.operate();
     if (!this.disk.has(this.path)) throw new DOMException(this.path, "NotFoundError");
-    for (const path of this.disk.childrenOf(this.path)) {
+    if (this.disk.locked.has(this.path)) {
+      throw new DOMException(this.path, "NoModificationAllowedError");
+    }
+    const children = this.disk.childrenOf(this.path);
+    // Chromium lists the same directory in another order each time.
+    const first = this.disk.operations % (children.length || 1);
+    for (const path of [...children.slice(first), ...children.slice(0, first)]) {
       const kind = this.disk.at(path) ? DiskFileHandle : DiskDirectoryHandle;
       const handle = new kind(this.disk, path);
       yield [handle.name, handle];
@@ -186,10 +204,26 @@ export class DiskDirectoryHandle extends Entry implements FileSystemDirectoryHan
   async #child<A>(name: string, file: boolean, open: (path: string) => A) {
     await this.disk.operate();
     const path = this.path === "" ? name : `${this.path}/${name}`;
-    if (!this.disk.has(path)) throw new DOMException(path, "NotFoundError");
+    // Chromium does not tell a locked directory from one without this child.
+    if (!this.disk.has(path) || this.disk.locked.has(this.path)) {
+      throw new DOMException(path, "NotFoundError");
+    }
     if ((this.disk.at(path) !== undefined) !== file) {
       throw new DOMException(path, "TypeMismatchError");
     }
     return open(path);
   }
+}
+
+/** The folder that the user granted, and the open file in it. */
+export function handlesOn(disk: Disk, file: string) {
+  return [new DiskDirectoryHandle(disk, ""), new DiskFileHandle(disk, file)] as const;
+}
+
+/** What the caller gets: the answer, or the reason for none. */
+export async function answerTo<A, R extends string>(
+  question: Effect.Effect<A, { readonly reason: R }>,
+) {
+  const result = await Effect.runPromise(Effect.result(question));
+  return Result.isSuccess(result) ? result.success : result.failure.reason;
 }

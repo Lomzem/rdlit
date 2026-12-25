@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Schema } from "effect";
 import { chromium, expect, type Page } from "@playwright/test";
@@ -153,6 +153,7 @@ test("does not remember a folder that it cannot use", async ({ page, disk }) => 
   writeFileSync(join(disk, "plain/regs.rdl"), "");
   expect(await choose(page, disk, "plain/regs.rdl")).toBe("no-repository");
   expect(await choose(page, join(disk, "repository"), "plain/regs.rdl")).toBe("file-outside");
+  await expect.poll(() => page.workers().length).toBe(0);
   const known = await page.evaluate(
     async (path) => (await rdlit.known(await rdlit.fileAt(folder, path))) !== undefined,
     FILE,
@@ -185,4 +186,74 @@ test("tells that the folder is gone", async ({ page, disk }) => {
   expect(await page.evaluate(() => repository.read())).toEqual({ reason: "folder-missing" });
   renameSync(join(disk, "moved"), join(disk, "repository"));
   expect((await look(page)).read).toBe("text of repository");
+});
+
+test("keeps the folders that two tabs choose at the same time", async ({ page, disk, context }) => {
+  createRepository(disk);
+  expect(await choose(page, join(disk, "repository"), FILE)).toBeUndefined();
+  const other = await context.newPage();
+  await load(other);
+  await pickFolder(other, disk);
+  const tabs = [
+    { tab: page, name: "one" },
+    { tab: other, name: "two" },
+  ];
+  for (const { tab, name } of tabs) {
+    createRepository(disk, name);
+    const stop = await answerDialogs(tab, join(disk, name));
+    await click(tab);
+    await tab.evaluate(async (path) => {
+      const channel = new BroadcastChannel("tabs");
+      const [started, chosen] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+      const reached = Promise.withResolvers<void>();
+      channel.addEventListener("message", () => reached.resolve());
+      // Each tab knows the old folders now and stores its own only when the other one does too.
+      FileSystemHandle.prototype.isSameEntry = async function (this: FileSystemHandle, entry) {
+        channel.postMessage("reached");
+        await reached.promise;
+        return this.name === entry.name;
+      };
+      const show = globalThis.showDirectoryPicker;
+      globalThis.showDirectoryPicker = async (options) => {
+        const picked = await show(options);
+        chosen.resolve();
+        await started.promise;
+        return picked;
+      };
+      globalThis.start = started.resolve;
+      running = [rdlit.choose(await rdlit.fileAt(folder, path))];
+      await chosen.promise;
+    }, `${name}/regs.rdl`);
+    await stop();
+  }
+  await Promise.all(
+    tabs.map(({ tab }) =>
+      tab.evaluate(async () => {
+        start();
+        await Promise.all(running);
+      }),
+    ),
+  );
+  const known = await other.evaluate(async () => {
+    const paths = ["repository", "one", "two"].map((name) => `${name}/regs.rdl`);
+    const found = paths.map(async (path) => rdlit.known(await rdlit.fileAt(folder, path)));
+    return (await Promise.all(found)).map((repository) => repository !== undefined);
+  });
+  expect(known).toEqual([true, true, true]);
+});
+
+test("tells that the system refuses a file", async ({ page, disk }) => {
+  const git = createRepository(disk);
+  const id = git.run("rev-parse", "HEAD:regs.rdl");
+  const object = join(git.directory, ".git/objects", id.slice(0, 2), id.slice(2));
+  expect(await choose(page, disk, FILE)).toBeUndefined();
+  for (const [path, mode] of [
+    [object, 0o400],
+    [join(git.directory, ".git/objects", id.slice(0, 2)), 0o700],
+  ] as const) {
+    chmodSync(path, 0);
+    expect(await page.evaluate(() => repository.read())).toEqual({ reason: "unreadable" });
+    chmodSync(path, mode);
+    expect((await look(page)).read).toBe("text of repository");
+  }
 });

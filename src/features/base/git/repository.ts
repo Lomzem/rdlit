@@ -1,9 +1,16 @@
 import { Effect } from "effect";
 import { NoBase, type Reason } from "../errors.ts";
-import { ObjectId, type Version, type Versions } from "../protocol.ts";
+import {
+  isObjectId,
+  type ObjectId,
+  type Request,
+  type Version,
+  type Versions,
+} from "../protocol.ts";
 import { decode } from "../text.ts";
 import { attributesOf } from "./attributes.ts";
-import { isTrue, parseConfig, type Config } from "./config.ts";
+import { isTrue, parseConfig, settingsOf, type Settings } from "./config.ts";
+import { sha1 } from "./files.ts";
 import { Graph, type CommitNode } from "./graph.ts";
 import { History } from "./history.ts";
 import { lineEndsOf } from "./line-ends.ts";
@@ -13,47 +20,47 @@ import { readFile, Refs } from "./refs.ts";
 
 const PREFIX = /^[0-9a-f]{4,40}$/u;
 const MAX_HISTORIES = 4;
-/** https://git-scm.com/docs/repository-version#_version_1 */
-const KNOWN_EXTENSIONS =
-  /^extensions\.(?:noop|noop-v1|partialclone|preciousobjects|worktreeconfig|relativeworktrees|objectformat|refstorage)$/u;
 
 interface Opened extends Location {
   readonly key: string;
-  readonly config: Config;
+  readonly settings: Settings;
   readonly refs: Refs;
   readonly objects: Objects;
   readonly graph: Graph;
-  readonly histories: Map<ObjectId, History>;
+  readonly histories: Map<string, History>;
 }
+
+type After = Extract<Request, { kind: "history" }>["after"];
 
 function noBase(reason: Reason) {
   return new NoBase({ reason });
 }
 
-function refusalOf(config: Config): Reason | undefined {
-  if ((config.get("extensions.objectformat") ?? "sha1").toLowerCase() !== "sha1") return "sha256";
-  if ((config.get("extensions.refstorage") ?? "files").toLowerCase() !== "files") return "reftable";
-  const version = Number(config.get("core.repositoryformatversion") ?? 0);
-  const unknown = [...config.keys()].some(
-    (key) => key.startsWith("extensions.") && !KNOWN_EXTENSIONS.test(key),
-  );
-  return version > 1 || (version === 1 && unknown) ? "unsupported-format" : undefined;
-}
-
-const readConfig = Effect.fnUntraced(function* (git: FileSystemDirectoryHandle) {
-  const config = parseConfig((yield* readFile(git, "config")) ?? "");
-  if (!isTrue(config.get("extensions.worktreeconfig"))) return config;
-  const own = parseConfig((yield* readFile(git, "config.worktree")) ?? "");
-  return new Map([...config, ...own]);
+const configAt = Effect.fnUntraced(function* (git: FileSystemDirectoryHandle, name: string) {
+  return parseConfig((yield* readFile(git, name)) ?? "") ?? (yield* noBase("damaged"));
 });
 
-const replacementsOf = Effect.fnUntraced(function* (refs: Refs, config: Config) {
+const readSettings = Effect.fnUntraced(function* (git: FileSystemDirectoryHandle) {
+  const shared = yield* configAt(git, "config");
+  const own = isTrue(shared, "extensions.worktreeconfig")
+    ? yield* configAt(git, "config.worktree")
+    : [];
+  const settings = settingsOf(new Map([...shared, ...own]));
+  return typeof settings === "string" ? yield* noBase(settings) : settings;
+});
+
+const replacementsOf = Effect.fnUntraced(function* (refs: Refs, settings: Settings) {
   const replacements = new Map<ObjectId, ObjectId>();
-  if (!isTrue(config.get("core.usereplacerefs") ?? "true")) return replacements;
+  if (!settings.replaceRefs) return replacements;
   for (const name of yield* refs.list("refs/replace")) {
+    // Git reads this much of the last name and ignores the rest.
+    const replaced = name
+      .slice(name.lastIndexOf("/") + 1)
+      .slice(0, 40)
+      .toLowerCase();
+    if (!isObjectId(replaced)) continue;
     const id = yield* refs.resolve(name);
-    const replaced = name.slice("refs/replace/".length);
-    if (id !== undefined) replacements.set(ObjectId.make(replaced), id);
+    if (id !== undefined) replacements.set(replaced, id);
   }
   return replacements;
 });
@@ -94,29 +101,28 @@ export class Repository {
 
   readonly history = Effect.fnUntraced(
     { self: this },
-    function* (this: Repository, version: Version, skip: number) {
+    function* (this: Repository, version: Version, after: After) {
       const opened = yield* this.#open;
       const id = yield* named(opened, version);
       const start = yield* commitOf(opened, id).pipe(whileNamed(opened, version, id));
       const history = yield* historyFrom(opened, start);
-      return { start: start.id, ...(yield* history.partAfter(skip)) };
+      if (after && after.key !== history.key) return yield* noBase("changed");
+      return { start: start.id, ...(yield* history.partAfter(after?.skip ?? 0)) };
     },
   );
 
   get #open(): Effect.Effect<Opened, NoBase> {
     return Effect.gen({ self: this }, function* () {
       const location = yield* locate(this.#folder, this.#file);
-      const config = yield* readConfig(location.git);
-      const refusal = refusalOf(config);
-      if (refusal !== undefined) return yield* noBase(refusal);
+      const settings = yield* readSettings(location.git);
       const refs = new Refs(location.git);
-      const replacements = yield* replacementsOf(refs, config);
+      const replacements = yield* replacementsOf(refs, settings);
       const key = JSON.stringify([location.path, [...replacements]]);
       const known = this.#opened;
-      if (known?.key === key) return { ...known, ...location, config, refs };
+      if (known?.key === key) return { ...known, ...location, settings, refs };
       const objects = new Objects(location.git);
       const graph = new Graph(objects, replacements);
-      const opened = { ...location, key, config, refs, objects, graph, histories: new Map() };
+      const opened = { ...location, key, settings, refs, objects, graph, histories: new Map() };
       this.#opened = opened;
       return opened;
     });
@@ -157,10 +163,10 @@ function whileNamed(opened: Opened, version: Version, id: ObjectId) {
   return <A>(read: Effect.Effect<A, NoBase>) => read.pipe(Effect.catch(again));
 }
 
-function pathsOf({ path, config }: Opened) {
+function pathsOf({ path, settings }: Opened) {
   // macOS can give a decomposed name for the composed one that git stores.
   const composed = path.map((name) => name.normalize("NFC"));
-  return isTrue(config.get("core.precomposeunicode")) ? [path, composed] : [path];
+  return settings.precomposeUnicode ? [path, composed] : [path];
 }
 
 const fileIn = Effect.fnUntraced(function* (opened: Opened, { tree }: CommitNode) {
@@ -178,11 +184,11 @@ const readFrom = Effect.fnUntraced(function* (opened: Opened, id: ObjectId) {
   const { content } = yield* opened.graph.read(entry.id);
   const { text, bom } = yield* decode(content);
   const attributes = yield* attributesFor(opened);
-  const lineEnds = lineEndsOf(text, attributes, opened.config);
+  const lineEnds = lineEndsOf(text, attributes, opened.settings);
   return { text, bom, lineEnds, commit: yield* commit.described, named: id };
 });
 
-const attributesFor = Effect.fnUntraced(function* ({ directories, path, git, config }: Opened) {
+const attributesFor = Effect.fnUntraced(function* ({ directories, path, git, settings }: Opened) {
   const files = yield* Effect.forEach(directories, (handle, depth) =>
     Effect.map(readFile(handle, ".gitattributes"), (text = "") => ({
       directory: path.slice(0, depth).join("/"),
@@ -190,18 +196,28 @@ const attributesFor = Effect.fnUntraced(function* ({ directories, path, git, con
     })),
   );
   const own = { directory: "", text: (yield* readFile(git, "info/attributes")) ?? "" };
-  return attributesOf(path.join("/"), [...files, own], isTrue(config.get("core.ignorecase")));
+  return attributesOf(path.join("/"), [...files, own], settings.ignoreCase);
 });
+
+function digest(parts: readonly string[]) {
+  return Effect.promise(() => sha1(new TextEncoder().encode(JSON.stringify(parts))));
+}
 
 const historyFrom = Effect.fnUntraced(function* (opened: Opened, start: CommitNode) {
   const { graph, histories, git, path } = opened;
-  const known = histories.get(start.id);
+  const cut = (yield* readFile(git, "shallow")) ?? "";
+  const key = yield* digest([opened.key, start.id, cut]);
+  const known = histories.get(key);
   if (known) return known;
-  const shallow = new Set(((yield* readFile(git, "shallow")) ?? "").split("\n"));
   const inStart = yield* fileIn(opened, start);
-  const history = new History(start, { graph, path: inStart?.path ?? path, shallow });
+  const history = new History(start, {
+    key,
+    graph,
+    path: inStart?.path ?? path,
+    shallow: new Set(cut.split("\n")),
+  });
   const [oldest] = histories.keys();
   if (histories.size >= MAX_HISTORIES && oldest !== undefined) histories.delete(oldest);
-  histories.set(start.id, history);
+  histories.set(key, history);
   return history;
 });

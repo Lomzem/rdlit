@@ -2,8 +2,8 @@ import { NoBase, type Reason } from "../errors.ts";
 
 export const GITDIR = "/git";
 
-const PACKS = `${GITDIR}/objects/pack`;
 const MAX_PACK = 2 ** 30;
+const ATTEMPTS = 6;
 const CHECKSUM = 20;
 const PACK_INDEX_V2 = "ff744f6300000002";
 
@@ -12,9 +12,32 @@ const CODES: Readonly<Record<string, string>> = {
   NotFoundError: "ENOENT",
   TypeMismatchError: "ENOTDIR",
 };
+const REASONS: Readonly<Record<string, Reason>> = {
+  NotAllowedError: "permission-denied",
+  // Chromium gives these when the operating system refuses.
+  NotReadableError: "unreadable",
+  NoModificationAllowedError: "unreadable",
+  ObjectTooLargeError: "too-large",
+};
 
-export function nameOf(cause: unknown) {
+function nameOf(cause: unknown) {
   return cause instanceof Error || cause instanceof DOMException ? cause.name : "";
+}
+
+/** What a failed file operation or library call says about the repository. */
+export function noBaseOf(cause: unknown, others: Readonly<Record<string, Reason>>, rest: Reason) {
+  if (cause instanceof NoBase) return cause;
+  const name = nameOf(cause);
+  return new NoBase({ reason: REASONS[name] ?? others[name] ?? rest });
+}
+
+/** Nothing is there, or something of another kind, or no file can have this name. */
+export function isMissing(cause: unknown) {
+  return /^(?:NotFound|TypeMismatch|Type)Error$/u.test(nameOf(cause));
+}
+
+function orMissing(cause: unknown) {
+  return isMissing(cause) ? undefined : Promise.reject(cause);
 }
 
 function withCode(cause: unknown): Promise<never> {
@@ -30,6 +53,53 @@ function readOnly() {
   return refuse("failed");
 }
 
+function stateOf({ size, lastModified }: File) {
+  return `${size} ${lastModified}`;
+}
+
+/** Git replaces files while we read. The browser then refuses the old file, so it reads again. */
+export async function contentOf(directory: FileSystemDirectoryHandle, name: string, limit: number) {
+  const states = new Set<string>();
+  for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
+    const file = await (await directory.getFileHandle(name)).getFile();
+    if (file.size > limit) return refuse("too-large");
+    const content = await file.arrayBuffer().catch((cause: unknown) => {
+      const replaced = isMissing(cause) || nameOf(cause) === "NotReadableError";
+      return replaced ? undefined : Promise.reject(cause);
+    });
+    if (content) return content;
+    states.add(stateOf(file));
+  }
+  return refuse(states.size === 1 ? "unreadable" : "changed");
+}
+
+async function sightOf(handle: FileSystemDirectoryHandle | FileSystemFileHandle) {
+  if (handle.kind === "directory") return handle.name;
+  const file = await handle.getFile().catch(orMissing);
+  return file && `${handle.name} ${stateOf(file)}`;
+}
+
+/**
+ * What is where the object with this hash can be, or undefined if it changed during the look. Two
+ * equal looks mean that no repack came between them, also when a new pack has the name of an old
+ * one.
+ */
+export async function placesOf(git: FileSystemDirectoryHandle, id: string) {
+  const objects = await git.getDirectoryHandle("objects");
+  const sights: string[] = [];
+  for (const name of [id.slice(0, 2), "pack"]) {
+    const directory = await objects.getDirectoryHandle(name).catch(orMissing);
+    const handles = directory ? await Array.fromAsync(directory.values()) : [];
+    const seen = await Promise.all(handles.map(sightOf));
+    for (const sight of seen) {
+      if (sight === undefined) return undefined;
+      sights.push(`${name}/${sight}`);
+    }
+  }
+  // Chromium lists the same directory in another order each time.
+  return sights.toSorted((one, other) => (one < other ? -1 : 1)).join("\n");
+}
+
 export async function sha1(content: BufferSource) {
   return new Uint8Array(await crypto.subtle.digest("SHA-1", content)).toHex();
 }
@@ -37,9 +107,9 @@ export async function sha1(content: BufferSource) {
 /** The library trusts an index, so a damaged one could hide or swap an object. */
 async function checkIndex(index: ArrayBuffer) {
   const bytes = new Uint8Array(index);
-  if (bytes.subarray(0, 8).toHex() !== PACK_INDEX_V2) return refuse("unsupported-format");
   const checksum = bytes.subarray(-CHECKSUM).toHex();
   if ((await sha1(bytes.subarray(0, -CHECKSUM))) !== checksum) return refuse("damaged");
+  if (bytes.subarray(0, 8).toHex() !== PACK_INDEX_V2) return refuse("unsupported-format");
   return index;
 }
 
@@ -70,12 +140,6 @@ export class View {
     },
   };
 
-  /** The packs at the last look, or now if there was none. */
-  async packs() {
-    const names = this.#names.get(PACKS) ?? (await this.#list(PACKS).catch(() => new Set("")));
-    return [...names].toSorted().join("\n");
-  }
-
   async #directory(path: string): Promise<FileSystemDirectoryHandle> {
     const known = this.#directories.get(path);
     if (known) return known;
@@ -104,10 +168,8 @@ export class View {
   async #read(path: string) {
     const end = path.lastIndexOf("/");
     const directory = await this.#directory(path.slice(GITDIR.length, end));
-    const file = await (await directory.getFileHandle(path.slice(end + 1))).getFile();
-    if (file.size > MAX_PACK) return refuse("too-large");
     // The library copies a Uint8Array, but not an ArrayBuffer.
-    const content = await file.arrayBuffer();
+    const content = await contentOf(directory, path.slice(end + 1), MAX_PACK);
     return path.endsWith(".idx") ? checkIndex(content) : content;
   }
 }

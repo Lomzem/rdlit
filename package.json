@@ -22,7 +22,7 @@
     "lint:design": "eslint src --max-warnings 0",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
-    "test:unit": "bun test src scripts tools",
+    "test:unit": "bun test --parallel=4 src scripts tools",
     "test:browser": "playwright test",
     "test:format": "bun run build:format && playwright test -c tests/format/playwright.config.ts",
     "build:format": "vite build -c tests/format/vite.config.ts && bun scripts/check-workers.ts .svelte-kit/format-site",

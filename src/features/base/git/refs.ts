@@ -1,56 +1,98 @@
 import { Effect } from "effect";
 import { NoBase } from "../errors.ts";
-import { nameOf } from "./files.ts";
 import { ObjectId } from "../protocol.ts";
+import { contentOf, isMissing, noBaseOf } from "./files.ts";
 
 const MAX_DEPTH = 5;
-const ATTEMPTS = 6;
-const HASH = /^[0-9a-f]{40}$/u;
-const PACKED = /^([0-9a-f]{40}) (\S.*)$/gmu;
+const MAX_TEXT = 128 * 2 ** 20;
+const HEADER = "# pack-refs with: ";
+const PACKED = /^([0-9a-f]{40}) (.+)$/iu;
+const PEELED = /^\^[0-9a-f]{40}$/iu;
+const MAX_LOOSE = 4096;
+const LOOSE = /^(?:ref:[ \t\r\n]*(.*[^ \t\r\n])|([0-9a-fA-F]{40})(?:[ \t\r\n].*)?)[ \t\r\n]*$/su;
+/** https://git-scm.com/docs/git-check-ref-format */
+const REF_NAME =
+  /^refs\/(?!.*(?:\.\.|@\{|\/\/|\/\.|\.lock(?:\/|$)))(?![.\/])[^[\p{Cc}&&\p{ASCII}] ~^:?*\[\\]+(?<![.\/])$/sv;
 
-function noBaseOf(cause: unknown) {
-  if (nameOf(cause) === "NotAllowedError") return new NoBase({ reason: "permission-denied" });
-  return new NoBase({ reason: "failed" });
+/** Git refuses a damaged file too, although another place can still hold an older value. */
+function accepted<A>(parsed: A | undefined) {
+  return parsed === undefined
+    ? Effect.fail(new NoBase({ reason: "damaged" }))
+    : Effect.succeed(parsed);
 }
 
-function isMissing(cause: unknown) {
-  return /^(?:NotFound|TypeMismatch|Type)Error$/u.test(nameOf(cause));
+function refFailure(cause: unknown) {
+  return noBaseOf(cause, {}, "failed");
 }
 
-/** The text of a file, or undefined if there is none. Git replaces small files while we read. */
-export function readFile(directory: FileSystemDirectoryHandle, path: string) {
+async function textAt(directory: FileSystemDirectoryHandle, path: string) {
+  const names = path.split("/");
+  let parent = directory;
   const read = async () => {
-    const names = path.split("/");
-    let parent = directory;
     for (const name of names.slice(0, -1)) parent = await parent.getDirectoryHandle(name);
-    const file = await (await parent.getFileHandle(names.at(-1) ?? "")).getFile();
-    return file.text().catch((cause: unknown) =>
-      // The file was there a moment ago, so this is a replacement.
-      Promise.reject(isMissing(cause) ? new DOMException(path, "NotReadableError") : cause),
-    );
+    return contentOf(parent, names.at(-1) ?? "", MAX_TEXT);
   };
-  return Effect.tryPromise({
-    try: () => read().catch((cause) => (isMissing(cause) ? undefined : Promise.reject(cause))),
-    catch: (cause) => cause,
-  }).pipe(
-    Effect.retry({
-      times: ATTEMPTS,
-      while: (cause) => nameOf(cause) === "NotReadableError",
-    }),
-    Effect.mapError((cause) =>
-      nameOf(cause) === "NotReadableError" ? new NoBase({ reason: "changed" }) : noBaseOf(cause),
-    ),
+  const content = await read().catch(async (cause: unknown) => {
+    if (!isMissing(cause)) return Promise.reject(cause);
+    // Chromium also says "not found" in a directory that it cannot read. Only a look into it tells.
+    await parent
+      .keys()
+      .next()
+      .catch((other: unknown) => (isMissing(other) ? undefined : Promise.reject(other)));
+    return undefined;
+  });
+  return content && new TextDecoder().decode(content);
+}
+
+/** The text of a file, or undefined if there is none. */
+export function readFile(directory: FileSystemDirectoryHandle, path: string) {
+  return Effect.tryPromise({ try: () => textAt(directory, path), catch: refFailure });
+}
+
+async function looseNames(parent: FileSystemDirectoryHandle, path: string): Promise<string[]> {
+  const [name = "", ...rest] = path.split("/");
+  const directory = await parent.getDirectoryHandle(name);
+  if (rest.length > 0) return looseNames(directory, rest.join("/"));
+  const names = await Array.fromAsync(directory.entries(), async ([child, { kind }]) => {
+    if (kind === "file") return [child];
+    return (await looseOrNone(directory, child)).map((inner) => `${child}/${inner}`);
+  });
+  return names.flat();
+}
+
+/** Git deletes a directory that has no more loose refs. */
+function looseOrNone(parent: FileSystemDirectoryHandle, path: string) {
+  return looseNames(parent, path).catch((cause: unknown) =>
+    isMissing(cause) ? [] : Promise.reject(cause),
   );
 }
 
-async function looseNames(git: FileSystemDirectoryHandle, prefix: string): Promise<string[]> {
-  let directory = git;
-  for (const name of prefix.split("/")) directory = await directory.getDirectoryHandle(name);
-  const names = await Array.fromAsync(directory.entries(), ([name, handle]) => {
-    if (handle.kind === "directory") return looseNames(git, `${prefix}/${name}`);
-    return name.endsWith(".lock") ? [] : [`${prefix}/${name}`];
-  });
-  return names.flat();
+/** The objects by ref, or undefined for a file that git refuses. */
+export function parsePackedRefs(text: string): ReadonlyMap<string, ObjectId> | undefined {
+  const refs = new Map<string, ObjectId>();
+  const lines = text.split("\n");
+  // Each line has an end, so a cut line is the last one here.
+  if (lines.pop() !== "") return undefined;
+  let peelable = false;
+  for (const [index, line] of lines.entries()) {
+    if (index === 0 && line.startsWith(HEADER)) continue;
+    if (peelable && PEELED.test(line)) {
+      peelable = false;
+      continue;
+    }
+    const [, id = "", name = ""] = PACKED.exec(line) ?? [];
+    if (!REF_NAME.test(name) || refs.has(name)) return undefined;
+    refs.set(name, ObjectId.make(id.toLowerCase()));
+    peelable = true;
+  }
+  return refs;
+}
+
+/** The object or the other ref that a loose ref names, or undefined for text that git refuses. */
+export function parseLooseRef(text: string) {
+  const [, target, id] = (text.length <= MAX_LOOSE && LOOSE.exec(text)) || [];
+  if (id !== undefined) return { id: ObjectId.make(id.toLowerCase()) };
+  return target !== undefined && REF_NAME.test(target) ? { target } : undefined;
 }
 
 export class Refs {
@@ -64,29 +106,25 @@ export class Refs {
   readonly list = Effect.fnUntraced({ self: this }, function* (this: Refs, prefix: string) {
     // Git packs a ref before it deletes the loose file, so this order never loses one.
     const loose = yield* Effect.tryPromise({
-      try: () =>
-        looseNames(this.#git, prefix).catch((cause: unknown) =>
-          isMissing(cause) ? [] : Promise.reject(cause),
-        ),
-      catch: noBaseOf,
+      try: () => looseOrNone(this.#git, prefix),
+      catch: refFailure,
     });
+    const names = loose.map((name) => `${prefix}/${name}`).filter((name) => REF_NAME.test(name));
     const packed = [...(yield* this.#packed).keys()].filter((name) =>
       name.startsWith(`${prefix}/`),
     );
-    return [...new Set([...loose, ...packed])].toSorted();
+    return [...new Set([...names, ...packed])].toSorted();
   });
 
-  /** The object of a ref, or undefined for a ref without one. */
+  /** The object of `HEAD` or of a full name, or undefined for a ref without one. */
   readonly resolve = Effect.fnUntraced({ self: this }, function* (this: Refs, name: string) {
+    if (name !== "HEAD" && !REF_NAME.test(name)) return undefined;
     let ref = name;
     for (let depth = 0; depth < MAX_DEPTH; depth += 1) {
       const loose = yield* readFile(this.#git, ref);
-      const text = loose === undefined ? (yield* this.#packed).get(ref) : loose.trimEnd();
-      if (text === undefined) return undefined;
-      if (HASH.test(text)) return ObjectId.make(text);
-      const target = /^ref:\s*(refs\/.+)$/u.exec(text)?.[1];
-      // Git refuses an empty or damaged ref. An older packed value would be a wrong version.
-      if (target === undefined) return yield* new NoBase({ reason: "damaged" });
+      if (loose === undefined) return (yield* this.#packed).get(ref);
+      const { id, target } = yield* accepted(parseLooseRef(loose));
+      if (target === undefined) return id;
       ref = target;
     }
     return yield* new NoBase({ reason: "damaged" });
@@ -94,17 +132,15 @@ export class Refs {
 
   /** The branch of `HEAD`, or undefined when `HEAD` is detached. */
   get branch() {
-    return Effect.map(
-      readFile(this.#git, "HEAD"),
-      (head) => /^ref:\s*(refs\/heads\/.+?)\s*$/u.exec(head ?? "")?.[1],
-    );
+    return Effect.gen({ self: this }, function* () {
+      const { target } = yield* accepted(parseLooseRef((yield* readFile(this.#git, "HEAD")) ?? ""));
+      return target?.startsWith("refs/heads/") ? target : undefined;
+    });
   }
 
   get #packed() {
-    return Effect.map(
-      readFile(this.#git, "packed-refs"),
-      (text = "") =>
-        new Map(Array.from(text.matchAll(PACKED), ([, id = "", name = ""]) => [name, id])),
+    return Effect.flatMap(readFile(this.#git, "packed-refs"), (text = "") =>
+      accepted(parsePackedRefs(text)),
     );
   }
 }

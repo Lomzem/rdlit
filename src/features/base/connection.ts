@@ -1,6 +1,6 @@
 import { Effect, Schema } from "effect";
 import { NoBase, type Reason } from "./errors.ts";
-import { Reply, type Request } from "./protocol.ts";
+import { Reply, type Call, type Request } from "./protocol.ts";
 
 type Answer = typeof Reply.Type.result;
 
@@ -20,9 +20,14 @@ export class Connection {
   ask<A, I>(request: Request, answer: Schema.Codec<A, I>): Effect.Effect<A, NoBase> {
     return Effect.callback<Answer>((resume) => {
       const id = (this.#lastId += 1);
+      const worker = this.#started;
+      const send = (call: Call) => worker.postMessage(call);
       this.#waiting.set(id, (given) => resume(Effect.succeed(given)));
-      this.#started.postMessage({ id, request });
-      return Effect.sync(() => this.#waiting.delete(id));
+      send({ id, request });
+      return Effect.sync(() => {
+        this.#waiting.delete(id);
+        send({ id, request: { kind: "cancel" } });
+      });
     }).pipe(
       Effect.flatMap((given) =>
         "reason" in given
@@ -51,9 +56,12 @@ export class Connection {
       this.#waiting.get(id)?.(result);
       this.#waiting.delete(id);
     });
-    worker.addEventListener("error", () => {
+    const fail = () => {
       if (this.#worker === worker) this.close();
-    });
+    };
+    worker.addEventListener("error", fail);
+    // An answer did not arrive, and nothing tells to which question it belonged.
+    worker.addEventListener("messageerror", fail);
     worker.postMessage({ folder: this.#folder, file: this.#file });
     this.#worker = worker;
     return worker;
@@ -63,7 +71,7 @@ export class Connection {
   #exact(reason: Reason): Effect.Effect<Reason> {
     if (reason !== "permission-denied") return Effect.succeed(reason);
     return Effect.map(permissionOf(this.#folder), (state) =>
-      state === "denied" ? "permission-denied" : "permission-prompt",
+      state === "prompt" ? "permission-prompt" : "permission-denied",
     );
   }
 }

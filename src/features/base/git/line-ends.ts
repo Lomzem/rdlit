@@ -1,30 +1,28 @@
 import type { LineEnds } from "../text.ts";
-import type { attributesOf } from "./attributes.ts";
-import { isTrue, type Config } from "./config.ts";
+import type { Attributes } from "./attributes.ts";
+import type { Settings } from "./config.ts";
 
-function autoCrlf(config: Config) {
-  const value = config.get("core.autocrlf");
-  if (value !== undefined) return value.toLowerCase() === "input" || isTrue(value);
-  return undefined;
-}
+const TEXT = new Set<unknown>([true, false, "input", "auto"]);
+const EOL = new Set<unknown>(["lf", "crlf"]);
 
 /** https://git-scm.com/docs/gitattributes#_text */
 export function lineEndsOf(
   text: string,
-  attributes: ReturnType<typeof attributesOf>,
-  config: Config,
+  attributes: Attributes,
+  { autoCrlf, elsewhere }: Settings,
 ): LineEnds {
-  const known = [attributes.get("text"), attributes.get("crlf")].find(
-    (value) => typeof value === "boolean" || value === "input" || value === "auto",
-  );
+  // Git converts the working file, but not the committed text, so the two always differ.
+  if (text.includes("\r\n")) return "compared";
+  const own = attributes.get("text");
+  // `text` wins over all that another file can say.
+  if (elsewhere && !TEXT.has(own)) return "unsettled";
+  const known = [own, attributes.get("crlf")].find((value) => TEXT.has(value));
   if (known === false) return "compared";
-  const eol = attributes.get("eol");
   if (known === true || known === "input") return "ignored";
-  if (known === undefined && (eol === "lf" || eol === "crlf")) return "ignored";
-  // Git converts automatically only what looks like text and has no CRLF in the repository yet.
+  if (known === undefined && EOL.has(attributes.get("eol"))) return "ignored";
+  // Git converts automatically only what looks like text.
   if (/\r|\0/u.test(text)) return "compared";
   if (known === "auto") return "ignored";
-  const auto = autoCrlf(config);
-  if (auto === undefined) return "unsettled";
-  return auto ? "ignored" : "compared";
+  if (autoCrlf === undefined) return "unsettled";
+  return autoCrlf ? "ignored" : "compared";
 }

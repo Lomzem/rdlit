@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import { NoBase, type Reason } from "../errors.ts";
-import { nameOf } from "./files.ts";
+import { noBaseOf } from "./files.ts";
 
 export interface Location {
   readonly git: FileSystemDirectoryHandle;
@@ -12,11 +12,12 @@ export interface Location {
 
 const REASONS: Readonly<Record<string, Reason>> = {
   NotFoundError: "folder-missing",
-  NotAllowedError: "permission-denied",
+  // `.git` is a file that points to a directory elsewhere.
+  TypeMismatchError: "linked",
 };
 
-function noBaseOf(cause: unknown) {
-  return new NoBase({ reason: REASONS[nameOf(cause)] ?? "failed" });
+function folderFailure(cause: unknown) {
+  return noBaseOf(cause, REASONS, "failed");
 }
 
 async function gitOf(directory: FileSystemDirectoryHandle) {
@@ -27,14 +28,11 @@ async function gitOf(directory: FileSystemDirectoryHandle) {
 }
 
 function lookIn(directory: FileSystemDirectoryHandle) {
-  return Effect.tryPromise({ try: () => gitOf(directory), catch: (cause) => cause }).pipe(
-    Effect.catch((cause) => {
-      const name = nameOf(cause);
-      if (name === "NotFoundError") return Effect.undefined;
-      // `.git` is a file that points to a directory elsewhere.
-      if (name === "TypeMismatchError") return Effect.fail(new NoBase({ reason: "linked" }));
-      return Effect.fail(noBaseOf(cause));
-    }),
+  return Effect.tryPromise({ try: () => gitOf(directory), catch: folderFailure }).pipe(
+    Effect.catchIf(
+      ({ reason }) => reason === "folder-missing",
+      () => Effect.undefined,
+    ),
   );
 }
 
@@ -51,11 +49,11 @@ export const locate = Effect.fnUntraced(function* (
   folder: FileSystemDirectoryHandle,
   file: FileSystemFileHandle,
 ) {
-  const names = yield* Effect.tryPromise({ try: () => folder.resolve(file), catch: noBaseOf });
+  const names = yield* Effect.tryPromise({ try: () => folder.resolve(file), catch: folderFailure });
   if (names === null) return yield* new NoBase({ reason: "file-outside" });
   const all = yield* Effect.tryPromise({
     try: () => directoriesTo(folder, names.slice(0, -1)),
-    catch: noBaseOf,
+    catch: folderFailure,
   });
   for (let depth = all.length - 1; depth >= 0; depth -= 1) {
     const [root, ...inner] = all.slice(depth);

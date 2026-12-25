@@ -1,22 +1,25 @@
-import { Effect, type Scope } from "effect";
+import { Effect, Exit, Scope } from "effect";
 import { Connection, permissionOf } from "./connection.ts";
 import { Cancelled, NoBase } from "./errors.ts";
 import { folders } from "./folders.ts";
 import { Committed, ObjectId, Part, Versions, type Commit, type Version } from "./protocol.ts";
 import type { Base } from "./text.ts";
 
-/** A committed text. `git show <commit>:<path>` gives the same bytes. */
+/** A committed text. `git show <commit>:<path>` gives the same bytes, with the byte order mark. */
 export interface CommittedBase extends Base {
   readonly version: Version;
   readonly commit: Commit;
-  /** What `version` named at the time of the read. */
-  readonly named: ObjectId;
+  /** For `isCurrent` only. */
+  readonly named: unknown;
 }
 
 export interface HistoryPart {
   /** The newest first. A part takes at most about 200 ms, so it can also be empty. */
   readonly commits: readonly Commit[];
-  /** The next part, or undefined at the end of the history. */
+  /**
+   * The next part, or undefined at the end of the history. It fails with `changed` if git changed
+   * the history itself, for example with `git replace`. Then start again with the first part.
+   */
   readonly more: Effect.Effect<HistoryPart, NoBase> | undefined;
 }
 
@@ -47,13 +50,19 @@ const GONE = new Set(["unknown-version", "no-commits"]);
 function historyAfter(
   connection: Connection,
   version: Version,
-  skip: number,
+  after?: { readonly key: string; readonly skip: number },
 ): Effect.Effect<HistoryPart, NoBase> {
   return Effect.map(
-    connection.ask({ kind: "history", version, skip }, Part),
-    ({ start, commits, ended }) => ({
+    connection.ask({ kind: "history", version, after }, Part),
+    ({ start, key, commits, ended }) => ({
       commits,
-      more: ended ? undefined : historyAfter(connection, { commit: start }, skip + commits.length),
+      more: ended
+        ? undefined
+        : historyAfter(
+            connection,
+            { commit: start },
+            { key, skip: (after?.skip ?? 0) + commits.length },
+          ),
     }),
   );
 }
@@ -89,7 +98,7 @@ const open = Effect.fnUntraced(function* (
         ...read,
         version,
       })),
-    history: (version) => historyAfter(connection, version, 0),
+    history: (version) => historyAfter(connection, version),
     isCurrent: ({ version, named }) =>
       "commit" in version
         ? Effect.succeed(true)
@@ -125,10 +134,14 @@ export const chooseRepository = Effect.fnUntraced(function* (
 ): Effect.fn.Return<Repository, NoBase | Cancelled, Scope.Scope> {
   if (!canChooseRepository) return yield* new NoBase({ reason: "unsupported-browser" });
   const folder = yield* pick(file);
-  const repository = yield* open(folder, file);
-  yield* repository.versions;
-  yield* folders.keep(folder);
-  return repository;
+  // The Worker of a refused folder ends now, and not with the scope of the caller.
+  const own = yield* Scope.fork(yield* Effect.scope);
+  return yield* open(folder, file).pipe(
+    Effect.tap(({ versions }) => versions),
+    Effect.tap(() => folders.keep(folder)),
+    Scope.provide(own),
+    Effect.onExit((exit) => (Exit.isFailure(exit) ? Scope.close(own, exit) : Effect.void)),
+  );
 });
 
 /**

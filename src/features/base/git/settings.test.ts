@@ -1,9 +1,11 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
-import { Git, randomFrom, scratch } from "../../../../tests/base/git.ts";
+import { Git, harm, randomFrom, scratch } from "../../../../tests/base/git.ts";
 import { attributesOf } from "./attributes.ts";
-import { parseConfig } from "./config.ts";
+import { parseConfig, settingsOf } from "./config.ts";
 import { lineEndsOf } from "./line-ends.ts";
+
+const seed = Number(process.env.SEED ?? 1);
 
 let git: Git;
 beforeAll(() => {
@@ -11,32 +13,76 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(git.directory, { recursive: true }));
 
-test("reads settings as git does", () => {
-  const text = [
-    "[core]",
-    "\tautocrlf = input ; the comment",
-    'eol= "l\\"f # kept" # dropped',
-    "bare",
-    "[Extensions] objectFormat = sha1",
-    '[branch "Fix/\\"a\\"-B"] merge = one \\',
-    "  two   ",
-    '[include]\n path = "../a b"',
-    "[core] AutoCRLF = false",
-    'mixed = a  "b  "  c  ',
-    "[a.B]\nx=",
-    "tab = a\\tb\\\\n",
-  ].join("\n");
+/** The settings that git reads from the text, or undefined if it refuses the text. */
+function settingsInGit(text: string | Buffer) {
   git.write("settings", text);
-  const expected = new Map<string, string>();
-  for (const entry of git.run("config", "-z", "-f", "settings", "--list").split("\0")) {
+  const { status, stdout } = git.try(["config", "-z", "-f", "settings", "--list"]);
+  if (status !== 0) return undefined;
+  const settings = new Map<string, string>();
+  for (const entry of stdout.toString().split("\0")) {
     if (entry === "") continue;
     const [name = "", value] = entry.split(/\n(.*)/su);
-    expected.set(name, value ?? "true");
+    settings.set(name, value ?? "true");
   }
-  expect(new Map(parseConfig(text))).toEqual(expected);
-  const windows = parseConfig(text.replaceAll("\n", "\r\n"));
-  expect(windows.get("core.autocrlf")).toBe("false");
-});
+  return settings;
+}
+
+const CONFIG = [
+  "[core]",
+  "\tautocrlf = input ; the comment",
+  'eol= "l\\"f # kept" # dropped',
+  "bare",
+  "[Extensions] objectFormat = sha1",
+  '[branch "Fix/\\"a\\"-B"] merge = one \\',
+  "  two   ",
+  '[include]\n path = "../a b"',
+  "[core] AutoCRLF = false",
+  'mixed = a  "b  "  c  ',
+  "[a.B]\nx=",
+  "tab = a\\tb\\\\n",
+].join("\n");
+const CONFIG_PIECES = [
+  "[core]",
+  '[a "b"]',
+  "\n",
+  "\n",
+  "\r\n",
+  "x",
+  "x=",
+  " ",
+  "\t",
+  "\r",
+  '"',
+  "\\",
+  "\\n",
+  ";",
+  "#",
+  "[",
+  "]",
+  "-",
+  "1",
+  ".",
+] as const;
+
+test("reads or refuses settings as git does", () => {
+  const random = randomFrom(seed);
+  for (const text of [CONFIG, `\uFEFF${CONFIG.replaceAll("\n", "\r\n")}`]) {
+    expect(parseConfig(text)).toEqual(settingsInGit(text));
+  }
+  let refused = 0;
+  for (let round = 0; round < Number(process.env.ROUNDS ?? 300); round += 1) {
+    const pieces = Array.from({ length: 1 + random.below(12) }, () => random.pick(CONFIG_PIECES));
+    const bytes =
+      round % 2 === 0 ? Buffer.from(pieces.join("")) : harm(Buffer.from(CONFIG), random);
+    // Git reads a value up to this byte, and nothing healthy has one.
+    if (bytes.includes(0)) continue;
+    const text = bytes.toString();
+    const given = parseConfig(text);
+    expect(given, JSON.stringify(text)).toEqual(settingsInGit(bytes));
+    if (given === undefined) refused += 1;
+  }
+  expect(refused).toBeGreaterThan(20);
+}, 30_000);
 
 const PIECES = [
   "*",
@@ -52,6 +98,18 @@ const PIECES = [
   "[ab]",
   "[!a]",
   "[[:alpha:]]",
+  "[^[:upper:]-]",
+  "[z-ab]",
+  "[z-a]",
+  "[a-b-c]",
+  "[]a]",
+  "[\\]a]",
+  "[A-C]",
+  "[[:toString:]]",
+  "[[:a]",
+  "[",
+  "]",
+  "\\",
   "\\*",
   "A",
 ] as const;
@@ -64,7 +122,19 @@ const PATHS = [
   "ab/a*.rdl",
   "a/A.rdl",
 ] as const;
-const STATES = ["t", "-t", "!t", "t=one", "m", "-m", "t=two m"] as const;
+const STATES = [
+  "t",
+  "-t",
+  "!t",
+  "t=one",
+  "m",
+  "-m",
+  "t=two m",
+  "-t=one",
+  "t a/b",
+  "t builtin_a",
+  "t --a",
+] as const;
 
 const NAMES = new Map<unknown, string>([
   [true, "set"],
@@ -72,14 +142,14 @@ const NAMES = new Map<unknown, string>([
 ]);
 
 test("matches attributes as git does", () => {
-  const { below, pick } = randomFrom(Number(process.env.SEED ?? 1));
+  const { below, pick } = randomFrom(seed);
   const line = () => {
     const pattern = Array.from({ length: 1 + below(5) }, () => pick(PIECES)).join("");
     return `${below(6) === 0 ? `"${pattern.replaceAll("\\", "\\\\")}"` : pattern} ${pick(STATES)}`;
   };
   const lines = () => Array.from({ length: below(4) }, line).join(pick(["\n", "\r\n"]));
   let matched = 0;
-  for (let round = 0; round < Number(process.env.ROUNDS ?? 80); round += 1) {
+  for (let round = 0; round < Number(process.env.ROUNDS ?? 200); round += 1) {
     const path = pick(PATHS);
     const ignoreCase = below(4) === 0;
     const directories = path.split("/").slice(0, -1);
@@ -105,6 +175,25 @@ test("matches attributes as git does", () => {
   expect(matched).toBeGreaterThan(10);
 }, 60_000);
 
+test("leaves out a line that is too long for git", () => {
+  for (const length of [2047, 2048]) {
+    const text = "*.rdl t=".padEnd(length, "x");
+    git.write(".gitattributes", text);
+    const inGit = git.run("check-attr", "t", "--", "a.rdl").endsWith("unspecified");
+    const attributes = attributesOf("a.rdl", [{ directory: "", text }], false);
+    expect(attributes.has("t"), String(length)).toBe(!inGit);
+    expect(inGit).toBe(length === 2048);
+  }
+});
+
+test("matches a hostile pattern in the time of a healthy one", () => {
+  const path = "a".repeat(2000);
+  const text = `${"*a".repeat(400)}b t`;
+  const start = performance.now();
+  expect(attributesOf(path, [{ directory: "", text }], false).has("t")).toBe(false);
+  expect(performance.now() - start).toBeLessThan(5000);
+});
+
 const ATTRIBUTES = [
   "",
   "text",
@@ -125,42 +214,64 @@ const ATTRIBUTES = [
   "crlf=auto",
   "eol=other",
 ] as const;
-const USER_SETTINGS = ["true", "false"] as const;
+/** What the browser can see, and all that it can mean for one user or another. */
+const LOCAL = [
+  { config: "", settings: [["core.autocrlf=true"], ["core.autocrlf=false"]] },
+  { config: "[core]\nautocrlf=true", settings: [["core.autocrlf=true"]] },
+  { config: "[core]\nautocrlf=false", settings: [["core.autocrlf=false"]] },
+  {
+    config: "[core]\nautocrlf=false\nattributesFile=hidden",
+    settings: ["", "text", "-text", "crlf", "-crlf"].map((attributes) => [
+      "core.autocrlf=false",
+      `core.attributesFile=hidden ${attributes}`,
+    ]),
+  },
+  {
+    config: "[core]\nautocrlf=true\n[include]\npath=hidden",
+    settings: [
+      ["core.autocrlf=true"],
+      ["core.autocrlf=false"],
+      ["core.attributesFile=hidden text"],
+      ["core.attributesFile=hidden -text"],
+    ],
+  },
+] as const;
 
 /** Whether git shows a change when only the line ends of the working file differ. */
-function gitShowsChange(settings: readonly string[]) {
+function gitShowsChange(blob: string, settings: readonly string[]) {
   // This makes git compare the content again, because the index forgets the time of the file.
-  git.run("update-index", "--cacheinfo", `100644,${git.run("rev-parse", "HEAD:f.rdl")},f.rdl`);
-  return git.try([...settings, "diff", "--quiet", "--", "f.rdl"]).status === 1;
-}
-
-/** What git does with this setting of the repository, for each setting that the user can have. */
-function shownFor(local: string | undefined) {
-  const users = local === undefined ? USER_SETTINGS : [local];
-  const shown = new Set(users.map((user) => gitShowsChange(["-c", `core.autocrlf=${user}`])));
-  if (shown.size > 1) return "unsettled";
-  return shown.has(true) ? "compared" : "ignored";
+  git.run("update-index", "--cacheinfo", `100644,${blob},f.rdl`);
+  const options = settings.flatMap((setting) => ["-c", setting]);
+  return git.try([...options, "diff", "--quiet", "--", "f.rdl"]).status === 1;
 }
 
 const COMMITTED = ["a\nb\n", "a\r\nb\n", "a\rb\n"];
-const CASES = ATTRIBUTES.flatMap((attributes) =>
-  [undefined, "true", "false"].map((local) => ({ attributes, local })),
-);
 
 test.each(COMMITTED)(
   "knows when git ignores a line end: %j",
   (committed) => {
     git.run("clean", "-fdxq");
+    for (const attributes of ["", "text", "-text", "crlf", "-crlf"]) {
+      git.write(`hidden ${attributes}`, `*.rdl ${attributes}`);
+    }
     git.commit({ "f.rdl": committed });
+    const blob = git.run("rev-parse", "HEAD:f.rdl");
     git.write("f.rdl", committed.replaceAll(/\r?\n/gu, "\r\n"));
-    for (const { attributes, local } of CASES) {
+    for (const attributes of ATTRIBUTES) {
       git.write(".gitattributes", `*.rdl ${attributes}`);
-      const config = parseConfig(local === undefined ? "" : `[core]\nautocrlf=${local}`);
       const files = [{ directory: "", text: `*.rdl ${attributes}` }];
-      const lineEnds = lineEndsOf(committed, attributesOf("f.rdl", files), config);
-      // With CRLF in the repository, git converts the working file but not the committed text.
-      if (committed.includes("\r\n") && lineEnds === "ignored") continue;
-      expect(lineEnds, JSON.stringify({ attributes, local })).toBe(shownFor(local));
+      for (const { config, settings } of LOCAL) {
+        const shown = new Set(settings.map((options) => gitShowsChange(blob, options)));
+        const same = shown.has(true) ? "compared" : "ignored";
+        const expected = shown.size > 1 ? "unsettled" : same;
+        const known = settingsOf(parseConfig(config) ?? new Map());
+        expect(known).toBeObject();
+        if (typeof known === "string") continue;
+        const given = lineEndsOf(committed, attributesOf("f.rdl", files, false), known);
+        // Another file can still say more than these examples do.
+        const careful = known.elsewhere && given === "unsettled";
+        if (!careful) expect(given, JSON.stringify({ attributes, config })).toBe(expected);
+      }
     }
   },
   60_000,

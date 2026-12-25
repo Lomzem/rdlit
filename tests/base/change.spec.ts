@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { join } from "node:path";
-import { expect, type Page } from "@playwright/test";
+import { expect, type Page, type Worker as PageWorker } from "@playwright/test";
 import { choose, test } from "./fixture.ts";
 import { Git } from "./git.ts";
 
@@ -117,24 +117,79 @@ test("reads a version of that moment while git commits and repacks", async ({ pa
   expect(texts.length).toBeGreaterThan(reads.length * 0.9);
 });
 
-test("answers again after the Worker crashed", async ({ page, disk }) => {
-  Git.init(join(disk, "repository")).commit({ [FILE]: "text" });
+const FAILURES: Readonly<Record<string, (page: Page, worker: PageWorker) => Promise<void>>> = {
+  "the Worker crashed": (_, worker) =>
+    worker.evaluate(() => {
+      setTimeout(() => {
+        throw new Error("crash");
+      });
+    }),
+  "a question did not arrive": (_, worker) =>
+    worker.evaluate(() => {
+      setTimeout(() => self.dispatchEvent(new MessageEvent("messageerror")));
+    }),
+  "an answer did not arrive": (page) =>
+    page.evaluate(() => {
+      started.dispatchEvent(new MessageEvent("messageerror"));
+    }),
+};
+
+for (const [failure, fail] of Object.entries(FAILURES)) {
+  test(`answers again after ${failure}`, async ({ page, disk }) => {
+    Git.init(join(disk, "repository")).commit({ [FILE]: "text" });
+    await page.evaluate(() => {
+      globalThis.Worker = class extends Worker {
+        constructor(...options: ConstructorParameters<typeof Worker>) {
+          super(...options);
+          globalThis.started = this;
+        }
+      };
+    });
+    expect(await choose(page, disk, `repository/${FILE}`)).toBeUndefined();
+    const [worker] = page.workers();
+    if (!worker) throw new Error("There is no Worker");
+    await worker.evaluate(() => {
+      crypto.subtle.digest = () => new Promise(() => {});
+    });
+    await page.evaluate(() => {
+      running = [repository.read(), repository.history()];
+    });
+    await fail(page, worker);
+    expect(await page.evaluate(() => Promise.all(running))).toEqual([
+      { reason: "failed" },
+      { reason: "failed" },
+    ]);
+    const again = await page.evaluate(() => repository.read());
+    expect(again).toMatchObject({ value: { text: "text" } });
+  });
+}
+
+test("stops the work of a request that nobody waits for", async ({ page, disk }) => {
+  const git = Git.init(join(disk, "repository"));
+  git.commit({ [FILE]: "text" });
+  for (let index = 0; index < 25; index += 1) git.commit({ other: String(index) });
   expect(await choose(page, disk, `repository/${FILE}`)).toBeUndefined();
   const [worker] = page.workers();
-  await worker?.evaluate(() => {
-    crypto.subtle.digest = () => new Promise(() => {});
+  if (!worker) throw new Error("There is no Worker");
+  await worker.evaluate(() => {
+    globalThis.checks = 0;
+    const digest = crypto.subtle.digest.bind(crypto.subtle);
+    crypto.subtle.digest = async (...options) => {
+      checks += 1;
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      return digest(...options);
+    };
   });
-  await page.evaluate(() => {
-    globalThis.running = [repository.read(), repository.history()];
+  await page.evaluate(() => repository.historyFor(60));
+  // The object that the Worker reads at that moment still arrives.
+  await page.waitForTimeout(40);
+  const checksThen = await worker.evaluate(() => checks);
+  await page.waitForTimeout(300);
+  expect(checksThen).toBeGreaterThan(0);
+  expect(await worker.evaluate(() => checks)).toBe(checksThen);
+  const ids = await page.evaluate(async () => {
+    const history = await repository.history();
+    return "value" in history ? history.value.map(({ id }) => id) : history.reason;
   });
-  await worker?.evaluate(() => {
-    setTimeout(() => {
-      throw new Error("crash");
-    });
-  });
-  expect(await page.evaluate(() => Promise.all(running))).toEqual([
-    { reason: "failed" },
-    { reason: "failed" },
-  ]);
-  expect(await page.evaluate(() => repository.read())).toMatchObject({ value: { text: "text" } });
+  expect(ids).toEqual([git.run("log", "--format=%H", "--", FILE)]);
 });

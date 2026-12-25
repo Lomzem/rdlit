@@ -1,34 +1,63 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { heapStats } from "bun:jsc";
+import { afterAll, beforeEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { rmSync } from "node:fs";
-import { Effect, Result } from "effect";
-import { Git, scratch } from "../../../../tests/base/git.ts";
-import {
-  Disk,
-  DiskDirectoryHandle,
-  DiskFileHandle,
-  snapshotOf,
-} from "../../../../tests/base/moments.ts";
+import { readFileSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { Effect } from "effect";
+import { Git, harm, randomFrom, scratch } from "../../../../tests/base/git.ts";
+import { answerTo, Disk, handlesOn, snapshotOf } from "../../../../tests/base/moments.ts";
 import type { Version } from "../protocol.ts";
+import { fromFile } from "../text.ts";
 import { Repository } from "./repository.ts";
 
 const FILE = "regs.rdl";
 const HEAD = { ref: "HEAD" };
+const ROUNDS = Number(process.env.ROUNDS ?? 150);
+const seed = Number(process.env.SEED ?? 1);
+const LIMIT = 128 * 2 ** 20;
 /** https://git-scm.com/docs/pack-format#_version_2_pack_idx_files_support_packs_larger_than_4_gib_and */
 const NAMES = 8 + 256 * 4;
 const [NAME, CRC, OFFSET, CHECKSUM] = [20, 4, 4, 20];
 
+const directory = scratch("damage");
+let count = 0;
 let git: Git;
-beforeAll(() => {
-  git = Git.init(scratch("damage"));
+beforeEach(() => {
+  git = Git.init(join(directory, String((count += 1))));
   git.commit({ [FILE]: "one" });
   git.commit({ [FILE]: "two" });
-  git.run("repack", "-adq");
-  git.run("prune-packed");
 });
-afterAll(() => rmSync(git.directory, { recursive: true }));
+afterAll(() => rmSync(directory, { recursive: true }));
 
-async function readWith(damage: (index: Buffer) => Buffer, version: Version = HEAD) {
+function openOn(disk: Disk) {
+  return new Repository(...handlesOn(disk, FILE));
+}
+
+function readFrom(disk: Disk, version: Version = HEAD) {
+  return answerTo(Effect.map(openOn(disk).read(version), ({ text }) => text));
+}
+
+function readNow(version: Version = HEAD) {
+  return readFrom(new Disk([snapshotOf(git.directory)]), version);
+}
+
+function memoryInUse() {
+  Bun.gc(true);
+  return heapStats().extraMemorySize;
+}
+
+function pathOf(id: string) {
+  return `.git/objects/${id.slice(0, 2)}/${id.slice(2)}`;
+}
+
+/** What git shows, or undefined if it refuses. */
+function shownByGit(version: string) {
+  const { status, stdout } = git.try(["show", `${version}:${FILE}`]);
+  return status === 0 ? stdout.toString() : undefined;
+}
+
+async function readWith(damage: (index: Buffer) => Buffer, version?: Version) {
+  git.run("repack", "-adq");
   const files = [...snapshotOf(git.directory)].map(
     ([path, content]) =>
       [
@@ -36,20 +65,19 @@ async function readWith(damage: (index: Buffer) => Buffer, version: Version = HE
         content && path.endsWith(".idx") ? new Uint8Array(damage(Buffer.from(content))) : content,
       ] as const,
   );
-  const disk = new Disk([new Map(files)]);
-  const repository = new Repository(
-    new DiskDirectoryHandle(disk, ""),
-    new DiskFileHandle(disk, FILE),
-  );
-  const result = await Effect.runPromise(Effect.result(repository.read(version)));
-  return Result.isSuccess(result) ? result.success.text : result.failure.reason;
+  return readFrom(new Disk([new Map(files)]), version);
 }
 
 function entryOf(index: Buffer, revision: string) {
   const name = Buffer.from(git.run("rev-parse", revision), "hex");
-  const count = index.readUInt32BE(NAMES - 4);
+  const entries = index.readUInt32BE(NAMES - 4);
   const entry = (index.indexOf(name, NAMES) - NAMES) / NAME;
-  return { name: NAMES + entry * NAME, offset: NAMES + count * (NAME + CRC) + entry * OFFSET };
+  return { name: NAMES + entry * NAME, offset: NAMES + entries * (NAME + CRC) + entry * OFFSET };
+}
+
+function withChecksum(index: Buffer) {
+  const content = index.subarray(0, -CHECKSUM);
+  return Buffer.concat([content, createHash("sha1").update(content).digest()]);
 }
 
 /** Changes one bit of the hash of the first commit. */
@@ -66,8 +94,7 @@ test("refuses another object in the place of the right one", async () => {
     const offset = index.readUInt32BE(one?.offset);
     index.copy(index, one?.offset, two?.offset, (two?.offset ?? 0) + OFFSET);
     index.writeUInt32BE(offset, two?.offset);
-    const checksum = createHash("sha1").update(index.subarray(0, -CHECKSUM)).digest();
-    return Buffer.concat([index.subarray(0, -CHECKSUM), checksum]);
+    return withChecksum(index);
   });
   expect(swapped).toBe("damaged");
 });
@@ -78,3 +105,190 @@ test("does not call an object missing when only its index is damaged", async () 
   expect(await readWith(hide, { commit })).toBe("damaged");
   expect(await readWith(hide, { commit: commit.slice(0, 8) })).toBe("damaged");
 });
+
+test("tells a broken index from one in another format", async () => {
+  for (const length of [0, 4, 7, 40, NAMES]) {
+    expect(await readWith((index) => index.subarray(0, length)), `${length} bytes`).toBe("damaged");
+  }
+  const newer = await readWith((index) => {
+    index.writeUInt32BE(3, 4);
+    return withChecksum(index);
+  });
+  expect(newer).toBe("unsupported-format");
+});
+
+test("ends for each malformed tree, with the text that git shows", async () => {
+  const random = randomFrom(seed);
+  const names = ["a", "a file", FILE, "z", "é"];
+  const blob = Buffer.from(git.run("rev-parse", `HEAD:${FILE}`), "hex");
+  const entry = (name: string) =>
+    Buffer.concat([Buffer.from(`${random.pick(["100644", "0100755"])} ${name}\0`), blob]);
+  const healthy = Buffer.concat(names.map(entry));
+  const snapshot = snapshotOf(git.directory);
+  const seen = new Set<string>();
+  for (let round = 0; round < ROUNDS; round += 1) {
+    const content = harm(healthy, random);
+    const tree = git.store("tree", content);
+    const who = "a <a> 1 +0000";
+    const commit = git.store("commit", `tree ${tree}\nauthor ${who}\ncommitter ${who}\n\nm`);
+    const added = [tree, commit]
+      .map(pathOf)
+      .flatMap((path) => [
+        [dirname(path), undefined] as const,
+        [path, new Uint8Array(readFileSync(join(git.directory, path)))] as const,
+      ]);
+    const given = await readFrom(new Disk([new Map([...snapshot, ...added])]), { commit });
+    seen.add(given);
+    const told = `${content.toString("latin1")}\n${given}`;
+    const refused = git.try(["ls-tree", tree]).status !== 0;
+    expect(given === "damaged", told).toBe(refused);
+    if (refused) continue;
+    const { status, stdout } = git.try(["rev-parse", `${commit}:${FILE}`]);
+    const found = status === 0 ? stdout.toString().trim() : undefined;
+    // A changed mode makes a link or a submodule of the file.
+    if (found === undefined) expect(given, told).toBe("not-in-version");
+    else if (found === blob.toString("hex")) expect(["two", "not-a-file"], told).toContain(given);
+    else expect(["missing-object", "not-a-file"], told).toContain(given);
+  }
+  for (const kind of ["two", "not-in-version", "damaged"]) expect([...seen]).toContain(kind);
+}, 30_000);
+
+test("lists each ref of packed-refs or refuses the file", async () => {
+  const random = randomFrom(seed);
+  const first = git.run("rev-parse", "HEAD~1");
+  for (const name of ["main-2", "topic/a", "zé"]) git.run("branch", name, first);
+  git.run("tag", "-am", "tag", "v1");
+  git.run("tag", "-am", "tag", "v2", first);
+  git.run("pack-refs", "--all", "--prune");
+  const snapshot = snapshotOf(git.directory);
+  const healthy = Buffer.from(snapshot.get(".git/packed-refs") ?? []);
+  const lines = healthy.toString("latin1").split("\n");
+  let accepted = 0;
+  for (let round = 0; round < ROUNDS; round += 1) {
+    const [one, two] = [random.below(lines.length), random.below(lines.length)];
+    const moved = lines.with(one, lines[two] ?? "").join("\n");
+    const content = round % 5 === 0 ? Buffer.from(moved, "latin1") : harm(healthy, random);
+    git.write(".git/packed-refs", content);
+    const shown = git.try(["for-each-ref", "--format=%(refname) %(objectname)"]);
+    const repository = openOn(
+      new Disk([new Map([...snapshot, [".git/packed-refs", new Uint8Array(content)]])]),
+    );
+    const given = await answerTo(repository.versions);
+    if (typeof given === "string") {
+      expect(given).toBe("damaged");
+      expect(content.equals(healthy)).toBe(false);
+      continue;
+    }
+    accepted += 1;
+    const told = content.toString();
+    expect(shown.status, `${told}\n${shown.stderr.toString()}`).toBe(0);
+    const names = [...given.branches, ...given.remoteBranches, ...given.tags];
+    const listed = new Map(
+      shown.stdout
+        .toString()
+        .trimEnd()
+        .split("\n")
+        .map((line) => [
+          line.slice(0, line.lastIndexOf(" ")),
+          line.slice(line.lastIndexOf(" ") + 1),
+        ]),
+    );
+    const others = [...listed.keys()].filter((name) =>
+      /^refs\/(?:heads|remotes|tags)\//u.test(name),
+    );
+    expect(names.toSorted(), told).toEqual(others.toSorted());
+    for (const ref of names) {
+      expect(String(await answerTo(repository.resolve({ ref }))), told).toBe(listed.get(ref) ?? "");
+    }
+  }
+  expect(accepted).toBeGreaterThan(ROUNDS / 20);
+}, 30_000);
+
+test("follows replacements as far as git does", async () => {
+  const commits = Array.from({ length: 7 }, (_, index) => git.commit({ [FILE]: `text ${index}` }));
+  const [start = "", second = "", third = ""] = commits;
+  const replace = (name: string, id: string) => git.write(`.git/refs/replace/${name}`, `${id}\n`);
+  const check = async (reason?: string) => {
+    const shown = shownByGit(start);
+    expect(shown === undefined).toBe(reason !== undefined);
+    expect(await readNow({ commit: start })).toBe(shown ?? reason ?? "");
+  };
+  for (const [index, id] of commits.entries()) {
+    await check(index > 4 ? "damaged" : undefined);
+    if (index < 6) replace(id, commits[index + 1] ?? "");
+  }
+  // From the second commit back to the first one, so the chain never ends.
+  replace(second, start);
+  await check("damaged");
+  rmSync(join(git.directory, ".git/refs/replace"), { recursive: true });
+  // Git reads the hash at the end of a name, and leaves out a name without one.
+  for (const name of ["main", "short/abc", start.slice(1), `${third}/x`]) {
+    replace(name, second);
+    await check();
+  }
+  for (const name of [`inner/${start}`, `${second}-old`]) {
+    replace(name, name.startsWith("inner") ? second : third);
+    await check();
+  }
+});
+
+test("gives no text for a repository whose files are elsewhere", async () => {
+  // This directory has the same path, so its file could pass for the one of the repository.
+  git.write(`.git/${FILE}`, "");
+  for (const place of ["../..", "..", "/elsewhere"]) {
+    git.run("config", "core.worktree", place);
+    expect(await readNow(), place).toBe("linked");
+  }
+  git.run("config", "--unset", "core.worktree");
+  expect(await readNow()).toBe("two");
+  git.run("config", "extensions.worktreeConfig", "true");
+  git.write(".git/config.worktree", "[core]\n\tworktree = ../..\n");
+  expect(await readNow()).toBe("linked");
+});
+
+test("does not ask for another try when the system refuses a file", async () => {
+  const blob = pathOf(git.run("rev-parse", `HEAD:${FILE}`));
+  const paths = [blob, blob.slice(0, blob.lastIndexOf("/")), ".git/config", ".git/refs/heads"];
+  for (const locked of paths) {
+    const disk = new Disk([snapshotOf(git.directory)]);
+    disk.locked.add(locked);
+    expect(await readFrom(disk), locked).toBe("unreadable");
+    disk.locked.clear();
+    expect(await readFrom(disk), locked).toBe("two");
+  }
+});
+
+test("refuses a text of more than 128 MiB before it decodes one", async () => {
+  const zeros = new Uint8Array(LIMIT + 1);
+  expect(await answerTo(fromFile(new File([zeros], FILE)))).toBe("too-large");
+  const blob = git.store("blob", zeros);
+  git.run("update-index", "--cacheinfo", `100644,${blob},${FILE}`);
+  git.run("commit", "-qm", "large");
+  expect(await readNow(), "loose").toBe("too-large");
+  git.run("-c", "core.compression=1", "repack", "-adq");
+  git.run("prune-packed");
+  expect(await readNow(), "packed").toBe("too-large");
+}, 30_000);
+
+test("keeps at most some of the large objects in memory", async () => {
+  const size = 4 * 2 ** 20;
+  const { below } = randomFrom(seed);
+  const content = new Uint8Array(size);
+  const fill = (part: number) => {
+    for (let at = 0; at < 2000; at += 1) content[part * 10_000 + at] = below(128);
+  };
+  for (let part = 0; part < 30; part += 1) fill(part);
+  // Each revision has another part, so git stores a long chain of deltas.
+  const commits = Array.from({ length: 30 }, (_, part) => {
+    fill(part);
+    return git.commit({ [FILE]: content });
+  });
+  git.run("repack", "-adq", "--depth=50");
+  git.run("prune-packed");
+  const repository = openOn(new Disk([snapshotOf(git.directory)]));
+  const before = memoryInUse();
+  for (const commit of commits) {
+    expect(await answerTo(Effect.map(repository.read({ commit }), ({ bom }) => bom))).toBe(false);
+  }
+  expect(memoryInUse() - before).toBeLessThan(15 * size);
+}, 30_000);

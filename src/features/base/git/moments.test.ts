@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
-import { Effect, Result } from "effect";
+import { join } from "node:path";
+import { Effect } from "effect";
 import { Git, randomFrom, scratch } from "../../../../tests/base/git.ts";
 import {
+  answerTo,
   Disk,
-  DiskDirectoryHandle,
-  DiskFileHandle,
+  handlesOn,
   snapshotOf,
   stepsBetween,
   type Snapshot,
@@ -82,7 +83,7 @@ function headNow(text: string) {
 }
 
 function openOn(disk: Disk) {
-  return new Repository(new DiskDirectoryHandle(disk, ""), new DiskFileHandle(disk, FILE));
+  return new Repository(...handlesOn(disk, FILE));
 }
 
 function textFrom(repository: Repository) {
@@ -91,10 +92,11 @@ function textFrom(repository: Repository) {
 
 const wholeHistory = Effect.fnUntraced(function* (repository: Repository) {
   const commits: Commit[] = [];
-  let part = yield* repository.history(HEAD, 0);
+  let part = yield* repository.history(HEAD, undefined);
   commits.push(...part.commits);
   while (!part.ended) {
-    part = yield* repository.history({ commit: part.start }, commits.length);
+    const after = { key: part.key, skip: commits.length };
+    part = yield* repository.history({ commit: part.start }, after);
     commits.push(...part.commits);
   }
   return commits;
@@ -109,11 +111,6 @@ function questionsTo(repository: Repository): Effect.Effect<string, NoBase>[] {
     repository.resolve(HEAD),
     Effect.map(repository.versions, ({ branches }) => branches.join()),
   ];
-}
-
-async function answerTo(question: Effect.Effect<string, NoBase>) {
-  const result = await Effect.runPromise(Effect.result(question));
-  return Result.isSuccess(result) ? result.success : result.failure.reason;
 }
 
 function answersIn(from: number, to: number) {
@@ -180,19 +177,23 @@ test("tells a lost permission from a missing object, and works again after it", 
   }
 });
 
-/** The last state with all objects in one pack, under the name that another repack gives it. */
+/** The last state with all objects in one pack. Another repack can give another name to it. */
 function repackedAs(name: string, change = (content: Uint8Array<ArrayBuffer>) => content) {
   const packed = states.findLast((state) => ![...state.keys()].some((path) => LOOSE.test(path)));
   return new Map(
     [...(packed ?? [])].map(([path, content]) => [
       path.replace(/pack-[0-9a-f]+/u, `pack-${name}`),
-      path.endsWith(".pack") && content ? change(content) : content,
+      // Git writes each file of a pack again.
+      content && path.includes("/pack/") ? change(content.slice()) : content,
     ]),
   );
 }
 
-test("finds the text when git repacks again and again, at any pace", async () => {
-  const packed = ["a", "b", "c", "d", "e", "f"].map((name) => repackedAs(name));
+test.each([
+  { names: "new", packs: ["a", "b", "c", "d", "e", "f"] },
+  { names: "the same", packs: ["a", "a", "a", "a", "a", "a"] },
+])("finds the text when git repacks again and again under $names names", async ({ packs }) => {
+  const packed = packs.map((name) => repackedAs(name));
   const whole = new Disk(packed);
   const text = await answerTo(textFrom(openOn(whole)));
   expect(heads.map((head) => head.text)).toContain(text);
@@ -200,9 +201,16 @@ test("finds the text when git repacks again and again, at any pace", async () =>
     for (let pace = 0; pace <= SLOWEST_PACE; pace += 1) {
       const disk = new Disk(packed);
       disk.changes = packed.slice(1).map((_, index) => first + index * pace);
-      expect(await answerTo(textFrom(openOn(disk))), `at ${first}, then ${pace}`).toBe(text);
+      const given = await answerTo(textFrom(openOn(disk)));
+      expect(given, `at ${first}, then ${pace}`).toBe(text);
     }
   }
+});
+
+test("asks for another try when a repack never ends", async () => {
+  const disk = new Disk(Array.from({ length: 400 }, (_, index) => repackedAs(`${index % 2}`)));
+  disk.changes = disk.states.map((_, index) => index);
+  expect(await answerTo(textFrom(openOn(disk)))).toBe("changed");
 });
 
 test("forgets a damaged pack when the user repairs it", async () => {
@@ -211,4 +219,38 @@ test("forgets a damaged pack when the user repairs it", async () => {
   expect(await answerTo(textFrom(repository))).toBe("damaged");
   disk.now = 1;
   expect(heads.map((head) => head.text)).toContain(await answerTo(textFrom(repository)));
+});
+
+test("answers anew after git changes the history itself", async () => {
+  const other = Git.init(scratch("history"));
+  const ids = Array.from({ length: 50 }, (_, index) => other.commit({ [FILE]: `${index}` }));
+  const [, , , , fifth = "", sixth = ""] = ids;
+  const show = () => ({
+    snapshot: snapshotOf(other.directory),
+    text: other.run("show", `HEAD~10:${FILE}`),
+    subjects: other.run("log", "--format=%H", "--", FILE),
+  });
+  const whole = show();
+  other.write(".git/shallow", `${sixth}\n`);
+  const shallow = show();
+  rmSync(join(other.directory, ".git/shallow"));
+  other.run("replace", other.run("rev-parse", "HEAD~10"), fifth);
+  const replaced = show();
+  rmSync(other.directory, { recursive: true });
+
+  const shown = [whole, shallow, whole, replaced, whole];
+  expect(new Set(shown.map(({ subjects }) => subjects.split("\n").length)).size).toBe(3);
+  const disk = new Disk(shown.map(({ snapshot }) => snapshot));
+  const repository = openOn(disk);
+  const history = Effect.map(wholeHistory(repository), (commits) =>
+    commits.map(({ id }) => id).join("\n"),
+  );
+  for (const [now, { text, subjects }] of shown.entries()) {
+    const first = await Effect.runPromise(repository.history(HEAD, undefined));
+    disk.now = now;
+    const after = { key: first.key, skip: first.commits.length };
+    if (now > 0) expect(await answerTo(repository.history(HEAD, after))).toBe("changed");
+    const old = Effect.map(repository.read({ commit: ids.at(-11) ?? "" }), (read) => read.text);
+    expect([await answerTo(old), await answerTo(history)]).toEqual([text, subjects]);
+  }
 });

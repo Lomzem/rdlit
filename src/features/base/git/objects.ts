@@ -2,11 +2,17 @@ import { Buffer } from "buffer";
 import { Effect, Result, Schema } from "effect";
 import { expandOid, readObject } from "isomorphic-git";
 import { NoBase, type Reason } from "../errors.ts";
-import { ObjectId } from "../protocol.ts";
-import { GITDIR, nameOf, sha1, View } from "./files.ts";
+import { isObjectId, ObjectId } from "../protocol.ts";
+import { GITDIR, noBaseOf, placesOf, sha1, View } from "./files.ts";
 
 const ATTEMPTS = 6;
-const FINAL = new Set<Reason>(["too-large", "unsupported-format"]);
+const FINAL = new Set<Reason>([
+  "too-large",
+  "unsupported-format",
+  "changed",
+  "unreadable",
+  "permission-denied",
+]);
 
 // isomorphic-git expects the global of Node: https://isomorphic-git.org/docs/en/guide-browserify
 Object.assign(globalThis, { Buffer });
@@ -20,13 +26,13 @@ const RawObject = Schema.Struct({
   type: Schema.String,
   object: Schema.instanceOf(Uint8Array<ArrayBuffer>),
 });
-const Ambiguous = Schema.Struct({ data: Schema.Struct({ matches: Schema.Array(ObjectId) }) });
+const Ambiguous = Schema.Struct({
+  name: Schema.Literal("AmbiguousError"),
+  data: Schema.Struct({ matches: Schema.Array(Schema.String) }),
+});
 
-function noBaseOf(cause: unknown) {
-  if (cause instanceof NoBase) return cause;
-  const name = nameOf(cause);
-  if (name === "NotAllowedError") return new NoBase({ reason: "permission-denied" });
-  return new NoBase({ reason: name === "NotFoundError" ? "missing-object" : "damaged" });
+function objectFailure(cause: unknown) {
+  return noBaseOf(cause, { NotFoundError: "missing-object" }, "damaged");
 }
 
 async function readVerified({ fs, cache }: View, id: ObjectId): Promise<GitObject> {
@@ -41,14 +47,13 @@ async function readVerified({ fs, cache }: View, id: ObjectId): Promise<GitObjec
   return { type, content: whole.subarray(header.length) };
 }
 
-async function expand({ fs, cache }: View, prefix: string): Promise<readonly ObjectId[]> {
+async function expand(view: View, prefix: string): Promise<readonly ObjectId[]> {
+  const { fs, cache } = view;
   const found = await expandOid({ fs, cache, gitdir: GITDIR, oid: prefix }).catch(
-    (cause: unknown) => {
-      if (nameOf(cause) !== "AmbiguousError") return Promise.reject(cause);
-      return Schema.decodeUnknownSync(Ambiguous)(cause).data.matches;
-    },
+    (cause: unknown) => (Schema.is(Ambiguous)(cause) ? cause.data.matches : Promise.reject(cause)),
   );
-  return typeof found === "string" ? [ObjectId.make(found)] : found;
+  // Git leaves temporary files next to the objects.
+  return [found].flat().filter(isObjectId);
 }
 
 export class Objects {
@@ -61,42 +66,39 @@ export class Objects {
   }
 
   read(id: ObjectId) {
-    return this.#settled((view) => readVerified(view, id));
+    return this.#settled(id, (view) => readVerified(view, id));
   }
 
   /** The objects whose hash starts with `prefix`. */
   expand(prefix: string) {
-    return this.#settled((view) => expand(view, prefix));
+    return this.#settled(prefix, (view) => expand(view, prefix));
   }
 
   /**
-   * `git gc` can move an object to another file during a read. A failure is real only if it comes
-   * from a view made after the first failure, and if the packs then stay the same.
+   * `git gc` can move an object to another file during a read. A failure is real only if its view
+   * began after a look at the places of the object, and the next look sees the same.
    */
-  #settled<A>(run: (view: View) => Promise<A>): Effect.Effect<A, NoBase> {
+  #settled<A>(id: string, run: (view: View) => Promise<A>): Effect.Effect<A, NoBase> {
     return Effect.gen({ self: this }, function* () {
       let view = this.#view;
+      let before: string | undefined;
       for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
-        const failed = view;
+        const tried = view;
         const result = yield* Effect.result(
-          Effect.tryPromise({ try: () => run(failed), catch: noBaseOf }),
+          Effect.tryPromise({ try: () => run(tried), catch: objectFailure }),
         );
         if (Result.isSuccess(result)) return result.success;
         if (FINAL.has(result.failure.reason)) return yield* result.failure;
-        view = this.#renewed(failed);
-        if (attempt > 0 && (yield* samePacks(failed, view))) return yield* result.failure;
+        const after = yield* Effect.tryPromise({
+          try: () => placesOf(this.#git, id),
+          catch: objectFailure,
+        });
+        if (after !== undefined && after === before) return yield* result.failure;
+        before = after;
+        view = new View(this.#git);
+        this.#view = view;
       }
       return yield* new NoBase({ reason: "changed" });
     });
   }
-
-  /** Requests that fail together share one new view. */
-  #renewed(failed: View) {
-    if (this.#view === failed) this.#view = new View(this.#git);
-    return this.#view;
-  }
-}
-
-function samePacks(before: View, after: View) {
-  return Effect.promise(async () => (await before.packs()) === (await after.packs()));
 }

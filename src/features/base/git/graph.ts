@@ -4,16 +4,19 @@ import type { Commit, ObjectId } from "../protocol.ts";
 import type { GitObject, Objects } from "./objects.ts";
 import { findInTree, messageOf, parseCommit, parseTag, type TreeEntry } from "./parse.ts";
 
-const MAX_LINKS = 10;
+/** Git gives up at the fifth link of a chain. */
+const MAX_REPLACEMENTS = 4;
+const MAX_TAGS = 64;
+
+const damaged = Effect.fail(new NoBase({ reason: "damaged" }));
 
 interface Peeled {
   readonly id: ObjectId;
   readonly content: Uint8Array;
 }
 
-export interface CommitNode extends Omit<ReturnType<typeof parseCommit>, "tree"> {
+export interface CommitNode extends NonNullable<ReturnType<typeof parseCommit>> {
   readonly id: ObjectId;
-  readonly tree: ObjectId;
   readonly described: Effect.Effect<Commit>;
 }
 
@@ -28,10 +31,14 @@ export class Graph {
     this.#replacements = replacements;
   }
 
-  read(id: ObjectId) {
+  read(id: ObjectId): Effect.Effect<GitObject, NoBase> {
     let shown = id;
-    for (let link = 0; link < MAX_LINKS; link += 1) shown = this.#replacements.get(shown) ?? shown;
-    return this.#objects.read(shown);
+    for (let link = 0; link <= MAX_REPLACEMENTS; link += 1) {
+      const next = this.#replacements.get(shown);
+      if (next === undefined) return this.#objects.read(shown);
+      shown = next;
+    }
+    return damaged;
   }
 
   /** The commit that an object names, or undefined for a tree or a blob. */
@@ -57,7 +64,10 @@ export class Graph {
     function* (this: Graph, tree: ObjectId, name: string) {
       const key = `${tree} ${name}`;
       if (this.#entries.has(key)) return this.#entries.get(key);
-      const entry = findInTree((yield* this.read(tree)).content, name);
+      const { type, content } = yield* this.read(tree);
+      const found = type === "tree" ? findInTree(content, name) : undefined;
+      if (!found) return yield* damaged;
+      const { entry } = found;
       this.#entries.set(key, entry);
       return entry;
     },
@@ -66,20 +76,20 @@ export class Graph {
   readonly #peel = Effect.fnUntraced(
     { self: this },
     function* (this: Graph, named: ObjectId): Effect.fn.Return<Peeled | undefined, NoBase> {
-      let id: ObjectId | undefined = named;
-      for (let link = 0; id !== undefined && link < MAX_LINKS; link += 1) {
+      let id = named;
+      for (let link = 0; link <= MAX_TAGS; link += 1) {
         const { type, content }: GitObject = yield* this.read(id);
         if (type === "commit") return { id, content };
-        id = type === "tag" ? parseTag(content) : undefined;
+        if (type !== "tag") return undefined;
+        id = parseTag(content) ?? (yield* damaged);
       }
-      return undefined;
+      return yield* damaged;
     },
   );
 }
 
 const nodeOf = Effect.fnUntraced(function* ({ id, content }: Peeled) {
-  const { tree, parents, seconds } = parseCommit(content);
-  if (tree === undefined) return yield* new NoBase({ reason: "damaged" });
+  const { tree, parents, seconds } = parseCommit(content) ?? (yield* damaged);
   const described = Effect.map(messageOf(content), (message) => ({
     id,
     message,

@@ -1,4 +1,4 @@
-export * from "./errors.ts";
+export { Cancelled, NoBase, type Reason } from "./errors.ts";
 export { fromFile, fromPaste, type Base, type LineEnds } from "./text.ts";
 export type { Commit, Version, Versions } from "./protocol.ts";
 export {

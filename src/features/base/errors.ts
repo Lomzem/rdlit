@@ -10,12 +10,15 @@ import { Data, Schema } from "effect";
  *
  * Repository:
  * - `no-repository`: no directory from the file up to the folder holds a repository.
- * - `linked`: a worktree or a submodule, whose objects are outside the folder.
+ * - `linked`: the files and the repository are in separate places, as in a worktree, in a
+ *   submodule, or with `core.worktree`.
  * - `sha256`, `reftable`, `unsupported-format`: a format that this module does not read.
- * - `too-large`: a pack of more than 1 GiB.
+ * - `too-large`: a pack of more than 1 GiB, or a text or another object of more than 128 MiB.
  * - `damaged`: a part of the repository does not match its hash or its format.
  * - `missing-object`: the repository lacks an object, for example in a partial clone.
  * - `changed`: the repository changed again and again during the read. Try again.
+ * - `unreadable`: the operating system refuses to read a file or a directory there, although the
+ *   browser may. Another try gives the same until the user changes that.
  *
  * Version:
  * - `no-commits`: the branch of `HEAD` has no commit yet.
@@ -43,6 +46,7 @@ export const Reason = Schema.Literals([
   "damaged",
   "missing-object",
   "changed",
+  "unreadable",
   "no-commits",
   "unknown-version",
   "ambiguous-version",

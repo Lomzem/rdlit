@@ -37,29 +37,40 @@ async function transact<A>(run: (store: IDBObjectStore) => Promise<A>) {
     .finally(() => database.close());
 }
 
-function replaceAll(rows: readonly FileSystemDirectoryHandle[]) {
-  return transact(async (store) => {
-    store.clear();
-    await Promise.all(rows.map((row) => answer(store.add(row))));
+/** The rows by key, the oldest first. */
+const rows = Effect.tryPromise(async () => {
+  const [keys, folders] = await transact((store) =>
+    Promise.all([answer(store.getAllKeys()), answer(store.getAll())]),
+  );
+  return Schema.decodeUnknownSync(Rows)(folders).flatMap((folder, index) => {
+    const key = keys[index];
+    return key === undefined ? [] : [{ key, folder }];
   });
-}
+}).pipe(Effect.timeout(TIME_LIMIT));
 
-const all = Effect.tryPromise(async () => {
-  const rows = await transact((store) => answer(store.getAll()));
-  return Schema.decodeUnknownSync(Rows)(rows).toReversed();
-}).pipe(
-  Effect.timeout(TIME_LIMIT),
+const all = rows.pipe(
+  Effect.map((known) => known.map(({ folder }) => folder).toReversed()),
   Effect.orElseSucceed((): readonly FileSystemDirectoryHandle[] => []),
 );
 
-const keep = Effect.fnUntraced(function* (folder: FileSystemDirectoryHandle) {
-  const known = yield* all;
-  yield* Effect.tryPromise(async () => {
-    const others = await Promise.all(
-      known.map(async (other) => ((await other.isSameEntry(folder)) ? [] : [other])),
-    );
-    await replaceAll([folder, ...others.flat()].slice(0, MAX_FOLDERS).toReversed());
-  }).pipe(Effect.timeout(TIME_LIMIT), Effect.ignore);
-});
+/** Adds one row and deletes only rows that it saw, because another tab can add one now. */
+const keep = Effect.fnUntraced(
+  function* (folder: FileSystemDirectoryHandle) {
+    const known = yield* rows;
+    yield* Effect.tryPromise(async () => {
+      const same = await Promise.all(known.map((other) => other.folder.isSameEntry(folder)));
+      const others = known.filter((_, index) => !same[index]);
+      const old = [
+        ...known.filter((_, index) => same[index]),
+        ...others.slice(0, Math.max(0, others.length + 1 - MAX_FOLDERS)),
+      ];
+      await transact(async (store) => {
+        store.add(folder);
+        for (const { key } of old) store.delete(key);
+      });
+    }).pipe(Effect.timeout(TIME_LIMIT));
+  },
+  (kept) => Effect.ignore(kept),
+);
 
 export const folders: Folders = { all, keep };
