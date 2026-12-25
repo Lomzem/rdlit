@@ -1,7 +1,5 @@
 @import "@ui-sdk/core/layer.css";
 @import "tailwindcss";
-@import "tw-animate-css";
-@import "shadcn-svelte/tailwind.css";
 
 @font-face {
   font-family: "Atkinson Hyperlegible Next";
@@ -111,6 +109,11 @@
   :root {
     --peek: 42px;
     --strip: 82px;
+  }
+}
+@media (720px <= width < 960px) and (height <= 600px) {
+  :root:has(.row.open) {
+    --strip: 71px;
   }
 }
 @media (width < 720px) {
