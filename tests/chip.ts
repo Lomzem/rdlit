@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, test as base, type Page } from "@playwright/test";
 
 const NAMES = ["CTRL", "STATUS", "MASK", "CLEAR", "ENABLE", "TIMER", "COUNT", "LIMIT"];
 
@@ -51,6 +51,39 @@ export function fieldIn(page: Page, name: string) {
 export function editor(page: Page) {
   return page.getByRole("textbox", { name: "SystemRDL" });
 }
+
+/** The whole text of the editor, which draws only the lines in view. */
+function copyOf(page: Page) {
+  // Both events go in one task, so that a new map cannot move the caret between them.
+  return editor(page).evaluate((content: HTMLElement) => {
+    content.focus();
+    const event = { bubbles: true, cancelable: true, composed: true };
+    content.dispatchEvent(new KeyboardEvent("keydown", { ...event, key: "a", ctrlKey: true }));
+    const clipboardData = new DataTransfer();
+    content.dispatchEvent(new ClipboardEvent("copy", { ...event, clipboardData }));
+    return clipboardData.getData("text/plain");
+  });
+}
+
+/** The source takes each change of the document, but a new one starts with the whole text. */
+export async function expectSource(page: Page) {
+  const shown = await copyOf(page);
+  await page.keyboard.press("Control+e");
+  await expect(editor(page)).toHaveCount(0);
+  await page.keyboard.press("Control+e");
+  expect(await copyOf(page)).toBe(shown);
+}
+
+/** Each test that ends with an open source also checks that the source shows the document. */
+export const test = base.extend<{ readonly source: void }>({
+  source: [
+    async ({ page }, use) => {
+      await use();
+      if ((await editor(page).count()) === 1) await expectSource(page);
+    },
+    { auto: true },
+  ],
+});
 
 /** The text of the file, from the source beside the map. */
 export async function textOf(page: Page) {

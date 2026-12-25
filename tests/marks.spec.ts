@@ -1,5 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
-import { chip, editor, open, registerIn, start } from "./chip.ts";
+import { expect, type Page } from "@playwright/test";
+import { chip, editor, open, registerIn, start, test } from "./chip.ts";
 
 const REGISTER = "reg { field { sw = rw; } value[8]; }";
 

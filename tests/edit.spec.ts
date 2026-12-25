@@ -1,5 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
-import { box, editor, fieldIn, open, registerIn, start, strip, textOf } from "./chip.ts";
+import { expect, type Page } from "@playwright/test";
+import { box, editor, fieldIn, open, registerIn, start, strip, test, textOf } from "./chip.ts";
 
 const TEXT = `property doc_group { type = string[]; component = reg; };
 reg queue_t {
