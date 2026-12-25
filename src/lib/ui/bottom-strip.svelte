@@ -6,18 +6,26 @@
     isBad?: boolean;
     /** Another number shows the fact again. */
     flash?: number;
+    /** Whether it stands on another strip. */
+    isRaised?: boolean;
     fact: Snippet;
     actions?: Snippet;
+    onclose?: (() => void) | undefined;
   }
 
-  let { isBad = false, flash = 0, fact, actions }: Props = $props();
+  let { isBad = false, flash = 0, isRaised = false, fact, actions, onclose }: Props = $props();
 </script>
 
-<div class="strip" {@attach returnFocus}>
+<div class={["strip", { raised: isRaised }]} {@attach returnFocus}>
   <div class={["fact", { bad: isBad }]} role="status">
     {#key flash}<div class={["text", { flash: flash > 0 }]}>{@render fact()}</div>{/key}
   </div>
-  {#if actions}<div class="actions">{@render actions()}</div>{/if}
+  {#if actions || onclose}
+    <div class="actions">
+      {@render actions?.()}
+      {#if onclose}<button class="close" aria-label="Close" onclick={onclose}>×</button>{/if}
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -35,6 +43,9 @@
     border-top: 1px solid var(--line);
     background: var(--bg);
     line-height: 22px;
+  }
+  .raised {
+    bottom: var(--strip);
   }
   .fact {
     flex: 1;
@@ -65,6 +76,11 @@
     min-height: 24px;
     color: var(--focus);
   }
+  .actions .close {
+    width: 44px;
+    font-size: 20px;
+    text-align: end;
+  }
   @media (width < 720px) {
     .strip {
       flex-wrap: wrap;
@@ -82,6 +98,9 @@
     }
     .actions :global(button) {
       min-height: 40px;
+    }
+    .actions .close:first-child {
+      text-align: start;
     }
   }
 </style>
