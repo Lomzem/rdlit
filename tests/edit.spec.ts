@@ -1,5 +1,16 @@
 import { expect, type Page } from "@playwright/test";
-import { box, editor, fieldIn, open, registerIn, start, strip, test, textOf } from "./chip.ts";
+import {
+  box,
+  editor,
+  fieldIn,
+  hold,
+  open,
+  registerIn,
+  start,
+  strip,
+  test,
+  textOf,
+} from "./chip.ts";
 
 const TEXT = `property doc_group { type = string[]; component = reg; };
 reg queue_t {
@@ -583,12 +594,7 @@ test("a long touch chooses a register", async ({ browser, baseURL }) => {
   });
   const page = await context.newPage();
   await open(page, TEXT);
-  const place = await registerIn(page, "LOAD").boundingBox();
-  const touch = { x: (place?.x ?? 0) + 40, y: (place?.y ?? 0) + 20 };
-  const client = await context.newCDPSession(page);
-  await client.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [touch] });
-  await expect(strip(page)).toContainText("1 register");
-  await client.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await hold(page, "LOAD");
   await expect(strip(page)).toContainText("LOAD");
   await registerIn(page, "CTRL").tap();
   await expect(strip(page)).toContainText("2 registers");
