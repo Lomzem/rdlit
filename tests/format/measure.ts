@@ -2,7 +2,15 @@ import { chromium, firefox } from "@playwright/test";
 
 const URL = "http://127.0.0.1:4374";
 const server = Bun.spawn(
-  ["wrangler", "dev", "--assets=.svelte-kit/format-site", "--ip=127.0.0.1", "--port=4374"],
+  [
+    "wrangler",
+    "dev",
+    "--assets=.svelte-kit/format-site",
+    "--ip=127.0.0.1",
+    "--port=4374",
+    "--inspector-port=0",
+    "--persist-to=.wrangler/measure",
+  ],
   { cwd: `${import.meta.dir}/../..`, stdout: "ignore", stderr: "ignore" },
 );
 while (!(await fetch(URL).catch(() => undefined))?.ok) await Bun.sleep(100);

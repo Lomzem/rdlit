@@ -23,7 +23,7 @@ export default defineConfig({
   ],
   webServer: {
     command:
-      "wrangler dev --assets .svelte-kit/format-site --ip 127.0.0.1 --port 4373 --inspector-port 0",
+      "wrangler dev --assets .svelte-kit/format-site --ip 127.0.0.1 --port 4373 --inspector-port 0 --persist-to .wrangler/format",
     cwd: "../..",
     url,
   },

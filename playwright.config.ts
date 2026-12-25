@@ -9,5 +9,5 @@ export default defineConfig({
   forbidOnly: true,
   reporter: "list",
   use: { baseURL: url, channel: "chromium" },
-  webServer: { command: "wrangler dev --ip 127.0.0.1 --port 4173", url },
+  webServer: { command: "wrangler dev --ip 127.0.0.1 --port 4173 --persist-to .wrangler/app", url },
 });
