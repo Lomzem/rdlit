@@ -357,11 +357,10 @@ test("a tab that gives up lets go of a lock that comes too late", async ({ page 
     const grant = gate.holdGrant();
     const taking = second.takeOver();
     await grant.reached;
-    const closing = second.close();
-    const taken = await taking;
-    grant.release();
-    await closing;
+    await second.close();
     await new Promise((resolve) => setTimeout(resolve, 50));
+    grant.release();
+    const taken = await taking;
     return { taken, isTaken: await gate.hasWriter(id) };
   });
   expect(result).toEqual({ taken: "TakeOverRefused:closed", isTaken: false });

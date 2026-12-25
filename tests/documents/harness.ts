@@ -54,6 +54,21 @@ export async function outcome<A, E extends { _tag: string }>(effect: Effect.Effe
   return nameOf(await Effect.runPromise(Effect.result(effect)));
 }
 
+function lastViewOf(source: documents.Source) {
+  return Effect.scoped(Effect.map(documents.open(source), ({ view }) => view()));
+}
+
+/** Each step begins in the moment when the one before ends. */
+export function closeThenReopenThenRemove(source: documents.Source) {
+  return Effect.runPromise(
+    Effect.gen(function* () {
+      const { id } = yield* lastViewOf(source);
+      const { access } = yield* lastViewOf(id);
+      return { access, removed: nameOf(yield* Effect.result(documents.remove(id))) };
+    }),
+  );
+}
+
 /** A real handle in the private file system, which no picker has to grant. */
 export async function fileOnDisk(name: string, content?: string | Uint8Array<ArrayBuffer>) {
   const path = name.split("/");
@@ -174,6 +189,7 @@ const harness = {
   pick: () => Effect.runPromise(documents.pick),
   recent: () => Effect.runPromise(documents.recent),
   remove: (id: documents.DocumentId) => outcome(documents.remove(id)),
+  closeThenReopenThenRemove,
   openOutcome: (source: documents.Source) => outcome(Effect.scoped(documents.open(source))),
 };
 

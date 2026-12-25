@@ -456,6 +456,17 @@ test("a reading tab shows the new file name after a save elsewhere", async ({ pa
   await expect.poll(() => other.evaluate(() => shared.view().name)).toBe("new.rdl");
 });
 
+test("a document that closed can open and go away in the same moment", async ({ page }) => {
+  const results = await page.evaluate(async () => {
+    const source = await rdlit.fileOnDisk("again.rdl", "text");
+    return [
+      await rdlit.closeThenReopenThenRemove({ newFile: "new.rdl" }),
+      await rdlit.closeThenReopenThenRemove(source),
+    ];
+  });
+  expect(results).toEqual(Array.from({ length: 2 }, () => ({ access: "write", removed: "ok" })));
+});
+
 test("the newest document comes first, and a removed one is gone", async ({ page }) => {
   const result = await page.evaluate(async () => {
     const first = await rdlit.open({ newFile: "first.rdl" });

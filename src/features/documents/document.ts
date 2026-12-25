@@ -417,12 +417,12 @@ export class LiveDocument implements Document {
   #leave(from: Mode, next: () => Mode | undefined) {
     const keeper = from.shown;
     if (!(keeper instanceof Keeper)) return Effect.void;
-    const leave = Effect.sync(() => {
+    const leave = Effect.suspend(() => {
       const mode = this.#mode === from && next();
-      if (!mode) return;
+      if (!mode) return Effect.void;
       this.#mode = mode;
-      keeper.release();
       this.#publish();
+      return keeper.release;
     });
     return keeper.whileIdle(leave);
   }
@@ -476,9 +476,9 @@ export class LiveDocument implements Document {
     this.#id = attached.id;
     this.#channel = attached.channel;
     this.#mode = this.#start(attached, true);
-    keeper.release();
     this.#news.openUnsafe();
     this.#publish(changes);
+    yield* keeper.release;
   });
 
   /** Takes the text of the disk, if this document has no edits. */
@@ -641,9 +641,7 @@ export class LiveDocument implements Document {
       Effect.andThen(this.#lane.withPermit(this.#writeWith(lock))),
       // The time limit can end this attempt just after it succeeded.
       Effect.onError(() =>
-        Effect.sync(() => {
-          if (!this.#keeper?.has(lock)) lock.release();
-        }),
+        Effect.suspend(() => (this.#keeper?.has(lock) ? Effect.void : lock.release)),
       ),
     );
   });

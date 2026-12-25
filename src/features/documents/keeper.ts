@@ -166,11 +166,12 @@ export class Keeper {
     return this.#lock === lock;
   }
 
-  release() {
+  readonly release = Effect.suspend(() => {
+    const lock = this.#lock;
     this.#identity = "released";
-    this.#lock?.release();
     this.#lock = undefined;
-  }
+    return lock?.release ?? Effect.void;
+  });
 
   /**
    * Stores what memory holds, unless storage has the `goal` by then. Storage learns who has the file
