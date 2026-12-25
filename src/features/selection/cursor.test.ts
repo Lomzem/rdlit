@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Effect, Exit, Scope } from "effect";
 import { startCompiler } from "#features/compile";
-import { editableOf, openDocument } from "#features/documents";
+import { documentOf } from "../../../tests/support/document.ts";
 import { nodeNamed } from "../../../tests/support/sheet.ts";
 import { HeldWorker } from "../../../tests/support/held-worker.ts";
 import { Cursor } from "./cursor.ts";
@@ -16,7 +16,7 @@ afterAll(async () => {
 const BODY = "{ field { sw = rw; } low[4]; field { sw = rw; } high[4]; }";
 
 async function openText(text: string) {
-  const document = editableOf(openDocument("top.rdl", text));
+  const document = await Effect.runPromise(documentOf(text).pipe(Scope.provide(scope)));
   const compiler = Effect.runSync(
     startCompiler(document, () => undefined).pipe(Scope.provide(scope)),
   );

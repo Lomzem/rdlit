@@ -10,7 +10,7 @@ test("gives the exact text of a picked file and of a paste", async ({ page }) =>
   await load(page);
   const given = await page.evaluate(
     async ({ text }) => {
-      const { base, outcome } = rdlit;
+      const { base, outcome } = repositories;
       const file = (...parts: BlobPart[]) => outcome(base.fromFile(new File(parts, "old.rdl")));
       const pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:0\nsize 1\n";
       return {
@@ -37,7 +37,7 @@ test("gives the exact text of a picked file and of a paste", async ({ page }) =>
 
 declare global {
   /** One repository for each path, to see that it finds new settings. */
-  var kept: Record<string, Awaited<ReturnType<typeof rdlit.known>>>;
+  var kept: Record<string, Awaited<ReturnType<typeof repositories.known>>>;
 }
 
 test("tells how git compares the working file with the text", async ({ page, disk }) => {
@@ -63,8 +63,8 @@ test("tells how git compares the working file with the text", async ({ page, dis
       const paths = ["a.rdl", "b/b.rdl", "c/c.rdl", "d.txt", "e.txt", "f.txt", "g.rdl"];
       const all = await Promise.all(
         paths.map(async (path) => {
-          const known = (kept[path] ??= await rdlit.known(
-            await rdlit.fileAt(folder, `repository/${path}`),
+          const known = (kept[path] ??= await repositories.known(
+            await repositories.fileAt(folder, `repository/${path}`),
           ));
           const read = typeof known === "object" ? await known.read() : undefined;
           if (!read || "reason" in read) return read;

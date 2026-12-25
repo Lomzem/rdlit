@@ -25,13 +25,17 @@ export async function start(page: Page) {
   await page.locator("#svelte-announcer").waitFor({ state: "attached" });
 }
 
-export async function open(page: Page, text: string) {
-  await start(page);
+export async function pickFile(page: Page, content: string | Buffer) {
   await page.locator("input[type=file]").setInputFiles({
     name: "chip.rdl",
     mimeType: "text/plain",
-    buffer: Buffer.from(text),
+    buffer: Buffer.from(content),
   });
+}
+
+export async function open(page: Page, text: string) {
+  await start(page);
+  await pickFile(page, text);
   await page.locator("[data-node]").first().waitFor();
 }
 

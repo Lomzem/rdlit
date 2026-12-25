@@ -72,11 +72,11 @@ export const harness = {
 };
 
 declare global {
-  var rdlit: typeof harness;
+  var repositories: typeof harness;
   /** The folder that the test granted. It holds the repositories of the test. */
   var folder: FileSystemDirectoryHandle;
   var repository: Repository;
-  var running: Promise<unknown>[];
+  var running: unknown[];
   var last: base.CommittedBase;
   /** Lets the page go on after it waits for another one. */
   var start: () => void;

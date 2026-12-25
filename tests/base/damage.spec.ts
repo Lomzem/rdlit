@@ -13,7 +13,7 @@ test("never gives a wrong text from a damaged repository", async ({ page, disk }
   expect(await choose(page, disk, `repository/${DAMAGED_FILE}`)).toBeUndefined();
   const read = () =>
     page.evaluate(async (path) => {
-      const repository = await rdlit.known(await rdlit.fileAt(folder, path));
+      const repository = await repositories.known(await repositories.fileAt(folder, path));
       if (typeof repository !== "object") throw new Error("not remembered");
       const [newest, oldest, history] = await Promise.all([
         repository.read(),

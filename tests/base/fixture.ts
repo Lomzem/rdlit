@@ -35,7 +35,7 @@ export async function pickFolder(page: Page, folder: string) {
 
 export async function load(page: Page, url = "/") {
   await page.goto(url);
-  await page.waitForFunction(() => "rdlit" in globalThis, undefined, { timeout: 10_000 });
+  await page.waitForFunction(() => "repositories" in globalThis, undefined, { timeout: 10_000 });
 }
 
 /** Chooses the folder as the user does, and keeps the repository of the file for the test. */
@@ -43,7 +43,9 @@ export async function choose(page: Page, folder: string, file: string) {
   const stop = await answerDialogs(page, folder);
   await click(page);
   const reason = await page.evaluate(async (path) => {
-    const repository = await rdlit.choose(await rdlit.fileAt(globalThis.folder, path));
+    const repository = await repositories.choose(
+      await repositories.fileAt(globalThis.folder, path),
+    );
     if (typeof repository !== "object") return repository;
     globalThis.repository = repository;
     return undefined;

@@ -17,16 +17,12 @@
   }
 </script>
 
-<svelte:window
-  ondragover={(event) => event.preventDefault()}
-  ondrop={drop}
-  onbeforeunload={(event) => workbench.session?.view.edited && event.preventDefault()}
-/>
+<svelte:window ondragover={(event) => event.preventDefault()} ondrop={drop} />
 <svelte:head>
   <title>{workbench.session?.view.name ?? "rdlit"}</title>
 </svelte:head>
 
-<div class="contents" {@attach workbench.followSystem}>
+<div class="contents" {@attach workbench.followSystem} {@attach workbench.restore}>
   {#if workbench.session}
     {#key workbench.session}
       <OpenFile {workbench} session={workbench.session} onpick={pick} />

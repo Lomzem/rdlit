@@ -4,7 +4,7 @@ pre-commit:
     - name: format
       run: node_modules/.bin/oxfmt --check --no-error-on-unmatched-pattern {staged_files}
     - name: oxlint
-      glob: "*.{ts,js,mjs,svelte}"
+      glob: "*.{ts,tsx,js,jsx,mjs,svelte}"
       run: node_modules/.bin/oxlint --no-error-on-unmatched-pattern {staged_files}
     - name: design
       glob: "src/**/*.{svelte,ts}"

@@ -24,7 +24,7 @@
     <MenuContent align="start" sideOffset={8}>
       <MenuItem value="open" onSelect={onpick}>Open…</MenuItem>
       <MenuItem value="paste" onSelect={() => workbench.paste()}>Paste…</MenuItem>
-      <MenuItem value="new" onSelect={() => workbench.openSource("new.rdl")}>New</MenuItem>
+      <MenuItem value="new" onSelect={() => workbench.create()}>New</MenuItem>
       <MenuSeparator />
       <MenuItem value="theme" onSelect={() => workbench.toggleTheme()}>
         {workbench.isDark ? "Light" : "Dark"}

@@ -7,7 +7,7 @@ const url = `http://127.0.0.1:${port}`;
 export default defineConfig({
   testDir: "tests",
   testMatch: "*.spec.ts",
-  testIgnore: ["base/**", "format/**"],
+  testIgnore: ["base/**", "documents/**", "format/**"],
   fullyParallel: true,
   forbidOnly: true,
   reporter: "list",

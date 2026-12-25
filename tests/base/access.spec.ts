@@ -31,7 +31,7 @@ function look(page: Page) {
 /** A handle to the open file comes from the document storage, so the test keeps it in a store. */
 async function keepFile(page: Page) {
   await page.evaluate(async (path) => {
-    const file = await rdlit.fileAt(folder, path);
+    const file = await repositories.fileAt(folder, path);
     const cache = await new Promise<IDBDatabase>((resolve) => {
       const opening = indexedDB.open("test");
       opening.addEventListener("upgradeneeded", () => opening.result.createObjectStore("file"));
@@ -56,7 +56,7 @@ async function visitAgain(page: Page, url: string) {
       reading.addEventListener("success", () => resolve(reading.result));
     });
     if (!(file instanceof FileSystemFileHandle)) throw new Error("The test kept no file");
-    const known = await rdlit.known(file);
+    const known = await repositories.known(file);
     if (typeof known !== "object") return false;
     globalThis.repository = known;
     return true;
@@ -141,8 +141,8 @@ test("a closed dialog changes nothing", async ({ page, disk }) => {
   await answerDialogs(page);
   await click(page);
   const given = await page.evaluate(async (path) => {
-    const file = await rdlit.fileAt(folder, path);
-    return [await rdlit.choose(file), (await rdlit.known(file)) === undefined];
+    const file = await repositories.fileAt(folder, path);
+    return [await repositories.choose(file), (await repositories.known(file)) === undefined];
   }, FILE);
   expect(given).toEqual(["cancelled", true]);
 });
@@ -155,7 +155,8 @@ test("does not remember a folder that it cannot use", async ({ page, disk }) => 
   expect(await choose(page, join(disk, "repository"), "plain/regs.rdl")).toBe("file-outside");
   await expect.poll(() => page.workers().length).toBe(0);
   const known = await page.evaluate(
-    async (path) => (await rdlit.known(await rdlit.fileAt(folder, path))) !== undefined,
+    async (path) =>
+      (await repositories.known(await repositories.fileAt(folder, path))) !== undefined,
     FILE,
   );
   expect(known).toBe(false);
@@ -168,7 +169,7 @@ test("finds the folder of each file again", async ({ page, disk }) => {
   }
   const texts = await page.evaluate(async () => {
     const found = ["one/regs.rdl", "two/regs.rdl"].map(async (path) => {
-      const known = await rdlit.known(await rdlit.fileAt(folder, path));
+      const known = await repositories.known(await repositories.fileAt(folder, path));
       return typeof known === "object" ? [known.name, await known.read()] : known;
     });
     return Promise.all(found);
@@ -221,7 +222,7 @@ test("keeps the folders that two tabs choose at the same time", async ({ page, d
         return picked;
       };
       globalThis.start = started.resolve;
-      running = [rdlit.choose(await rdlit.fileAt(folder, path))];
+      running = [repositories.choose(await repositories.fileAt(folder, path))];
       await chosen.promise;
     }, `${name}/regs.rdl`);
     await stop();
@@ -236,7 +237,9 @@ test("keeps the folders that two tabs choose at the same time", async ({ page, d
   );
   const known = await other.evaluate(async () => {
     const paths = ["repository", "one", "two"].map((name) => `${name}/regs.rdl`);
-    const found = paths.map(async (path) => rdlit.known(await rdlit.fileAt(folder, path)));
+    const found = paths.map(async (path) =>
+      repositories.known(await repositories.fileAt(folder, path)),
+    );
     return (await Promise.all(found)).map((repository) => repository !== undefined);
   });
   expect(known).toEqual([true, true, true]);

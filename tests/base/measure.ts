@@ -47,7 +47,7 @@ async function measure() {
   const result = await page.evaluate(async (path) => {
     // The choice already started a Worker. A new one makes each run a cold start.
     await repository.close();
-    const again = await rdlit.known(await rdlit.fileAt(folder, path));
+    const again = await repositories.known(await repositories.fileAt(folder, path));
     if (!again || typeof again === "string") throw new Error("The folder is not remembered");
     let longestTask = 0;
     let last = performance.now();

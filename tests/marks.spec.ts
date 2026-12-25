@@ -45,6 +45,7 @@ test("a text with an error that is pasted into a new file has a map", async ({ p
     (text) => navigator.clipboard.writeText(text),
     `addrmap top { ${REGISTER} GOOD; reg { field { sw = rx; } on; } BAD; };`,
   );
+  await expect(editor(page)).toBeFocused();
   await page.keyboard.press("Control+v");
   await expect(page.locator("[role=status]").filter({ hasText: "rx" })).toBeVisible();
   await expect(registerIn(page, "GOOD")).toBeVisible();

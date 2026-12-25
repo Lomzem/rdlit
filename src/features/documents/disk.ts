@@ -1,0 +1,224 @@
+import { Effect } from "effect";
+import { Cancelled, FileError, nameOf, type FileReason } from "./errors.ts";
+import { tellEveryone } from "./tabs.ts";
+
+const BOM = "\uFEFF";
+const READ_LIMIT = 5000;
+/** Shorter than the time that another tab waits to take over, because a look holds it up. */
+const LOOK_LIMIT = 3000;
+/** A write to a network drive can end with the upload of the whole file. */
+const WRITE_LIMIT = 30_000;
+const REASONS: Readonly<Record<string, FileReason>> = {
+  NotAllowedError: "denied",
+  SecurityError: "denied",
+  NotFoundError: "missing",
+  TimeoutError: "no-answer",
+};
+
+export interface DiskText {
+  readonly content: string;
+  readonly bom: boolean;
+  readonly hash: string;
+}
+
+/** No document, so the one that saved looks at the file too. */
+const LATE = "late";
+
+interface Stamp {
+  readonly size: number;
+  readonly lastModified: number;
+}
+
+function fileError(cause: unknown) {
+  return new FileError({ reason: REASONS[nameOf(cause)] ?? "failed" });
+}
+
+function attempt<A>(run: () => Promise<A>) {
+  return Effect.tryPromise({ try: run, catch: fileError });
+}
+
+/**
+ * A network drive that went away never answers, and a save waits for it uninterruptibly. The
+ * browser cannot cancel the call, so `whenLate` gets an answer that comes after the limit.
+ */
+function answered<A>(
+  run: () => Promise<A>,
+  limit = READ_LIMIT,
+  whenLate: (answer: A) => unknown = () => undefined,
+) {
+  return attempt(() => {
+    const late = Promise.withResolvers<never>();
+    const answer = run();
+    const timer = setTimeout(() => {
+      late.reject(new DOMException("", "TimeoutError"));
+      answer.then(whenLate).catch(() => undefined);
+    }, limit);
+    return Promise.race([answer, late.promise]).finally(() => clearTimeout(timer));
+  });
+}
+
+function hashOf(bytes: Uint8Array<ArrayBuffer>) {
+  return attempt(() => crypto.subtle.digest("SHA-256", bytes)).pipe(
+    Effect.map((digest) => new Uint8Array(digest).toHex()),
+  );
+}
+
+export const encode = Effect.fnUntraced(function* (content: string, bom: boolean) {
+  if (!content.isWellFormed()) return yield* new FileError({ reason: "not-encodable" });
+  const bytes = new TextEncoder().encode(bom ? BOM + content : content);
+  return { bytes, hash: yield* hashOf(bytes) };
+});
+
+const decode = Effect.fnUntraced(function* (buffer: ArrayBuffer) {
+  const bytes = new Uint8Array(buffer);
+  const text = yield* Effect.try({
+    try: () => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
+    catch: () => new FileError({ reason: "not-utf8" }),
+  });
+  const bom = text.startsWith(BOM);
+  const hash = yield* hashOf(bytes);
+  return { content: bom ? text.slice(1) : text, bom, hash } satisfies DiskText;
+});
+
+export function readText(file: File) {
+  return Effect.flatMap(
+    answered(() => file.arrayBuffer()),
+    decode,
+  );
+}
+
+function stampOf({ size, lastModified }: File): Stamp {
+  return { size, lastModified };
+}
+
+async function contentsOf(handle: FileSystemFileHandle) {
+  const file = await handle.getFile();
+  return { buffer: await file.arrayBuffer(), stamp: stampOf(file) };
+}
+
+export const readHandle = Effect.fnUntraced(function* (handle: FileSystemFileHandle) {
+  const { buffer, stamp } = yield* answered(() => contentsOf(handle));
+  return { ...(yield* decode(buffer)), stamp };
+});
+
+export function readStamp(handle: FileSystemFileHandle) {
+  return Effect.map(
+    answered(() => handle.getFile()),
+    stampOf,
+  );
+}
+
+/** Compares the places of the files, which needs no answer of the disk. */
+export function isSameFile(handle: FileSystemFileHandle, other: FileSystemFileHandle | undefined) {
+  if (other === undefined) return Effect.succeed(false);
+  return Effect.orElseSucceed(
+    attempt(() => handle.isSameEntry(other)),
+    () => false,
+  );
+}
+
+/** What the file holds, or nothing if the browser would have to ask the user. */
+export function readGranted(handle: FileSystemFileHandle) {
+  const read = answered(async () => {
+    const state = await handle.queryPermission?.({ mode: "read" });
+    return (state ?? "granted") === "granted" ? contentsOf(handle) : undefined;
+  }, LOOK_LIMIT);
+  return read.pipe(
+    Effect.flatMap((contents) => (contents ? decode(contents.buffer) : Effect.succeed(undefined))),
+    Effect.orElseSucceed(() => undefined),
+  );
+}
+
+export const requireWrite = Effect.fnUntraced(function* (handle: FileSystemFileHandle) {
+  const mode = "readwrite";
+  const state = yield* attempt(
+    async () => (await handle.requestPermission?.({ mode })) ?? "granted",
+  );
+  if (state === "granted") return;
+  yield* new FileError({ reason: "denied" });
+});
+
+/**
+ * Replaces the file unless its stamp differs from `expected`. Returns whether it did. The browser
+ * has no atomic compare and replace, so a write by another program during `close` is lost. A
+ * `close` that ends after its limit still replaces the file, also over a later save.
+ */
+export const replaceFile = Effect.fnUntraced(function* (
+  handle: FileSystemFileHandle,
+  bytes: Uint8Array<ArrayBuffer>,
+  expected: Stamp,
+  whenLate: () => void = () => undefined,
+) {
+  const stream = yield* answered(
+    () => handle.createWritable(),
+    READ_LIMIT,
+    (late) => late.abort(),
+  );
+  const abort = Effect.ignore(answered(() => stream.abort()));
+  return yield* Effect.gen(function* () {
+    yield* answered(() => stream.write(bytes), WRITE_LIMIT);
+    const { size, lastModified } = yield* readStamp(handle);
+    if (size !== expected.size || lastModified !== expected.lastModified) {
+      yield* abort;
+      return false;
+    }
+    yield* answered(
+      () => stream.close(),
+      WRITE_LIMIT,
+      () => {
+        whenLate();
+        Effect.runFork(tellEveryone({ type: "disk", from: LATE }));
+      },
+    );
+    return true;
+  }).pipe(Effect.tapError(() => abort));
+});
+
+function picked<A>(run: () => Promise<A>) {
+  return Effect.tryPromise({
+    try: run,
+    catch: (cause) => (nameOf(cause) === "AbortError" ? new Cancelled() : fileError(cause)),
+  });
+}
+
+const pickWithInput = Effect.callback<File, Cancelled>((resume) => {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.addEventListener("cancel", () => resume(Effect.fail(new Cancelled())));
+  input.addEventListener("change", () => {
+    const file = input.files?.[0];
+    resume(file ? Effect.succeed(file) : Effect.fail(new Cancelled()));
+  });
+  input.click();
+});
+
+/** Asks the user for a file. Call it from a click or a key press. */
+export const pick: Effect.Effect<FileSystemFileHandle | File, Cancelled | FileError> = Effect.gen(
+  function* () {
+    if (!("showOpenFilePicker" in globalThis)) return yield* pickWithInput;
+    const [handle] = yield* picked(() => showOpenFilePicker());
+    return handle;
+  },
+);
+
+export function saveTarget() {
+  return "showSaveFilePicker" in globalThis ? "dialog" : "download";
+}
+
+/** A handle that the user chose, or nothing where the browser can only download. */
+export function pickTarget(suggestedName: string) {
+  return saveTarget() === "dialog"
+    ? picked(() => showSaveFilePicker({ suggestedName }))
+    : Effect.succeed(undefined);
+}
+
+export function download(bytes: Uint8Array<ArrayBuffer>, name: string) {
+  return Effect.sync(() => {
+    const url = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  });
+}

@@ -16,7 +16,7 @@ test("shows what git shows", async ({ page, disk }) => {
     const { versions, texts, named, histories, names } = answersOf(git, shape);
     const given = await page.evaluate(
       async ({ path, wanted, from }) => {
-        const repository = await rdlit.known(await rdlit.fileAt(folder, path));
+        const repository = await repositories.known(await repositories.fileAt(folder, path));
         if (typeof repository !== "object") throw new Error("not remembered");
         const answers = {
           names: await repository.versions(),

@@ -22,6 +22,23 @@ jobs:
         check:
           - check:app
           - test:format
+          - test:documents
+          - test:tabs
+          - replay:journal:1
+          - replay:journal:2
+          - replay:disk
+          - replay:flush
+          - verify:journal
+          - verify:close
+          - verify:progress
+          - verify:disk
+          - verify:save
+          - verify:owner
+          - verify:flush
+          - verify:known
+          - verify:moves
+          - verify:takes
+          - verify:returns
           - test:base
           - test:git
           - verify:base
@@ -29,7 +46,7 @@ jobs:
           - verify:compile
           - verify:settles
     env:
-      BROWSER: ${{ matrix.check == 'check:app' || matrix.check == 'test:format' || matrix.check == 'test:base' }}
+      BROWSER: ${{ !startsWith(matrix.check, 'verify:') && matrix.check != 'replay:compile' && matrix.check != 'test:git' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
