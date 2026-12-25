@@ -7,6 +7,7 @@ import {
   type Document,
   type View,
 } from "#features/documents";
+import { SLOW } from "#lib/slow.ts";
 import { Comparison } from "./comparison.svelte.ts";
 import {
   answerOf,
@@ -17,9 +18,6 @@ import {
   type Fact,
   type TakeOver,
 } from "./facts.ts";
-
-/** What ends sooner shows nothing. */
-const SLOW = 250;
 
 type Saving = Effect.Effect<
   "written" | "copied" | "downloaded",
@@ -91,7 +89,7 @@ export class FileWork {
   /** A reading tab shows why it saves nothing, and a conflict needs a choice first. */
   save() {
     if (this.#view.access !== "write") this.refuse();
-    else if (this.#view.conflict) this.compare();
+    else if (this.#view.conflict) this.#choose();
     else void this.#run(() => this.#document.save());
   }
 
@@ -137,6 +135,11 @@ export class FileWork {
   get #theirs() {
     if (this.#view.access !== "write") return undefined;
     return this.#view.conflict?.theirs ?? (this.#isRecovered ? this.#document.base() : undefined);
+  }
+
+  /** The user can be in the middle of the choices. */
+  #choose() {
+    if (!this.comparison) this.compare();
   }
 
   /** Shows the other version of the file beside the text. */

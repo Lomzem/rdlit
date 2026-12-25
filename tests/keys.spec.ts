@@ -4,6 +4,7 @@ import {
   chip,
   choose,
   editor,
+  expectAboveStrips,
   expectNoStrip,
   expectStrip,
   fileIn,
@@ -40,6 +41,15 @@ async function breakText(page: Page) {
   await press(page, "Ctrl E");
 }
 
+/** The disk takes nothing. */
+function refuseFiles(page: Page) {
+  return page.evaluate(() => {
+    Object.assign(globalThis, {
+      showSaveFilePicker: () => Promise.reject(new Error("The dialog is open")),
+    });
+  });
+}
+
 /** The lines of the list of keys, such as `Map: Find` with its keys. */
 async function listedKeys(page: Page) {
   const rows = await keysIn(page).locator("section:not(:has([data-mark])) li").all();
@@ -66,116 +76,115 @@ async function looks(page: Page, selector: string) {
   );
 }
 
+type Press = (key: string) => Promise<void>;
+type Effect = (page: Page, keys: readonly string[], act: Press) => Promise<void>;
+
 /** What the page does after the key, from a map with an open register if it is about fields. */
-const effects: Readonly<Record<string, (page: Page, keys: readonly string[]) => Promise<void>>> = {
-  "Map: Find": async (page, [key = ""]) => {
-    await press(page, key);
+const effects: Readonly<Record<string, Effect>> = {
+  "Map: Find": async (page, [key = ""], act) => {
+    await act(key);
     await expect(page.getByRole("textbox", { name: "Find" })).toBeFocused();
   },
-  "Map: Next or previous": async (page, [next = "", previous = ""]) => {
+  "Map: Next or previous": async (page, [next = "", previous = ""], act) => {
     await registerIn(page, "DMA0_STATUS").focus();
-    await press(page, next);
+    await act(next);
     await expect(registerIn(page, "DMA0_MASK")).toBeFocused();
-    await press(page, previous);
+    await act(previous);
     await expect(registerIn(page, "DMA0_STATUS")).toBeFocused();
   },
-  "Map: First or last": async (page, [first = "", last = ""]) => {
-    await press(page, last);
+  "Map: First or last": async (page, [first = "", last = ""], act) => {
+    await act(last);
     await expect(registerIn(page, "DMA0_LIMIT")).toBeFocused();
-    await press(page, first);
+    await act(first);
     await expect(registerIn(page, "DMA0_CTRL")).toBeFocused();
   },
-  "Map: Open register": async (page, [key = ""]) => {
+  "Map: Open register": async (page, [key = ""], act) => {
     await registerIn(page, "DMA0_MASK").focus();
-    await press(page, key);
+    await act(key);
     await expect(page.getByRole("table", { name: "Fields" })).toBeVisible();
     await expect(registerIn(page, "DMA0_MASK")).toHaveAttribute("aria-expanded", "true");
   },
-  "Map: Full source": async (page, [key = ""]) => {
-    await press(page, key);
+  "Map: Full source": async (page, [key = ""], act) => {
+    await act(key);
     await expect(editor(page)).toBeFocused();
   },
-  "Fields: Next or previous": async (page, [next = "", previous = ""]) => {
+  "Fields: Next or previous": async (page, [next = "", previous = ""], act) => {
     await registerIn(page, "DMA0_CTRL").press("Enter");
     await page.locator("#field-0").focus();
-    await press(page, next);
+    await act(next);
     await expect(page.locator("#field-1")).toBeFocused();
-    await press(page, previous);
+    await act(previous);
     await expect(page.locator("#field-0")).toBeFocused();
   },
-  "Fields: First or last": async (page, [first = "", last = ""]) => {
+  "Fields: First or last": async (page, [first = "", last = ""], act) => {
     await registerIn(page, "DMA0_CTRL").press("Enter");
     await page.locator("#field-1").focus();
-    await press(page, last);
+    await act(last);
     await expect(page.locator("#field-2")).toBeFocused();
-    await press(page, first);
+    await act(first);
     await expect(page.locator("#field-0")).toBeFocused();
   },
-  "Fields: Next field": async (page, [key = ""]) => {
+  "Fields: Next field": async (page, [key = ""], act) => {
     await registerIn(page, "DMA0_CTRL").press("Enter");
     await page.locator("#field-1").focus();
-    await press(page, key);
+    await act(key);
     await expect(page.locator("#field-2")).toBeFocused();
-    await press(page, key);
+    await act(key);
     await expect(registerIn(page, "DMA0_CTRL")).toBeFocused();
   },
-  "Source: Map": async (page, [key = ""]) => {
+  "Source: Map": async (page, [key = ""], act) => {
     await press(page, "Ctrl E");
     await expect(editor(page)).toBeFocused();
-    await press(page, key);
+    await act(key);
     await expect(editor(page)).toHaveCount(0);
   },
-  "Source: Next error": async (page, [key = ""]) => {
+  "Source: Next error": async (page, [key = ""], act) => {
     await breakText(page);
-    await press(page, key);
+    await act(key);
     await expect(editor(page)).toBeFocused();
     await expect.poll(() => caretLine(page)).toBe("3");
   },
-  "Source: Repair": async (page, [key = ""]) => {
+  "Source: Repair": async (page, [key = ""], act) => {
     await breakText(page);
-    await press(page, key);
+    await act(key);
     await expectNoStrip(page);
   },
-  "Source: Format": async (page, [key = ""]) => {
-    await press(page, key);
+  "Source: Format": async (page, [key = ""], act) => {
+    await act(key);
     await expect(formatPanel(page)).toBeVisible();
   },
-  "File: Undo": async (page, [key = ""]) => {
+  "File: Undo": async (page, [key = ""], act) => {
     await breakText(page);
-    await press(page, key);
+    await act(key);
     await expect(fileIn(page)).toHaveAccessibleName("chip.rdl");
   },
-  "File: Redo": async (page, keys) => {
+  "File: Redo": async (page, keys, act) => {
     await breakText(page);
     for (const key of keys) {
       await press(page, "Ctrl Z");
       await expect(fileIn(page)).toHaveAccessibleName("chip.rdl");
-      await press(page, key);
+      await act(key);
       await expect(fileIn(page)).toHaveAccessibleName("chip.rdl, unsaved");
     }
   },
-  "File: Save": async (page, [key = ""]) => {
-    await page.evaluate(() => {
-      Object.assign(globalThis, {
-        showSaveFilePicker: () => Promise.reject(new Error("The dialog is open")),
-      });
-    });
-    await press(page, key);
+  "File: Save": async (page, [key = ""], act) => {
+    await refuseFiles(page);
+    await act(key);
     await expectStrip(page, "Save refused · Disk error", ["Retry", "Save copy", "×"]);
   },
   // Without a file API.
-  "File: Download": async (page, [key = ""]) => {
+  "File: Download": async (page, [key = ""], act) => {
     const download = page.waitForEvent("download");
-    await press(page, key);
+    await act(key);
     expect((await download).suggestedFilename()).toBe("chip.rdl");
   },
-  "File: Close": async (page, [key = ""]) => {
+  "File: Close": async (page, [key = ""], act) => {
     await registerIn(page, "DMA0_CTRL").press("Enter");
-    await press(page, key);
+    await act(key);
     await expect(page.getByRole("table", { name: "Fields" })).toHaveCount(0);
   },
-  "File: Keys": async (page, [key = ""]) => {
-    await press(page, key);
+  "File: Keys": async (page, [key = ""], act) => {
+    await act(key);
     await expect(keysIn(page)).toBeVisible();
   },
 };
@@ -210,31 +219,113 @@ test("shows the group of the place first, and gives the focus back", async ({ pa
   await expect(keysIn(page)).toHaveCount(0);
 });
 
-test("each key does what its label says, and no other key is in the list", async ({
-  browser,
-  browserName,
-}) => {
-  const first = await browser.newPage();
-  await open(first, chip(8));
-  await first.keyboard.press("?");
-  const listed = await listedKeys(first);
-  const other = browserName === "firefox" ? "File: Save" : "File: Download";
-  const wanted = Object.keys(effects).filter((label) => label !== other);
+/** The commands that also work while something covers the map. */
+const ANYWHERE = [
+  "Map: Find",
+  "Map: Full source",
+  "Source: Map",
+  "Source: Next error",
+  "Source: Repair",
+  "Source: Format",
+  "File: Undo",
+  "File: Redo",
+  "File: Save",
+  "File: Download",
+];
+
+/** The command that only a browser with the other kind of file access has. */
+function isElsewhere(label: string, browserName: string) {
+  return label === (browserName === "firefox" ? "File: Save" : "File: Download");
+}
+
+/** The keys of a command as the list shows them. The list stays open. */
+async function keysOf(page: Page, label: string) {
+  await press(page, "?");
+  const listed = await listedKeys(page);
+  return listed.find((row) => row.label === label)?.keys ?? [];
+}
+
+test("the list has each key that a test tries, and no other", async ({ page, browserName }) => {
+  await open(page, chip(8));
+  await press(page, "?");
+  const listed = await listedKeys(page);
+  const wanted = Object.keys(effects).filter((label) => !isElsewhere(label, browserName));
   expect(listed.map(({ label }) => label).toSorted()).toEqual(wanted.toSorted());
-  await first.close();
-  await Promise.all(
-    [0, 1, 2].map(async (lane) => {
-      for (const { label, keys } of listed.filter((_, index) => index % 3 === lane)) {
-        await test.step(label, async () => {
-          // In another session, because this file would open with the edits of the key before.
-          const page = await browser.newPage();
-          await open(page, chip(8));
-          await effects[label]?.(page, keys);
-          await page.close();
-        });
-      }
-    }),
+});
+
+for (const [label, effect] of Object.entries(effects)) {
+  test(`${label} does what it says`, async ({ page, browserName }) => {
+    test.skip(isElsewhere(label, browserName));
+    await open(page, chip(8));
+    const keys = await keysOf(page, label);
+    await press(page, "Esc");
+    await effect(page, keys, (key) => press(page, key));
+  });
+}
+
+for (const label of ANYWHERE) {
+  test(`${label} closes the list of keys first`, async ({ page, browserName }) => {
+    test.skip(isElsewhere(label, browserName));
+    await open(page, chip(8));
+    const keys = await keysOf(page, label);
+    await press(page, "Esc");
+    await effects[label]?.(page, keys, async (key) => {
+      await page.locator("header").getByRole("button", { name: "Full source" }).focus();
+      await press(page, "?");
+      await expect(keysIn(page)).toBeFocused();
+      await press(page, key);
+      await expect(keysIn(page)).toHaveCount(0);
+    });
+  });
+}
+
+test("a click in the header closes the list of keys too", async ({ page }) => {
+  await open(page, chip(8));
+  await breakText(page);
+  const find = page.getByRole("textbox", { name: "Find" });
+  await choose(page, "Keys");
+  await find.click();
+  await expect(keysIn(page)).toHaveCount(0);
+  await press(page, "Esc");
+  await expect(find).not.toBeFocused();
+  await press(page, "?");
+  await page.getByRole("button", { name: "Undo" }).first().click();
+  await expect(keysIn(page)).toHaveCount(0);
+  await expect(fileIn(page)).toHaveAccessibleName("chip.rdl");
+});
+
+test("each key works while Format is open", async ({ page, browserName }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, chip(40));
+  const panel = formatPanel(page);
+  await press(page, "Ctrl Shift F");
+  await panel.getByRole("button", { name: "8", exact: true }).click();
+  await press(page, "/");
+  await expect(page.getByRole("textbox", { name: "Find" })).toBeFocused();
+  await press(page, "Esc");
+  await press(page, "?");
+  await expect(keysIn(page)).toBeFocused();
+  await press(page, "Esc");
+  await expect(keysIn(page)).toHaveCount(0);
+  await press(page, "Ctrl E");
+  await expect(editor(page)).toBeFocused();
+  // It keeps the choice.
+  await press(page, "Ctrl Shift F");
+  await press(page, "F8");
+  await press(page, "Ctrl .");
+  await expect(panel.getByRole("button", { name: "8", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
   );
+  if (browserName !== "firefox") {
+    await refuseFiles(page);
+    await press(page, "Ctrl S");
+    await expectStrip(page, "Save refused · Disk error", ["Retry", "Save copy", "×"]);
+    await expectAboveStrips(page, panel);
+  }
+  await press(page, "Esc");
+  await expect(panel).toHaveCount(0);
+  await expect(editor(page)).toBeVisible();
 });
 
 test("shows each mark as the map draws it", async ({ page }) => {

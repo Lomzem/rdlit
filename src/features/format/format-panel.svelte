@@ -15,7 +15,7 @@
   let bodyHeight = $state(0);
 </script>
 
-<MapPanel {map} label="Format" {bodyHeight} {onapply} {onclose}>
+<MapPanel {map} label="Format" {bodyHeight} isWaiting={formatting.isWaiting} {onapply} {onclose}>
   {#snippet title()}<h2>Format</h2>{/snippet}
   <div class="tools" bind:offsetHeight={bodyHeight}>
     <div class="indent" role="group" aria-label="Indent">
@@ -29,7 +29,7 @@
         </button>
       {/each}
     </div>
-    <pre>{formatting.sample}</pre>
+    <pre class={{ old: formatting.isWaiting }}>{formatting.sample}</pre>
   </div>
 </MapPanel>
 
@@ -62,6 +62,9 @@
     font: 14px / 27px var(--font-source);
     scrollbar-width: none;
     white-space: pre;
+  }
+  .old {
+    opacity: 0.4;
   }
   @media (width < 960px) {
     .tools {

@@ -1,4 +1,5 @@
 import { Effect, Exit, Scope } from "effect";
+import { tick } from "svelte";
 import { startCompiler, type Compiled, type Compiler, type Declaration } from "#features/compile";
 import {
   editableOf,
@@ -124,6 +125,7 @@ export class Session implements MapHost {
   /** Ends when storage has the last edits, or refused them. */
   readonly close = Effect.suspend(() => {
     clearTimeout(this.#pause);
+    this.tools.endFormat();
     return Scope.close(this.#scope, Exit.void);
   });
 
@@ -255,6 +257,9 @@ export class Session implements MapHost {
     ];
   });
 
+  /** A panel leaves room only for what came of the last command. */
+  readonly panelStrips = $derived(this.strips.filter((strip) => strip === "answer"));
+
   #registerInText() {
     const { sheet } = this;
     const node = this.selected?.node ?? 0;
@@ -323,7 +328,7 @@ export class Session implements MapHost {
 
   /** Shows the source at the selected register, or at the marked hit, or at the first in view. */
   async showSource() {
-    this.tools.isShowingKeys = false;
+    this.files.closeComparison();
     if (this.#showsSource) return;
     this.#beforeSource = this.#before();
     this.#cursor.keep();
@@ -339,7 +344,6 @@ export class Session implements MapHost {
   }
 
   async hideSource() {
-    this.tools.isShowingKeys = false;
     if (!this.#showsSource) return;
     this.#showsSource = false;
     const before = this.#beforeSource;
@@ -350,11 +354,10 @@ export class Session implements MapHost {
   }
 
   toggleSource() {
-    return this.#showsSource ? this.hideSource() : this.showSource();
+    return this.source === "closed" ? this.showSource() : this.hideSource();
   }
 
   beginSearch() {
-    this.tools.isShowingKeys = false;
     if (!this.map.searching) this.#beforeSearch = this.#before();
   }
 
@@ -373,6 +376,15 @@ export class Session implements MapHost {
       this.tools.formatting !== undefined ||
       this.files.comparison !== undefined
     );
+  }
+
+  /** Runs a command. The list of keys goes away first, so that the user sees what comes of it. */
+  async run(command: () => unknown) {
+    if (this.tools.isShowingKeys) {
+      this.tools.isShowingKeys = false;
+      await tick();
+    }
+    await command();
   }
 
   /** Closes one thing, the last one that opened first. */

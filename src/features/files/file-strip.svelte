@@ -13,7 +13,7 @@
 
   let { fact: shown, flash = 0, level = 0, onact, onclose }: Props = $props();
 
-  const { parts, time, isBad, isWaiting, acts } = $derived(shown);
+  const { parts, time, isBad, isWaiting, stop, acts } = $derived(shown);
 
   const LABELS: Readonly<Record<Act, string>> = {
     retry: "Retry",
@@ -28,7 +28,7 @@
   };
 </script>
 
-<BottomStrip isBad={isBad === true} {flash} {level} onclose={isWaiting ? undefined : onclose}>
+<BottomStrip isBad={isBad === true} {flash} {level} onclose={isWaiting ? stop : onclose}>
   {#snippet fact()}
     {#if isWaiting && acts.length === 0}<span aria-hidden="true">◷</span>{/if}
     {#each parts as part, index (index)}

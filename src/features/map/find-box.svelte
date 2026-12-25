@@ -5,11 +5,12 @@
   interface Props {
     map: MapState;
     input?: HTMLInputElement;
+    onenter: () => void;
     onsearch: () => void;
     onleave: () => void;
   }
 
-  let { map, input = $bindable(), onsearch, onleave }: Props = $props();
+  let { map, input = $bindable(), onenter, onsearch, onleave }: Props = $props();
 
   function openTarget() {
     const { sheet } = map.host;
@@ -46,6 +47,7 @@
       onsearch();
       void map.search(value);
     }}
+    onfocus={onenter}
     onkeydown={keydown}
   />
   <kbd aria-hidden="true">/</kbd>

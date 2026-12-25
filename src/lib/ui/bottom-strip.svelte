@@ -93,6 +93,9 @@
       flex-wrap: wrap;
       gap: 0 12px;
     }
+    .text > :global([aria-hidden]:not(:first-child)) {
+      display: none;
+    }
     .actions :global(button) {
       min-height: 40px;
     }

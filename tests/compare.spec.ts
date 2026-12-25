@@ -76,6 +76,43 @@ test("each of many differences has its own choice", async ({ page, disk }) => {
   expect(saved).toHaveLength(`// mine\n${before}`.length);
 });
 
+test("the panel of one difference is as high as what it shows", async ({ page, disk }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await compareWith(page, join(disk, "chip.rdl"), TEXT, TEXT);
+  const panel = await panelIn(page).boundingBox();
+  const list = await panelIn(page).getByRole("group").last().boundingBox();
+  const end = (list?.y ?? 0) + (list?.height ?? 0);
+  expect((panel?.y ?? 0) + (panel?.height ?? 0) - end).toBeLessThan(40);
+});
+
+test("each key works while the user compares", async ({ page, disk }) => {
+  await compareWith(page, join(disk, "chip.rdl"), TEXT, TEXT.replaceAll("= 0x", "= 0x1"));
+  const panel = panelIn(page);
+  const choice = panel
+    .getByRole("group", { name: "DMA0_CTRL start Reset" })
+    .getByRole("button")
+    .last();
+  await choice.click();
+  await expect(choice).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("?");
+  await page.keyboard.press("Escape");
+  await expect(choice).toBeFocused();
+  await page.keyboard.press("/");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("F8");
+  await page.keyboard.press("Control+.");
+  // The file changed, so Save asks for the choices that the user is making.
+  await page.keyboard.press("Control+s");
+  await expect(choice).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Control+e");
+  await expect(panel).toHaveCount(0);
+  await expect(editor(page)).toBeFocused();
+  await page.getByRole("button", { name: "Compare" }).click();
+  await expect(panel).toBeVisible();
+  await page.keyboard.press("Control+z");
+  await expect(panel).toHaveCount(0);
+});
+
 test("several choices of other lengths land where they belong", async ({ page, disk }) => {
   const path = join(disk, "chip.rdl");
   const theirs = TEXT.replaceAll("mode[3:1] = 0x2", "mode[3:1] = 0b101");

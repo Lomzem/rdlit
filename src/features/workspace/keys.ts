@@ -153,20 +153,24 @@ function placesOf(event: KeyboardEvent, isCovered: boolean): readonly Place[] {
   return ["map", "page", "any"];
 }
 
-export function handlerOf(shortcuts: Shortcuts, isCovered: () => boolean) {
+export function handlerOf(shortcuts: Shortcuts, session: Session) {
   const all: readonly Shortcut[] = Object.values(shortcuts);
+  /** The two that close the list of keys themselves. */
+  const own: readonly Shortcut[] = [shortcuts.keys, shortcuts.close];
   return (event: KeyboardEvent) => {
     if (event.defaultPrevented || isIn(event, "[role=menu]")) return;
     const name = nameOf(event);
     if (isIn(event, "input") && /^mod\+(?:shift\+)?[zy]$/u.test(name)) return;
-    const found = placesOf(event, isCovered()).flatMap((place) =>
+    const found = placesOf(event, session.isCovered).flatMap((place) =>
       all.filter(
         ({ at, keys, when }) => at === place && Object.hasOwn(keys, name) && when?.() !== false,
       ),
     );
-    const run = found[0]?.keys[name];
-    if (!run) return;
+    const [shortcut] = found;
+    const command = shortcut?.keys[name];
+    if (!command) return;
     event.preventDefault();
-    void run();
+    if (own.includes(shortcut)) void command();
+    else void session.run(command);
   };
 }

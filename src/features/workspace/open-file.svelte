@@ -21,13 +21,17 @@
   const showsSource = $derived(session.source !== "closed");
   const tools = $derived(session.tools);
   const shortcuts = $derived(shortcutsOf(session));
-  const keydown = $derived(handlerOf(shortcuts, () => session.isCovered));
+  const keydown = $derived(handlerOf(shortcuts, session));
   const place = $derived.by(() => {
     if (showsSource) return "Source";
     return session.open ? "Fields" : "Map";
   });
   /** How many strips cover the end of the page, with the one of the map. */
   const strips = $derived(session.strips.length || Number(map.showsStrip));
+
+  const shownStrips = $derived(
+    session.files.comparison || tools.formatting ? session.panelStrips : session.strips,
+  );
 
   function titleOf(shortcut: Shortcut) {
     return `${shortcut.label} · ${keyNames(shortcut)[0]}`;
@@ -52,6 +56,7 @@
   <FindBox
     {map}
     bind:input={session.find}
+    onenter={() => (tools.isShowingKeys = false)}
     onsearch={() => session.beginSearch()}
     onleave={() => session.endSearch()}
   />
@@ -62,7 +67,7 @@
       aria-label="Full source"
       aria-pressed={showsSource}
       onpointerdown={keepFocus}
-      onclick={() => session.toggleSource()}
+      onclick={() => session.run(() => session.toggleSource())}
     >
       <svg viewBox="0 0 24 24"><path d="m7 6-6 6 6 6m10-12 6 6-6 6M14 3l-4 18" /></svg>
     </button>
@@ -71,7 +76,7 @@
       aria-label="Undo"
       disabled={!session.view.canUndo}
       onpointerdown={keepFocus}
-      onclick={() => session.document.undo()}
+      onclick={() => session.run(() => session.document.undo())}
     >
       <svg viewBox="0 0 24 24"><path d="M9 5 3 11l6 6M4 11h10q7 0 7 8" /></svg>
     </button>
@@ -81,7 +86,7 @@
       aria-keyshortcuts="Control+S"
       disabled={!session.files.canSave}
       onpointerdown={keepFocus}
-      onclick={() => session.files.save()}
+      onclick={() => session.run(() => session.files.save())}
     >
       {session.files.verb}
     </button>
@@ -107,27 +112,26 @@
         onapply={() => tools.applyFormat()}
         onclose={() => tools.close()}
       />
-    {:else}
-      {#each session.strips as strip, level (strip)}
-        {#if strip === "problem"}
-          <Notice {session} {shortcuts} {level} />
-        {:else if strip === "file" && session.files.fact}
-          <FileStrip
-            fact={session.files.fact}
-            flash={session.files.refusals}
-            {level}
-            onact={(act) => session.files.act(act)}
-          />
-        {:else if session.files.answer}
-          <FileStrip
-            fact={session.files.answer}
-            {level}
-            onact={(act) => session.files.act(act)}
-            onclose={() => session.files.closeAnswer()}
-          />
-        {/if}
-      {/each}
     {/if}
+    {#each shownStrips as strip, level (strip)}
+      {#if strip === "problem"}
+        <Notice {session} {shortcuts} {level} />
+      {:else if strip === "file" && session.files.fact}
+        <FileStrip
+          fact={session.files.fact}
+          flash={session.files.refusals}
+          {level}
+          onact={(act) => session.files.act(act)}
+        />
+      {:else if session.files.answer}
+        <FileStrip
+          fact={session.files.answer}
+          {level}
+          onact={(act) => session.files.act(act)}
+          onclose={() => session.files.closeAnswer()}
+        />
+      {/if}
+    {/each}
   </div>
   {#if tools.isShowingKeys}
     <KeysScreen {shortcuts} current={place} width={map.width} onclose={() => tools.close()} />

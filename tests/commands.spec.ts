@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { open as openFile, readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import {
   caretLine,
@@ -12,6 +12,7 @@ import {
   open,
   openRecent,
   registerIn,
+  typeFirst,
 } from "./chip.ts";
 
 const UNTIDY = `addrmap chip {
@@ -151,6 +152,122 @@ test.describe("Format", () => {
   }
 });
 
+/** Holds each new Worker of the formatter until the test lets them go. */
+async function holdFormatter(page: Page) {
+  const held: (() => void)[] = [];
+  const isWorker = (url: URL) => /\/worker[^/]*\.js$/u.test(url.pathname);
+  await page.route(isWorker, async (route) => {
+    await new Promise<void>((resolve) => held.push(resolve));
+    // The page can have stopped the Worker.
+    await route.continue().catch(() => undefined);
+  });
+  return {
+    count: () => held.length,
+    release: async () => {
+      await page.unroute(isWorker);
+      for (const go of held) go();
+    },
+  };
+}
+
+test.describe("Format of a large file", () => {
+  const strip = (page: Page) => page.getByRole("status").filter({ hasText: "Formatting" });
+
+  test("tells that it works, moves nothing, and starts once", async ({ page }) => {
+    await open(page, chip(40));
+    const names = page.locator("[data-node]");
+    const before = await names.evaluateAll((all) =>
+      all.map((one) => one.getBoundingClientRect().y),
+    );
+    const formatter = await holdFormatter(page);
+    await page.keyboard.press("Control+Shift+f");
+    await page.keyboard.press("Control+Shift+f");
+    await expect(strip(page)).toHaveText("◷Formatting chip.rdl…");
+    const after = await names.evaluateAll((all) => all.map((one) => one.getBoundingClientRect().y));
+    expect(after).toEqual(before);
+    await fileIn(page).click();
+    await expect(page.getByRole("menuitem", { name: "Format…" })).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Control+Shift+f");
+    expect(formatter.count()).toBe(1);
+    await formatter.release();
+    await expect(formatPanel(page)).toHaveCount(1);
+    await expect(strip(page)).toHaveCount(0);
+  });
+
+  for (const [way, stop] of [
+    ["Escape", (page: Page) => page.keyboard.press("Escape")],
+    ["Close", (page: Page) => page.getByRole("button", { name: "Close" }).click()],
+    ["an edit", (page: Page) => typeFirst(page, " ")],
+  ] as const) {
+    test(`${way} stops it before the first layout`, async ({ page }) => {
+      await open(page, UNTIDY);
+      const idle = page.workers().length;
+      const formatter = await holdFormatter(page);
+      await page.keyboard.press("Control+Shift+f");
+      await expect(strip(page)).toBeVisible();
+      await expect.poll(() => page.workers().length).toBe(idle + 1);
+      await stop(page);
+      await expect(strip(page)).toHaveCount(0);
+      await expect.poll(() => page.workers().length).toBe(idle);
+      await formatter.release();
+      // The next one starts, and it is about the text of now.
+      await page.keyboard.press("Control+Shift+f");
+      await formatPanel(page).getByRole("button", { name: "Apply" }).click();
+      expect((await textIn(page)).replaceAll(/\s/gu, "")).toBe(UNTIDY.replaceAll(/\s/gu, ""));
+    });
+  }
+
+  test("Apply waits for the chosen indentation, and shows it", async ({ page }) => {
+    await open(page, UNTIDY);
+    await page.keyboard.press("Control+Shift+f");
+    const panel = formatPanel(page);
+    const apply = panel.getByRole("button", { name: "Apply" });
+    await expect(apply).toBeEnabled();
+    const idle = page.workers().length;
+    const formatter = await holdFormatter(page);
+    await panel.getByRole("button", { name: "8", exact: true }).click();
+    await apply.click();
+    await expect(apply).toBeDisabled();
+    await expect(panel).toHaveAttribute("aria-busy", "true");
+    await panel.getByRole("button", { name: "4", exact: true }).click();
+    await panel.getByRole("button", { name: "8", exact: true }).click();
+    await expect.poll(() => page.workers().length).toBe(idle + 1);
+    await formatter.release();
+    await expect(apply).toBeEnabled();
+    await apply.click();
+    await expect(panel).toHaveCount(0);
+    expect(await textIn(page)).toContain("\n        reg {\n                field {");
+  });
+
+  test("closing the panel stops the work for the chosen indentation", async ({ page }) => {
+    await open(page, UNTIDY);
+    const idle = page.workers().length;
+    await page.keyboard.press("Control+Shift+f");
+    await expect(formatPanel(page)).toBeVisible();
+    await expect.poll(() => page.workers().length).toBe(idle);
+    const formatter = await holdFormatter(page);
+    await formatPanel(page).getByRole("button", { name: "8", exact: true }).click();
+    await formatPanel(page).getByRole("button", { name: "Apply" }).click();
+    await expect.poll(() => page.workers().length).toBe(idle + 1);
+    await page.keyboard.press("Escape");
+    await expect(formatPanel(page)).toHaveCount(0);
+    await expect.poll(() => page.workers().length).toBe(idle);
+    await formatter.release();
+    await expect(fileIn(page)).toHaveAccessibleName("chip.rdl");
+  });
+});
+
+test("the panel of a small file is as high as what it shows", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, UNTIDY);
+  await page.keyboard.press("Control+Shift+f");
+  const panel = await formatPanel(page).boundingBox();
+  const sample = await formatPanel(page).locator("pre").boundingBox();
+  const end = (sample?.y ?? 0) + (sample?.height ?? 0);
+  expect((panel?.y ?? 0) + (panel?.height ?? 0) - end).toBeLessThan(40);
+});
+
 test("the source has the text of the document after an undo of many changes", async ({ page }) => {
   await open(page, UNTIDY);
   await page.keyboard.press("Control+e");
@@ -249,6 +366,21 @@ test.describe("Export", () => {
       "",
     ]);
     await expectNoStrip(page);
+  });
+
+  test("writes a map as JSON that no string can hold", async ({ page }) => {
+    test.setTimeout(60_000);
+    // With a line for each value, this is more than the 512 MiB that a string of Chromium takes.
+    const count = 14_000;
+    await open(page, chip(count));
+    const download = page.waitForEvent("download", { timeout: 40_000 });
+    await choose(page, "Export JSON");
+    const file = await openFile(await (await download).path());
+    const { size } = await file.stat();
+    const end = await file.read({ buffer: Buffer.alloc(4), position: size - 4 });
+    await file.close();
+    expect(size).toBeGreaterThan(count * 15_000);
+    expect(end.buffer.toString()).toBe("]\n}\n");
   });
 
   for (const command of ["Export JSON", "Export CSV"]) {

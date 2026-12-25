@@ -33,7 +33,7 @@
     {
       value: "format",
       label: "Format…",
-      disabled: access !== "write",
+      disabled: access !== "write" || tools.isBusy,
       onselect: () => tools.format(),
     },
   ]);
@@ -42,10 +42,21 @@
       value: "rdl",
       label: "Export SystemRDL",
       startsGroup: true,
+      disabled: tools.isBusy,
       onselect: () => tools.export("rdl"),
     },
-    { value: "json", label: "Export JSON", onselect: () => tools.export("json") },
-    { value: "csv", label: "Export CSV", onselect: () => tools.export("csv") },
+    {
+      value: "json",
+      label: "Export JSON",
+      disabled: tools.isBusy,
+      onselect: () => tools.export("json"),
+    },
+    {
+      value: "csv",
+      label: "Export CSV",
+      disabled: tools.isBusy,
+      onselect: () => tools.export("csv"),
+    },
   ]);
   const pageCommands = $derived.by((): readonly Command[] => [
     {
@@ -73,7 +84,13 @@
       onselect: () => tools.toggleKeys(),
     },
   ]);
-  const commands = $derived([...fileCommands, ...exportCommands, ...pageCommands]);
+  const commands = $derived(
+    [...fileCommands, ...exportCommands, ...pageCommands].map((command) =>
+      command.value === "keys"
+        ? command
+        : { ...command, onselect: () => session.run(command.onselect) },
+    ),
+  );
 </script>
 
 <div class="file">

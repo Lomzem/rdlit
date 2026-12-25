@@ -10,6 +10,7 @@ import {
   type DocumentId,
 } from "#features/documents";
 import { unreadFact, waitingFact, type Fact, type Reason } from "#features/files";
+import { SLOW } from "#lib/slow.ts";
 import { openSession, type Opening, type Session } from "./session.svelte.ts";
 import { forget, remembered } from "./tab.ts";
 
@@ -17,8 +18,6 @@ type Theme = "light" | "dark";
 
 /** What the user waits for before another file opens. A slow disk goes on in the background. */
 const PATIENCE = "1 second";
-/** What opens sooner shows nothing. */
-const SLOW = 250;
 
 function reasonOf(error: Effect.Error<ReturnType<typeof openSession>>): Reason {
   if (error instanceof FileError || error instanceof StorageError) return error.reason;

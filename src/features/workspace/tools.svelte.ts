@@ -1,12 +1,11 @@
-import { Effect, Result } from "effect";
+import { Effect, Fiber, Result } from "effect";
 import type { FileError, Document, Editable } from "#features/documents";
 import { exportMap, NotExported, type Format } from "#features/export";
 import { waitingFact, type FileWork } from "#features/files";
 import { startFormatting, type Formatting, type NotFormatted } from "#features/format";
 import { download } from "#lib/download.ts";
-
-/** Work that ends sooner shows nothing. */
-const SLOW = 250;
+import { endOf } from "#lib/end-of.ts";
+import { SLOW } from "#lib/slow.ts";
 
 /** The formatter needs some part to show, also without a register. */
 const FIRST_PART = 2_000;
@@ -26,30 +25,72 @@ interface Host {
   readonly registerInText: () => { readonly from: number; readonly to: number } | undefined;
 }
 
+interface Running {
+  readonly what: "Formatting" | "Exporting";
+  readonly stop: () => void;
+}
+
 /** The commands of the menu that do not belong to the file or the map: Format, Export and Keys. */
 export class Tools {
   readonly #host: Host;
   isShowingKeys = $state(false);
   formatting = $state.raw<Formatting>();
+  /** One at a time, because the strip tells about one. */
+  #running = $state.raw<Running>();
 
   constructor(host: Host) {
     this.#host = host;
     host.document.subscribe(({ changes }) => {
-      // It is about the text from before.
-      if (changes.length > 0) this.formatting = undefined;
+      if (changes.length > 0) this.endFormat();
     });
+  }
+
+  /** A layout is about one text, so an edit ends it too. */
+  endFormat() {
+    this.#closeFormatting();
+    if (this.#running?.what === "Formatting") this.#running.stop();
+  }
+
+  get isBusy() {
+    return this.#running !== undefined;
   }
 
   toggleKeys() {
     this.isShowingKeys = !this.isShowingKeys;
   }
 
+  #closeFormatting() {
+    this.formatting?.stop();
+    this.formatting = undefined;
+  }
+
   /** Closes the last one that opened. Returns whether there was one. */
   close() {
     if (this.isShowingKeys) this.isShowingKeys = false;
-    else if (this.formatting) this.formatting = undefined;
+    else if (this.formatting) this.#closeFormatting();
+    else if (this.#running) this.#running.stop();
     else return false;
     return true;
+  }
+
+  /** Tells that the command works if it takes long. Gives nothing if the user stopped it. */
+  async #run<A, E>(what: Running["what"], name: string, command: Effect.Effect<A, E>) {
+    const { files } = this.#host;
+    files.closeAnswer();
+    const work = Effect.runFork(Effect.result(command));
+    let isStopped = false;
+    const stop = () => {
+      isStopped = true;
+      Effect.runFork(Fiber.interrupt(work));
+    };
+    const waiting = waitingFact(what, name, stop);
+    const slow = setTimeout(() => files.tell(waiting), SLOW);
+    this.#running = { what, stop };
+    const done = await endOf(work);
+    clearTimeout(slow);
+    if (files.answer === waiting) files.closeAnswer();
+    this.#running = undefined;
+    return isStopped ? undefined : done;
   }
 
   async format() {
@@ -58,13 +99,12 @@ export class Tools {
       files.refuse();
       return;
     }
-    if (!(await files.settleDraft())) return;
-    files.closeAnswer();
-    const { revision } = document.view();
+    if (!(await files.settleDraft()) || this.isBusy || this.formatting) return;
     const part = registerInText() ?? { from: 0, to: Math.min(FIRST_PART, document.length()) };
-    const started = await Effect.runPromise(Effect.result(startFormatting(document.text(), part)));
-    if (document.view().revision !== revision) await this.format();
-    else if (Result.isFailure(started)) this.#refuseFormat(started.failure);
+    const work = startFormatting(document.text(), part);
+    const started = await this.#run("Formatting", document.view().name, work);
+    if (!started) return;
+    if (Result.isFailure(started)) this.#refuseFormat(started.failure);
     else {
       this.isShowingKeys = false;
       files.closeComparison();
@@ -82,11 +122,10 @@ export class Tools {
 
   async applyFormat() {
     const { formatting } = this;
-    if (!formatting) return;
-    const changes = await Effect.runPromise(Effect.result(formatting.changes));
+    const changes = await formatting?.changes;
     // The user closed it, or went on with the text.
-    if (this.formatting !== formatting) return;
-    this.formatting = undefined;
+    if (!changes || this.formatting !== formatting) return;
+    this.#closeFormatting();
     if (Result.isFailure(changes)) this.#refuseFormat(changes.failure);
     else if (changes.success.length > 0) this.#host.document.edit(changes.success);
   }
@@ -94,7 +133,7 @@ export class Tools {
   /** Downloads the text, or the map that belongs to it. The file on disk and the edits stay. */
   async export(format: "rdl" | Format) {
     const { document, files } = this.#host;
-    if (!(await files.settleDraft())) return;
+    if (!(await files.settleDraft()) || this.isBusy) return;
     const name = document.view().name.replace(/\.rdl$/u, "");
     const work: Effect.Effect<void, FileError | NotExported> =
       format === "rdl"
@@ -102,13 +141,8 @@ export class Tools {
         : Effect.map(exportMap(document.text(), format), (file) =>
             download(file, `${name}.${format}`),
           );
-    const waiting = waitingFact("Exporting", `${name}.${format}`);
-    files.closeAnswer();
-    const slow = setTimeout(() => files.tell(waiting), SLOW);
-    const done = await Effect.runPromise(Effect.result(work));
-    clearTimeout(slow);
-    if (files.answer === waiting) files.closeAnswer();
-    if (Result.isSuccess(done)) return;
+    const done = await this.#run("Exporting", `${name}.${format}`, work);
+    if (!done || Result.isSuccess(done)) return;
     const { failure } = done;
     this.#refuse(
       "Not exported",

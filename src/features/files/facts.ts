@@ -26,6 +26,8 @@ export interface Fact {
   readonly time?: Date;
   readonly isBad?: boolean;
   readonly isWaiting?: boolean;
+  /** Ends the work that the user waits for. */
+  readonly stop?: () => void;
   readonly acts: readonly Act[];
 }
 
@@ -101,10 +103,11 @@ export function answerOf(attempt: Attempt, name: string): Fact | undefined {
 }
 
 export function waitingFact(
-  what: "Saving" | "Opening" | "Reading" | "Exporting",
+  what: "Saving" | "Opening" | "Reading" | "Exporting" | "Formatting",
   name: string,
+  stop?: () => void,
 ): Fact {
-  return { parts: [`${what} ${name}…`], isWaiting: true, acts: [] };
+  return { parts: [`${what} ${name}…`], isWaiting: true, acts: [], ...(stop && { stop }) };
 }
 
 function readerFact({ view, takeOver }: Situation): Fact | undefined {
