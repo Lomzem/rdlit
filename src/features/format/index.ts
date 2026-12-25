@@ -18,35 +18,45 @@ export class NotFormatted extends Data.TaggedError("NotFormatted")<{
   readonly reason: Refusal | "timeout" | "unavailable";
 }> {}
 
-const UNAVAILABLE = new NotFormatted({ reason: "unavailable" });
+let loading: Promise<WebAssembly.Module> | undefined;
 
-let compiled: WebAssembly.Module | undefined;
+function loadEngine() {
+  if (loading) return loading;
+  const load = fetch(engineUrl, { signal: AbortSignal.timeout(60_000) });
+  loading = WebAssembly.compileStreaming(load);
+  // This runs before any caller learns of the failure, so a retry never joins a failed load.
+  loading.catch(() => (loading = undefined));
+  return loading;
+}
 
-/** Goes on after a timeout, so that a later call finds the engine. */
-const load = Effect.tryPromise({
-  try: async () => (compiled ??= await WebAssembly.compileStreaming(fetch(engineUrl))),
-  catch: () => UNAVAILABLE,
-});
+function orUnavailable<A>(run: () => Promise<A>) {
+  return Effect.tryPromise({ try: run, catch: () => new NotFormatted({ reason: "unavailable" }) });
+}
 
 /** Each request has its own Worker, so a stuck one cannot delay another request. */
 const startWorker = Effect.acquireRelease(
-  Effect.sync(() => new Worker(new URL("./worker.ts", import.meta.url), { type: "module" })),
+  Effect.try({
+    try: () => new Worker(new URL("./worker.ts", import.meta.url), { type: "module" }),
+    catch: () => new NotFormatted({ reason: "unavailable" }),
+  }),
   (worker) => Effect.sync(() => worker.terminate()),
 );
 
 const ask = Effect.fnUntraced(function* (request: Request) {
   const worker = yield* startWorker;
-  return yield* Effect.callback<Answer, NotFormatted>((resume) => {
-    worker.addEventListener("message", ({ data }: MessageEvent<Answer>) =>
-      resume(Effect.succeed(data)),
-    );
-    worker.addEventListener("error", () => resume(Effect.fail(UNAVAILABLE)));
-    worker.postMessage(request);
-  });
+  return yield* orUnavailable(
+    () =>
+      new Promise<Answer>((resolve, reject) => {
+        worker.addEventListener("message", ({ data }: MessageEvent<Answer>) => resolve(data));
+        worker.addEventListener("messageerror", reject);
+        worker.addEventListener("error", reject);
+        worker.postMessage(request);
+      }),
+  );
 }, Effect.scoped);
 
 function answerWithin(limit: Duration.Input, text: string, ranges?: readonly Range[]) {
-  return load.pipe(
+  return orUnavailable(loadEngine).pipe(
     Effect.flatMap((module) => ask({ module, text, ranges })),
     Effect.timeoutOrElse({
       duration: limit,

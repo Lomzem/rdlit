@@ -203,6 +203,11 @@ function withoutColumns(text: string) {
   return text.replaceAll(/(?<=[^ \t\r\n]) +(?=[^ \t\r\n])/gu, " ");
 }
 
+/** The blanks at the end of the line before a layout, and the indentation after it. */
+function edgesOf(layout: string) {
+  return { end: /^[ \t]*/u.exec(layout)?.[0], indent: /[ \t]*$/u.exec(layout)?.[0] };
+}
+
 test("lines that were not touched change only their columns", () =>
   fc.assert(
     fc.property(edited, ({ text, range }) => {
@@ -212,14 +217,33 @@ test("lines that were not touched change only their columns", () =>
       const outside = { before: "", after: "" };
       for (const line of lines) {
         const end = start + line.length;
+        if (range.from === range.to && range.from === start) {
+          expect(result).toBe(text);
+          return;
+        }
         if (end <= range.from && end < text.length) outside.before += line;
         if (start >= Math.max(range.to, range.from + 1)) outside.after += line;
         start = end;
       }
-      const [before] = splitAtInk(result, inkIn(outside.before));
+
+      const inkBefore = inkIn(outside.before);
+      const [before, rest] = splitAtInk(result, inkBefore);
       expect(withoutColumns(before)).toBe(withoutColumns(outside.before.trimEnd()));
-      const [, after] = splitAtInk(result, inkIn(text) - inkIn(outside.after));
+      const below = /^[ \t\r\n]*/u.exec(rest)?.[0] ?? "";
+      if (inkBefore > 0 && endingsOf(below).length > 0) {
+        const [, layout] = splitAtInk(outside.before, inkBefore);
+        expect(edgesOf(below).end).toBe(edgesOf(layout).end);
+      }
+
+      if (outside.after === "") return;
+      const inkUntilAfter = inkIn(text) - inkIn(outside.after);
+      const [, after] = splitAtInk(result, inkUntilAfter);
       expect(withoutColumns(after.trimStart())).toBe(withoutColumns(outside.after.trimStart()));
+      const above = /^[ \t\r\n]*/u.exec(after)?.[0] ?? "";
+      if (inkUntilAfter === 0 || endingsOf(above).length > 0) {
+        const layout = /^[ \t\r\n]*/u.exec(outside.after)?.[0] ?? "";
+        expect(edgesOf(above).indent).toBe(edgesOf(layout).indent);
+      }
     }),
     RUNS,
   ));

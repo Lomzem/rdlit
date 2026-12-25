@@ -65,6 +65,59 @@ test("an engine that does not load gives an answer, and the next request loads i
   expect(await formatted(page)).toBe(TIDY);
 });
 
+test("requests at the same time share one load", async ({ page }) => {
+  let downloads = 0;
+  await page.route(ENGINE, async (route) => {
+    downloads += 1;
+    await route.continue();
+  });
+  const answers = await page.evaluate(() =>
+    Promise.all(Array.from({ length: 10 }, () => formatter.all(""))),
+  );
+  expect(answers).toEqual(Array.from({ length: 10 }, () => []));
+  expect(downloads).toBe(1);
+});
+
+test("requests at the same time share a failed load, and the next one works", async ({ page }) => {
+  await page.route(ENGINE, (route) => route.abort(), { times: 1 });
+  const answers = await page.evaluate(() =>
+    Promise.all([formatter.all(""), formatter.touched("", [])]),
+  );
+  expect(answers).toEqual(["unavailable", "unavailable"]);
+  expect(await formatted(page)).toBe(TIDY);
+});
+
+const BROKEN = {
+  "does not start": () => {
+    globalThis.Worker = new Proxy(Worker, {
+      construct() {
+        throw new DOMException("refused", "SecurityError");
+      },
+    });
+  },
+  "does not take its request": () => {
+    globalThis.Worker = class extends Worker {
+      override postMessage() {
+        throw new DOMException("refused", "DataCloneError");
+      }
+    };
+  },
+  "sends an answer that nobody can read": () => {
+    globalThis.Worker = class extends Worker {
+      override postMessage() {
+        this.dispatchEvent(new MessageEvent("messageerror"));
+      }
+    };
+  },
+};
+
+for (const [name, breakWorkers] of Object.entries(BROKEN)) {
+  test(`a Worker that ${name} is unavailable`, async ({ page }) => {
+    await page.evaluate(breakWorkers);
+    expect(await formatted(page)).toBe("unavailable");
+  });
+}
+
 test("an engine that loads too slowly is there for a later request", async ({ page }) => {
   const { promise: allowed, resolve: allow } = Promise.withResolvers<void>();
   let downloads = 0;

@@ -1,6 +1,9 @@
 import type { Change } from "./layout.ts";
 
-/** A part of the text, between two UTF-16 offsets. */
+/**
+ * A part of the text, between two UTF-16 offsets. An empty one stands for a deletion. At the start
+ * of a line it touches no line, because the deletion took whole lines.
+ */
 export interface Range {
   readonly from: number;
   readonly to: number;
@@ -25,13 +28,17 @@ function nextLine(text: string, at: number) {
 /** Each line goes by the offset of its start. */
 function linesOf(text: string, { from, to }: Range) {
   const lines = [lineStart(text, from)];
-  const last = lineStart(text, Math.max(from, to));
+  const last = lineStart(text, to);
   for (let line = lines[0] ?? last; line < last; lines.push(line)) line = nextLine(text, line);
   return lines;
 }
 
-function linesOfEdit(text: string, { from, to }: Range) {
-  return linesOf(text, { from, to: Math.max(from, to - 1) });
+function linesOfEdit(text: string, range: Range) {
+  const offsetIn = (offset: number) => Math.min(Math.max(offset, 0), text.length);
+  const from = offsetIn(Math.min(range.from, range.to));
+  const to = offsetIn(Math.max(range.from, range.to));
+  if (from === to) return lineStart(text, from) === from ? [] : linesOf(text, { from, to });
+  return linesOf(text, { from, to: to - 1 });
 }
 
 function linesOfChange(text: string, change: Change) {

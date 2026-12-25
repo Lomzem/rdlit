@@ -8,16 +8,18 @@ export interface Change {
 const LAYOUT = /[ \t\r\n]*/y;
 const ENDING = /\r\n?|\n/g;
 const FIRST_ENDING = /\r\n?|\n/;
+const BLANK_LINES = /^[ \t\r\n]*[\r\n]/;
 const LINES = /^(?<end>[ \t]*)(?<ending>\r\n?|\n)(?<blank>[ \t\r\n]*[\r\n])?(?<indent>[ \t]*)$/;
+/** An unclosed comment, string or part in Perl takes the rest of the text. */
 const TOKENS = {
   lineComment: /\/\/(?:[^\r\n]*[^ \t\r\n])?/,
-  blockComment: /\/\*[\s\S]*?\*\//,
-  string: /"[^"\\]*(?:\\[\s\S][^"\\]*)*"/,
-  perl: /<%[\s\S]*?%>/,
+  blockComment: /\/\*[\s\S]*?(?:\*\/|$)/,
+  string: /"[^"\\]*(?:\\[\s\S][^"\\]*)*(?:"|\\?$)/,
+  perl: /<%[\s\S]*?(?:%>|$)/,
   macroLine:
     /`(?:define|include|line|undef|if|ifdef|ifndef|elsif|else|endif)\b(?:(?:[^\r\n]*\\(?:\r\n?|\n))*[^\r\n]*[^ \t\r\n])?/,
   word: /[\\`]?\w+(?:'[bodhBODH]\w+)?/,
-  operator: /<<|>>|[<>=!+%]=|&&|\|\||\*\*|~[&|^]|\^~|::|->/,
+  operator: /<<|>>|[<>=!+%]=|&&|\|\||\*\*|~[&|^]|\^~|::|->|\*\/|%>|``/,
   other: /[\s\S]/,
 };
 const TOKEN = new RegExp(
@@ -27,7 +29,7 @@ const TOKEN = new RegExp(
   "y",
 );
 
-/** Walks over a text, one token and the layout after it at a time. */
+/** Reads a text from its start, in turn the layout before a token and the token. */
 class Reader {
   readonly text: string;
   start = 0;
@@ -62,8 +64,12 @@ export function normalizeEndings(text: string) {
   return text.includes("\r") ? text.replaceAll(ENDING, "\n") : text;
 }
 
+/** The engine drops any Unicode blanks at the end of a line comment or a macro line. */
 function sameToken(token: string, formatted: string) {
-  return token === formatted || normalizeEndings(token).trimEnd() === formatted.trimEnd();
+  if (token === formatted) return true;
+  const known = normalizeEndings(token);
+  if (!/^(?:\/\/|`)/.test(token)) return known === formatted;
+  return known.trimEnd() === formatted.trimEnd();
 }
 
 function replace(from: number, before: string, after: string): Change[] {
@@ -81,6 +87,10 @@ function replace(from: number, before: string, after: string): Change[] {
 function relayout(from: number, before: string, after: string): Change[] {
   const old = LINES.exec(before)?.groups;
   const wanted = LINES.exec(after)?.groups;
+  if (from === 0 && !wanted) {
+    const [blank = ""] = BLANK_LINES.exec(before) ?? [];
+    return [...replace(0, blank, ""), ...replace(blank.length, before.slice(blank.length), after)];
+  }
   if (!old || !wanted) return replace(from, before, after);
   const { end = "", ending = "", blank = "", indent = "" } = old;
   const below = from + end.length + ending.length;

@@ -48,6 +48,7 @@ test.each([
     "reg {\r\n    /* a\nb */ field {} a;\r\n} r;",
   ],
   ["no final newline", "reg  {} r;", "reg {} r;"],
+  ["a strange blank after a comment", "reg {}  r; // a\u00A0\n", "reg {} r; // a\u00A0\n"],
   ["blanks after the last line", "reg {} r;\n\n  \n", "reg {} r;\n"],
   ["blanks without a final newline", "reg {} r;  ", "reg {} r;"],
   ["only blanks", " \r\n \r\n", "\r\n"],
@@ -84,15 +85,29 @@ test.each([
   ["a lost token", "a; b;", "a;"],
   ["a new token", "a;", "a; b;"],
   ["a character that UTF-8 cannot hold", "// \uD800", "// \uFFFD"],
+  ["an unclosed comment", "/* a  b", "/* a b"],
+  ["an unclosed string", '"a  b', '"a b'],
+  ["an unclosed string with a backslash", '"a  b\\', '"a b\\'],
+  ["unclosed Perl code", "<% a  b", "<% a b"],
+  ["a strange blank", "a \u00A0 b", "a \u2003 b"],
 ])("refuses an engine that changes %s", (_, text, result) => {
   const engine: Engine = () => ({ formatted: result });
   expect(format(engine, text)).toBe("unsafe");
 });
 
+const PAIRS = "/* // */ <% %> << >> <= >= == != && || ** ~& ~| ~^ ^~ :: -> += %= ``".split(" ");
+
+test.each(PAIRS)("refuses an engine that joins or splits %s", (pair) => {
+  const joined = `a ${pair} b`;
+  const split = `a ${pair[0]} ${pair[1]} b`;
+  expect(format(() => ({ formatted: joined }), split)).toBe("unsafe");
+  expect(format(() => ({ formatted: split }), joined)).toBe("unsafe");
+});
+
 test("refuses touched lines that do not lead to the same whole text", () => {
   const text = "a  b\n  c\n";
   const engine: Engine = (source) => ({ formatted: source === text ? "a b\nc\n" : "a b\n c\n" });
-  expect(format(engine, text, [{ from: 0, to: 0 }])).toBe("unsafe");
+  expect(format(engine, text, [{ from: 0, to: 1 }])).toBe("unsafe");
 });
 
 test.each([
@@ -153,8 +168,28 @@ test.each([
     "addrmap a {\n  a_t a @ 0x0;\n    b_t «longest» @ 0x4;\n    c_t c @ 0x8;\n};\n",
     "addrmap a {\n  a_t a @ 0x0;\n    b_t longest @ 0x4;\n    c_t c       @ 0x8;\n};\n",
   ],
+  ["blank first lines", "«\n»\n  reg {} r;\n", "  reg {} r;\n"],
+  ["the line after blank first lines", "\n\n  «reg» {} r;\n", "\n\nreg {} r;\n"],
+  [
+    "nothing where a whole line went",
+    "reg {\n  field {} a;\n«»  field {} b;\n} r;\n",
+    "reg {\n  field {} a;\n  field {} b;\n} r;\n",
+  ],
   ["a blank first line with CRLF", "«\r\n»reg {} r;  \r\n", "reg {} r;  \r\n"],
   ["blank lines at the end", "reg {} r;\n«\n\n»", "reg {} r;\n"],
 ])("formats only what was touched: %s", (_, marked, expected) => {
   expect(touched(marked)).toBe(expected);
+});
+
+test.each([
+  ["reversed", { from: 28, to: 7 }, "reg{\n    field {} a;\n    field {} b;\n}r; // é\n"],
+  ["before the text", { from: -9, to: 3 }, "reg {\n  field  {} a;\n  field  {} b;\n}r; // é\n"],
+  [
+    "after the text",
+    { from: 37, to: Infinity },
+    "reg{\n  field  {} a;\n  field  {} b;\n} r; // é\n",
+  ],
+  ["both ways", { from: 999, to: -9 }, "reg {\n    field {} a;\n    field {} b;\n} r; // é\n"],
+])("orders and clamps a range: %s", (_, range, expected) => {
+  expect(formatted("reg{\n  field  {} a;\n  field  {} b;\n}r; // é\n", [range])).toBe(expected);
 });

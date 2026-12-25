@@ -27,7 +27,7 @@ export function startEngine(module: WebAssembly.Module): Engine {
   const { memory, allocate, format } = exports;
   return (text) => {
     const bytes = new TextEncoder().encode(normalizeEndings(text));
-    const address = allocate(bytes.length);
+    const address = allocate(bytes.length) >>> 0;
     new Uint8Array(memory.buffer).set(bytes, address);
     const result = BigInt.asUintN(64, format(address, bytes.length));
     const refusal = REFUSALS.get(result);
