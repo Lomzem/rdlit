@@ -159,6 +159,34 @@ addrmap top {
     ["AFTER", "0x15C", "0x180"],
     ["NEXT", "0x160", "0x184"],
     ["FIXED", "0x300", "0x300"],
-    ["INTR", "0x304", "0x304", "alarm rejects sticky, we"],
+    ["INTR", "0x304", "0x304", "rejects alarm: sticky, we"],
+  ]);
+});
+
+test("a note from a default belongs to the first register that has the field", async () => {
+  const flag = "field { sw = rw; } flag[1];";
+  const sheet = await sheetOf(`
+addrmap top {
+  default woclr;
+  reg { ${flag} } OUTSIDE;
+  regfile {
+    default woset;
+    regfile {
+      default woclr;
+      reg { field { sw = rw; } other[1]; other->onwrite = wzc; } BEFORE;
+      reg { ${flag} } FIRST;
+      reg { ${flag} } SECOND;
+    } inner;
+  } outer;
+};
+`);
+  const notes = nodesOf(sheet).map((node) => [sheet.name(node), ...sheet.notes(node)]);
+  expect(notes).toEqual([
+    ["OUTSIDE"],
+    ["outer"],
+    ["inner"],
+    ["BEFORE"],
+    ["FIRST", "flag woset"],
+    ["SECOND"],
   ]);
 });
