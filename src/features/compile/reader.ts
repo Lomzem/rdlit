@@ -5,7 +5,7 @@ import type { Columns } from "./columns.ts";
 import { withChanges } from "./drift.ts";
 import type { MapEdit } from "./edits.ts";
 import { issuesOf, refusalOf, type Issue } from "./issues.ts";
-import { pack, packedOf } from "./pack.ts";
+import { packedBlank, packedOf, type Packed } from "./pack.ts";
 import { Versions, type Compared, type Shown } from "./versions.ts";
 
 /** What the page has, so that the Worker forgets the rest. */
@@ -68,8 +68,12 @@ function isBlank(text: string) {
 const NO_REGISTERS = createMap({ complete: true, roots: [] });
 
 /** The map of a text and its errors. With `partial`, an error does not take the map away. */
-function readProject(text: string, open: () => Project | string, partial = false) {
-  if (isBlank(text)) return { packed: pack(NO_REGISTERS), issues: [] };
+function readProject(
+  text: string,
+  open: () => Project | string,
+  { partial, previous }: { readonly partial: boolean; readonly previous: Packed | undefined },
+) {
+  if (isBlank(text)) return { packed: packedBlank(NO_REGISTERS), issues: [] };
   const project = open();
   if (typeof project === "string") return { packed: undefined, issues: [refusalOf(project)] };
   const analyzed = project.analyze(project.configurations[0]?.id ?? "");
@@ -78,13 +82,15 @@ function readProject(text: string, open: () => Project | string, partial = false
   const [source] = project.documents;
   const issues = source ? issuesOf(source, value.diagnostics) : [];
   const shows = value.status !== "failed" && (issues.length === 0 || partial);
-  return { packed: shows ? packedOf(project, value) : undefined, issues };
+  return { packed: shows ? packedOf(project, value, previous) : undefined, issues };
 }
 
 /** Reads and changes each text of one document. A project keeps its map, so none is read twice. */
 export function startReader() {
   let text = "";
   const versions = new Versions();
+  /** The last map without errors. */
+  let last: Packed | undefined;
   let known: { readonly text: string; readonly project: Project } | undefined;
 
   /** A text that the library does not take gives its reason. */
@@ -100,27 +106,36 @@ export function startReader() {
   function changeText(edits: readonly MapEdit[], partial: boolean): Answer {
     const project = open();
     if (typeof project === "string") return { refused: "Not valid here" };
-    const prepared = change(project, edits);
+    const prepared = change(project, edits, last);
     if (typeof prepared === "string") return { refused: prepared };
     const { changes, analysis, packed } = prepared;
     // The page can drop this answer, so `text` stays. The next request brings the changes if not.
     known = { text: withChanges(text, changes), project: prepared.project };
     const [source] = prepared.project.documents;
     const issues = source ? issuesOf(source, analysis.diagnostics) : [];
+    if (packed && issues.length === 0) last = packed;
     const shows = packed && (issues.length === 0 || partial);
     return { changes, shown: shows ? versions.show(packed) : undefined, issues };
   }
 
   function read(request: TextRequest): Reading {
     text = "text" in request ? request.text : withChanges(text, request.changes);
-    const { packed, issues } = readProject(text, open, request.partial);
+    const { packed, issues } = readProject(text, open, {
+      partial: request.partial,
+      previous: last,
+    });
+    if (packed && issues.length === 0) last = packed;
     return { shown: packed && versions.show(packed), issues };
   }
 
   function readBase({ base, text: older, map }: BaseRequest): BaseReading {
-    const { packed, issues } = readProject(older, () => {
+    const openOlder = () => {
       const opened = openSource(older, { previous: known?.project });
       return opened.ok ? opened.value : opened.error.message;
+    };
+    const { packed, issues } = readProject(older, openOlder, {
+      partial: false,
+      previous: undefined,
     });
     const compared = packed ? versions.add(base, packed, map) : [];
     return { base, columns: packed?.columns, issues, compared };

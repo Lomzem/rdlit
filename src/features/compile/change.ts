@@ -148,7 +148,11 @@ function hasSetting(
 }
 
 /** Refuses the edits of the library that would break the text or not change the map as asked. */
-export function change(project: Project, edits: readonly MapEdit[]): Prepared | string {
+export function change(
+  project: Project,
+  edits: readonly MapEdit[],
+  previous?: Packed,
+): Prepared | string {
   const [configuration] = project.configurations;
   const before = configuration && project.analyze(configuration.id);
   if (!configuration || !before?.ok) return "Not in source";
@@ -166,7 +170,7 @@ export function change(project: Project, edits: readonly MapEdit[]): Prepared | 
   }
   const stray = before.value.status !== "failed" && strayOf(before.value.map, analysis.map, edits);
   if (stray) return `Also moves ${stray}`;
-  const packed = packedOf(step.project, analysis);
+  const packed = packedOf(step.project, analysis, previous);
   const sheet = new Sheet(packed.columns);
   if (!edits.every((edit) => hasEffect(edit, sheet, changes))) return "Set elsewhere";
   return { project: step.project, analysis, changes, packed };

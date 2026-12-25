@@ -12,6 +12,14 @@ export class Strings {
     return place;
   }
 
+  at(place: number) {
+    return this.#parts[place] ?? "";
+  }
+
+  get size() {
+    return this.#parts.length;
+  }
+
   finish() {
     let end = 0;
     const ends = Uint32Array.from(this.#parts, ({ length }) => (end += length));

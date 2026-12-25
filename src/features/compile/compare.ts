@@ -14,7 +14,8 @@ import {
 } from "@lomzem/rdl";
 import { codeOf, softwareOf } from "./access.ts";
 import { digitsOf, type Columns } from "./columns.ts";
-import { softwareIn, type Node, type Packed } from "./pack.ts";
+import { softwareIn, type Node } from "./instances.ts";
+import type { Packed } from "./pack.ts";
 import { Sheet } from "./sheet.ts";
 import { Strings } from "./strings.ts";
 
@@ -287,19 +288,19 @@ export class Side {
   readonly #strange: Sheet | undefined;
   readonly #fields: readonly FieldInstance[];
   readonly #parent: Int32Array;
-  readonly #end: Uint32Array;
-  readonly #flat: Uint8Array;
-  readonly #fieldStart: Uint32Array;
+  readonly #end: Int32Array;
+  readonly #flat: Int32Array;
+  readonly #fieldStart: Int32Array;
   #places: ReadonlyMap<Instance, number> | undefined;
 
-  constructor({ map, nodes, fields, columns }: Packed) {
+  constructor({ map, nodes, fields, columns, packing }: Packed) {
     this.map = map;
     this.nodes = nodes;
     this.#fields = fields;
-    this.#parent = columns.parent.slice();
-    this.#end = columns.end.slice();
-    this.#flat = columns.flat.slice();
-    this.#fieldStart = columns.fieldStart.slice();
+    this.#parent = packing.nodes.get("parent");
+    this.#end = packing.nodes.get("end");
+    this.#flat = packing.nodes.get("flat");
+    this.#fieldStart = packing.nodes.get("fieldStart");
     this.#strange = isStrange(columns) ? new Sheet(structuredClone(columns)) : undefined;
   }
 

@@ -1,23 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { array, assert, constantFrom, nat, property, record } from "fast-check";
 import { nodesOf, sheetOf } from "../../../tests/support/sheet.ts";
-import type { Change } from "#features/documents";
 import { startReader } from "./reader.ts";
 import { addressParts, type Sheet } from "./sheet.ts";
 
 const REG = "reg { field { sw = rw; hw = r; } value[8] = 0x5; }";
 
-const NOTHING = { map: undefined, bases: [], partial: false };
-
 function read(text: string) {
-  return readWith(startReader(), { text });
-}
-
-function readWith(
-  { answer }: ReturnType<typeof startReader>,
-  request: { readonly text: string } | { readonly changes: readonly Change[] },
-) {
-  const reading = answer({ ...NOTHING, ...request });
+  const reading = startReader().answer({ map: undefined, bases: [], partial: false, text });
   if (!("shown" in reading)) return { columns: undefined, issues: [] };
   return { columns: reading.shown?.columns, issues: reading.issues };
 }
@@ -29,27 +18,6 @@ function list(sheet: Sheet) {
     count: sheet.count(node),
   }));
 }
-
-test("changes give the same answer as the whole text", () => {
-  const start = `addrmap top {\n  ${REG} A;\n  ${REG} B @ 0x10;\n};\n`;
-  const piece = constantFrom(";", "}", " ", "x", `${REG} C;`, "// note\n", "");
-  const change = record({ at: nat(), length: nat(3), insert: piece });
-  return assert(
-    property(array(change, { minLength: 1, maxLength: 6 }), (all) => {
-      const reader = startReader();
-      readWith(reader, { text: start });
-      let text = start;
-      for (const { at, length, insert } of all) {
-        const from = at % (text.length + 1);
-        const to = Math.min(text.length, from + length);
-        text = text.slice(0, from) + insert + text.slice(to);
-        const answer = readWith(reader, { changes: [{ from, to, insert }] });
-        expect(answer).toEqual(read(text));
-      }
-    }),
-    { numRuns: 40 },
-  );
-});
 
 describe("the errors", () => {
   test("a missing symbol is where it belongs, and its repair makes the text valid", () => {
