@@ -122,7 +122,7 @@
           onact={(act) => session.files.act(act)}
         />
       {:else if session.problem || session.progress === "stopped"}
-        <Notice {session} />
+        <Notice {session} {shortcuts} />
       {/if}
       {#if session.files.answer}
         <FileStrip
