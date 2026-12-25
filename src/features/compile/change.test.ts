@@ -368,6 +368,20 @@ test.each([
   expect(edit(mapAt(before), "R", { kind: "offset", offset })).toBe(mapAt(after));
 });
 
+function fieldWith(properties: string) {
+  return `addrmap top { reg { field {${properties}} A[8] = 0x5; } R; };`;
+}
+
+test("another access takes the properties of the one before with it", () => {
+  const own = fieldWith(" sw = rw; hw = r; woclr; rclr; ");
+  const software = (from: string, to: string) =>
+    edit(own, "R.A", { kind: "software", from, to }).replaceAll(/\s+/gu, " ");
+  expect(software("w1crc", "rw")).toBe(fieldWith(" sw = rw; hw = r; "));
+  expect(software("w1crc", "w1c")).toBe(fieldWith(" sw = rw; hw = r; woclr; "));
+  expect(software("w1crc", "w1src")).toBe(fieldWith(" sw = rw; hw = r; rclr; onwrite = woset; "));
+  expect(software("w1crc", "r")).toBe(fieldWith(" sw = r; hw = r; rclr; ").replace(" rclr;", ""));
+});
+
 test("a reset beside the bits cannot go, and the reason does not deny that it is there", () => {
   const text = `addrmap top { reg { ${FIELD} A[8] = 0x5; } R; };`;
   expect(edit(text, "R.A", { kind: "reset", value: undefined })).toBe("Cannot be removed");
