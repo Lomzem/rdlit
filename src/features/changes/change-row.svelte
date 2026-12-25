@@ -173,6 +173,7 @@
     .row {
       grid-template-rows: 36px 32px;
       grid-template-columns: minmax(0, 1fr);
+      align-content: center;
       height: 74px;
     }
     .identity {

@@ -151,10 +151,12 @@ export class Changes {
   showIssue(box: HTMLTextAreaElement) {
     const at = this.choice.trouble?.at;
     box.focus();
+    // A box scrolls to its caret, which starts at the end of the text.
+    box.setSelectionRange(at ?? 0, at === undefined ? 0 : at + 1);
+    box.scrollTop = 0;
     if (at === undefined) return;
-    box.setSelectionRange(at, at + 1);
     const line = box.value.slice(0, at).split("\n").length;
-    box.scrollTop = (line - 3) * 24;
+    box.scrollTop = (line - 3) * Number.parseFloat(getComputedStyle(box).lineHeight);
   }
 
   /** Without a version to compare with, the list of them is the first step. */

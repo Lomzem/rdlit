@@ -61,6 +61,5 @@
     height: 45vh;
     place-items: center;
     font-size: 24px;
-    font-weight: 600;
   }
 </style>

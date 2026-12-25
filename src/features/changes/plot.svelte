@@ -31,7 +31,6 @@
 
 <style>
   .plot {
-    --ink: light-dark(#446960, var(--bit));
     display: grid;
     position: relative;
     grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
@@ -50,12 +49,12 @@
   }
   .line::before {
     inset: 12px 0;
-    background: var(--ink);
+    background: var(--bit-edge);
   }
   .line::after {
     position: absolute;
     inset: 4px 0;
-    border-inline: 2px solid var(--ink);
+    border-inline: 2px solid var(--bit-edge);
     content: "";
   }
   i {
@@ -63,15 +62,17 @@
     grid-row: 1;
     grid-column: var(--from) / span var(--bits);
     height: 18px;
-    background: var(--ink);
+    background: var(--bit);
+    box-shadow: inset 0 0 0 1px var(--bit-edge);
   }
   .gone {
     overflow: hidden;
-    border: 1.5px solid var(--ink);
+    border: 1.5px solid var(--bit-edge);
+    box-shadow: none;
     background: linear-gradient(
       to bottom right,
       var(--surface, var(--bg)) 46%,
-      var(--ink) 47% 53%,
+      var(--bit-edge) 47% 53%,
       var(--surface, var(--bg)) 54%
     );
   }
@@ -89,11 +90,13 @@
     white-space: nowrap;
   }
   .sample {
-    --ink: var(--quiet);
     height: 3px;
   }
   .sample::before {
     inset: 0;
+  }
+  .sample.line::before {
+    background: var(--quiet);
   }
   .sample::after {
     display: none;
@@ -101,7 +104,8 @@
   .sample i {
     height: 3px;
     border: 0;
-    background: var(--quiet);
+    background: light-dark(var(--bit), var(--quiet));
+    box-shadow: inset 0 0 0 1px light-dark(var(--bit-edge), var(--quiet));
   }
   @media (width < 720px) {
     .fact {

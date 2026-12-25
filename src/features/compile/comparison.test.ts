@@ -63,7 +63,7 @@ describe("the differences between two texts", () => {
       "a removed field, and the breaking change before the others",
       `${REG} R;`,
       `reg { ${FIELD} A[7:0] = 3; } R;`,
-      [["R", "!Removed.B 15:8 → —", "Reset.A 0x1 → 0x3"]],
+      [["R", "!Removed.B [15:8] → —", "Reset.A 0x1 → 0x3"]],
     ],
     [
       "breaking rows before the others, both in the order of the addresses",

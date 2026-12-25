@@ -126,6 +126,11 @@
     text-decoration: underline;
     text-underline-offset: 4px;
   }
+  /* Its box cuts what is outside of it, so the line needs room. */
+  [aria-current] .label > .detail {
+    margin-bottom: -4px;
+    padding-bottom: 4px;
+  }
   .print {
     display: grid;
     gap: 1px;

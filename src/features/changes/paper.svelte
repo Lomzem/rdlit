@@ -79,6 +79,7 @@
   }
   .close {
     width: 36px;
+    padding: 0;
     font-size: 20px;
     text-align: center;
   }
@@ -93,5 +94,38 @@
   }
   textarea:focus {
     box-shadow: inset 0 0 0 2px var(--focus);
+  }
+  @media (width <= 1160px) {
+    section {
+      top: calc(var(--axis) + 125px);
+    }
+    textarea {
+      font-size: 12px;
+    }
+  }
+  @media (width < 720px) {
+    section {
+      top: calc(var(--axis) + 67px);
+      grid-template-rows: 42px minmax(0, 1fr);
+    }
+    .bar {
+      gap: 4px;
+      padding: 0 4px;
+    }
+    button {
+      height: 44px;
+      padding: 0 7px;
+      font-size: 14px;
+    }
+    .close {
+      width: 38px;
+      font-size: 22px;
+    }
+    .name {
+      font-size: 14px;
+    }
+    textarea {
+      line-height: 18px;
+    }
   }
 </style>

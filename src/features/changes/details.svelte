@@ -17,7 +17,7 @@
 {#each changed.differences as difference, index (index)}
   {const field = $derived(comparison.fieldOf(changed, difference)?.name)}
   <div class="difference">
-    <span class="what">
+    <span class={["what", { inner: field !== undefined }]}>
       {#if field !== undefined}<span class="field">{field}</span>{/if}
       <span>{difference.label}</span>
     </span>
@@ -95,6 +95,9 @@
       padding: 0 8px;
       color: var(--quiet);
       font-size: 13px;
+    }
+    .inner {
+      padding-top: 6px;
     }
     .revision {
       flex-wrap: wrap;

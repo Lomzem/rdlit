@@ -58,6 +58,7 @@
     box-shadow: inset -2px 0 var(--pad);
   }
   .touched {
-    background: light-dark(#446960, var(--bit));
+    background: var(--bit);
+    box-shadow: inset 0 0 0 1px var(--bit-edge);
   }
 </style>

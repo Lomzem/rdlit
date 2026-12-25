@@ -89,6 +89,7 @@
     button {
       grid-template-rows: 30px 42px;
       grid-template-columns: minmax(0, 1fr);
+      align-content: center;
       height: 78px;
       font-size: 15px;
     }

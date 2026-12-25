@@ -222,7 +222,7 @@ function fieldDrafts(change: FieldChange): readonly Draft[] {
   const drafts =
     change.status === "changed"
       ? joinSoftware(change.differences, change.before, change.after)
-      : [loneDraft(change, bitsText(change.before ?? change.after))];
+      : [loneDraft(change, `[${bitsText(change.before ?? change.after)}]`)];
   return drafts.map((draft) => ({ ...draft, before, after }));
 }
 
