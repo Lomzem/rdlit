@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { assert, asyncProperty, nat } from "fast-check";
 import { textOf, type MapEdit } from "#features/compile";
+import { finish } from "#lib/steps.ts";
 import { addressText } from "#features/edit";
 import {
   expectKnown,
@@ -27,7 +28,7 @@ function added({ read, node, elementOf }: Asked, address: bigint | string): Told
   if (typeof address === "string") return address;
   const { sheet, declared } = read;
   const typed = { name: "NEW", address: addressText(address), elementOf };
-  const register = parseRegister(sheet, node, typed);
+  const register = finish(parseRegister(sheet, node, typed));
   if ("wrong" in register) return register.error;
   const { name, offset, width, also } = register;
   const size = width === undefined ? {} : { width };
@@ -43,7 +44,7 @@ function added({ read, node, elementOf }: Asked, address: bigint | string): Told
 
 function moved({ read, node, elementOf }: Asked, address: bigint): Told | string {
   const { sheet, declared } = read;
-  const plan = planMove(sheet, [node], { address, elementOf });
+  const plan = finish(planMove(sheet, [node], { address, elementOf }));
   if (typeof plan === "string") return plan;
   const { also, offsets } = plan;
   const edits = [...offsets].map(([one, offset]): MapEdit => {

@@ -11,6 +11,7 @@ import {
   type Sheet,
 } from "#features/compile";
 import { addressText, parseNumber, pathOf, type Editing } from "#features/edit";
+import { Newest, type Calculation } from "#lib/calculation.svelte.ts";
 import {
   destinationsOf,
   distanceText,
@@ -22,6 +23,7 @@ import {
   planDeletion,
   planMove,
   type Plan,
+  type ReadRegister,
 } from "./plan.ts";
 
 /** What the commands need from the file and the map around them. */
@@ -120,20 +122,33 @@ export class Arranging {
     return sheet ? firstOf(sheet, this.chosen) : -1;
   });
 
-  readonly #plan = $derived.by((): Plan | string | undefined => {
+  readonly #typedAddress = $derived.by(() =>
+    this.#prompt?.kind === "move" ? parseNumber(this.#prompt.address, "hex") : undefined,
+  );
+  readonly #newestPlan = new Newest<Plan | string>();
+  /** The plan and the new register follow the keys in a large map. */
+  readonly #planning = $derived.by(() => {
     const sheet = this.#host.sheet();
-    if (!sheet || this.#prompt?.kind !== "move" || this.first < 0) return undefined;
-    const parsed = parseNumber(this.#prompt.address, "hex");
-    if ("error" in parsed) return parsed.error;
+    const parsed = this.#typedAddress;
+    const isThere = sheet && this.first >= 0 && parsed && "value" in parsed;
+    if (!isThere) return this.#newestPlan.ask(undefined);
     const { elementOf } = this.#host;
-    return planMove(sheet, this.chosen, { address: parsed.value, elementOf });
+    const target = { address: parsed.value, elementOf };
+    return this.#newestPlan.ask(planMove(sheet, this.chosen, target));
   });
-  readonly #newRegister = $derived.by(() => {
+  readonly #plan = $derived.by((): Plan | string | undefined => {
+    const parsed = this.#typedAddress;
+    return parsed && "error" in parsed ? parsed.error : this.#planning?.value;
+  });
+  readonly #newestRegister = new Newest<ReadRegister>();
+  readonly #reading = $derived.by(() => {
     const sheet = this.#host.sheet();
-    if (!sheet || this.#prompt?.kind !== "add") return undefined;
+    if (!sheet || this.#prompt?.kind !== "add") return this.#newestRegister.ask(undefined);
     const { after, name, address } = this.#prompt;
-    return parseRegister(sheet, after, { name, address, elementOf: this.#host.elementOf });
+    const { elementOf } = this.#host;
+    return this.#newestRegister.ask(parseRegister(sheet, after, { name, address, elementOf }));
   });
+  readonly #newRegister = $derived(this.#reading?.value);
 
   /** The registers that leave their place for a move, with the text of the button. */
   readonly pushText = $derived.by(() => {
@@ -177,15 +192,20 @@ export class Arranging {
     return assignments > 0 ? [...names, plural(assignments, "assignment")] : names;
   });
 
-  /** What an address in the open register would push, if it is in use. */
-  readonly push = $derived.by(() => {
+  readonly #newestPush = new Newest<Plan | string>();
+  readonly #pushing = $derived.by(() => {
     const { editing, sheet, selected, elementOf } = this.#host;
     const node = selected()?.node ?? -1;
     const map = sheet();
     const address = editing.takenAddress;
-    if (!map || node < 0 || address === undefined) return undefined;
-    const plan = planMove(map, [node], { address, elementOf });
-    if (typeof plan === "string" || !plan.pushed) return undefined;
+    if (!map || node < 0 || address === undefined) return this.#newestPush.ask(undefined);
+    return this.#newestPush.ask(planMove(map, [node], { address, elementOf }));
+  });
+  /** What an address in the open register would push, if it is in use. */
+  readonly push = $derived.by(() => {
+    const map = this.#host.sheet();
+    const plan = this.#pushing?.value;
+    if (!map || typeof plan !== "object" || !plan.pushed) return undefined;
     return {
       name: map.name(plan.pushed.node),
       ...placesOf(plan.pushed),
@@ -462,11 +482,25 @@ export class Arranging {
     });
   }
 
-  move() {
-    const plan = this.#plan;
-    if (typeof plan !== "object" || this.#prompt?.kind !== "move") return;
-    const parsed = parseNumber(this.#prompt.address, "hex");
-    if ("error" in parsed) return;
+  /** Waits for what the question means, unless the user goes on with something else. */
+  async #known<T>(read: () => Calculation<T> | undefined) {
+    const prompt = this.#prompt;
+    for (let one = read(); one; one = read()) {
+      const value = await one.done;
+      if (this.#prompt !== prompt) return undefined;
+      // A new map stops it, and asks again.
+      if (value !== undefined) return value;
+    }
+    return undefined;
+  }
+
+  async move() {
+    const shown = this.#plan;
+    const plan = shown ?? (await this.#known(() => this.#planning));
+    // The button has to say first how many registers a move pushes.
+    if (shown === undefined && typeof plan === "object" && plan.pushed) return;
+    const parsed = this.#typedAddress;
+    if (typeof plan !== "object" || !parsed || "error" in parsed) return;
     this.#host.select(this.first);
     this.#sendPlan(plan, this.chosen, parsed.value);
   }
@@ -527,9 +561,9 @@ export class Arranging {
     this.#sendAndShow(edits, `${name} → ${folder}`);
   }
 
-  addRegister() {
+  async addRegister() {
+    const register = this.#newRegister ?? (await this.#known(() => this.#reading));
     const sheet = this.#host.sheet();
-    const register = this.#newRegister;
     if (!sheet || this.#prompt?.kind !== "add" || !register) return;
     this.#isTried = true;
     if ("wrong" in register) return;

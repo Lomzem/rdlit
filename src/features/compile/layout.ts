@@ -1,8 +1,13 @@
+import { finish, type Steps } from "#lib/steps.ts";
 import type { Bits, Declaration, ElementOf, Sheet } from "./sheet.ts";
 import { othersIn, type Part } from "./strings.ts";
 
 /** What a place is a multiple of beside its unit: nothing, the size of an element, or that of all. */
 export const FITS = ["unit", "size", "span"] as const;
+
+/** The containers of one step, and the nodes in one of them. */
+const STEP = 32;
+const NODES = 512;
 
 /** How the library finds the place of a node whose text has none. */
 export interface Rule {
@@ -83,12 +88,13 @@ interface Range {
   readonly isAlone: boolean;
 }
 
-/** The place of the last range that starts before an end, or -1. */
-function lastBefore(ranges: readonly Range[], end: bigint) {
-  let [low, high] = [0, ranges.length];
+/** The place of the last match, or -1. The matches come first in the list. */
+function lastOf<T>(all: readonly T[], matches: (one: T) => boolean) {
+  let [low, high] = [0, all.length];
   while (low < high) {
     const middle = (low + high) >>> 1;
-    if ((ranges[middle]?.from ?? 0n) < end) low = middle + 1;
+    const one = all[middle];
+    if (one !== undefined && matches(one)) low = middle + 1;
     else high = middle;
   }
   return low - 1;
@@ -117,10 +123,24 @@ export class Layout {
   /** A memory that is too small for what is in it. */
   overflow: number | undefined;
 
-  /** With a node, the layout has only what counts for the address of that one. */
-  constructor(sheet: Sheet, placing: Placing, only = -1) {
+  private constructor(sheet: Sheet, placing: Placing) {
     this.#sheet = sheet;
     this.#placing = placing;
+  }
+
+  static of(sheet: Sheet, placing: Placing) {
+    return finish(Layout.steps(sheet, placing));
+  }
+
+  /** With a node, the layout has only what counts for the address of that one. */
+  static *steps(sheet: Sheet, placing: Placing, only = -1): Steps<Layout> {
+    const layout = new Layout(sheet, placing);
+    yield* layout.#run(only);
+    return layout;
+  }
+
+  *#run(only: number): Steps<void> {
+    const [sheet, placing] = [this.#sheet, this.#placing];
     /** The containers to place, by their depth, because the inner ones have to be ready first. */
     const open = new Map<number, Set<number>>();
     const until = only < 0 ? sheet.size : this.#endAround(only);
@@ -130,9 +150,12 @@ export class Layout {
     for (const container of [...this.#changed.keys(), ...(placing.ends?.keys() ?? [])]) {
       if (container < until) added(open, this.#depth(container), container);
     }
+    yield;
+    let count = 0;
     for (let depth = Math.max(0, ...open.keys()); depth >= 0; depth -= 1) {
       for (const container of open.get(depth) ?? []) {
-        if (!this.#place(container)) continue;
+        if ((count += 1) % STEP === 0) yield;
+        if (!(yield* this.#place(container))) continue;
         added(this.#changed, sheet.parent(container), container);
         added(open, depth - 1, sheet.parent(container));
       }
@@ -193,7 +216,7 @@ export class Layout {
   }
 
   /** Places the nodes of a container, and tells whether that gives it another size. */
-  #place(container: number) {
+  *#place(container: number): Steps<boolean> {
     const sheet = this.#sheet;
     const { offsets, ends, gone } = this.#placing;
     const changed = inOrder(this.#changed.get(container) ?? []);
@@ -203,6 +226,7 @@ export class Layout {
     let size = ends?.get(container) ?? 0n;
     let [node, end] = [container + 1, 0n];
     for (const [index, one] of changed.entries()) {
+      if (index % NODES === NODES - 1) yield;
       if (node < one) {
         if (!isFixed) size = largest(size, sheet.largestEnd(node, one));
         end = sheet.endOffset(sheet.before(one));
@@ -249,7 +273,7 @@ export class Layout {
 
   #runOf(node: number) {
     const runs = this.#runs.get(this.#sheet.parent(node)) ?? [];
-    const run = runs[runs.findLastIndex(({ first }) => first <= node)];
+    const run = runs[lastOf(runs, ({ first }) => first <= node)];
     return run && node <= run.last ? run : undefined;
   }
 
@@ -283,7 +307,7 @@ export class Layout {
    * The first clash in one of these containers or around a container with another size. An array is
    * there twice if its elements come onto each other.
    */
-  clash(containers: Iterable<number>): readonly [node: number, other: number] | undefined {
+  *clash(containers: Iterable<number>): Steps<readonly [node: number, other: number] | undefined> {
     const sheet = this.#sheet;
     const around = new Set(containers);
     for (const [node, size] of this.#sizes) {
@@ -292,9 +316,11 @@ export class Layout {
       const stride = sheet.stride(node);
       if (size > stride && sheet.bytes(node) <= stride) return [node, node];
     }
+    let count = 0;
     for (const container of around) {
+      if ((count += 1) % STEP === 0) yield;
       // The two sides of a bridge have addresses of their own.
-      const found = container < 0 && sheet.isBridge ? undefined : this.clashIn(container);
+      const found = container < 0 && sheet.isBridge ? undefined : yield* this.clashIn(container);
       if (found) return found;
     }
     return undefined;
@@ -313,17 +339,21 @@ export class Layout {
    * The first node of a container that comes onto another one, and that one. Two that had bytes
    * together before can keep them.
    */
-  clashIn(container: number): readonly [node: number, other: number] | undefined {
+  *clashIn(container: number): Steps<readonly [node: number, other: number] | undefined> {
     const sheet = this.#sheet;
     const runs = this.#touchedIn(container);
+    yield;
     const ranges = this.#rangesOf(runs);
+    yield;
     if (ranges.length === 0) return undefined;
     const alone = new Set(ranges.flatMap(({ run, isAlone }) => (isAlone ? [run] : [])));
     const last = ranges.reduce((most, { to }) => (to > most ? to : most), 0n);
     const end = sheet.address(container) + last;
     const stop = container < 0 ? sheet.size : sheet.end(container);
     let next = 0;
+    let count = 0;
     for (let other = container + 1; other < stop; other = sheet.end(other)) {
+      if ((count += 1) % NODES === 0) yield;
       while ((runs[next]?.last ?? stop) < other) next += 1;
       const run = runs[next];
       const own = run && run.first <= other ? run : undefined;
@@ -336,7 +366,7 @@ export class Layout {
       if (this.#placing.gone?.has(other)) continue;
       const from = sheet.offset(other) + (own?.distance ?? 0n);
       const to = from + this.#extentOf(other).span;
-      const at = lastBefore(ranges, to);
+      const at = lastOf(ranges, ({ from: start }) => start < to);
       const found = ranges[at]?.run === own ? ranges[at - 1] : ranges[at];
       if (!found || found.to <= from) continue;
       const node = this.#meeting(found.run, { other, from, to });

@@ -10,25 +10,30 @@
   let { editing, measure }: Props = $props();
 
   const key = $derived(editing.box?.key);
+  const isBand = $derived(key === "address");
   const isNumber = $derived(key === "reset");
   const isStart = $derived(key === "name" || key === "field" || key === "desc");
 </script>
 
 <div role="alert" class="alert">
   {#if editing.error !== undefined}
-    <div class={["label wrong", { bits: key === "bits", start: isStart, number: isNumber }]}>
+    <div
+      class={[
+        "label wrong",
+        { band: isBand, bits: key === "bits", start: isStart, number: isNumber },
+      ]}
+    >
       {editing.error}
     </div>
   {/if}
 </div>
 <div role="status" class="alert">
   {#if editing.addressNote !== undefined || editing.also.length > 0}
-    {const moves = $derived(editing.also.length > 0)}
-    <div class={["label note", { band: moves && key === "address", bits: key === "bits" }]}>
+    <div class={["label note", { band: isBand, bits: key === "bits" }]}>
       {#if editing.addressNote !== undefined}
         <span class="address">{editing.addressNote}</span>
       {/if}
-      {#if moves}<Others parts={editing.also} {measure} />{/if}
+      {#if editing.also.length > 0}<Others parts={editing.also} {measure} />{/if}
     </div>
   {/if}
 </div>
@@ -64,7 +69,7 @@
   .address {
     font-family: var(--font-number);
   }
-  /* The names need the width of the row above, so they cover its whole text. */
+  /* What an address says needs the width of the row above, so it covers the whole text there. */
   .band {
     left: anchor(--open-row left);
     display: flex;

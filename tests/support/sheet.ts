@@ -32,8 +32,9 @@ export function registersOf(sheet: Sheet) {
   return nodesOf(sheet).filter((node) => sheet.isRegister(node));
 }
 
-/** The node with this name, or -1. */
+/** The node with this name or this path, or -1. */
 export function nodeNamed(sheet: Sheet, name: string) {
+  if (name.includes(".")) return sheet.nodeAt(name);
   return nodesOf(sheet).findIndex((node) => sheet.name(node) === name);
 }
 

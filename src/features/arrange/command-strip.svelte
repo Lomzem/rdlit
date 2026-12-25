@@ -29,8 +29,8 @@
     if (control instanceof HTMLInputElement) control.select();
   };
 
-  function add() {
-    arranging.addRegister();
+  async function add() {
+    await arranging.addRegister();
     const box = arranging.wrong && boxes[arranging.wrong.wrong];
     box?.focus();
     box?.select();

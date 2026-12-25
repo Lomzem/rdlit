@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import { array, asyncProperty, assert, integer, nat, tuple, uniqueArray } from "fast-check";
 import { textOf as wordsOf, type Sheet } from "#features/compile";
 import { addressText } from "#features/edit";
+import { finish } from "#lib/steps.ts";
 import { nodeNamed, nodesOf, sheetOf, startSheets } from "../../../tests/support/sheet.ts";
 import { edited, movedBetween } from "../../../tests/support/edited.ts";
 import {
@@ -25,7 +26,7 @@ function textOf(words: readonly number[]) {
 /** Moves some registers by a distance. */
 function movedBy(sheet: Sheet, nodes: readonly number[], distance: bigint) {
   const address = sheet.address(firstOf(sheet, nodes)) + distance;
-  return planMove(sheet, nodes, { address, elementOf: () => 0 });
+  return finish(planMove(sheet, nodes, { address, elementOf: () => 0 }));
 }
 
 const words = uniqueArray(nat(24), { minLength: 1, maxLength: 12 });
@@ -105,7 +106,7 @@ async function addBehind(text: string, path: string) {
     const node = sheet.nodeAt(path);
     const first = firstAddress(sheet, node, () => 0);
     const address = typeof first === "string" ? first : addressText(first);
-    const added = parseRegister(sheet, node, { name: "NEW", address, elementOf: () => 0 });
+    const added = finish(parseRegister(sheet, node, { name: "NEW", address, elementOf: () => 0 }));
     if ("wrong" in added) {
       expect(added.error).toBe("");
       return [];
@@ -178,4 +179,38 @@ test("a destination has the range, the first gap and some registers of its folde
     destinationsOf(sheet, chosen).map(({ path }) => path);
   expect(paths(t0, t1)).toEqual(["Clock", "Reset"]);
   expect(paths(t0, c0)).toEqual(["Timer", "Clock", "Reset"]);
+});
+
+const TYPES = `regfile g_t #(longint unsigned S = 0x10) {
+  ${REG} A; ${REG} B; ${REG} C @ S; ${REG} D;
+};`;
+
+test.each([
+  `${TYPES} addrmap top { g_t G[4]; g_t #(.S(0x20)) H; ${REG} Z; };`,
+  `${TYPES} addrmap top { regfile { g_t #(.S(0x2C)) G; ${REG} E; } K[3]; g_t H; };`,
+])("an address that the page offers is free for a new register and a move: %#", async (text) => {
+  const sheet = await sheetOf(text);
+  const elementOf = (container: number) => Math.min(1, sheet.count(container) - 1);
+  const add = (node: number, address: string) => {
+    const read = finish(parseRegister(sheet, node, { name: "NEW", address, elementOf }));
+    return "wrong" in read ? read.error : undefined;
+  };
+  const move = (node: number, address: string) => {
+    const plan = finish(
+      planMove(sheet, [node], { address: BigInt(address.replaceAll("_", "")), elementOf }),
+    );
+    return typeof plan === "string" ? plan : undefined;
+  };
+  const addresses = Array.from({ length: 64 }, (_, word) => `0x${(word * 4).toString(16)}`);
+  const registers = nodesOf(sheet).filter((node) => sheet.isRegister(node));
+  for (const plan of [add, move]) {
+    const offers = registers.flatMap((node) =>
+      addresses.flatMap((address) => {
+        const offer = /^(?:Next|Min) (.*)$/u.exec(plan(node, address) ?? "")?.[1];
+        return offer === undefined ? [] : [{ node, offer }];
+      }),
+    );
+    expect(offers.length).toBeGreaterThan(10);
+    for (const { node, offer } of offers) expect(plan(node, offer)).toBeUndefined();
+  }
 });

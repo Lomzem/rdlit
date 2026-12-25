@@ -94,23 +94,29 @@ for (const viewport of SIZES) {
       await expect(panel).toHaveCount(0);
     });
 
-    test("the names at a new address cover the whole heading above it", async ({ page }) => {
-      await open(page, TEXT);
-      await registerIn(page, "CTRL").click();
-      const row = await edgesOf(registerIn(page, "CTRL"));
-      await box(page, "Address").fill("40");
-      const line = page.locator(".band");
-      await expect(line).toContainText(/0x0000_0040\s+\+ VERY_/u);
-      const [band, heading] = [
-        await edgesOf(line),
-        await lettersOf(page.getByRole("heading", { name: "top" })),
-      ];
-      expect(await edgesOf(registerIn(page, "CTRL"))).toEqual(row);
-      expect(band.left).toBeLessThanOrEqual(heading.left);
-      expect(band.top).toBeLessThanOrEqual(heading.top);
-      expect(band.bottom).toBeGreaterThanOrEqual(heading.bottom);
-      expect(band.right).toBeLessThanOrEqual(width);
-    });
+    const labels = [
+      ["the names", "40", /0x0000_0040\s+\+ VERY_/u],
+      ["a refusal", "41", /Align to 4 bytes/u],
+    ] as const;
+    for (const [what, address, label] of labels) {
+      test(`${what} at a new address cover the whole heading above it`, async ({ page }) => {
+        await open(page, TEXT);
+        await registerIn(page, "CTRL").click();
+        const row = await edgesOf(registerIn(page, "CTRL"));
+        await box(page, "Address").fill(address);
+        const line = page.locator(".band");
+        await expect(line).toContainText(label);
+        const [band, heading] = [
+          await edgesOf(line),
+          await lettersOf(page.getByRole("heading", { name: "top" })),
+        ];
+        expect(await edgesOf(registerIn(page, "CTRL"))).toEqual(row);
+        expect(band.left).toBeLessThanOrEqual(heading.left);
+        expect(band.top).toBeLessThanOrEqual(heading.top);
+        expect(band.bottom).toBeGreaterThanOrEqual(heading.bottom);
+        expect(band.right).toBeLessThanOrEqual(width);
+      });
+    }
 
     test("the names at new bits stand in the row of the field", async ({ page }) => {
       await open(page, TEXT);

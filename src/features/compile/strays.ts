@@ -89,6 +89,11 @@ function reasonFor(after: Instance, isTold: boolean) {
   return `Moves ${after.name} to ${place}`;
 }
 
+/** The page named something that moves, and it does not. */
+function staysReason(name: string) {
+  return `${name} stays`;
+}
+
 function lsbOf(instance: Instance) {
   return instance.kind === "field" ? instance.lsb : 0;
 }
@@ -98,12 +103,14 @@ interface Level {
   readonly meant: Meant;
   /** The addresses of what is around. */
   readonly around: Pair;
+  /** The told paths that the maps have as different instances. */
+  readonly reached: Set<string>;
 }
 
 function strayIn(
   before: readonly Instance[],
   after: readonly Instance[],
-  { map, meant, around }: Level,
+  { map, meant, around, reached }: Level,
 ): string | undefined {
   if (before === after) return undefined;
   const hasEdits = meant.deleted.size > 0 || meant.moved.size > 0;
@@ -117,7 +124,10 @@ function strayIn(
   for (const [index, one] of kept.entries()) {
     const other = same[index];
     if (one.kind !== "signal") run = { ...run, count: run.count - 1 };
-    if (one === other) continue;
+    if (one === other) {
+      if (run.count > 0) return staysReason(one.name);
+      continue;
+    }
     if (!other) return `Also moves ${one.name}`;
     const pair = placesOf(one, other, around);
     if (!pair) continue;
@@ -131,7 +141,10 @@ function strayIn(
     const distance = size(pair.to - pair.from);
     const isStretched = strideOf(one) !== strideOf(other);
     // The library starts a path with the file's own map.
-    if ((distance > 0n || isStretched) && run.count <= 0) run = meant.also.get(path) ?? run;
+    if (run.count <= 0) run = meant.also.get(path) ?? run;
+    if (meant.also.has(path) || meant.strides.has(path)) reached.add(path);
+    if (distance === 0n && run.count > 0) return staysReason(one.name);
+    if (!isStretched && meant.strides.has(path)) return staysReason(one.name);
     if (distance > 0n && (run.count <= 0 || size(run.distance) !== distance)) {
       return reasonFor(other, run.count > 0);
     }
@@ -140,14 +153,15 @@ function strayIn(
     }
     const inner = "address" in one &&
       "address" in other && { from: one.address, to: other.address };
-    const stray = inner && strayIn(one.children, other.children, { map, meant, around: inner });
+    const stray =
+      inner && strayIn(one.children, other.children, { map, meant, around: inner, reached });
     if (stray) return stray;
   }
   return undefined;
 }
 
 /**
- * Why something moves that the user does not know, or goes to another place than the page told, or
+ * Why something moves that the user does not know, or does not go where the page told, or
  * `undefined`. An address or a bit range that the text leaves out follows from what stands before it.
  */
 export function strayOf(
@@ -156,5 +170,10 @@ export function strayOf(
   edits: readonly MapEdit[],
 ) {
   const around = { from: 0n, to: 0n };
-  return strayIn(before.roots, after.roots, { map: before, meant: meantBy(edits), around });
+  const [meant, reached] = [meantBy(edits), new Set<string>()];
+  const stray = strayIn(before.roots, after.roots, { map: before, meant, around, reached });
+  if (stray !== undefined) return stray;
+  // What did not change at all is the same instance, and nothing in it was compared.
+  const still = [...meant.also.keys(), ...meant.strides.keys()].find((path) => !reached.has(path));
+  return still === undefined ? undefined : staysReason(still.split(".").at(-1) ?? still);
 }

@@ -159,7 +159,7 @@ export class Reverts {
   #movedBack(node: number, uses: ReadonlySet<number>): readonly number[] {
     const older = this.#before.offset(this.#older(node));
     const offsets = new Map([...uses].map((use) => [use, older]));
-    const layout = new Layout(this.#after, { offsets });
+    const layout = Layout.of(this.#after, { offsets });
     const isBack = (other: number) =>
       layout.address(other) === this.#before.address(this.#older(other));
     return [

@@ -13,6 +13,8 @@ const cases: readonly (readonly [string, readonly Told[], string])[] = [
   ["no stride", [YZ], "Also moves G"],
   ["another stride", [{ ...G, stride: 0xcn }, YZ], "Also moves G"],
   ["too few", [G, { ...YZ, count: 1 }], "Also moves Z"],
+  ["too many", [G, { ...YZ, count: 2 }, { path: "G.A", count: 1, distance: 4n }], "A stays"],
+  ["a stride that stays", [G, YZ, { path: "Y", stride: 8n }], "Y stays"],
   ["another distance", [G, { ...YZ, distance: 0x10n }], "Moves Y to 0x0000_0040"],
 ];
 
@@ -33,6 +35,17 @@ test("the Worker knows where a register goes behind something absent", async () 
     return [{ kind: "offset", at, offset: undefined, follows: 4n, also: [] }];
   });
   expect(result.refusal).toBe("Moves R to 0x0000_0008");
+});
+
+test("the Worker refuses a name that the page tells and that does not move", async () => {
+  const absent = "reg { regwidth = 16; ispresent = false; field { sw = rw; } f; } X @ 2;";
+  const text = `addrmap top { reg { regwidth = 16; field { sw = rw; } f; } A; ${absent} ${REG} R; };`;
+  const result = await edited(text, (sheet, declared) => {
+    const at = declared({ node: sheet.nodeAt("A"), field: -1 });
+    const also = [{ path: "R", count: 1, distance: 0x10n }];
+    return [{ kind: "offset", at, offset: 0x10n, also }];
+  });
+  expect(result.refusal).toBe("R stays");
 });
 
 test.each([

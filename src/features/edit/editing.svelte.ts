@@ -13,7 +13,9 @@ import {
 import type { Change } from "#features/documents";
 import { movedPlace, type Place } from "#features/selection";
 import { EnumForm } from "./enum-form.svelte.ts";
+import { Calculation, Newest } from "#lib/calculation.svelte.ts";
 import {
+  addressTrial,
   decodeTrial,
   partOf,
   propertyOf,
@@ -21,7 +23,9 @@ import {
   type Assignment,
   type Box,
   type Register,
+  type Trial,
 } from "./register.ts";
+import { parseNumber } from "./numbers.ts";
 
 /** What the boxes need from the file around them. */
 export interface EditHost {
@@ -63,10 +67,16 @@ interface Draft extends Placed {
   readonly refusal?: string;
 }
 
+/** The edit, or what has to end before there is one. It says whether the text gets the value. */
+type Way =
+  | { readonly assignment: Assignment; readonly edit: MapEdit }
+  | { readonly known: Promise<boolean> };
+
 interface Sent extends Draft {
-  readonly assignment: Assignment;
+  /** What the box of an address shows until the map has it. */
+  readonly address: bigint | undefined;
+  readonly way: Way;
   readonly movedFields: readonly number[];
-  readonly edit: MapEdit;
 }
 
 interface Decoded extends Placed {
@@ -97,6 +107,7 @@ export class Editing {
   #sent = $state.raw<readonly Sent[]>([]);
   #changes = $state.raw<readonly Change[]>([]);
   #decoded = $state.raw<Decoded>();
+  readonly #newest = new Newest<Trial>();
   /** The names and the values of the enum of a field. */
   readonly enumeration: EnumForm;
 
@@ -126,19 +137,29 @@ export class Editing {
   readonly #committed = $derived.by((): Register | undefined => {
     const sheet = this.#host.sheet();
     const node = this.#node;
-    const { elementOf } = this.#host;
     if (!sheet || node < 0) return undefined;
-    let register: Register = {
-      node,
-      name: sheet.name(node),
-      address: sheet.addressIn(node, elementOf),
-      elementOf,
-      fields: sheet.fields(node),
-    };
+    let register = this.#inMap(sheet, node);
     for (const sent of this.#sent) {
-      if (sent.node === node) register = trialOf(sheet, register, sent.box, sent.text).register;
+      if (sent.node !== node) continue;
+      const { address } = sent;
+      if (sent.box.key !== "address") {
+        register = trialOf(sheet, register, sent.box, sent.text).register;
+      } else if (address !== undefined) register = { ...register, address };
     }
     return register;
+  });
+
+  /** The address in the box. In a large map, its meaning follows the keys. */
+  readonly #calculation = $derived.by(() => {
+    const sheet = this.#host.sheet();
+    const [draft, register] = [this.#draft, this.#committed];
+    const isAddress = draft?.box.key === "address" && draft.node === this.#node;
+    if (!sheet || !register || !isAddress) return this.#newest.ask(undefined);
+    const calculation = this.#newest.ask(addressTrial(sheet, register, draft.text));
+    if (calculation?.isKnown === false) {
+      void calculation.done.then((trial) => trial && this.#showPreview());
+    }
+    return calculation;
   });
 
   readonly #trial = $derived.by(() => {
@@ -146,6 +167,7 @@ export class Editing {
     const draft = this.#draft;
     if (!sheet || !draft || !this.#committed || draft.node !== this.#node) return undefined;
     const { box, text } = draft;
+    if (box.key === "address") return this.#calculation?.value;
     if (box.key !== "word" && box.key !== "value") {
       return trialOf(sheet, this.#committed, box, text);
     }
@@ -189,7 +211,8 @@ export class Editing {
   });
   /** Whether a box has a value for the text that Enter did not send yet. */
   readonly hasTyped = $derived.by(() => {
-    if (this.enumeration.isTyped) return true;
+    if (this.enumeration.isTyped || this.#calculation?.isKnown === false) return true;
+    if (this.#sent.some(({ way }) => "known" in way)) return true;
     const key = this.#draft?.box.key;
     if (key === undefined || key === "word" || key === "value") return false;
     return this.error !== undefined || this.#trial?.assignment !== undefined;
@@ -239,7 +262,14 @@ export class Editing {
 
   /** Takes back the newest value that the text does not have. */
   undo() {
-    return this.cancel() || this.enumeration.undo();
+    return this.cancel() || this.#dropWaiting() || this.enumeration.undo();
+  }
+
+  /** Takes back a value that has no edit yet. */
+  #dropWaiting() {
+    const last = this.#sent.findLast(({ way }) => "known" in way);
+    this.#sent = this.#sent.filter((one) => one !== last);
+    return last !== undefined;
   }
 
   cancel() {
@@ -274,10 +304,15 @@ export class Editing {
     const draft = this.#draft;
     if (!draft) return true;
     if (this.#trial?.error !== undefined) return false;
-    const { assignment, word, movedFields = [] } = this.#trial ?? {};
+    const calculation = this.#calculation;
+    if (calculation?.isKnown === false) {
+      this.#sendLater(draft, calculation);
+      return true;
+    }
+    const trial = this.#trial;
     this.#draft = undefined;
-    if (word !== undefined) this.decode(word);
-    if (assignment) this.#send(draft, assignment, movedFields);
+    if (trial?.word !== undefined) this.decode(trial.word);
+    if (trial) this.#send(draft, trial);
     return true;
   }
 
@@ -295,6 +330,8 @@ export class Editing {
       this.#host.focus(box);
       return false;
     }
+    const waiting = this.#sent.flatMap(({ way }) => ("known" in way ? [way.known] : []));
+    if ((await Promise.all(waiting)).includes(false)) return false;
     return Effect.runPromise(Effect.isSuccess(this.#host.changed));
   }
 
@@ -357,6 +394,12 @@ export class Editing {
     this.#sent = this.#sent.flatMap((sent) => next(sent) ?? []);
   }
 
+  #inMap(sheet: Sheet, node: number): Register {
+    const { elementOf } = this.#host;
+    const address = sheet.addressIn(node, elementOf);
+    return { node, name: sheet.name(node), address, elementOf, fields: sheet.fields(node) };
+  }
+
   #placed(box: Box): Placed | undefined {
     const node = this.#node;
     const place = this.#host.placeOf({ node, field: box.field });
@@ -372,7 +415,9 @@ export class Editing {
     const { box } = this;
     const assignment = this.#trial?.assignment;
     const values = [
-      ...this.#sent,
+      ...this.#sent.flatMap((one) =>
+        "edit" in one.way ? [{ ...one, assignment: one.way.assignment }] : [],
+      ),
       ...(box && assignment ? [{ node: this.#node, box, assignment }] : []),
     ];
     const edits = values.flatMap(
@@ -382,15 +427,48 @@ export class Editing {
     else this.#host.preview(edits, (changes) => (this.#changes = changes));
   }
 
-  #send(draft: Draft, assignment: Assignment, movedFields: readonly number[]) {
+  /** Enter came before the page knows what the address means. The value goes when it knows it. */
+  #sendLater(draft: Draft, calculation: Calculation<Trial>) {
+    this.#newest.release();
+    this.#draft = undefined;
+    const parsed = parseNumber(draft.text, "hex");
+    const address = "error" in parsed ? undefined : parsed.value;
+    const sheet = this.#host.sheet();
+    const way: Way = { known: calculation.done.then((trial) => this.#sendNow(way, sheet, trial)) };
+    this.#sent = [...this.#sent, { ...draft, address, way, movedFields: [] }];
+  }
+
+  /** Says whether the value can go, or undo took it back. */
+  #sendNow(
+    way: Way,
+    sheet: Sheet | undefined,
+    trial: Trial | undefined,
+  ): boolean | Promise<boolean> {
+    const sent = this.#sent.find((one) => one.way === way);
+    const now = this.#host.sheet();
+    if (sent && now && now !== sheet) {
+      // The address can mean something else in the new map.
+      const again = new Calculation(addressTrial(now, this.#inMap(now, sent.node), sent.text));
+      return again.done.then((next) => this.#sendNow(way, now, next));
+    }
+    this.#sent = this.#sent.filter((one) => one !== sent);
+    if (!sent || !trial) return true;
+    if (trial.error === undefined) this.#send(sent, trial);
+    else this.#refuse(sent, trial.error);
+    return trial.error === undefined;
+  }
+
+  #send(draft: Draft, { assignment, movedFields = [], register }: Trial) {
+    if (!assignment) return;
     const edit = this.#editFor({ node: draft.node, field: draft.box.field }, assignment);
     if (!edit) {
       this.#host.refuse(STALE);
       return;
     }
-    this.#sent = [...this.#sent, { ...draft, assignment, movedFields, edit }];
+    const way: Way = { assignment, edit };
+    this.#sent = [...this.#sent, { ...draft, address: register.address, movedFields, way }];
     this.#host.change([edit], (ending) => {
-      const sent = this.#sent.find((one) => one.edit === edit);
+      const sent = this.#sent.find((one) => one.way === way);
       this.#sent = this.#sent.filter((one) => one !== sent);
       this.#changes = [];
       if (ending.how === "refused") this.#refuse(sent, ending.reason);
