@@ -28,7 +28,7 @@
     "build:engine": "bun scripts/build-engine.ts",
     "measure:format": "bun run build:format && bun tests/format/measure.ts",
     "browser": "playwright install chromium firefox --no-shell",
-    "deploy:check": "wrangler deploy --dry-run"
+    "deploy:check": "wrangler deploy --dry-run && bun scripts/check-workers.ts build"
   },
   "dependencies": {
     "@ui-sdk/core": "0.1.0-beta.26",
