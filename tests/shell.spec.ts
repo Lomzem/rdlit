@@ -19,9 +19,10 @@ test("the shell loads without an error or a failed request", async ({ page }) =>
 
 test("the theme follows the system", async ({ page }) => {
   const lightness = () =>
-    page.evaluate(() =>
-      Number(/^oklch\(([\d.]+)/u.exec(getComputedStyle(document.body).backgroundColor)?.[1]),
-    );
+    page.evaluate(() => {
+      const [red = 0] = getComputedStyle(document.body).backgroundColor.match(/[\d.]+/gu) ?? [];
+      return Number(red) / 255;
+    });
   await page.goto("/");
 
   await page.emulateMedia({ colorScheme: "light" });

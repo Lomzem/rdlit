@@ -1,0 +1,253 @@
+<script lang="ts">
+  import { addressParts, type Sheet } from "#features/compile";
+  import Bars from "./bars.svelte";
+  import { markAddress, markText, matchingField } from "./find.ts";
+  import type { MapState } from "./map.svelte.ts";
+  import Marked from "./marked.svelte";
+  import OpenRegister from "./open-register.svelte";
+  import { otherFact, resetOf } from "./numbers.ts";
+  import { shortName } from "./strip.ts";
+
+  let { map, sheet, row }: { map: MapState; sheet: Sheet; row: number } = $props();
+
+  const node = $derived(map.rows?.node(row) ?? 0);
+  const height = $derived(map.rows?.bodyHeight(row) ?? 0);
+  const fields = $derived(sheet.fields(node));
+  const isOpen = $derived(map.openNode === node);
+  const isBroken = $derived(map.host.broken.has(node));
+  const isSelected = $derived(map.host.selected?.node === node);
+  const isTarget = $derived(map.target === node);
+  const address = $derived(addressParts(map.addressOf(node)));
+  const [, offset] = $derived(markAddress(address, map.parsed));
+  const fullName = $derived(`${sheet.name(node)} ${sheet.dimensions(node)}`.trim());
+  const depth = $derived(map.searching ? 0 : sheet.depth(node));
+  const nameRoom = $derived(map.nameWidth - map.frame.nameMargin - depth * map.frame.indent);
+  const name = $derived(shortName(fullName, nameRoom, map.measureName));
+  /** What another compiler does with it. */
+  const others = $derived.by(() => {
+    const other = map.otherAddressOf(node);
+    const facts = other === undefined ? [] : [addressParts(other).join("")];
+    return [...facts, ...sheet.notes(node)].map(otherFact);
+  });
+  const label = $derived(
+    [
+      fullName,
+      address.join(""),
+      fields.map((field) => `${field.name} [${field.bits}]`).join(", "),
+      ...others,
+    ].join(", "),
+  );
+  const hit = $derived.by(() => {
+    if (!map.searching) return undefined;
+    const names = fields.map((field) => field.name);
+    return fields[matchingField(names, map.parsed)];
+  });
+  const activeField = $derived(isSelected ? (map.host.selected?.field ?? -1) : -1);
+
+  /** The page moves with a selection, so a press of the mouse waits for the click. */
+  function focus({ currentTarget }: FocusEvent & { currentTarget: HTMLElement }) {
+    if (isSelected || !currentTarget.matches(":focus-visible")) return;
+    map.host.select({ node, field: -1 }, false);
+  }
+
+  function click(event: MouseEvent) {
+    const bits = event.target instanceof Element ? event.target.closest("[data-field]") : null;
+    const field = Number(bits?.getAttribute("data-field") ?? -1);
+    if (map.host.source === "below" || isBroken) map.host.select({ node, field }, false);
+    else if (field >= 0) void map.open(node, field);
+    else if (event.detail === 0) void map.toggle(node);
+    else if (!isOpen) void map.open(node);
+  }
+</script>
+
+{#if isOpen}
+  <div class={["row open", { broken: isBroken }]} style:--height="{height}px">
+    <div class="heading">
+      <button class="fold" aria-label="Collapse register" onclick={() => map.close()}>
+        {isBroken ? "!" : "⌄"}
+      </button>
+      <span class="name" title={sheet.name(node)}>{map.openName(node)}</span>
+      <span class="address">{address.join("")}</span>
+    </div>
+    <button
+      class="target"
+      id="register-{node}"
+      aria-expanded="true"
+      aria-label={label}
+      onclick={click}
+    >
+      <Bars {map} {sheet} {node} {fields} active={activeField} broken={isBroken} />
+    </button>
+  </div>
+  <OpenRegister {map} {sheet} {node} {fields} {isBroken} />
+{:else}
+  <button
+    class={[
+      "row target",
+      {
+        broken: isBroken,
+        selected: isSelected && map.host.source !== "closed",
+        marked: isTarget,
+      },
+    ]}
+    aria-current={isTarget || undefined}
+    id="register-{node}"
+    style:--height="{height}px"
+    aria-expanded="false"
+    aria-label={label}
+    onclick={click}
+    onfocus={focus}
+  >
+    <span class="identity" style:--depth={depth}>
+      {#if isBroken}
+        <span class="sign">!</span>
+      {:else}
+        <span class="other" title={others.join("\n") || undefined}>
+          {others.length > 0 ? "≠" : ""}
+        </span>
+      {/if}
+      <span class="name">
+        {#if name === fullName}<Marked parts={markText(name, map.parsed)} />{:else}{name}{/if}
+      </span>
+      <span class="address"><Marked parts={offset} /></span>
+      {#if hit}
+        <span class="preview">
+          <Marked parts={markText(hit.name, map.parsed)} />
+          [{hit.bits}] · {hit.software} · {resetOf(hit)}
+        </span>
+      {/if}
+    </span>
+    <Bars {map} {sheet} {node} {fields} active={activeField} broken={isBroken} />
+  </button>
+{/if}
+
+<style>
+  .row {
+    display: grid;
+    grid-template-columns: var(--name) minmax(0, 1fr);
+    align-items: center;
+    width: 100%;
+    min-height: var(--height);
+  }
+  .row :global(.bars) {
+    min-width: 0;
+  }
+  .open,
+  .selected,
+  .marked,
+  .target.row:focus-visible,
+  .target.row:hover {
+    background: var(--hover);
+  }
+  .marked {
+    box-shadow: inset 2px 0 var(--focus);
+  }
+  .target:focus-visible {
+    outline: none;
+  }
+  .target:focus-visible :global(.strip::after) {
+    position: absolute;
+    inset: -4px 0;
+    box-shadow:
+      inset 0 -1px var(--focus),
+      inset 0 1px var(--focus);
+    content: "";
+    pointer-events: none;
+  }
+  .identity {
+    display: grid;
+    grid-template-columns: calc(var(--gutter) + var(--depth) * 19px) minmax(0, 1fr) var(--offset);
+    row-gap: 5px;
+    align-items: center;
+    padding-right: var(--name-gap);
+  }
+  .name {
+    overflow: hidden;
+    font-size: var(--name-size);
+    white-space: nowrap;
+  }
+  .selected .name,
+  .target:focus-visible .name {
+    color: var(--focus);
+    font-weight: 500;
+  }
+  .selected .name,
+  .marked .name,
+  .target:focus-visible .name {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .address {
+    color: var(--quiet);
+    font: 13px var(--font-number);
+    text-align: right;
+  }
+  .preview {
+    grid-column: 2 / -1;
+    overflow: hidden;
+    color: var(--quiet);
+    font-size: 13px;
+    line-height: 18px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .sign,
+  .broken .fold {
+    color: var(--bad);
+    font-size: 18px;
+    font-weight: 600;
+  }
+  .other {
+    color: var(--quiet);
+    font-size: 15px;
+  }
+  .heading {
+    display: grid;
+    grid-template-columns: var(--gutter) minmax(0, 1fr) var(--whole-address, 100px);
+    align-items: center;
+    padding-right: var(--name-gap);
+  }
+  .heading .address {
+    font-size: var(--address-size, 13px);
+  }
+  .heading .name {
+    color: var(--focus);
+    font-weight: 500;
+    text-overflow: ellipsis;
+  }
+  .fold {
+    height: 36px;
+    margin-left: -2px;
+    color: var(--focus);
+    text-align: center;
+  }
+  .broken .heading .name,
+  .broken .heading .address {
+    opacity: 0.68;
+  }
+  @media (width < 720px) {
+    .row {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 5px;
+      align-content: center;
+    }
+    .open {
+      gap: 0;
+    }
+    .identity {
+      grid-template-columns: calc(var(--gutter) + var(--depth) * 12px) minmax(0, 1fr) 44px;
+    }
+    .heading {
+      grid-template-columns: 24px minmax(0, 1fr) 100px;
+      height: 34px;
+      padding-bottom: 8px;
+      padding-right: 27px;
+    }
+    .fold {
+      margin-block: -5px;
+    }
+    :global(.below) .address {
+      padding-right: 7px;
+    }
+  }
+</style>
