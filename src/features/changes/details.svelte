@@ -1,6 +1,9 @@
 <script lang="ts">
-  import type { ChangedRow, Comparison } from "#features/compile";
+  import { textOf, type ChangedRow, type Comparison } from "#features/compile";
   import type { Changes } from "./changes.svelte.ts";
+  import { oneLine } from "./plot.ts";
+
+  const MOST_ROOM = 420;
 
   interface Props {
     changes: Changes;
@@ -11,13 +14,18 @@
 
   let { changes, comparison, changed, row }: Props = $props();
 
-  const { undoing } = $derived(changes);
+  const { undoing, review } = $derived(changes);
+  /** What Revert and the values leave for the names of what else changes. */
+  const room = $derived(
+    review.phone ? review.barWidth - 86 : Math.min(MOST_ROOM, review.width * 0.28),
+  );
 </script>
 
 {#each changed.differences as difference, index (index)}
   {const field = $derived(comparison.fieldOf(changed, difference)?.name)}
   {const reverting = $derived(undoing.of(row, index))}
-  <div class="difference">
+  {const also = $derived(textOf(reverting?.also ?? []))}
+  <div class={["difference", { more: also !== "" }]}>
     <span class={["what", { inner: field !== undefined }]}>
       {#if field !== undefined}<span class="field">{field}</span>{/if}
       <span>{difference.label}</span>
@@ -30,10 +38,14 @@
     {#if reverting}
       {const name = $derived(`Revert ${field ?? changed.name} ${difference.label}`)}
       <span class="way">
-        {#if reverting.also}<span class="also" aria-hidden="true">{reverting.also}</span>{/if}
+        {#if also}
+          <span class="also" title={also} aria-hidden="true">
+            {oneLine(reverting.also, room, review.measureFact)}
+          </span>
+        {/if}
         <button
           class="revert"
-          aria-label={reverting.also ? `${name}, ${reverting.also}` : name}
+          aria-label={also ? `${name}, ${also}` : name}
           aria-disabled={undoing.isBusy}
           onclick={() => undoing.revert(row, index)}
         >
@@ -83,11 +95,8 @@
     align-items: center;
   }
   .also {
-    max-width: 260px;
-    overflow: hidden;
     color: var(--quiet);
     font-size: 14px;
-    text-overflow: ellipsis;
     white-space: nowrap;
   }
   .revert {
@@ -125,9 +134,13 @@
     }
     .way {
       gap: 4px;
+      justify-content: space-between;
+    }
+    .more :is(.revision, .way) {
+      grid-column: 1 / -1;
     }
     .also {
-      max-width: 150px;
+      padding-left: 8px;
       font-size: 13px;
     }
     .revert {

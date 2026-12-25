@@ -2,6 +2,7 @@ import { rmSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page } from "@playwright/test";
+import { answerDialogs } from "./base/fixture.ts";
 import { Git, scratch } from "./base/git.ts";
 import { box, editor, open, registerIn, start, strip, test, textOf, typeFirst } from "./chip.ts";
 import { look, openOnDisk, test as onDisk, TEXT } from "./support/disk.ts";
@@ -228,6 +229,38 @@ test("the branches and the tags stay if the likely one has no such file", async 
   rmSync(disk, { recursive: true });
 });
 
+test("the list offers HEAD without a text only if the browser has to ask for the folder", async ({
+  page,
+}) => {
+  const disk = scratch("permission");
+  const git = Git.init(disk);
+  git.commit({ "other.rdl": OLD });
+  git.run("branch", "empty");
+  await writeFile(join(disk, "chip.rdl"), OLD);
+  await start(page);
+  await dropFrom(page, disk, "chip.rdl");
+  await registerIn(page, "R0").waitFor();
+  await page.keyboard.press("c");
+  await page.getByRole("button", { name: "Compare with" }).click();
+  const stop = await answerDialogs(page, disk);
+  await page.getByRole("button", { name: "HEAD Folder…" }).click();
+  await expect(page.getByText("File not in version")).toBeVisible();
+  await stop();
+
+  const versions = page.getByRole("toolbar", { name: "Compare with" });
+  await page.getByRole("button", { name: "Versions" }).click();
+  await expect(versions.getByRole("button", { name: "Branch —" })).toBeVisible();
+  await expect(versions.getByRole("button", { name: /^HEAD/u })).toHaveCount(0);
+
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => {
+    FileSystemHandle.prototype.queryPermission = () => Promise.resolve("prompt");
+  });
+  await page.getByRole("button", { name: "Compare with" }).click();
+  await expect(versions.getByRole("button", { name: "HEAD Allow…" })).toBeVisible();
+  rmSync(disk, { recursive: true });
+});
+
 test("two changed registers with one name in two folders each open", async ({ page }) => {
   await open(page, inFolders(0, 0));
   await replaceText(page, inFolders(1, 2));
@@ -241,6 +274,72 @@ test("two changed registers with one name in two folders each open", async ({ pa
     await expect(page.locator(".details")).toContainText(now);
   }
 });
+
+/** Whether the page shows these letters of the details, so that nothing around them cuts them off. */
+function isShown(page: Page, letters: string) {
+  return page.locator(".details").evaluate((details, wanted) => {
+    const texts = document.createTreeWalker(details, NodeFilter.SHOW_TEXT);
+    while (texts.nextNode()) {
+      const at = texts.currentNode.textContent?.indexOf(wanted) ?? -1;
+      if (at < 0) continue;
+      const range = document.createRange();
+      range.setStart(texts.currentNode, at);
+      range.setEnd(texts.currentNode, at + wanted.length);
+      const { left, right } = range.getBoundingClientRect();
+      const around: Element[] = [];
+      for (let one = texts.currentNode.parentElement; one; one = one.parentElement)
+        around.push(one);
+      return around.every((one) => {
+        const edges = one.getBoundingClientRect();
+        const cuts =
+          one === document.documentElement || getComputedStyle(one).overflowX !== "visible";
+        return !cuts || (edges.left <= left && right <= edges.right);
+      });
+    }
+    return false;
+  }, letters);
+}
+
+for (const width of [390, 1440]) {
+  test(`at ${width} px, the number of what else changes is in view, and its names on hover`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const type = "very_long_shared_channel_control_t";
+    const typed = (reset: number) =>
+      `reg ${type} { field { sw = rw; hw = r; } A[8] = ${reset}; };\n` +
+      map(...[0, 1, 2, 3].map((at) => `${type} C${at} @ ${at * 4};`));
+    await open(page, typed(0));
+    await replaceText(page, typed(1));
+    await page.keyboard.press("c");
+    await change(page, "C0").click();
+    expect(await isShown(page, "× 4")).toBe(true);
+    await expect(page.getByTitle(`${type} × 4`)).toBeVisible();
+    await expect(page.getByRole("button", { name: `Revert A Reset, ${type} × 4` })).toBeVisible();
+  });
+
+  test(`at ${width} px, an address that moves others keeps one line`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const names = ["ONE", "TWO", "THREE", "FOUR"].map(
+      (end) => `VERY_LONG_FOLLOWER_REGISTER_${end}`,
+    );
+    const placed = (address: string) => {
+      const reg = "reg { field { sw = rw; hw = r; } A[8]; }";
+      return map(`${reg} ANCHOR @ ${address};`, ...names.map((name) => `${reg} ${name};`));
+    };
+    await open(page, placed("0x20"));
+    await replaceText(page, placed("0x40"));
+    await page.keyboard.press("c");
+    await change(page, "ANCHOR").click();
+    expect(await isShown(page, "2 more")).toBe(true);
+    await expect(page.getByTitle(`+ ${names[0]}, ${names[1]}, 2 more`)).toBeVisible();
+    const details = page.locator(".details");
+    const [old, now] = await Promise.all(
+      ["0x0000_0020", "0x0000_0040"].map((text) => details.getByText(text).boundingBox()),
+    );
+    expect(Math.abs((old?.y ?? 0) - (now?.y ?? 99))).toBeLessThan(4);
+  });
+}
 
 test("a register of 32 bits that had 64 has its lost field in view", async ({ page }) => {
   const field = "field { sw = rw; hw = r; }";

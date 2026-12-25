@@ -1,4 +1,10 @@
-import type { ChangedRow, Difference, Region } from "#features/compile";
+import {
+  textOf,
+  type ChangedRow,
+  type Difference,
+  type Part,
+  type Region,
+} from "#features/compile";
 
 const WORD = 32;
 /** The gaps on both sides of the fact. */
@@ -70,4 +76,22 @@ export function middleShort(name: string, room: number, measure: (text: string) 
   let start = name.slice(0, -TAIL);
   while (start.length > 3 && measure(start + end) > room) start = start.slice(0, -1);
   return start + end;
+}
+
+/** The names keep their ends, because similar names differ there more often. */
+function shortened(name: string, length: number) {
+  const start = Math.ceil(length / 2) - 1;
+  return name.length <= length ? name : `${name.slice(0, start)}…${name.slice(start + 1 - length)}`;
+}
+
+/** One line of a text. The longest names get shorter first, and what is no name stays whole. */
+export function oneLine(parts: readonly Part[], room: number, measure: (text: string) => number) {
+  let line = textOf(parts);
+  let length = Math.max(0, ...parts.map(({ text, isName }) => (isName ? text.length : 0)));
+  while (length > 3 && measure(line) > room) {
+    length -= 1;
+    const most = length;
+    line = parts.map(({ text, isName }) => (isName ? shortened(text, most) : text)).join("");
+  }
+  return line;
 }

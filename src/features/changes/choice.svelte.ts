@@ -65,6 +65,8 @@ export class Choice {
   reading = $state.raw<Reading>();
   trouble = $state.raw<Trouble>();
   repository = $state.raw<Repository>();
+  /** Whether the browser keeps the folder from the page until the user allows it. */
+  needsPermission = $state(false);
   #saved = $state.raw<Older>();
   #file: FileSystemFileHandle | undefined;
   #finding: Fiber.Fiber<void> | undefined;
@@ -146,6 +148,11 @@ export class Choice {
     this.trouble = troubleIn(wanted, issue);
   }
 
+  readonly #canRead = Effect.fnUntraced({ self: this }, function* (repository: Repository) {
+    this.needsPermission = (yield* repository.permission) !== "granted";
+    return !this.needsPermission;
+  });
+
   /** The folder of an earlier visit gives HEAD. Without it, the last save is good enough. */
   readonly #findRepository = Effect.fnUntraced(
     { self: this },
@@ -153,7 +160,7 @@ export class Choice {
       const repository = yield* knownRepository(file);
       if (!repository) return;
       this.repository = repository;
-      if ((yield* repository.permission) !== "granted") return;
+      if (!(yield* this.#canRead(repository))) return;
       const head = yield* readOlder(repository, "head", "HEAD", HEAD);
       if (!this.#isChosen) this.#want(head);
     },
@@ -206,6 +213,7 @@ export class Choice {
   #refuse(name: string, reason: Reason) {
     this.reading = undefined;
     const isFolder = reason.startsWith("permission");
+    if (isFolder) this.needsPermission = true;
     const folder = this.repository ? [DOT, `${this.repository.name}/`] : [];
     const fact = factOf(reason);
     this.trouble = {
@@ -217,7 +225,11 @@ export class Choice {
   /** Finds the versions for the list. */
   offer() {
     const { repository } = this;
-    if (repository && !this.#finding) this.#finding = this.#run(this.offers.find(repository));
+    if (!repository || this.#finding) return;
+    const { find } = this.offers;
+    this.#finding = this.#run(
+      Effect.flatMap(this.#canRead(repository), (can) => (can ? find(repository) : Effect.void)),
+    );
   }
 
   /** The list is gone, and its comparisons with it. */
@@ -243,7 +255,10 @@ export class Choice {
     if (!repository) return;
     this.#readFor(
       "HEAD",
-      Effect.andThen(repository.allow, readOlder(repository, "head", "HEAD", HEAD)),
+      Effect.andThen(repository.allow, () => {
+        this.needsPermission = false;
+        return readOlder(repository, "head", "HEAD", HEAD);
+      }),
     );
   }
 
@@ -283,6 +298,7 @@ export class Choice {
       "HEAD",
       Effect.flatMap(chooseRepository(file), (repository) => {
         this.repository = repository;
+        this.needsPermission = false;
         return readOlder(repository, "head", "HEAD", HEAD);
       }),
     );

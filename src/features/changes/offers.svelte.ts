@@ -101,7 +101,6 @@ export class Offers {
   readonly find = Effect.fnUntraced(
     { self: this },
     function* (repository: Repository) {
-      if ((yield* repository.permission) !== "granted") return;
       const versions = yield* repository.versions;
       const [branches, tags] = [likelyBranches(versions), sortedTags(versions)];
       yield* this.#add(repository, "head", "HEAD", HEAD);

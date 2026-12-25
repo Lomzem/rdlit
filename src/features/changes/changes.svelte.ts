@@ -131,6 +131,7 @@ export class Changes {
       (one, other) => KINDS.indexOf(one.kind) - KINDS.indexOf(other.kind),
     );
     if (!this.#host.file() || !canChooseRepository || isListed("head")) return all;
+    if (repository && !this.choice.needsPermission) return all;
     const choose = () =>
       this.#choose(() => (repository ? this.choice.allow() : this.choice.openRepository()));
     const detail = repository ? "Allow…" : "Folder…";
