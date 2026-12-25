@@ -56,6 +56,11 @@
 
   onDestroy(leave);
 
+  /** The strip of bytes covers rows, so a press of the mouse waits for the click. */
+  function focus({ currentTarget }: FocusEvent & { currentTarget: HTMLElement }) {
+    if (currentTarget.matches(":focus-visible")) map.focused = container;
+  }
+
   /** A closed run opens at the element next to the open one, so its rows stay in place. */
   async function toggle({ currentTarget }: MouseEvent & { currentTarget: HTMLElement }) {
     const open = map.openElement(node);
@@ -63,6 +68,7 @@
     await tick();
     // The browser takes the focus from an element that moves in the page.
     currentTarget.focus({ preventScroll: true });
+    map.focused = container;
   }
 </script>
 
@@ -89,7 +95,7 @@
     style:--depth={depth}
     aria-expanded={elements.open}
     onclick={toggle}
-    onfocus={() => (map.focused = container)}
+    onfocus={focus}
     onblur={leave}
   >
     {@render content()}

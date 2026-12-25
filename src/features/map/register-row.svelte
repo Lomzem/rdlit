@@ -48,6 +48,12 @@
     return depth;
   }
 
+  /** The page moves with a selection, so a press of the mouse waits for the click. */
+  function focus({ currentTarget }: FocusEvent & { currentTarget: HTMLElement }) {
+    if (isSelected || !currentTarget.matches(":focus-visible")) return;
+    map.host.select({ node, field: -1 }, false);
+  }
+
   function click(event: MouseEvent) {
     const bits = event.target instanceof Element ? event.target.closest("[data-field]") : null;
     const field = Number(bits?.getAttribute("data-field") ?? -1);
@@ -92,7 +98,7 @@
     aria-expanded="false"
     aria-label={label}
     onclick={click}
-    onfocus={() => !isSelected && map.host.select({ node, field: -1 }, false)}
+    onfocus={focus}
   >
     <span class="identity" style:--depth={depthOf(node)}>
       <span class="sign">{isBroken ? "!" : ""}</span>

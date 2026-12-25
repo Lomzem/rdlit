@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { chip, editor, open, registerIn, start } from "./chip.ts";
 
 const status = "[role=status]";
@@ -229,4 +229,78 @@ test("on a phone, the source opens below the selected register", async ({ page }
   await page.getByRole("button", { name: "Map", exact: true }).click();
   await expect(page.getByRole("table")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+});
+
+/** People hold the button for a moment, so nothing may move between the press and the release. */
+async function clickSlowly(page: Page, target: Locator) {
+  await target.hover();
+  await page.mouse.down();
+  await page.waitForTimeout(120);
+  await page.mouse.up();
+}
+
+function opened(page: Page, name: string) {
+  return expect(registerIn(page, name)).toHaveAttribute("aria-expanded", "true");
+}
+
+test.describe("one click opens the register under the pointer", () => {
+  test("below an open one, at a field, and near the bottom, where the strip appears", async ({
+    page,
+  }) => {
+    await open(page, chip(40));
+    await clickSlowly(page, registerIn(page, "DMA0_CTRL"));
+    await opened(page, "DMA0_CTRL");
+    await clickSlowly(page, registerIn(page, "DMA0_CLEAR"));
+    await opened(page, "DMA0_CLEAR");
+    await clickSlowly(page, registerIn(page, "DMA0_TIMER").locator("[data-field]").first());
+    await opened(page, "DMA0_TIMER");
+    await expect(page.getByRole("row", { name: /timer_value/u })).toBeFocused();
+
+    await page.reload();
+    await open(page, chip(40));
+    const { height } = page.viewportSize() ?? { height: 0 };
+    await page.mouse.move(300, height - 12);
+    const name = await page.locator("[data-node]:hover button").getAttribute("id");
+    await page.mouse.down();
+    await page.waitForTimeout(120);
+    await page.mouse.up();
+    await expect(page.locator(`#${name}`)).toHaveAttribute("aria-expanded", "true");
+  });
+
+  test("beside the source", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(page, chip(40));
+    await clickSlowly(page, registerIn(page, "DMA0_CTRL"));
+    await page.keyboard.press("Control+e");
+    await clickSlowly(page, registerIn(page, "DMA0_CLEAR"));
+    await opened(page, "DMA0_CLEAR");
+    await clickSlowly(page, registerIn(page, "DMA1_CTRL"));
+    await opened(page, "DMA1_CTRL");
+  });
+
+  test("by a tap on a phone", async ({ browser, baseURL }) => {
+    const context = await browser.newContext({
+      hasTouch: true,
+      isMobile: true,
+      viewport: { width: 390, height: 844 },
+      ...(baseURL !== undefined && { baseURL }),
+    });
+    const page = await context.newPage();
+    await open(page, chip(40));
+    for (const name of ["DMA0_CTRL", "DMA0_STATUS", "DMA0_MASK"]) {
+      await registerIn(page, name).tap();
+      await opened(page, name);
+    }
+    await context.close();
+  });
+
+  test("while a run of register files has the focus", async ({ page }) => {
+    const register = "reg { field { sw = rw; } value[8]; }";
+    const files = Array.from({ length: 30 }, (_, index) => `${register} R${index};`).join(" ");
+    await open(page, `addrmap top { regfile { ${register} A; } channel[8]; ${files} };`);
+    await clickSlowly(page, page.getByRole("button", { name: /channel \[1…7\]/u }));
+    await expect(page.getByRole("button", { name: /channel \[1\]/u })).toBeVisible();
+    await clickSlowly(page, registerIn(page, "R3"));
+    await opened(page, "R3");
+  });
 });
