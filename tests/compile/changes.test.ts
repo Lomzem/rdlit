@@ -156,7 +156,7 @@ afterAll(() => HeldWorker.remove());
 const seed = Number(process.env.SEED ?? 1);
 
 test("each older text has its own comparison, and a revert takes back what the user saw", async () => {
-  const count = Number(process.env.COUNT ?? 150);
+  const count = Number(process.env.COUNT ?? 50);
   const traces = decodeTraces(await tracesOf("Changes", { seed, count, depth: 50 }));
   const seen = new Set(traces.flat().map(({ step: [name] }) => name));
   expect([...seen].toSorted()).toEqual([

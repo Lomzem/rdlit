@@ -31,7 +31,7 @@
 </script>
 
 {#snippet names(kind: Many)}
-  {#each offers.names as named (named.name)}
+  {#each offers.names as named (named)}
     <button class="named" data-version onclick={() => changes.chooseNamed(kind, named)}>
       <span class="label">{named.name}</span>
       <span class="detail">{named.detail}</span>
