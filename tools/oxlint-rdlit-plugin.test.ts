@@ -52,6 +52,16 @@ const fixtures: [file: string, source: string, ...rules: string[]][] = [
   ["src/features/c/blob.ts", "new Worker(URL.createObjectURL(new Blob([])));", worker],
   ["src/features/c/other-base.ts", 'new Worker(new URL("./a.js", location.href));', worker],
   ["src/features/c/static-file.ts", 'new SharedWorker(new URL("/a.js", import.meta.url));', worker],
+  [
+    "src/features/c/global.ts",
+    'new globalThis.Worker(new URL("./a.ts", import.meta.url));',
+    worker,
+  ],
+  ["src/features/c/self.worker.ts", 'new self["SharedWorker"]("/a.js");', worker],
+  ["src/features/c/query.ts", 'import A from "./a.ts?worker&inline";', worker],
+  ["src/features/c/shared-query.ts", 'export { default } from "./a.ts?sharedworker";', worker],
+  ["src/features/c/late-query.ts", 'export const a = import("./a.ts?url&worker");', worker],
+  ["src/features/c/other-query.ts", 'export { default } from "./worker.wasm?url";'],
   ["src/features/c/line.ts", "f(); // oxlint-disable-line", "rdlit(no-disable-comment)"],
   ["src/features/c/file.ts", "/* eslint-disable */\nf();", "rdlit(no-disable-comment)"],
   [

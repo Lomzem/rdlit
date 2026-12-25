@@ -244,6 +244,7 @@ export default {
     "feature-placement": code.rules["feature-placement"],
     "no-throw": code.rules["no-throw"],
     "no-try": code.rules["no-try"],
+    "worker-file": code.rules["worker-file"],
     "no-explanatory-text": noExplanatoryText,
     "no-subtitle": noSubtitle,
     "thin-route": thinRoute,

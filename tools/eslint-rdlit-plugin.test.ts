@@ -25,6 +25,7 @@ const THIN = "rdlit/thin-route";
 const BOUNDARY = "rdlit/feature-boundary";
 const SYNTAX = "no-restricted-syntax";
 const PLACEMENT = "rdlit/feature-placement";
+const WORKER = "rdlit/worker-file";
 
 test.each([
   ["a heading", "<h2>Registers</h2>"],
@@ -166,6 +167,7 @@ test.each(["$effect", "$effect.pre", "$effect.root"])("rejects %s", async (rune)
 
 test.each([
   ["a type assertion", "{(register as Register).name}"],
+  ["a bundled Worker", onclick('new Worker(new URL("./a.ts", import.meta.url));')],
   ["one ternary", '{dirty ? "Save" : "Close"}'],
   ["three nested statements", onclick(nest(3, "if (a) {", "}"))],
   ["three nested callbacks", onclick(nest(3, "run(() => {", "});"))],
@@ -183,6 +185,9 @@ test.each([
 
 test.each([
   ["any", "{(register as any).name}", SYNTAX],
+  ["a Worker from a path", onclick('new Worker("/a.js");'), WORKER],
+  ["a global Worker", onclick('new globalThis.Worker("/a.js");'), WORKER],
+  ["an imported Worker", '{#await import("./a.ts?worker")}{/await}', WORKER],
   ["a nested ternary", '{a ? "Save" : b ? "Close" : "Open"}', "no-nested-ternary"],
   ["four nested statements", onclick(nest(4, "if (a) {", "}")), "max-depth"],
   ["four nested callbacks", onclick(nest(4, "run(() => {", "});")), "max-nested-callbacks"],
