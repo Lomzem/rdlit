@@ -13,7 +13,7 @@
     "build": "vite build",
     "preview": "bun run build && wrangler dev",
     "check:fast": "bun run sync && bun scripts/run-checks.ts fast --parallel",
-    "check:code": "bun run --bun --parallel --no-exit-on-error lint:code lint:design format:check test:unit",
+    "check:code": "bun run --bun --parallel --no-exit-on-error lint:code lint:design format:check",
     "check:app": "bun run build && bun run --parallel --no-exit-on-error test:browser deploy:check",
     "check:thorough": "bun scripts/run-checks.ts thorough --sequential",
     "sync": "bun --bun svelte-kit sync",

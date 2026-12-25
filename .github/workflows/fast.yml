@@ -19,7 +19,7 @@ jobs:
       fail-fast: false
       matrix:
         # `bun run check:fast` runs this list too.
-        check: [typecheck, "check:code"]
+        check: [typecheck, "check:code", "test:unit"]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
