@@ -165,3 +165,8 @@ export function holdFileWrites() {
 export function heldFileStep() {
   return fileStep;
 }
+
+/** The user chooses this file in every save dialog from now on. No test can use the real dialog. */
+export function chooseInDialog(handle: FileSystemFileHandle) {
+  Object.assign(globalThis, { showSaveFilePicker: () => Promise.resolve(handle) });
+}

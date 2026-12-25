@@ -1,9 +1,9 @@
 import { Effect, Semaphore } from "effect";
 import type { Connection } from "./database.ts";
-import type { StorageReason } from "./errors.ts";
+import { StorageError, type StorageReason } from "./errors.ts";
 import { trim, type Entry, type Move } from "./history.ts";
 import { store, type DocumentId, type FileState, type Loaded } from "./journal.ts";
-import type { Lock } from "./tabs.ts";
+import { lockNow, writerLock, type Lock } from "./tabs.ts";
 
 const ENTRIES_BEFORE_SNAPSHOT = 512;
 const UNITS_BEFORE_SNAPSHOT = 4 * 1024 * 1024;
@@ -27,14 +27,17 @@ function unitsOf(entry: Entry) {
   );
 }
 
-/** Makes storage equal to memory. Exists only while this tab holds the writer lock. */
+/**
+ * Makes storage equal to memory. Stores only while this tab holds the writer lock. A new document,
+ * which no other tab can know, gets its lock with the first store.
+ */
 export class Keeper {
   readonly #id: DocumentId;
   readonly #connection: Connection;
   readonly #listener: Listener;
   readonly #storing = Semaphore.makeUnsafe(1);
   readonly #opened = Date.now();
-  readonly lock: Lock;
+  #lock: Lock | undefined;
   #loaded: Loaded;
   #entries: readonly Entry[] = [];
   #units = 0;
@@ -46,13 +49,13 @@ export class Keeper {
   constructor(
     id: DocumentId,
     loaded: Loaded,
-    lock: Lock,
+    lock: Lock | undefined,
     connection: Connection,
     listener: Listener,
   ) {
     this.#id = id;
     this.#loaded = loaded;
-    this.lock = lock;
+    this.#lock = lock;
     this.#connection = connection;
     this.#listener = listener;
   }
@@ -91,12 +94,19 @@ export class Keeper {
     this.#losses += 1;
   }
 
+  release() {
+    this.#lock?.release();
+    this.#lock = undefined;
+  }
+
   /** One attempt to store everything that memory holds now. */
   readonly flush = this.#storing.withPermit(
     Effect.suspend(() => (this.state.state === "saved" ? Effect.void : this.#store)),
   );
 
   readonly #store = Effect.gen({ self: this }, function* () {
+    this.#lock ??= yield* lockNow(writerLock(this.#id));
+    if (this.#lock === undefined) yield* new StorageError({ reason: "blocked" });
     const { stored } = this.#loaded;
     const compact =
       this.#loaded.history.revision - stored.seq >= ENTRIES_BEFORE_SNAPSHOT ||
@@ -123,12 +133,12 @@ export class Keeper {
     this.#listener.changed();
     this.#listener.stored();
   }).pipe(
-    Effect.tapError(({ reason }) => Effect.sync(() => this.#fail(reason))),
+    Effect.tapError(({ reason }) => Effect.sync(() => this.fail(reason))),
     // An interrupted transaction would leave its result unknown.
     Effect.uninterruptible,
   );
 
-  #fail(reason: StorageReason) {
+  fail(reason: StorageReason) {
     this.#failure = reason;
     this.#listener.changed();
   }

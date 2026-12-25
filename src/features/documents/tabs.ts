@@ -1,4 +1,5 @@
-import { Effect, Queue, Schema } from "effect";
+import { Effect, Option, Queue, Schema } from "effect";
+import { StorageError } from "./errors.ts";
 import type { DocumentId } from "./journal.ts";
 
 const Message = Schema.Union([
@@ -18,8 +19,13 @@ export interface Lock {
   readonly release: () => void;
 }
 
+/** A browser that keeps no data for this site also refuses its locks. */
+function askForLock<A>(ask: () => Promise<A>) {
+  return Effect.tryPromise({ try: ask, catch: () => new StorageError({ reason: "gone" }) });
+}
+
 export function lockNow(name: string) {
-  return Effect.promise<Lock | undefined>(
+  return askForLock<Lock | undefined>(
     () =>
       new Promise((resolve, reject) => {
         navigator.locks
@@ -32,10 +38,14 @@ export function lockNow(name: string) {
   );
 }
 
-export function queueForLock(name: string): Lock & { readonly granted: Promise<void> } {
+export interface QueuedLock extends Lock {
+  readonly granted: Effect.Effect<void, StorageError>;
+}
+
+export function queueForLock(name: string): QueuedLock {
   const giveUp = new AbortController();
   let release: (() => void) | undefined;
-  const granted = new Promise<void>((resolve) => {
+  const granted = new Promise<void>((resolve, reject) => {
     navigator.locks
       .request(name, { signal: giveUp.signal }, () => {
         resolve();
@@ -43,10 +53,12 @@ export function queueForLock(name: string): Lock & { readonly granted: Promise<v
           release = done;
         });
       })
-      .catch(() => undefined);
+      .catch(reject);
   });
+  // Nobody waits any more after a release, which rejects too.
+  granted.catch(() => undefined);
   return {
-    granted,
+    granted: askForLock(() => granted),
     release: () => {
       giveUp.abort();
       release?.();
@@ -63,14 +75,15 @@ export interface Channel {
   readonly send: (message: Message) => void;
 }
 
+/** Without data for this site there are no other tabs to talk to, so the channel stays silent. */
 export const joinChannel = Effect.fnUntraced(function* (id: DocumentId) {
   const inbox = yield* Queue.unbounded<Message>();
   const channel = yield* Effect.acquireRelease(
-    Effect.sync(() => new BroadcastChannel(`rdlit:${id}`)),
-    (opened) => Effect.sync(() => opened.close()),
-  );
-  channel.addEventListener("message", ({ data }: MessageEvent<unknown>) => {
+    Effect.option(Effect.try(() => new BroadcastChannel(`rdlit:${id}`))),
+    (opened) => Effect.sync(() => Option.getOrUndefined(opened)?.close()),
+  ).pipe(Effect.map(Option.getOrUndefined));
+  channel?.addEventListener("message", ({ data }: MessageEvent<unknown>) => {
     if (Schema.is(Message)(data)) Queue.offerUnsafe(inbox, data);
   });
-  return { inbox, send: (message) => channel.postMessage(message) } satisfies Channel;
+  return { inbox, send: (message) => channel?.postMessage(message) } satisfies Channel;
 });

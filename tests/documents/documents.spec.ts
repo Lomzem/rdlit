@@ -253,6 +253,36 @@ test("a second tab reads along and takes over", async ({ page, context }) => {
   expect(await page.evaluate(() => shared.view().access)).toBe("write");
 });
 
+test("a reading tab takes over at once when no tab writes", async ({ page, context }) => {
+  const other = await ready(await context.newPage());
+  const id = await other.evaluate(async () => {
+    globalThis.shared = await rdlit.open(new File(["text"], "left.rdl"));
+    return shared.view().id;
+  });
+  await page.evaluate(async (known) => {
+    globalThis.shared = await rdlit.open(known);
+  }, id);
+  await other.evaluate(async () => {
+    shared.insert(0, "last ");
+    await shared.close();
+  });
+  const result = await page.evaluate(async () => {
+    const before = shared.view().access;
+    const start = performance.now();
+    const outcome = await shared.takeOver();
+    const took = performance.now() - start;
+    return { before, outcome, took, text: shared.text(), edited: shared.insert(0, "a ") };
+  });
+  expect(result).toMatchObject({
+    before: "read",
+    outcome: "ok",
+    text: "last text",
+    edited: "ok",
+  });
+  // A writer that does not answer takes 5 seconds.
+  expect(result.took).toBeLessThan(1000);
+});
+
 test("two tabs that open one file at once share one document", async ({ page, context }) => {
   const other = await ready(await context.newPage());
   await page.evaluate(async () => {
@@ -326,6 +356,64 @@ test("a save over another program's text gives both texts, and overwrites only a
     disk: "my base",
     base: "my base",
   });
+});
+
+const UNUSABLE = {
+  missing: "FileError:missing",
+  "no longer UTF-8": "FileError:not-utf8",
+  denied: "FileError:denied",
+};
+for (const [state, refusal] of Object.entries(UNUSABLE)) {
+  test(`a text goes to another file when its file is ${state}`, async ({ page }) => {
+    const result = await page.evaluate(async (how) => {
+      const handle = await rdlit.fileOnDisk("old.rdl", "\uFEFFtext\r\n");
+      if (how === "denied") {
+        FileSystemFileHandle.prototype.requestPermission = () => Promise.resolve("denied");
+      }
+      const document = await rdlit.open(handle);
+      document.insert(0, "NEW ");
+      if (how === "missing") {
+        await (await navigator.storage.getDirectory()).removeEntry("old.rdl");
+      }
+      if (how === "no longer UTF-8") await rdlit.writeOutside(handle, new Uint8Array([0xe9]));
+      const { outcome: refused } = await document.save();
+
+      const target = await rdlit.fileOnDisk("new.rdl", new Uint8Array([0xe9, 0xe9]));
+      rdlit.gate.chooseInDialog(target);
+      const { outcome } = await document.save("elsewhere");
+      const { name, edited, id } = document.view();
+      const bytes = Array.from(await rdlit.bytesOf(target));
+      await document.close();
+      const again = await rdlit.open(target);
+      const resumed = again.view().id === id;
+      return { refused, outcome, name, edited, bytes, base: again.base(), resumed };
+    }, state);
+    expect(result).toEqual({
+      refused: refusal,
+      outcome: "written",
+      name: "new.rdl",
+      edited: false,
+      bytes: Array.from(new TextEncoder().encode("\uFEFFNEW text\r\n")),
+      base: "NEW text\r\n",
+      resumed: true,
+    });
+  });
+}
+
+test("a reading tab shows the new file name after a save elsewhere", async ({ page, context }) => {
+  const other = await ready(await context.newPage());
+  const id = await page.evaluate(async () => {
+    globalThis.shared = await rdlit.open(await rdlit.fileOnDisk("old.rdl", "text"));
+    return shared.view().id;
+  });
+  await other.evaluate(async (known) => {
+    globalThis.shared = await rdlit.open(known);
+  }, id);
+  await page.evaluate(async () => {
+    rdlit.gate.chooseInDialog(await rdlit.fileOnDisk("new.rdl"));
+    await shared.save("elsewhere");
+  });
+  await expect.poll(() => other.evaluate(() => shared.view().name)).toBe("new.rdl");
 });
 
 test("the newest document comes first, and a removed one is gone", async ({ page }) => {

@@ -70,7 +70,7 @@ Without(t) == SelectSeq(waiting, LAMBDA other : other # t)
 Busy == \E t \in Tabs : tab[t].tx.phase = "sent"
 Unstored(t) == tab[t].queue # <<>> \/ tab[t].dirty
 
-\* document.ts: open.ts attach, #own
+\* open.ts: attachKnown
 Opened(t) ==
     IF lock \in {None, t} \/ Mutant = "OneWriter"
     THEN [Closed EXCEPT !.mode = "write", !.history = Load, !.dirty = TRUE, !.shown = "saving",
@@ -193,7 +193,7 @@ Ack(t) ==
             ELSE [tab[u] EXCEPT !.told = tab[u].mode = "read"]]
        /\ UNCHANGED <<lock, waiting, disk, full, log, used>>
 
-\* keeper.ts: #fail. A writer that cannot store its edits keeps the document.
+\* keeper.ts: fail. A writer that cannot store its edits keeps the document.
 Fail(t) ==
     LET refuses == tab[t].mode = "hand" /\ tab[t].tried
     IN /\ Quiet

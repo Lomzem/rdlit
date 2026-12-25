@@ -227,6 +227,7 @@ export const loadAfter = Effect.fnUntraced(function* (
   const snapshot = yield* read(Schema.UndefinedOr(SnapshotRow), rows[1]);
   const journal = yield* read(Schema.Array(JournalRow), rows[2]);
   return {
+    name: file?.name,
     baseHash: file?.base?.hash,
     start: snapshot?.seq ?? 0,
     entries: journal.map(entryOf),

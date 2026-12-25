@@ -193,32 +193,40 @@ export async function replayJournal(moves: readonly Move<JournalStep>[]) {
 const HELD_AT = { ready: "opening", written: "closed" } as const;
 
 export async function replayDisk(moves: readonly Move<DiskStep>[]) {
-  const name = `${crypto.randomUUID()}.rdl`;
-  const handle = await rdlit.fileOnDisk(name, "T0");
+  const run = crypto.randomUUID();
+  const nameOf = (file: number) => `${run}-${file}.rdl`;
+  const handles = [
+    await rdlit.fileOnDisk(nameOf(1), "T0"),
+    await rdlit.fileOnDisk(nameOf(2), "T1"),
+  ];
 
-  async function openTab() {
+  async function openTab(file: number) {
     const { frame, inside } = await openFrame();
     inside.gate.holdFileWrites();
     // A handle belongs to the frame that made it.
-    const session = await inside.open(await inside.fileOnDisk(name));
-    return { frame, gate: inside.gate, session };
+    const session = await inside.open(await inside.fileOnDisk(nameOf(file)));
+    return { frame, inside, gate: inside.gate, session };
   }
-  let tab = await openTab();
+  let tab = await openTab(1);
   let saving: ReturnType<Session["save"]> | undefined;
   let conflict: Conflict | undefined;
 
-  async function perform({ action, newest }: DiskStep) {
-    const { frame, gate, session } = tab;
+  async function perform({ action, file, newest, expected }: DiskStep) {
+    const { frame, inside, gate, session } = tab;
     switch (action) {
       case "Edit":
         session.edit([{ from: 0, to: session.text().length, insert: newest }]);
         return session.flush();
       case "External":
         await new Promise((resolve) => setTimeout(resolve, LONGER_THAN_A_TIMESTAMP));
-        return rdlit.writeOutside(handle, newest);
+        return rdlit.writeOutside(await rdlit.fileOnDisk(nameOf(file)), newest);
       case "Save":
       case "Accept":
         saving = session.save(action === "Accept" ? conflict : undefined);
+        return undefined;
+      case "Choose":
+        gate.chooseInDialog(await inside.fileOnDisk(nameOf(file)));
+        saving = session.save("elsewhere");
         return undefined;
       case "Replace":
       case "Record":
@@ -226,7 +234,7 @@ export async function replayDisk(moves: readonly Move<DiskStep>[]) {
       case "Reopen":
         frame.remove();
         saving = undefined;
-        tab = await openTab();
+        tab = await openTab(expected.file);
         return undefined;
       default:
         throw new Error(`Unknown action ${action}`);
@@ -241,6 +249,7 @@ export async function replayDisk(moves: readonly Move<DiskStep>[]) {
       saving = undefined;
       ({ conflict } = saved);
       agree(at, conflict ? `Conflict ${conflict.theirs}` : saved.outcome, outcome);
+      await tab.session.flush();
     }
   }
 
@@ -249,9 +258,12 @@ export async function replayDisk(moves: readonly Move<DiskStep>[]) {
     await ended(at, perform(first));
     await checkSave(at, last);
     const { session } = tab;
-    const file = new TextDecoder().decode(await rdlit.bytesOf(handle));
-    const { edited } = session.view();
-    agree(at, { text: session.text(), base: session.base(), edited, file }, last.expected);
+    const { edited, name } = session.view();
+    const files = await Promise.all(
+      handles.map(async (handle) => new TextDecoder().decode(await rdlit.bytesOf(handle))),
+    );
+    const file = [1, 2].find((number) => nameOf(number) === name);
+    agree(at, { text: session.text(), base: session.base(), edited, file, files }, last.expected);
   }
   tab.frame.remove();
 }

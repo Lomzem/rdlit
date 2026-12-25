@@ -19,13 +19,13 @@ export const JournalState = Schema.Struct({
   used: Schema.Struct({ entries: Schema.Number }),
 });
 export const DiskState = Schema.Struct({
-  step: Schema.String,
-  file: Schema.Struct({ text: Schema.Number }),
-  memory: Schema.Struct({ text: Schema.Number, base: Schema.Number }),
+  step: Schema.Tuple([Schema.String, Schema.Number]),
+  files: Schema.Array(Schema.Struct({ text: Schema.Number })),
+  memory: Schema.Struct({ file: Schema.Number, text: Schema.Number, base: Schema.Number }),
   save: Schema.Struct({
     at: Schema.Literals(["idle", "ready", "written", "reading"]),
     seen: Schema.Number,
-    outcome: Schema.Literals(["none", "written", "conflict"]),
+    outcome: Schema.Literals(["none", "written", "conflict", "changed"]),
   }),
   used: Schema.Struct({ texts: Schema.Number }),
 });
@@ -55,15 +55,23 @@ function expectedView({ mode, opening, shown, queue, history }: typeof Tab.Type)
 }
 
 /** Texts are "T0", "T1" and so on, so that every file has the same size. */
-export function diskStep({ step, file, memory, save, used }: typeof DiskState.Type) {
+export function diskStep({
+  step: [action, file],
+  files,
+  memory,
+  save,
+  used,
+}: typeof DiskState.Type) {
   const expected = {
     text: `T${memory.text}`,
     base: `T${memory.base}`,
     edited: memory.text !== memory.base,
-    file: `T${file.text}`,
+    file: memory.file,
+    files: files.map((held) => `T${held.text}`),
   };
-  const outcome = save.outcome === "conflict" ? `Conflict T${save.seen}` : save.outcome;
-  return { action: step, newest: `T${used.texts}`, at: save.at, outcome, expected };
+  const outcomes = { conflict: `Conflict T${save.seen}`, changed: "FileError:changed" };
+  const outcome = { none: "none", written: "written", ...outcomes }[save.outcome];
+  return { action, file, newest: `T${used.texts}`, at: save.at, outcome, expected };
 }
 export type DiskStep = ReturnType<typeof diskStep>;
 

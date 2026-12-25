@@ -55,11 +55,21 @@ export const readText = Effect.fnUntraced(function* (file: File) {
   return { content: bom ? text.slice(1) : text, bom, hash } satisfies DiskText;
 });
 
+function stampOf({ size, lastModified }: File): Stamp {
+  return { size, lastModified };
+}
+
 export const readHandle = Effect.fnUntraced(function* (handle: FileSystemFileHandle) {
   const file = yield* attempt(() => handle.getFile());
-  const { size, lastModified } = file;
-  return { ...(yield* readText(file)), stamp: { size, lastModified } };
+  return { ...(yield* readText(file)), stamp: stampOf(file) };
 });
+
+export function readStamp(handle: FileSystemFileHandle) {
+  return Effect.map(
+    attempt(() => handle.getFile()),
+    stampOf,
+  );
+}
 
 export function mayRead(handle: FileSystemFileHandle) {
   return attempt(async () => (await handle.queryPermission?.({ mode: "read" })) ?? "granted").pipe(
@@ -90,7 +100,7 @@ export const replaceFile = Effect.fnUntraced(function* (
   const abort = Effect.ignore(attempt(() => stream.abort()));
   return yield* Effect.gen(function* () {
     yield* attempt(() => stream.write(bytes));
-    const { size, lastModified } = yield* attempt(() => handle.getFile());
+    const { size, lastModified } = yield* readStamp(handle);
     if (size !== expected.size || lastModified !== expected.lastModified) {
       yield* abort;
       return false;

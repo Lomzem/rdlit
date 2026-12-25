@@ -22,7 +22,7 @@ const MODELS = [
   },
   {
     model: "Disk",
-    actions: 8,
+    actions: 9,
     options: { count: 50, depth: 30 },
     prepare: (trace: readonly unknown[]) => {
       const states = Schema.decodeUnknownSync(Schema.Array(DiskState))(trace);

@@ -10,6 +10,7 @@ export interface Text {
   readonly length: number;
 }
 
+/** Offsets count UTF-16 units of the exact text, so a CRLF line break is two units. */
 export interface Change {
   readonly from: number;
   readonly to: number;

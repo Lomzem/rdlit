@@ -24,8 +24,8 @@ function calls(document: documents.Document) {
     redo: () => outcomeNow(document.redo),
     flush: () => outcome(document.flush),
     takeOver: () => outcome(document.takeOver),
-    save: async (accepted?: Conflict) => {
-      const result = await Effect.runPromise(Effect.result(document.save(accepted)));
+    save: async (choice?: Conflict | "elsewhere") => {
+      const result = await Effect.runPromise(Effect.result(document.save(choice)));
       const conflict =
         Result.isFailure(result) && result.failure instanceof documents.Conflict
           ? result.failure
@@ -105,6 +105,7 @@ const harness = {
 declare global {
   var rdlit: typeof harness;
   var shared: Session;
+  var opened: readonly Session[];
   var followed: string;
 }
 globalThis.rdlit = harness;

@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { chromium, expect, firefox, test, type Page } from "@playwright/test";
 import type { DocumentId } from "#features/documents";
@@ -120,43 +120,107 @@ test("a newer version of the app can upgrade while an old tab keeps its edits", 
   });
 });
 
-test("an unfinished upgrade in another tab shows as blocked, and the edits are stored after it", async ({
+test("without storage a file opens in memory, and its edits are stored when storage is back", async ({
   page,
   context,
 }) => {
+  await ready(page);
+  const known = await page.evaluate(async () => {
+    const document = await rdlit.open(await rdlit.fileOnDisk("known.rdl", "disk"));
+    document.insert(0, "older ");
+    await document.close();
+    return document.view().id;
+  });
   const other = await ready(await context.newPage());
   await other.evaluate(
     () =>
       new Promise<void>((resolve) => {
-        const opening = indexedDB.open("rdlit", 1);
+        const opening = indexedDB.open("rdlit", 1000);
         // Without a reference the browser may collect the request and end its transaction.
         Object.assign(globalThis, { opening });
+        const keepOpen = () => {
+          const [name = ""] = opening.result.objectStoreNames;
+          const reading = opening.transaction?.objectStore(name).count();
+          reading?.addEventListener("success", keepOpen);
+        };
         opening.addEventListener("upgradeneeded", () => {
-          const store = opening.result.createObjectStore("held");
-          const keepOpen = () => store.count().addEventListener("success", keepOpen);
           keepOpen();
           resolve();
         });
       }),
   );
-  await ready(page);
-  const blocked = await page.evaluate(async () => {
-    const file = new File(["text"], "known.rdl");
-    globalThis.shared = await rdlit.open({ newFile: "new.rdl" });
-    shared.insert(0, "kept");
-    return { known: await rdlit.openOutcome(file), view: shared.view(), text: shared.text() };
+  const blocked = await page.evaluate(async (id) => {
+    const sources = [
+      { newFile: "new.rdl" },
+      new File(["disk"], "picked.rdl"),
+      await rdlit.fileOnDisk("known.rdl"),
+    ];
+    const byId = rdlit.openOutcome(id);
+    const documents = await Promise.all(sources.map((source) => rdlit.open(source)));
+    globalThis.opened = documents;
+    for (const document of documents) document.insert(0, "newer ");
+    return {
+      byId: await byId,
+      documents: documents.map((document) => [document.text(), document.view().storage]),
+    };
+  }, known);
+  const unsaved = { state: "unsaved", reason: "blocked" };
+  expect(blocked).toEqual({
+    byId: "StorageError:blocked",
+    documents: [
+      ["newer ", unsaved],
+      ["newer disk", unsaved],
+      ["newer disk", unsaved],
+    ],
   });
-  expect(blocked).toMatchObject({
-    known: "StorageError:blocked",
-    view: { storage: { state: "unsaved", reason: "blocked" }, storedRevision: 0 },
-    text: "kept",
-  });
+
+  // Closing the tab undoes the unfinished upgrade.
   await other.close();
-  const stored = await page.evaluate(async () => {
-    await rdlit.until(shared, ({ storage }) => storage.state === "saved");
-    return shared.view().storedRevision;
+  const stored = await page.evaluate(async (id) => {
+    for (const document of opened) {
+      await rdlit.until(document, ({ storage }) => storage.state === "saved");
+    }
+    const older = await rdlit.open(id);
+    return { older: older.text(), documents: (await rdlit.recent()).length };
+  }, known);
+  expect(stored).toEqual({ older: "older disk", documents: 4 });
+});
+
+test("a browser that keeps no data for the site still opens, edits, and saves a file", async ({
+  baseURL,
+  browserName,
+}, info) => {
+  const profile = await mkdtemp(join(info.project.outputDir, "../refused-"));
+  await mkdir(join(profile, "Default"));
+  const refuse = { profile: { default_content_setting_values: { cookies: 2 } } };
+  await writeFile(join(profile, "Default/Preferences"), JSON.stringify(refuse));
+  const context =
+    browserName === "firefox"
+      ? await firefox.launchPersistentContext(profile, {
+          firefoxUserPrefs: { "network.cookie.cookieBehavior": 2 },
+        })
+      : await chromium.launchPersistentContext(profile, { channel: "chromium" });
+  const page = await context.newPage();
+  await page.goto(String(baseURL));
+  await page.waitForFunction(() => "rdlit" in globalThis);
+  const opened = await page.evaluate(async () => {
+    Reflect.deleteProperty(globalThis, "showSaveFilePicker");
+    globalThis.shared = await rdlit.open(new File(["text"], "refused.rdl"));
+    const edited = shared.insert(0, "NEW ");
+    return { edited, text: shared.text(), view: shared.view() };
   });
-  expect(stored).toBe(1);
+  expect(opened).toMatchObject({
+    edited: "ok",
+    text: "NEW text",
+    view: { access: "write", storage: { state: "unsaved", reason: "gone" } },
+  });
+  const download = page.waitForEvent("download");
+  const saved = page.evaluate(async () => (await shared.save()).outcome);
+  const chunks = await (await (await download).createReadStream()).toArray();
+  expect(Buffer.concat(chunks).toString()).toBe("NEW text");
+  expect(await saved).toBe("downloaded");
+  await context.close();
+  await rm(profile, { recursive: true });
 });
 
 declare function acknowledged(count: number): void;
