@@ -110,8 +110,8 @@ class Writer {
 
   file() {
     const text = JSON.stringify(toJson({ ...this.#map, roots: [] }), undefined, 2);
-    const [head = "", end = ""] = text.split("[]");
-    this.#pieces.write(head);
+    const [head = "", end = ""] = text.split('\n  "roots": []');
+    this.#pieces.write(`${head}\n  "roots": `);
     this.#writeInstances(this.#map.roots, 1);
     this.#pieces.write(`${end}\n`);
     return this.#pieces.file("application/json");
