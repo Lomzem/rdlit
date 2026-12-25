@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { addressParts, type Sheet } from "#features/compile";
+  import { addressParts, sharedText, type Sheet } from "#features/compile";
   import type { MapState } from "./map.svelte.ts";
   import { hex, maskOf, otherFact, resetWord } from "./numbers.ts";
 
@@ -20,6 +20,11 @@
     const numbers = map.otherNumbersOf(node, { first: 0, last: sheet.count(node) - 1 });
     return [...numbers, ...sheet.notes(node)];
   });
+  const hints = $derived(isOpen ? sheet.hintsOf(node) : []);
+  /** How many bits have a field if none is free, or what else the value with the focus changes. */
+  const effect = $derived(
+    map.showsCapacity ? `${width} / ${width} bits` : (sharedText(map.shared) ?? ""),
+  );
   const line = $derived(map.frame.phone ? 24 : 22);
   const page = $derived(Math.max(line, Math.floor(listHeight / line) * line));
   const content = $derived(listHeight && list ? list.scrollHeight : 0);
@@ -38,9 +43,12 @@
       {#if field}
         <span>Mask <span class="number">{maskOf(field, width)}</span></span>
       {/if}
-      {#if sheet.dimensions(node)}
+      {#if sheet.dimensions(node) || effect}
         <span class="array">
-          {sheet.dimensions(node)} <span class="number">+= {hex(sheet.stride(node))}</span>
+          {#if sheet.dimensions(node)}
+            {sheet.dimensions(node)} <span class="number">+= {hex(sheet.stride(node))}</span>
+          {/if}
+          <span class="effect">{effect}</span>
         </span>
       {/if}
     </div>
@@ -62,6 +70,7 @@
         {#each others as fact (fact)}
           <span class="item">{otherFact(fact)}</span>
         {/each}
+        {#each hints as fact (fact)}<span class="item">{fact}</span>{/each}
         {#each members as { name, value } (name)}
           <span class="item"><span class="number">{hex(value)}</span>{name}</span>
         {/each}
@@ -110,6 +119,9 @@
   }
   .caption:has(.array) {
     gap: 0;
+  }
+  .effect {
+    color: var(--fg);
   }
   .number {
     color: var(--quiet);
@@ -180,6 +192,12 @@
       gap: 10px;
       justify-content: space-between;
       padding: 0;
+    }
+    .effect {
+      position: absolute;
+      right: 0;
+      bottom: 8px;
+      background: var(--bg);
     }
     .caption b {
       font-size: 14px;

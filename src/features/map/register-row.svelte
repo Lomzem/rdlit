@@ -13,7 +13,7 @@
 
   const node = $derived(map.rows?.node(row) ?? 0);
   const height = $derived(map.rows?.bodyHeight(row) ?? 0);
-  const fields = $derived(sheet.fields(node));
+  const fields = $derived(map.fieldsOf(node));
   const isOpen = $derived(map.openNode === node);
   const { editing } = $derived(map.host);
   const register = $derived(isOpen ? editing.register : undefined);

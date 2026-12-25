@@ -108,6 +108,7 @@ export class Session implements MapHost {
       sheet: () => this.sheet,
       selected: () => this.selected,
       addressOf: (node) => this.map.addressOf(node),
+      canEdit: () => this.canEdit,
       declared: (declaration) => this.#compiler.declared(declaration),
       change: (edits, settle) => this.#compiler.change(edits, settle),
       preview: (edits, show) => this.#showPreview(edits, show),
@@ -153,6 +154,13 @@ export class Session implements MapHost {
     if (isNew && this.#editor) this.#followCaret();
     else this.#update();
     this.#editor?.mark(this.problems);
+    if (isNew) this.#editor?.hint(this.#hints());
+  }
+
+  /** Where the text is unusual. */
+  #hints() {
+    const spans = this.sheet?.hints.map((hint) => this.#compiler.spanInText(hint)) ?? [];
+    return spans.filter((span) => span !== undefined);
   }
 
   /** The new map can give other numbers to what the user selected and to what a box has. */
@@ -324,6 +332,7 @@ export class Session implements MapHost {
     this.#editor = editor;
     editor?.focus();
     editor?.mark(this.problems);
+    editor?.hint(this.#hints());
   }
 
   get startPosition() {

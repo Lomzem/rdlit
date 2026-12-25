@@ -1,7 +1,7 @@
 import { tick } from "svelte";
 import { addressParts, type Declaration, type Sheet } from "#features/compile";
 import type { Arranging } from "#features/arrange";
-import type { Box, Editing } from "#features/edit";
+import { propertyOf, type Box, type Editing } from "#features/edit";
 import { find, queryOf, type Hits } from "./find.ts";
 import { focusControl } from "./cells.ts";
 import { formHeight, frameOf, PANEL_ROWS } from "./frame.ts";
@@ -78,8 +78,8 @@ export class MapState {
   isTouch = false;
   /** The heading of the open register shows its folder instead of its name. */
   editsFolder = $state(false);
-  /** The value of the open register that has the focus. */
-  focusedBox = $state.raw<Box>();
+  /** The value of the open register that has the focus, by the name of its property. */
+  #focusedValue = $state.raw<{ readonly field: number; readonly property: string }>();
   /** The button for a new field has the focus, but there is no bit for one. */
   showsCapacity = $state(false);
 
@@ -110,6 +110,13 @@ export class MapState {
   );
   readonly panelRows = PANEL_ROWS;
   readonly openNode = $derived.by(() => (this.host.open ? (this.host.selected?.node ?? -1) : -1));
+
+  /** What else the value with the focus changes. */
+  readonly shared = $derived.by(() => {
+    if (!this.#focusedValue || this.openNode < 0) return undefined;
+    const { field, property } = this.#focusedValue;
+    return this.host.sheet?.sharedBy({ node: this.openNode, field }, property);
+  });
 
   readonly measureName = $derived.by(() => this.#measure("label", this.frame.nameSize));
   readonly measureOpenName = $derived.by(() => this.#measure("active", this.frame.nameSize));
@@ -207,9 +214,24 @@ export class MapState {
 
   /** The fields as the form shows them, so a draft shows in the bar too. */
   fieldsOf(node: number) {
-    const { editing, sheet } = this.host;
-    if (editing.register?.node === node) return editing.register.fields;
-    return sheet?.fields(node) ?? [];
+    return this.host.editing.fieldsOf(node);
+  }
+
+  /** Follows the focus to a value of the open register, or away from all of them. */
+  followFocus({ target }: FocusEvent) {
+    const control = target instanceof Element ? target.closest("[data-key]") : null;
+    const key = control?.getAttribute("data-key") ?? "";
+    const field = Number(
+      control?.closest("[data-field-row]")?.getAttribute("data-field-row") ?? -1,
+    );
+    const property = key === "" ? undefined : propertyOf(key);
+    this.#focusedValue = property === undefined ? undefined : { field, property };
+  }
+
+  leaveFocus({ relatedTarget }: FocusEvent) {
+    if (!(relatedTarget instanceof Node && this.#viewport?.contains(relatedTarget))) {
+      this.#focusedValue = undefined;
+    }
   }
 
   showProperties(of: "register" | "field") {
@@ -441,7 +463,7 @@ export class MapState {
   async focusBox({ field, key }: Box) {
     await tick();
     const form = document.querySelector(`[data-node="${this.openNode}"]`);
-    const place = field < 0 ? "" : `[data-row="${field}"] `;
+    const place = field < 0 ? "" : `[data-field-row="${field}"] `;
     focusControl(form?.querySelector<HTMLElement>(`${place}[data-key="${key}"]`));
   }
 

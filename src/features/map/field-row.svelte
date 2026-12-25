@@ -70,7 +70,13 @@
     <span class="member">
       <CommandMenu {commands} after="none">
         {#snippet trigger({ props })}
-          <button {...props} tabindex="-1" {disabled}>{member} ⌄</button>
+          <button
+            {...props}
+            tabindex="-1"
+            disabled={disabled || (!editing.canEdit && key === "reset")}
+          >
+            {member} ⌄
+          </button>
         {/snippet}
       </CommandMenu>
     </span>
@@ -83,7 +89,7 @@
     codes={["rw", "r", "w", "w1c"]}
     label="{field.name} SW"
     tabindex={-1}
-    {disabled}
+    disabled={disabled || !editing.canEdit}
     onchange={(code) => editing.set({ field: index, key: "software" }, code)}
   />
 </span>
@@ -94,7 +100,7 @@
     codes={["r", "rw", "w", "na"]}
     label="{field.name} HW"
     tabindex={-1}
-    {disabled}
+    disabled={disabled || !editing.canEdit}
     onchange={(code) => editing.set({ field: index, key: "hardware" }, code)}
   />
 </span>

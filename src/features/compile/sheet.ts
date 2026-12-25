@@ -219,6 +219,21 @@ export class Sheet {
     return [...nodes].toSorted((a, b) => a - b);
   }
 
+  /** What is unusual about the text, without an effect on the map. */
+  get hints() {
+    return this.#columns.hints;
+  }
+
+  /** The hints for the fields of a register, each with the name of its field. */
+  hintsOf(node: number) {
+    const { hints } = this.#columns;
+    return this.fields(node).flatMap(({ name }, index) => {
+      const { from, to } = this.fieldSpan(node, index);
+      const inside = hints.filter((hint) => from <= hint.from && hint.from < to);
+      return inside.map(({ fact }) => `${name} ${fact}`);
+    });
+  }
+
   count(node: number) {
     return this.#columns.count[node] ?? 1;
   }

@@ -74,6 +74,9 @@ function isIn(event: KeyboardEvent, selector: string) {
   return event.target instanceof Element && event.target.closest(selector) !== null;
 }
 
+/** They only lead to another key, or to the button beside the message. */
+const SILENT = new Set(["Tab", "Shift", "Control", "Meta", "Alt"]);
+
 export function keysOf(session: Session) {
   const anywhere = shortcuts(session);
   const onMap = mapKeys(session);
@@ -83,6 +86,11 @@ export function keysOf(session: Session) {
     return onMap[name] ?? formKeys(session)[name] ?? editKeys(session)[name];
   };
   return (event: KeyboardEvent) => {
+    const isMessageGone = !SILENT.has(event.key) && session.arranging.forget();
+    if (isMessageGone && event.key === "Escape") {
+      event.preventDefault();
+      return;
+    }
     if (event.defaultPrevented || isIn(event, "[role=menu]")) return;
     const name = nameOf(event);
     const isNative = isIn(event, "input:not([data-key])") && /^mod\+(?:shift\+)?[zy]$/u.test(name);

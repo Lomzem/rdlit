@@ -54,6 +54,7 @@
         class={arranging.isFull ? "quiet" : undefined}
         aria-disabled={arranging.isFull}
         title="F"
+        data-key="fields"
         disabled={isBroken}
         onfocus={() => (map.showsCapacity = arranging.isFull)}
         onblur={() => (map.showsCapacity = false)}

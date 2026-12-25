@@ -100,7 +100,11 @@
 
 <svelte:window
   onresize={() => map.resize(innerWidth, innerHeight)}
-  onmousedown={() => (map.isPressed = true)}
+  onmousedown={({ target }) => {
+    map.isPressed = true;
+    const isCommand = target instanceof Element && target.closest("[data-keeps-draft]") !== null;
+    if (!isCommand) arranging.forget();
+  }}
   onmouseup={() => (map.isPressed = false)}
   ondragend={() => {
     map.isPressed = false;
@@ -129,6 +133,8 @@
       map.scrollTop = event.currentTarget.scrollTop;
       pointed = undefined;
     }}
+    onfocusin={(event) => map.followFocus(event)}
+    onfocusout={(event) => map.leaveFocus(event)}
     onpointerover={point}
     onpointerdown={press}
     onpointerup={release}

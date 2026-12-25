@@ -54,6 +54,7 @@
     {tabindex}
     {disabled}
     {placeholder}
+    readonly={!editing.canEdit && box.key !== "word" && box.key !== "value"}
     aria-label={label}
     aria-invalid={isWrong ? "true" : undefined}
     autocomplete="off"

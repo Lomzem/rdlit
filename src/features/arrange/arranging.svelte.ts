@@ -302,9 +302,11 @@ export class Arranging {
     this.#ask({ kind: "said", text, isWrong, canUndo });
   }
 
-  /** A message goes with the next thing that the user does. */
+  /** A message goes with the next thing that the user does. Gives `true` if there was one. */
   forget() {
-    if (this.#prompt?.kind === "said") this.#ask(undefined);
+    const isThere = this.#prompt?.kind === "said";
+    if (isThere) this.#ask(undefined);
+    return isThere;
   }
 
   /** Leaves the question, and then the choice. Gives `false` if there is none. */

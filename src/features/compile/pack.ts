@@ -7,6 +7,7 @@ import type {
 } from "@lomzem/rdl";
 import { NO_DIFFERENCES, placeOf, type Differences } from "./differences.ts";
 import { accessOf, ACCESSES, codeOf, READ_EFFECTS, WRITE_EFFECTS } from "./access.ts";
+import type { Hint } from "./hints.ts";
 import { BREAK, digitsOf, KINDS, packed, SEPARATOR, type Columns } from "./columns.ts";
 
 type Node = Exclude<Instance, { kind: "field" | "signal" }>;
@@ -397,7 +398,7 @@ class Packer {
     };
   }
 
-  finish(): Columns {
+  finish(): Omit<Columns, "hints"> {
     const nodes = this.#nodes;
     const fields = this.#fields;
     return {
@@ -458,6 +459,10 @@ function keyOf(name: string, members: readonly EnumMemberValue[]) {
   return JSON.stringify([name, members.map((member) => [member.name, member.value.toString()])]);
 }
 
-export function pack(map: Pick<RegisterMap, "roots">, differences = NO_DIFFERENCES): Columns {
-  return new Packer(map, differences).finish();
+export function pack(
+  map: Pick<RegisterMap, "roots">,
+  differences = NO_DIFFERENCES,
+  hints: readonly Hint[] = [],
+): Columns {
+  return { ...new Packer(map, differences).finish(), hints };
 }

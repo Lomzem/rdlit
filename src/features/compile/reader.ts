@@ -4,6 +4,7 @@ import { change, preview } from "./change.ts";
 import type { Columns } from "./columns.ts";
 import { differencesOf } from "./differences.ts";
 import type { MapEdit } from "./edits.ts";
+import { hintsOf } from "./hints.ts";
 import { issuesOf, refusalOf, type Issue } from "./issues.ts";
 import { pack } from "./pack.ts";
 
@@ -88,7 +89,9 @@ export function startReader() {
     const issues = source ? issuesOf(source, value.diagnostics) : [];
     const map = value.status === "failed" ? undefined : value.map;
     const shows = map && (issues.length === 0 || request.partial);
-    return { columns: shows ? pack(map, differencesOf(value.diagnostics)) : undefined, issues };
+    const { diagnostics } = value;
+    const columns = shows ? pack(map, differencesOf(diagnostics), hintsOf(diagnostics)) : undefined;
+    return { columns, issues };
   }
 
   function answer({ edits, ...request }: Request): Answer {

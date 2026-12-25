@@ -1,4 +1,4 @@
-const CONTROLS = "input, select, button";
+const CONTROLS = ":is(input, select, button):enabled";
 
 function controlsOf(row: Element | null | undefined) {
   return [...(row?.querySelectorAll<HTMLElement>(CONTROLS) ?? [])].filter(

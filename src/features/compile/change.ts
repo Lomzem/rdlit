@@ -4,6 +4,7 @@ import type { Columns } from "./columns.ts";
 import { differencesOf } from "./differences.ts";
 import { moved } from "./drift.ts";
 import { commandsOf, type MapEdit } from "./edits.ts";
+import { hintsOf } from "./hints.ts";
 import { pack } from "./pack.ts";
 import { Sheet } from "./sheet.ts";
 import { strayOf } from "./strays.ts";
@@ -94,7 +95,11 @@ export function change(project: Project, edits: readonly MapEdit[]): Prepared | 
   }
   const stray = before.value.status !== "failed" && strayOf(before.value.map, analysis.map, edits);
   if (stray) return `Also moves ${stray}`;
-  const columns = pack(analysis.map, differencesOf(analysis.diagnostics));
+  const columns = pack(
+    analysis.map,
+    differencesOf(analysis.diagnostics),
+    hintsOf(analysis.diagnostics),
+  );
   const sheet = new Sheet(columns);
   if (!edits.every((edit) => hasEffect(edit, sheet, changes))) return "Set elsewhere";
   return { project: applied.value, analysis, changes, columns };

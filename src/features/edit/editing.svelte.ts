@@ -1,13 +1,22 @@
 import type {
   Declaration,
   Declared,
+  Field,
   MapEdit,
   PropertyValue,
   Settle,
   Sheet,
 } from "#features/compile";
 import type { Change } from "#features/documents";
-import { decodeTrial, trialOf, type Assignment, type Box, type Register } from "./register.ts";
+import {
+  decodeTrial,
+  partOf,
+  propertyOf,
+  trialOf,
+  type Assignment,
+  type Box,
+  type Register,
+} from "./register.ts";
 
 /** What the boxes need from the file around them. */
 export interface EditHost {
@@ -15,6 +24,8 @@ export interface EditHost {
   readonly selected: () => Declaration | undefined;
   /** The address of a register with the open elements around it. */
   readonly addressOf: (node: number) => bigint;
+  /** Whether the document takes edits. */
+  readonly canEdit: () => boolean;
   readonly declared: (declaration: Declaration) => Declared | undefined;
   readonly change: (edits: readonly MapEdit[], settle: Settle) => () => boolean;
   /** Shows what the edits do to the declaration of the selected register. */
@@ -104,7 +115,31 @@ export class Editing {
 
   /** What the open register shows, with a valid draft. */
   readonly register = $derived(this.#trial?.register ?? this.#committed);
+  readonly canEdit = $derived.by(() => this.#host.canEdit());
   readonly box = $derived(this.#draft?.box);
+  /** The values of fields that the map does not have yet. */
+  readonly #pending = $derived.by(() => {
+    const sent = this.#sent.filter(({ node }) => node === this.#node);
+    const boxes = [...sent, ...(this.#draft && this.#trial?.assignment ? [this.#draft] : [])];
+    return boxes.map(({ box }) => box).filter(({ field }) => field >= 0);
+  });
+  /** The other fields that get those values too, because they have the same type. */
+  readonly #uses = $derived.by(() => {
+    const sheet = this.#host.sheet();
+    const uses = new Map<number, { readonly field: number; readonly from: Box }[]>();
+    if (!sheet) return uses;
+    for (const from of this.#pending) {
+      const place = { node: this.#node, field: from.field };
+      for (const use of sheet.sharedBy(place, propertyOf(from.key) ?? "").uses) {
+        if (use.node === this.#node && use.field === from.field) continue;
+        const known = uses.get(use.node);
+        const entry = { field: use.field, from };
+        if (known) known.push(entry);
+        else uses.set(use.node, [entry]);
+      }
+    }
+    return uses;
+  });
   readonly error = $derived(this.#draft?.refusal ?? this.#trial?.error);
   readonly note = $derived(this.#trial?.note);
   readonly takenAddress = $derived(this.#trial?.takenAddress);
@@ -112,6 +147,17 @@ export class Editing {
   readonly changes = $derived(
     this.#sent.length > 0 || (this.#draft && !this.error) ? this.#changes : [],
   );
+
+  /** The fields of any register, with the values that they get from the open one. */
+  fieldsOf(node: number): readonly Field[] {
+    const { register } = this;
+    let fields = register?.node === node ? register.fields : this.#host.sheet()?.fields(node);
+    for (const { field, from } of this.#uses.get(node) ?? []) {
+      const [before, after] = [fields?.[field], register?.fields[from.field]];
+      if (before && after) fields = fields?.with(field, { ...before, ...partOf(after, from.key) });
+    }
+    return fields ?? [];
+  }
 
   /** The text of a box with a draft. */
   textIn(box: Box) {

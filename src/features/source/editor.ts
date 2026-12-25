@@ -9,7 +9,7 @@ import {
 } from "@codemirror/view";
 import { changesOf, type Editable } from "#features/documents";
 import { lineBreaks } from "./line-breaks.ts";
-import { problemMarks, showProblems, type Problem } from "./marks.ts";
+import { hintMarks, problemMarks, showHints, showProblems, type Problem } from "./marks.ts";
 import { theme } from "./theme.ts";
 
 const NEW_STEP_AFTER = 1_000;
@@ -32,6 +32,8 @@ export interface Editor {
   readonly focus: () => void;
   readonly moveTo: (position: number) => void;
   readonly mark: (problems: readonly Problem[]) => void;
+  /** Underlines what is unusual. */
+  readonly hint: (places: readonly Problem[]) => void;
   readonly destroy: () => void;
 }
 
@@ -117,6 +119,7 @@ export function startEditor(host: HTMLElement, options: EditorOptions): Editor {
         lineBreaks(text),
         lineNumbers(),
         highlightActiveLineGutter(),
+        hintMarks,
         problemMarks,
         theme,
         EditorView.lineWrapping,
@@ -159,6 +162,7 @@ export function startEditor(host: HTMLElement, options: EditorOptions): Editor {
       if (!isVisible) scrollTo(target);
     },
     mark: (problems) => view.dispatch({ effects: showProblems.of(problems) }),
+    hint: (places) => view.dispatch({ effects: showHints.of(places) }),
     destroy: () => {
       unsubscribe();
       view.destroy();

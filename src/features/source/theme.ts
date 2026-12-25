@@ -36,6 +36,10 @@ export const theme = EditorView.theme({
     boxShadow: "inset -3px 0 var(--bad)",
     color: "var(--bad)",
   },
+  ".hint-place": {
+    textDecoration: "underline dotted 1px var(--quiet)",
+    textUnderlineOffset: "4px",
+  },
   ".broken-place": {
     textDecoration: "underline 3px var(--bad)",
     textDecorationSkipInk: "none",

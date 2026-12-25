@@ -38,6 +38,30 @@ export interface Box {
   readonly key: BoxKey;
 }
 
+const PROPERTIES: Readonly<Record<string, string | undefined>> = {
+  field: "name",
+  software: "sw",
+  hardware: "hw",
+  folder: "name",
+  word: undefined,
+  value: undefined,
+};
+
+/** The property that a control sets, or nothing if its value never reaches the text. */
+export function propertyOf(key: string) {
+  return key in PROPERTIES ? PROPERTIES[key] : key;
+}
+
+/** The part of a field that a box changes. */
+export function partOf(field: Field, key: BoxKey): Partial<Field> {
+  const { msb, lsb, bits, name, software, access, hardware, reset, resetSource } = field;
+  if (key === "bits") return { msb, lsb, bits };
+  if (key === "field") return { name };
+  if (key === "software") return { software, access };
+  if (key === "hardware") return { hardware };
+  return key === "reset" ? { reset, resetSource } : {};
+}
+
 type WithoutPlace<T> = T extends unknown ? Omit<T, "at"> : never;
 export type Assignment = WithoutPlace<Exclude<MapEdit, { kind: "addRegister" }>>;
 

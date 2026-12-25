@@ -31,6 +31,7 @@
 <div
   class={["panel", { edge: field < 0 }]}
   role="group"
+  data-field-row={field}
   aria-label={field < 0 ? "Register properties" : "Field properties"}
 >
   <div class="line">
@@ -48,7 +49,12 @@
     <span>+</span>
     <div class="actions">
       {#each Object.keys(choices) as name (name)}
-        <button aria-pressed={settings.has(name)} onclick={() => turn(name)}>
+        <button
+          data-key={name}
+          aria-pressed={settings.has(name)}
+          disabled={!editing.canEdit}
+          onclick={() => turn(name)}
+        >
           {name}{#if settings.has(name)}<span class="set">{settings.get(name)}</span>{/if}
         </button>
       {/each}
