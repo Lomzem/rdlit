@@ -1,45 +1,56 @@
 ---- MODULE Base ----
 \* How src/features/base reads a version while git changes the repository.
-\* Each request asks once. The second one can meet the view that the first one left behind.
+\* Each request asks once. The second one can meet the packs that the first one left in memory.
 \* A revision is a commit with its text. HEAD names one branch, and a commit makes the next one.
-\* The model takes one object per revision. A tree or a blob moves between files like a commit.
 \* It assumes that git replaces a ref file in one step, and that a hash finds each damage.
 \* A new pack can have the name of an old one. Only its stamp (size and time) is always new.
 \* The browser refuses to read a file that git replaced or deleted after the file was opened.
+\*
+\* replay.test.ts takes the steps of random behaviours in the code and compares the answers.
+\* The model does not cover these. Other tests in src/features/base/git do:
+\* - One object stands for the commit, the trees and the text of a revision. A read of several
+\*   objects, and a history, meet more steps of git than a request here. (moments, oracle)
+\* - A pack and its index are one file, so the new pack never meets the old index. (moments)
+\* - Git also deletes directories, sometimes during a look. (moments)
+\* - Settings, replacements, shallow and grafts are read once and do not change here. (moments)
 EXTENDS Integers, FiniteSets, TLC
 CONSTANTS Requests, Names, MaxCommits, MaxRepacks, MaxFaults, MaxStops, MaxAttempts, Mutant
 VARIABLES
     ref,        \* the branch on disk: its loose file, and its line in packed-refs
+    kept,       \* the revisions that the branch reaches
     loose,      \* the revisions in loose object files
     packs,      \* name -> the stamp and the revisions of a pack on disk
-    gone,       \* the revisions that the repository lost
-    repack,     \* the step of git repack: "idle", "written" or "deleted"
+    repack,     \* the step of git gc: "idle", "written" or "deleted"
     permission, \* of the folder
     alive,      \* the Worker runs
-    memory,     \* the revisions in the packs that the newest view holds in memory
+    known,      \* the packs that the last look of any request found, as <<name, stamp>>
+    loaded,     \* a pack in memory -> its revisions, and whether more than the index is there
     asked,      \* request -> its state, see Idle
     used,       \* counts commits, repacks and faults to bound the model
     \* What was true at any time since a request started, to judge its answer:
     named, lacked, moved, closed, crashed
-disk == <<ref, loose, packs, gone, repack>>
-worker == <<alive, memory>>
+disk == <<ref, kept, loose, packs, repack>>
+worker == <<alive, known, loaded>>
 truth == <<named, lacked, moved, closed, crashed>>
 vars == <<disk, permission, worker, asked, used, truth>>
 
 None == -1
-Same == Permutations(Requests) \cup Permutations(Names)
+Same == Permutations(Requests)
 Revisions == 0..MaxCommits
+Nothing == [p \in {} |-> [holds |-> {}, whole |-> FALSE]]
 
-Unlisted == {None}
-NoLook == <<FALSE, {<<None, 0>>}>>
-\* `at` is the step of the Worker. `seen`: its look found a loose object. `mine`: the request uses the newest view. `listed`: the names of
-\* the packs that it knows. `before`: its last look. `touched`: git changed files since then.
+NoLook == <<FALSE, {<<0, None>>}>>
+\* `at` is the step of the Worker. `again`: it resolves the ref again after a failure.
+\* `attempt` counts the looks, and `before` is the last one. `seen`: it found a loose object.
+\* `listed`: the packs that the request still has to read.
 \* `stop`: the way of the message that the caller waits no more.
 Idle == [at |-> "idle", check |-> FALSE, base |-> None, packed |-> None, revision |-> None,
-         seen |-> FALSE, mine |-> FALSE, listed |-> Unlisted, before |-> NoLook, touched |-> FALSE,
+         again |-> FALSE, seen |-> FALSE, listed |-> {}, before |-> NoLook,
          attempt |-> 0, stop |-> "none", outcome |-> "none"]
 Head == IF ref.loose # None THEN ref.loose ELSE ref.packed
 InPacks(ps) == UNION {ps[n].holds : n \in DOMAIN ps}
+OnDisk == {<<n, packs[n].stamp>> : n \in DOMAIN packs}
+Lost == (0..used.commits) \ (loose \cup InPacks(packs))
 Working(r) == asked[r].at \notin {"idle", "done", "stopped"}
 \* Truth is only noted for the requests that run.
 Noted(old, new) == [r \in Requests |-> IF Working(r) THEN new[r] ELSE old[r]]
@@ -49,24 +60,21 @@ Ended(r, at, outcome) ==
     [Idle EXCEPT !.at = at, !.outcome = outcome, !.check = q.check, !.base = q.base,
                  !.revision = q.revision, !.stop = q.stop]
 Answer(r, outcome) == [asked EXCEPT ![r] = Ended(r, "done", outcome)]
-\* Git changed the places of the objects. A request can have one of the replaced files open.
+\* Git changed the places of the objects.
 Touched ==
-    /\ asked' = [r \in Requests |->
-        IF /\ Working(r)
-           /\ \/ asked[r].revision \in loose \ loose'
-              \/ \E n \in DOMAIN packs : n \notin DOMAIN packs' \/ packs'[n] # packs[n]
-        THEN [asked[r] EXCEPT !.touched = TRUE] ELSE asked[r]]
     /\ moved' = Noted(moved, [r \in Requests |-> TRUE])
+    /\ lacked' = Noted(lacked, [r \in Requests |-> lacked[r] \cup Lost'])
 
 Init ==
     /\ ref = [loose |-> 0, packed |-> None]
+    /\ kept = {0}
     /\ loose = {0}
     /\ packs = [n \in {} |-> [stamp |-> 0, holds |-> {}]]
-    /\ gone = {}
     /\ repack = "idle"
     /\ permission = "granted"
     /\ alive = TRUE
-    /\ memory = {}
+    /\ known = {}
+    /\ loaded = Nothing
     /\ asked = [r \in Requests |-> Idle]
     /\ used = [commits |-> 0, repacks |-> 0, faults |-> 0]
     /\ named = [r \in Requests |-> {}]
@@ -77,62 +85,66 @@ Init ==
 
 ----
 \* Git and the user, outside the app
+\* git commit --amend takes the last commit away from the branch.
 Commit ==
     /\ used.commits < MaxCommits
     /\ LET next == used.commits + 1 IN
        /\ loose' = loose \cup {next}
        /\ ref' = [ref EXCEPT !.loose = next]
+       /\ \E amends \in BOOLEAN : kept' = {next} \cup IF amends THEN kept \ {Head} ELSE kept
        /\ used' = [used EXCEPT !.commits = next]
        /\ named' = Noted(named, [r \in Requests |-> named[r] \cup {next}])
-    /\ UNCHANGED <<packs, gone, repack, permission, worker, asked, lacked, moved, closed, crashed>>
+    /\ UNCHANGED <<packs, repack, permission, worker, asked, lacked, moved, closed, crashed>>
 
 \* git pack-refs writes the packed value first and then deletes the loose file.
 PackRef ==
     /\ ref.loose # None /\ ref.packed # ref.loose
     /\ ref' = [ref EXCEPT !.packed = ref.loose]
-    /\ UNCHANGED <<loose, packs, gone, repack, permission, worker, asked, used, truth>>
+    /\ UNCHANGED <<kept, loose, packs, repack, permission, worker, asked, used, truth>>
 PruneRef ==
     /\ ref.loose # None /\ ref.packed = ref.loose
     /\ ref' = [ref EXCEPT !.loose = None]
-    /\ UNCHANGED <<loose, packs, gone, repack, permission, worker, asked, used, truth>>
+    /\ UNCHANGED <<kept, loose, packs, repack, permission, worker, asked, used, truth>>
 
-\* git repack -ad writes the new pack, then deletes the old packs, then the loose objects.
+\* git gc --prune=now writes the new pack, then deletes the old packs, then the loose objects.
+\* A revision that the branch does not reach is not in the new pack, and its loose object goes.
 WritePack ==
     /\ repack = "idle" /\ used.repacks < MaxRepacks
     /\ \E name \in Names :
         packs' = [n \in DOMAIN packs \cup {name} |->
             IF n # name THEN packs[n]
-            ELSE [stamp |-> used.repacks + 1, holds |-> (loose \cup InPacks(packs)) \ gone]]
+            ELSE [stamp |-> used.repacks + 1, holds |-> kept \ Lost]]
     /\ repack' = "written"
     /\ used' = [used EXCEPT !.repacks = @ + 1]
     /\ UNCHANGED loose
     /\ Touched
-    /\ UNCHANGED <<ref, gone, permission, worker, named, lacked, closed, crashed>>
+    /\ UNCHANGED <<ref, kept, permission, worker, asked, named, closed, crashed>>
 DeletePacks ==
     /\ repack = "written"
-    /\ packs' = [n \in {n \in DOMAIN packs : packs[n].stamp = used.repacks} |-> packs[n]]
+    /\ packs' = [n \in {n \in DOMAIN packs : packs[n].stamp % 100 = used.repacks} |-> packs[n]]
     /\ repack' = "deleted"
-    /\ UNCHANGED loose
+    /\ UNCHANGED <<loose, used>>
     /\ Touched
-    /\ UNCHANGED <<ref, gone, permission, worker, used, named, lacked, closed, crashed>>
+    /\ UNCHANGED <<ref, kept, permission, worker, asked, named, closed, crashed>>
 PruneLoose ==
     /\ repack = "deleted"
-    /\ loose' = loose \ InPacks(packs)
+    /\ loose' = (loose \cap kept) \ InPacks(packs)
     /\ repack' = "idle"
-    /\ UNCHANGED packs
+    /\ UNCHANGED <<packs, used>>
     /\ Touched
-    /\ UNCHANGED <<ref, gone, permission, worker, used, named, lacked, closed, crashed>>
+    /\ UNCHANGED <<ref, kept, permission, worker, asked, named, closed, crashed>>
 
 Fault == used.faults < MaxFaults /\ used' = [used EXCEPT !.faults = @ + 1]
-\* An object is damaged or deleted.
+\* An object is damaged or deleted. A pack without it is another file.
 Lose(revision) ==
     /\ Fault
-    /\ revision <= used.commits /\ revision \notin gone
-    /\ gone' = gone \cup {revision}
+    /\ revision \in (0..used.commits) \ Lost
     /\ loose' = loose \ {revision}
-    /\ packs' = [n \in DOMAIN packs |-> [packs[n] EXCEPT !.holds = @ \ {revision}]]
+    /\ packs' = [n \in DOMAIN packs |->
+        IF revision \notin packs[n].holds THEN packs[n]
+        ELSE [stamp |-> packs[n].stamp + 100, holds |-> packs[n].holds \ {revision}]]
     /\ lacked' = Noted(lacked, [r \in Requests |-> lacked[r] \cup {revision}])
-    /\ UNCHANGED <<ref, repack, permission, worker, asked, named, moved, closed, crashed>>
+    /\ UNCHANGED <<ref, kept, repack, permission, worker, asked, named, moved, closed, crashed>>
 Withdraw(state) ==
     /\ Fault
     /\ permission = "granted"
@@ -152,7 +164,7 @@ Close(answered) ==
     /\ asked' = [r \in Requests |->
         IF Working(r) /\ answered THEN Ended(r, "done", "failed")
         ELSE asked[r]]
-    /\ UNCHANGED <<disk, permission, memory, named, lacked, moved, closed>>
+    /\ UNCHANGED <<disk, permission, known, loaded, named, lacked, moved, closed>>
 Crash == Fault /\ Close(Mutant # "EachEnds")
 \* A question or an answer does not arrive, so the Worker does no more for the request.
 LoseMessage(r) ==
@@ -184,9 +196,10 @@ Ask(r, check, base) ==
     /\ asked[r].at = "idle"
     /\ asked' = [asked EXCEPT ![r] = [Idle EXCEPT !.at = "ref", !.check = check, !.base = base]]
     /\ alive' = TRUE
-    /\ memory' = IF alive THEN memory ELSE {}
+    /\ known' = IF alive THEN known ELSE {}
+    /\ loaded' = IF alive THEN loaded ELSE Nothing
     /\ named' = [named EXCEPT ![r] = {Head}]
-    /\ lacked' = [lacked EXCEPT ![r] = gone]
+    /\ lacked' = [lacked EXCEPT ![r] = Lost]
     /\ moved' = [moved EXCEPT ![r] = FALSE]
     /\ closed' = [closed EXCEPT ![r] = IF permission = "granted" THEN {} ELSE {permission}]
     /\ crashed' = [crashed EXCEPT ![r] = FALSE]
@@ -195,16 +208,21 @@ Ask(r, check, base) ==
 Runs(r, at) == alive /\ asked[r].at = at
 \* Each file access fails when the folder is closed. The page then asks for the exact state.
 Refused(r) ==
-    /\ alive /\ asked[r].at \in {"ref", "packed", "loose", "list", "pack", "look", "compare"}
+    /\ alive /\ asked[r].at \in {"ref", "packed", "loose", "look", "list", "stat"}
     /\ permission # "granted"
     /\ asked' = Answer(r, IF Mutant = "ReasonIsTrue" THEN "missing" ELSE permission)
     /\ UNCHANGED <<disk, permission, worker, used, truth>>
 Reads(r, at) == Runs(r, at) /\ permission = "granted"
 
+\* objects.ts: read first tries the packs that are in memory.
+\* repository.ts: whileNamed. Git deletes a commit only after its branch went on.
 Resolved(r, revision) ==
-    IF asked[r].check
-    THEN Answer(r, IF revision = asked[r].base \/ Mutant = "NoticesChange" THEN "same" ELSE "other")
-    ELSE [asked EXCEPT ![r] = [@ EXCEPT !.at = "object", !.revision = revision]]
+    LET q == asked[r] IN
+    IF q.check
+    THEN Answer(r, IF revision = q.base \/ Mutant = "NoticesChange" THEN "same" ELSE "other")
+    ELSE IF q.again
+    THEN Answer(r, IF revision = q.revision \/ Mutant = "MissingIsTrue" THEN "missing" ELSE "changed")
+    ELSE [asked EXCEPT ![r] = [@ EXCEPT !.at = "pack", !.revision = revision, !.listed = known]]
 \* refs.ts: resolve reads the loose file, and packed-refs only if there is none.
 ReadRef(r) ==
     /\ Reads(r, "ref")
@@ -220,78 +238,94 @@ ReadPackedRef(r) ==
                 ELSE Resolved(r, ref.packed)
     /\ UNCHANGED <<disk, permission, worker, used, truth>>
 
-\* objects.ts: #settled takes the view. The library first looks at the packs in memory.
-TakeView(r) ==
-    /\ Runs(r, "object")
-    /\ asked' = IF asked[r].revision \in memory THEN Answer(r, "text")
-                ELSE [asked EXCEPT ![r] = [@ EXCEPT !.at = "loose", !.mine = TRUE]]
-    /\ UNCHANGED <<disk, permission, worker, used, truth>>
-\* Git took away the file that the request reads, so this try ends at once.
-Breaks(r) ==
-    /\ \E at \in {"loose", "pack"} : Reads(r, at)
-    /\ asked[r].touched
-    /\ asked' = [asked EXCEPT ![r].at = "look"]
+\* objects.ts: #settled. A try failed, or there was no whole look.
+Retried(r) ==
+    LET q == asked[r] IN
+    IF q.attempt = MaxAttempts \/ (q.attempt > 0 /\ Mutant = "ChangedIsTrue")
+    THEN Answer(r, "changed")
+    ELSE [asked EXCEPT ![r] = [@ EXCEPT !.at = "look", !.listed = {}]]
+First(ps) == CHOOSE p \in ps : \A other \in ps : p[1] <= other[1]
+\* pack.ts: read needs only the index to know that a pack does not hold an object.
+ReadPack(r) ==
+    /\ Runs(r, "pack") /\ asked[r].listed # {}
+    /\ LET q == asked[r]
+           p == First(q.listed)
+           inMemory == p \in DOMAIN loaded
+           holds == IF inMemory THEN loaded[p].holds ELSE packs[p[1]].holds
+           needsDisk == ~inMemory \/ (q.revision \in holds /\ ~loaded[p].whole)
+       IN IF needsDisk /\ permission # "granted"
+          THEN asked' = Answer(r, permission) /\ UNCHANGED loaded
+          ELSE IF needsDisk /\ p \notin OnDisk
+          THEN asked' = Retried(r) /\ UNCHANGED loaded
+          ELSE /\ loaded' = (p :> [holds |-> holds, whole |-> q.revision \in holds
+                                    \/ (inMemory /\ loaded[p].whole)]) @@ loaded
+               /\ asked' = IF q.revision \in holds THEN Answer(r, "text")
+                           ELSE [asked EXCEPT ![r].listed = @ \ {p}]
+    /\ UNCHANGED <<disk, permission, alive, known, used, truth>>
+EndPacks(r) ==
+    /\ Runs(r, "pack") /\ asked[r].listed = {}
+    /\ asked' = IF asked[r].attempt = 0 \/ asked[r].seen
+                THEN [asked EXCEPT ![r].at = "loose"] ELSE Retried(r)
     /\ UNCHANGED <<disk, permission, worker, used, truth>>
 ReadLoose(r) ==
     /\ Reads(r, "loose")
-    /\ asked' = IF asked[r].revision \in loose THEN Answer(r, "text")
-                ELSE [asked EXCEPT ![r].at = "list"]
+    /\ asked' = IF asked[r].revision \in loose THEN Answer(r, "text") ELSE Retried(r)
+    /\ UNCHANGED <<disk, permission, worker, used, truth>>
+\* objects.ts: lookFor looks at the loose objects, and then at the packs.
+Look(r) ==
+    /\ Reads(r, "look")
+    /\ asked' = [asked EXCEPT ![r] = [@ EXCEPT !.at = "list", !.seen = asked[r].revision \in loose]]
     /\ UNCHANGED <<disk, permission, worker, used, truth>>
 ListPacks(r) ==
     /\ Reads(r, "list")
-    /\ asked' = [asked EXCEPT ![r] = [@ EXCEPT !.at = "pack", !.listed = DOMAIN packs]]
+    /\ asked' = [asked EXCEPT ![r] = [@ EXCEPT !.at = "stat", !.listed = DOMAIN packs]]
     /\ UNCHANGED <<disk, permission, worker, used, truth>>
-ReadPack(r) ==
-    /\ Reads(r, "pack")
-    /\ LET held == UNION {packs[n].holds : n \in asked[r].listed \cap DOMAIN packs}
-       IN /\ memory' = IF asked[r].mine THEN memory \cup held ELSE memory
-          /\ asked' = IF asked[r].revision \in held THEN Answer(r, "text")
-                      ELSE [asked EXCEPT ![r].at = "look"]
-    /\ UNCHANGED <<disk, permission, alive, used, truth>>
-\* files.ts: placesOf looks at the loose objects, and then at the packs.
-Look(r) ==
-    /\ Reads(r, "look")
-    /\ asked' = [asked EXCEPT ![r] = [@ EXCEPT !.at = "compare", !.seen = asked[r].revision \in loose]]
-    /\ UNCHANGED <<disk, permission, worker, used, truth>>
-Fails(r, look) ==
-    LET q == asked[r] IN
-    \/ q.before = look
-    \* The design before compared the names that two views knew, and took a view without a list
-    \* for one with the same names.
-    \/ Mutant = "MissingIsTrue" /\ q.attempt > 0 /\ q.listed \in {Unlisted, DOMAIN packs}
+SameLook(before, look) ==
+    IF Mutant = "MissingIsTrue"
+    THEN before[1] = look[1] /\ {p[1] : p \in before[2]} = {p[1] : p \in look[2]}
+    ELSE before = look
 \* A failure is real if the look before the try and the look after it are the same.
-Compare(r) ==
-    /\ Reads(r, "compare")
-    /\ LET q == asked[r]
-           look == <<q.seen, {<<n, packs[n].stamp>> : n \in DOMAIN packs}>>
-           last == q.attempt + 1 = MaxAttempts \/ Mutant = "ChangedIsTrue"
-       IN IF Fails(r, look) \/ last
-          THEN /\ asked' = Answer(r, IF Fails(r, look) THEN "missing" ELSE "changed")
-               /\ UNCHANGED memory
-          ELSE \* The next try takes a new view, which later requests share.
-               /\ memory' = {}
-               /\ asked' = [other \in Requests |->
-                    IF other # r THEN [asked[other] EXCEPT !.mine = FALSE]
-                    ELSE [q EXCEPT !.at = "loose", !.mine = TRUE, !.listed = Unlisted, !.before = look,
-                                   !.touched = FALSE, !.attempt = @ + 1]]
+\* pack.ts: update keeps what is in memory only for the packs that did not change.
+StatPacks(r) ==
+    /\ Reads(r, "stat")
+    /\ LET q == [asked[r] EXCEPT !.attempt = @ + 1]
+           found == {p \in OnDisk : p[1] \in q.listed}
+           look == <<q.seen, found>>
+           readsNow == UNION {asked[other].listed :
+                                other \in {other \in Requests \ {r} : asked[other].at = "pack"}}
+       IN IF ~(q.listed \subseteq DOMAIN packs)
+          THEN /\ asked' = IF q.attempt = MaxAttempts THEN Answer(r, "changed")
+                           ELSE [asked EXCEPT ![r] =
+                               [q EXCEPT !.at = "look", !.before = NoLook, !.listed = {}]]
+               /\ UNCHANGED <<known, loaded>>
+          ELSE IF SameLook(q.before, look)
+          THEN /\ asked' = [asked EXCEPT ![r] =
+                    [Idle EXCEPT !.at = "ref", !.again = TRUE, !.revision = q.revision, !.stop = q.stop]]
+               /\ UNCHANGED <<known, loaded>>
+          ELSE /\ asked' = [asked EXCEPT ![r] =
+                    [q EXCEPT !.at = "pack", !.before = look, !.listed = found]]
+               /\ known' = found
+               /\ loaded' = [p \in {p \in DOMAIN loaded :
+                                    p \in readsNow \/ (p \in known /\ p \in found)} |-> loaded[p]]
     /\ UNCHANGED <<disk, permission, alive, used, truth>>
 
 \* After the last answer nothing can break a rule any more.
-Outside == (\E r \in Requests : asked[r].at \notin {"done", "stopped"}) /\
+Waits == \E r \in Requests : asked[r].at \notin {"done", "stopped"}
+Git == Waits /\
     \/ Commit \/ PackRef \/ PruneRef \/ WritePack \/ DeletePacks \/ PruneLoose
     \/ \E revision \in Revisions : Lose(revision)
+Outside == Waits /\
     \/ \E state \in {"prompt", "denied"} : Withdraw(state)
     \/ Allow \/ Crash
-Caller(r) ==
-    \/ Ask(r, FALSE, None)
-    \/ \E base \in 0..used.commits : Ask(r, TRUE, base)
-    \/ Interrupt(r) \/ LoseMessage(r)
+Asks(r) == Ask(r, FALSE, None) \/ \E base \in 0..used.commits : Ask(r, TRUE, base)
 Work(r) ==
-    \/ Refused(r) \/ ReadRef(r) \/ ReadPackedRef(r) \/ TakeView(r) \/ ReadLoose(r)
-    \/ Breaks(r) \/ ListPacks(r) \/ ReadPack(r) \/ Look(r) \/ Compare(r)
+    \/ Refused(r) \/ ReadRef(r) \/ ReadPackedRef(r) \/ ReadPack(r) \/ EndPacks(r)
+    \/ ReadLoose(r) \/ Look(r) \/ ListPacks(r) \/ StatPacks(r)
     \/ Stop(r) \/ NoticeLoss(r)
-Next == Outside \/ \E r \in Requests : Caller(r) \/ Work(r)
+Next == Git \/ Outside \/ \E r \in Requests : Asks(r) \/ Interrupt(r) \/ LoseMessage(r) \/ Work(r)
 Spec == Init /\ [][Next]_vars /\ \A r \in Requests : WF_vars(Work(r))
+\* For BaseReplay.cfg: the code below the Worker, with a folder that stays open.
+Replay == Init /\ [][Git \/ \E r \in Requests : Asks(r) \/ Work(r)]_vars
 
 ----
 Got(r, outcomes) == asked[r].at = "done" /\ asked[r].outcome \in outcomes
@@ -301,9 +335,11 @@ NeverWrong == \A r \in Requests : Got(r, {"text"}) => asked[r].revision \in name
 NoticesChange == \A r \in Requests :
     /\ Got(r, {"same"}) => asked[r].base \in named[r]
     /\ Got(r, {"other"}) => named[r] # {asked[r].base}
-\* git repack alone never makes an object look missing.
-MissingIsTrue == \A r \in Requests : Got(r, {"missing"}) => asked[r].revision \in lacked[r]
-ChangedIsTrue == \A r \in Requests : Got(r, {"changed"}) => moved[r]
+\* Git alone never makes an object look missing, also not when it deletes an old commit.
+MissingIsTrue == \A r \in Requests :
+    Got(r, {"missing"}) => used.faults > 0 /\ asked[r].revision \in lacked[r]
+\* A commit that its branch left can also be damaged, and then the branch tells of the change.
+ChangedIsTrue == \A r \in Requests : Got(r, {"changed"}) => moved[r] \/ named[r] # {asked[r].revision}
 ReasonIsTrue == MissingIsTrue /\ \A r \in Requests :
     /\ Got(r, {"prompt", "denied"}) => asked[r].outcome \in closed[r]
     /\ Got(r, {"failed"}) => crashed[r]
