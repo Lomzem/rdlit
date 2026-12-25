@@ -2,7 +2,6 @@ import { Schema } from "effect";
 
 const Tab = Schema.Struct({
   mode: Schema.Literals(["closed", "read", "taking", "write", "hand", "closing", "ended"]),
-  opening: Schema.Boolean,
   shown: Schema.Literals(["saved", "saving", "unsaved"]),
   queue: Schema.Array(Schema.Unknown),
   history: Schema.Struct({
@@ -49,8 +48,8 @@ export function journalStep({
 }
 export type JournalStep = ReturnType<typeof journalStep>;
 
-function expectedView({ mode, opening, shown, queue, history }: typeof Tab.Type) {
-  if (mode === "closed" || opening) return undefined;
+function expectedView({ mode, shown, queue, history }: typeof Tab.Type) {
+  if (mode === "closed") return undefined;
   const writes = mode === "write";
   return {
     access: writes ? "write" : "read",
@@ -106,6 +105,7 @@ export const FlushState = Schema.Struct({
     doc: Schema.Number,
     ver: Schema.Number,
     knows: Schema.Literals(["fresh", "loose", "known"]),
+    take: Schema.Literals(["no", "waits", "asks", "granted"]),
   }),
   ack: Schema.Struct({
     row: Schema.Struct({ ...Rows.fields, ver: Schema.Number }),
@@ -146,8 +146,8 @@ export function flushStep({
   save,
   flush,
 }: typeof FlushState.Type) {
-  const isStored =
-    me.knows === "known" && ack.sure && ack.row.rev >= me.rev && ack.row.ver >= me.ver;
+  const isSure = me.knows === "known" && ack.sure;
+  const isStored = isSure && ack.row.rev >= me.rev && ack.row.ver >= me.ver;
   return {
     action: step,
     mode: me.mode,
@@ -156,7 +156,7 @@ export function flushStep({
       document: me.doc,
       revision: me.rev,
       file: me.file,
-      ...(!["read", "closed"].includes(me.mode) && { storedRevision: ack.sure ? ack.row.rev : 0 }),
+      ...(!["read", "closed"].includes(me.mode) && { storedRevision: isSure ? ack.row.rev : 0 }),
       ...(me.mode === "write" && { isStored }),
     },
     it: it.doc !== 0 && {
@@ -166,6 +166,7 @@ export function flushStep({
       file: it.file,
     },
     asks: it.asks,
+    takes: me.take !== "no",
     // It can read what I just stored before or after my next store.
     isFollowing: it.doc === me.doc && tx.at !== "none",
     // A store that runs keeps everybody else away from the rows.
@@ -194,6 +195,7 @@ const PROMPT = new Set(
     ["Flush", "Read", "Take"],
     ["Look", "Find", "Send", "Fails", "Enter", "Decide", "Move", "FlushEnds"],
     ["CloseEnters", "CloseEnds", "Leave", "ItFollows", "ItOwns", "ItRestores"],
+    ["ItHands", "IAsk", "IGet", "IWrite", "IGiveUp"],
   ),
 );
 

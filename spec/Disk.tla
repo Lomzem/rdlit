@@ -26,7 +26,8 @@ VARIABLES
     theirs,   \* history: every text of other programs
     forgot,   \* history: storage failed to keep the intention of a save
     lost,     \* history: an unseen text was overwritten
-    used,     \* counts texts, writes of other programs, crashes and faults to bound the model
+    used,     \* counts texts, writes of other programs, crashes and faults to bound the model, and
+              \* tells whether the first look at the file after an opening is still to come
     step      \* the last action and its file, only for a replay
 history == <<settled, theirs, forgot, lost>>
 storage == <<stored, pages, rival, works>>
@@ -55,7 +56,7 @@ Init ==
     /\ theirs = {0, 1}
     /\ forgot = FALSE
     /\ lost = FALSE
-    /\ used = [texts |-> 1, writes |-> 0, crashes |-> 0, faults |-> 0]
+    /\ used = [texts |-> 1, writes |-> 0, crashes |-> 0, faults |-> 0, looks |-> FALSE]
     /\ step = <<"Init", 0>>
 
 File == files[memory.file]
@@ -162,7 +163,7 @@ Take ==
         text == files[f].text
         taken == f = 2 /\ RivalBlocks /\ works /\ Mutant # "InUse"
         base == IF f = memory.file /\ text = Empty THEN Empty ELSE memory.base
-    IN /\ save.at = "chosen"
+    IN /\ save.at = "chosen" /\ ~used.looks
        /\ IF taken
           THEN /\ save' = IF text = Empty /\ Mutant # "NeverLeftEmpty"
                           THEN [save EXCEPT !.at = "ready", !.copies = TRUE, !.seen = text]
@@ -188,7 +189,7 @@ Read ==
         known == text \in {memory.base, memory.writing}
         may == known \/ text \in {accepted, Empty} \/ Mutant = "NothingOverwritten"
         mine == memory.file = save.file \/ Mutant = "DecidesLast"
-    IN /\ save.at = "reading" /\ (works => link = "known")
+    IN /\ save.at = "reading" /\ ~used.looks /\ (works => link = "known")
        /\ UNCHANGED <<files, compact, rival, works, theirs, lost, used>>
        /\ \/ /\ ~mine
              /\ save' = [Idle EXCEPT !.outcome = "inuse"]
@@ -251,31 +252,37 @@ Record ==
        ELSE Finish
     /\ UNCHANGED <<files, compact, storage, history, used>>
 
-\* open.ts: load, then refresh. After a crash nobody knows who wrote the text of an interrupted
-\* save, so the model takes it as known.
+\* open.ts: load
 Reopen ==
-    LET m == stored
+    /\ used.crashes < MaxCrashes /\ works
+    /\ used' = [used EXCEPT !.crashes = @ + 1, !.looks = stored.file # NoFile]
+    /\ save' = Idle /\ accepted' = None /\ link' = "known" /\ compact' = FALSE
+    /\ memory' = stored
+    /\ UNCHANGED <<files, storage, theirs, forgot, lost, settled>>
+
+\* document.ts: #look, which has the lane before any save. After a crash nobody knows who wrote the
+\* text of an interrupted save, so the model takes it as known until this look.
+Look ==
+    LET m == memory
         text == files[m.file].text
         known == text \in {m.base, m.writing}
-        reads == m.file # NoFile
-    IN /\ used.crashes < MaxCrashes /\ works
-       /\ used' = [used EXCEPT !.crashes = @ + 1]
-       /\ save' = Idle /\ accepted' = None /\ link' = "known" /\ compact' = FALSE
-       /\ memory' = IF ~reads THEN m
-                    ELSE IF known \/ (text = Empty /\ Mutant # "TextKept")
+    IN /\ used.looks
+       /\ used' = [used EXCEPT !.looks = FALSE]
+       /\ memory' = IF known \/ (text = Empty /\ Mutant # "TextKept")
                     THEN [m EXCEPT !.base = text, !.writing = None]
                     ELSE IF m.text = m.base \/ Mutant = "EditsKept"
                     THEN [m EXCEPT !.text = text, !.base = text, !.writing = None]
                     ELSE [m EXCEPT !.writing = None]
-       /\ settled' = IF reads /\ (known \/ memory'.text = text)
+       /\ settled' = IF known \/ memory'.text = text
                      THEN settled \cup {<<m.file, text>>} ELSE settled
-       /\ UNCHANGED <<files, storage, theirs, forgot, lost>>
+       /\ UNCHANGED <<files, link, compact, storage, save, accepted, theirs, forgot, lost>>
 
 \* The code stores and reads at once. A replay must not choose another step before that.
-Quiet == Replay => ~CanFlush /\ save.at \notin {"chosen", "reading"}
+Quiet == Replay => ~CanFlush /\ ~used.looks /\ save.at \notin {"chosen", "reading"}
 Named(name, f) == step' = IF Replay THEN <<name, f>> ELSE step
 Next ==
     \/ FlushNow /\ Named("Flush", 0)
+    \/ Look /\ Named("Look", 0)
     \/ (Replay => ~CanFlush) /\ Read /\ Named("Read", 0)
     \/ (Replay => ~CanFlush) /\ Take /\ Named("Take", 0)
     \/ /\ Quiet
@@ -295,7 +302,7 @@ Next ==
               \/ External(f) /\ Named("External", f)
               \/ Repeat(f) /\ Named("Repeat", f)
               \/ Choose(f) /\ Named("Choose", f)
-Spec == Init /\ [][Next]_data /\ WF_data(FlushNow) /\ WF_data(Take) /\ WF_data(Read)
+Spec == Init /\ [][Next]_data /\ WF_data(Look) /\ WF_data(FlushNow) /\ WF_data(Take) /\ WF_data(Read)
         /\ WF_data(Replace) /\ WF_data(Record)
 
 ----
@@ -321,17 +328,15 @@ InUse ==
 DecidesLast == InUse
 \* A refused save never leaves the file that the dialog emptied without a text.
 NeverLeftEmpty == save.outcome = "inuse" => files[2].text # Empty
-\* Opening a document again never replaces its text with that of an empty file.
-TextKept ==
-    [][Reopen /\ stored.file # NoFile /\ files[stored.file].text = Empty
-        => memory'.text = stored.text]_data
-\* Opening again never replaces a text that has edits.
-EditsKept == [][Reopen /\ stored.text # stored.base => memory'.text = stored.text]_data
-\* The base changes only on open, on a save that found or wrote it, on an accepted conflict, or when
+\* A look at the disk never replaces the text of a document with that of an empty file.
+TextKept == [][Look /\ files[memory.file].text = Empty => memory'.text = memory.text]_data
+\* A look never replaces a text that has edits.
+EditsKept == [][Look /\ memory.text # memory.base => memory'.text = memory.text]_data
+\* The base changes only on open, on a look, on a save that found or wrote it, on an accepted conflict, or when
 \* the file is empty. A save that fails gives the earlier base back.
 BaseRule ==
     [][memory'.base # memory.base =>
-        \/ Reopen
+        \/ Reopen \/ Look
         \/ Record /\ memory'.base = save.text
         \/ (Replace \/ Refuse) /\ memory'.base = save.base
         \/ Take /\ memory'.base = Empty /\ files[memory.file].text = Empty

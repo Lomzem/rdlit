@@ -53,6 +53,8 @@ export interface Attached {
   readonly loaded: Loaded;
   /** Missing when another tab writes the document. */
   readonly lock: Lock | undefined;
+  /** How often storage was lost before this tab read the document. */
+  readonly losses: number;
 }
 
 /** Closes at once what `attach` opened if it fails. */
@@ -69,12 +71,13 @@ function allOrNothing<A, E>(attach: Effect.Effect<A, E, Scope.Scope>) {
 export function attachKnown(connection: Connection, id: DocumentId, inbox: Queue.Queue<Message>) {
   return allOrNothing(
     Effect.gen(function* () {
+      const { losses } = connection;
       yield* markOpen(id);
       const channel = yield* joinChannel(id, inbox);
       const lock = yield* holdNow(writerLock(id));
       const loaded = yield* connection.use((database) => load(database, id));
       if (loaded === undefined) return yield* new NotFound();
-      return { id, channel, loaded, lock } satisfies Attached;
+      return { id, channel, loaded, lock, losses } satisfies Attached;
     }),
   );
 }

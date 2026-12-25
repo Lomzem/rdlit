@@ -103,7 +103,9 @@ class JournalTab {
       case "Commit":
         return agree("Commit", await gate.heldTransaction()?.commit(), "durable");
       case "Fail":
-        return agree("Fail", await gate.heldTransaction()?.refuse(), "aborted");
+        agree("Fail", await gate.heldTransaction()?.refuse(), "aborted");
+        // A refusal of the opening time shows nothing, so the next edit must not overtake it.
+        return gate.untilIdle();
       case "Ack":
         return gate.heldTransaction()?.acknowledge();
       case "Follow":
@@ -233,6 +235,13 @@ async function openRival(name: string) {
   };
 }
 
+function shownBy(session: Session, nameOf: (file: number) => string, files: readonly string[]) {
+  const { edited, name, savesTo } = session.view();
+  const known = [1, 2].find((number) => nameOf(number) === name);
+  const file = savesTo === "file" ? known : 0;
+  return { text: session.text(), base: session.base(), edited, file, files };
+}
+
 export async function replayDisk(moves: readonly Move<DiskStep>[]) {
   const run = crypto.randomUUID();
   const nameOf = (file: number) => `${run}-${file}.rdl`;
@@ -324,13 +333,15 @@ export async function replayDisk(moves: readonly Move<DiskStep>[]) {
     await ended(at, perform(first, stores));
     await checkSave(at, last);
     const { session } = tab;
-    const { edited, name, savesTo } = session.view();
     const files = await Promise.all(
       handles.map(async (handle) => new TextDecoder().decode(await rdlit.bytesOf(handle))),
     );
-    const known = [1, 2].find((number) => nameOf(number) === name);
-    const file = savesTo === "file" ? known : 0;
-    agree(at, { text: session.text(), base: session.base(), edited, file, files }, last.expected);
+    const wanted = JSON.stringify(last.expected);
+    await until(at, () => JSON.stringify(shownBy(session, nameOf, files)) === wanted).catch(() =>
+      agree(at, shownBy(session, nameOf, files), last.expected),
+    );
+    // The first look at the disk ends after the opening, and can change what storage has to hold.
+    if (first.action === "Reopen") await session.flush();
   }
   tab.frame.remove();
   await rival.close();

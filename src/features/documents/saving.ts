@@ -55,23 +55,27 @@ export function adopt(keeper: Keeper, disk: Disk.DiskText) {
   keeper.diskChanged = false;
 }
 
-/** Stores the intention first, so that a reopened document knows the file after a crash. */
+/**
+ * Stores the intention first, so that a reopened document knows the file after a crash. After a
+ * write without an answer, only the next look at the file tells which version it holds. `replace`
+ * gets whether storage answered.
+ */
 function write(
   keeper: Keeper,
   intention: Partial<FileState>,
-  replace: Effect.Effect<boolean, FileError>,
+  replace: (isAnswered: boolean) => Effect.Effect<boolean, FileError>,
 ) {
   const { bom, base, writing } = keeper.loaded.file;
   const forget = Effect.sync(() => keeper.changeFile({ bom, base, writing }));
   keeper.changeFile(intention);
-  return Effect.ignore(keeper.store()).pipe(
-    Effect.andThen(replace),
+  return Effect.isSuccess(keeper.store()).pipe(
+    Effect.flatMap(replace),
     Effect.tap((done) => (done ? Effect.void : forget)),
-    Effect.onError(() => forget),
+    Effect.tapError(({ reason }) => (reason === "no-answer" ? Effect.void : forget)),
   );
 }
 
-/** Returns false if the file changed in the meantime. */
+/** Returns false if the file changed in the meantime, or if another document can have it now. */
 const replaceOnce = Effect.fnUntraced(function* (
   keeper: Keeper,
   handle: FileSystemFileHandle,
@@ -94,11 +98,15 @@ const replaceOnce = Effect.fnUntraced(function* (
   if (!base) {
     return yield* new Conflict({ mine: text, theirs: disk.content, theirHash: disk.hash });
   }
-  keeper.touch();
   const { bytes, hash } = yield* Disk.encode(text, bom);
   const next = { ...mine, hash };
-  const replace = Disk.replaceFile(handle, bytes, disk.stamp);
+  const wasLoose = keeper.isLoose;
+  const replace = (isAnswered: boolean) =>
+    isAnswered && !wasLoose && !keeper.isSure
+      ? Effect.succeed(false)
+      : Disk.replaceFile(handle, bytes, disk.stamp);
   if (!(yield* write(keeper, { bom, base, writing: next }, replace))) return false;
+  keeper.touch();
   keeper.changeFile({ bom, base: next, writing: undefined });
   keeper.diskChanged = false;
   return true;
@@ -158,12 +166,12 @@ export const replaceChosen = Effect.fnUntraced(
     const displaced = yield* claim.pipe(
       Effect.catchTag("StorageError", () => Effect.succeed(undefined)),
     );
-    keeper.touch();
     if (isEmpty && (yield* Disk.isSameFile(handle, keeper.loaded.file.handle))) {
       const { hash } = yield* Disk.encode("", false);
       keeper.changeFile({ base: versionOnDisk({ content: "", hash }) });
     }
-    yield* write(keeper, { writing: next }, replace);
+    yield* write(keeper, { writing: next }, () => replace);
+    keeper.touch();
     yield* keeper.moveTo({ name: handle.name, handle, base: next, writing: undefined }, displaced);
     return "written" as const;
   },

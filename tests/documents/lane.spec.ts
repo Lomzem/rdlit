@@ -376,13 +376,13 @@ test("a tab that takes over knows that the disk changed", async ({ page }) => {
     await rdlit.writeOutside(file, "outside");
     return shared.view().id;
   });
-  const view = await reader.evaluate(async (known) => {
+  const access = await reader.evaluate(async (known) => {
     globalThis.shared = await rdlit.open(known);
     await shared.takeOver();
-    const { access, diskChanged } = shared.view();
-    return { access, diskChanged };
+    await rdlit.until(shared, ({ diskChanged }) => diskChanged);
+    return shared.view().access;
   }, id);
-  expect(view).toEqual({ access: "write", diskChanged: true });
+  expect(access).toBe("write");
 });
 
 test("a full storage does not make a stored document look unsaved", async ({ page }) => {

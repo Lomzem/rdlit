@@ -68,9 +68,9 @@ function finish(tab: Page) {
     for (const document of opened) document.insert(0, "<last>");
     await Promise.all(opened.map((document) => document.close()));
     const views = opened.map((document, index) => {
-      const { id, revision, storage } = document.view();
+      const { id, revision, storage, edited } = document.view();
       const mustBeSaved = isWriter[index] === true;
-      return { id, revision, mustBeSaved, storage: storage.state, text: document.text() };
+      return { id, revision, edited, mustBeSaved, storage: storage.state, text: document.text() };
     });
     return { views, unstored };
   });
@@ -120,7 +120,12 @@ for (const seed of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) {
           .toSorted((left, right) => left.revision - right.revision)
           .map((view) => [view.id, view]),
       );
-      for (const { id, text } of newest.values()) {
+      for (const { id, text, edited, mustBeSaved } of newest.values()) {
+        if ((await rdlit.openOutcome(id)) === "NotFound") {
+          // The text of another program is not an edit either.
+          if (edited || mustBeSaved) problems.push(`${text} is gone`);
+          continue;
+        }
         const reopened = await rdlit.open(id);
         // Opening can add one step, which takes the text of another program.
         const now = reopened.text();

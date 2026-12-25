@@ -16,7 +16,10 @@ for (const [found, disk] of [
     await ready(page);
     const result = await page.evaluate(async (other) => {
       const handle = await rdlit.fileOnDisk("stopped.rdl", other);
+      rdlit.gate.watchWork();
       const document = await rdlit.open(handle);
+      // The first look at the disk finds out which text the save left.
+      await rdlit.gate.untilIdle();
       document.edit([{ from: 0, to: 7, insert: "draft 2" }]);
       await rdlit.writeOutside(handle, "draft 1");
       const { outcome, conflict } = await document.save();
@@ -39,12 +42,12 @@ test("a save that finished just before a crash is known afterwards", async ({ pa
   const result = await page.evaluate(async () => {
     const handle = await rdlit.fileOnDisk("finished.rdl");
     const document = await rdlit.open(handle);
-    const { edited } = document.view();
+    await rdlit.until(document, ({ edited }) => !edited);
     document.insert(7, " more");
     const { outcome } = await document.save();
-    return { edited, outcome, disk: await rdlit.textOf(handle) };
+    return { outcome, disk: await rdlit.textOf(handle) };
   });
-  expect(result).toEqual({ edited: false, outcome: "written", disk: "draft 1 more" });
+  expect(result).toEqual({ outcome: "written", disk: "draft 1 more" });
 });
 
 test("a failed save is forgotten", async ({ page }) => {
@@ -124,6 +127,7 @@ for (const edited of [false, true]) {
       // A crash right after the save dialog leaves the file like this.
       await rdlit.writeOutside(file, "");
       const document = await rdlit.open(file);
+      await rdlit.until(document, (now) => now.edited);
       const view = document.view();
       const { outcome } = await document.save();
       return {

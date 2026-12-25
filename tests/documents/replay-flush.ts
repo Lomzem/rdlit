@@ -17,6 +17,7 @@ class FlushReplay {
   #saving: ReturnType<Session["save"]> | undefined;
   #flushing: Promise<string> | undefined;
   #taking: Promise<string> | undefined;
+  #takingMine: Promise<string> | undefined;
 
   private constructor(
     names: readonly string[],
@@ -110,6 +111,9 @@ class FlushReplay {
       case "FlushStarts":
         this.#flushing = me?.flush();
         return undefined;
+      case "ITake":
+        this.#takingMine = me?.takeOver();
+        return undefined;
       case "Close":
         void me?.close();
         return undefined;
@@ -195,6 +199,11 @@ class FlushReplay {
       const { outcome } = await ended(`${at}: save`, this.#saving);
       agree(`${at}: save`, outcome, SAVED[last.saved]);
       this.#saving = undefined;
+    }
+    if (this.#takingMine && !last.takes) {
+      const taken = await ended(`${at}: my takeOver`, this.#takingMine);
+      agree(`${at}: my takeOver`, taken === "ok", last.me.access === "write");
+      this.#takingMine = undefined;
     }
     if (this.#taking && !last.asks) {
       const taken = await ended(`${at}: takeOver`, this.#taking);

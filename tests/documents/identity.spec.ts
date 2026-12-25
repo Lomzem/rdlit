@@ -436,9 +436,7 @@ for (const at of ["opening", "closed"] as const) {
   });
 }
 
-test("a joined document has the newest text of the disk after the first flush", async ({
-  page,
-}) => {
+test("a joined document takes the newest text of the disk", async ({ page }) => {
   const result = await page.evaluate(async () => {
     const { gate } = rdlit;
     const file = await rdlit.fileOnDisk("changed.rdl", "old");
@@ -448,6 +446,8 @@ test("a joined document has the newest text of the disk after the first flush", 
     gate.loseStorage(true);
     const document = await rdlit.open(file);
     gate.loseStorage(false);
+    await document.flush();
+    await rdlit.until(document, () => document.text() === "new");
     await document.flush();
     const { id, storage } = document.view();
     return { isOlder: id === older.view().id, storage: storage.state, text: document.text() };

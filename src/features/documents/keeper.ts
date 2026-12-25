@@ -57,16 +57,15 @@ export class Keeper {
   #isListed = false;
   #storedVersion: number;
   #storedRevision: number;
-  /** How often storage was lost, and how often it was when the last store began. */
-  #losses = 0;
-  #lossesAtStore = 0;
+  /** How often storage was lost when the last store began. */
+  #lossesAtStore: number;
   readonly #entries: Entry[] = [];
   #units = 0;
   #failure: StorageReason | undefined;
   #diskChanged = false;
 
   constructor(
-    { id, loaded, lock }: Omit<Attached, "channel">,
+    { id, loaded, lock, losses }: Omit<Attached, "channel">,
     isKnown: boolean,
     connection: Connection,
     listener: Listener,
@@ -75,6 +74,7 @@ export class Keeper {
     this.#loaded = loaded;
     this.#storedVersion = isKnown ? loaded.file.version : -1;
     this.#storedRevision = isKnown ? loaded.history.revision : 0;
+    this.#lossesAtStore = losses;
     this.#lock = lock;
     this.#identity = isKnown ? "known" : "loose";
     this.#isTouched = loaded.history.revision > 0;
@@ -99,7 +99,7 @@ export class Keeper {
 
   /** Storage holds the edits up to this revision, and none while it is in doubt. */
   get storedRevision() {
-    return this.#losses === this.#lossesAtStore ? this.#storedRevision : 0;
+    return this.isSure ? this.#storedRevision : 0;
   }
 
   get isLoose() {
@@ -113,7 +113,7 @@ export class Keeper {
 
   /** Whether no other document can have the file. */
   get isSure() {
-    return this.#identity === "known" && this.#losses === this.#lossesAtStore;
+    return this.#identity === "known" && this.#connection.losses === this.#lossesAtStore;
   }
 
   get diskChanged() {
@@ -152,11 +152,6 @@ export class Keeper {
     this.#isTouched = true;
   }
 
-  /** The storage may no longer hold what it acknowledged. The next store finds out. */
-  doubt() {
-    this.#losses += 1;
-  }
-
   fail(reason: StorageReason) {
     // Then storage refused only the time when the document opened.
     if (this.holds(this.#loaded)) return;
@@ -166,6 +161,10 @@ export class Keeper {
 
   /** Runs while no store runs. */
   readonly whileIdle = <A, E>(run: Effect.Effect<A, E>) => this.#storing.withPermit(run);
+
+  has(lock: Lock) {
+    return this.#lock === lock;
+  }
 
   release() {
     this.#identity = "released";
@@ -213,7 +212,7 @@ export class Keeper {
   readonly #write = Effect.fnUntraced(
     { self: this },
     function* (displaced: readonly DocumentId[] | undefined) {
-      const losses = this.#losses;
+      const { losses } = this.#connection;
       this.#lock ??= yield* lockNow(writerLock(this.#id));
       if (this.#lock === undefined) yield* new StorageError({ reason: "blocked" });
       const { stored } = this.#loaded;
@@ -237,6 +236,7 @@ export class Keeper {
       const next = yield* this.#connection.use((database) => store(database, unsaved, stored));
       if (!next) {
         this.#identity = "loose";
+        this.#listener.changed([]);
         return;
       }
       this.#loaded = { ...this.#loaded, stored: next };

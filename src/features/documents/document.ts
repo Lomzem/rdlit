@@ -46,6 +46,7 @@ import { Updates } from "./updates.ts";
 const ASK_AGAIN = "250 millis";
 const LOOK_AGAIN = "1 second";
 const ANSWER_LIMIT = "5 seconds";
+const REFUSE_CLOSED = Effect.fail(new TakeOverRefused({ reason: "closed" }));
 const RETRY = Schedule.exponential("100 millis").pipe(
   Schedule.modifyDelay(({ duration }) =>
     Effect.succeed(Duration.min(duration, Duration.seconds(5))),
@@ -173,7 +174,10 @@ export class LiveDocument implements Document {
   readonly #taking = Semaphore.makeUnsafe(1);
   readonly #unstored = Latch.makeUnsafe();
   readonly #news = Latch.makeUnsafe();
+  readonly #diskNews = Latch.makeUnsafe();
   readonly #closed = Latch.makeUnsafe();
+  /** Closed while this tab hands over. */
+  readonly #settled = Latch.makeUnsafe(true);
   readonly #updates = new Updates<Update>();
   /** The attempts of other tabs to take over that this tab has not answered. */
   readonly #asked = new Set<string>();
@@ -189,6 +193,8 @@ export class LiveDocument implements Document {
     this.#id = attached.id;
     this.#channel = attached.channel;
     this.#mode = this.#start(attached, isKnown);
+    links.connection.onLost = () => this.#lose();
+    this.#publish();
   }
 
   readonly view = (): View => {
@@ -235,25 +241,13 @@ export class LiveDocument implements Document {
 
   readonly flush = Effect.suspend(() => this.#store(this.#lane.withPermit(this.#identify)));
 
-  readonly takeOver = this.#taking
-    .withPermit(
-      Effect.suspend(() => (this.#mode.is === "writing" ? Effect.void : this.#becomeWriter)),
-    )
-    .pipe(
-      Effect.timeoutOrElse({
-        duration: ANSWER_LIMIT,
-        orElse: () => Effect.fail(new TakeOverRefused({ reason: "no-answer" })),
-      }),
-      (taking) =>
-        Effect.raceFirst(
-          Effect.andThen(
-            this.#closed.await,
-            Effect.fail(new TakeOverRefused({ reason: "closed" })),
-          ),
-          taking,
-        ),
-      Effect.andThen(Effect.suspend(() => this.refresh)),
-    );
+  readonly takeOver = this.#taking.withPermit(Effect.suspend(() => this.#becomeWriter)).pipe(
+    Effect.timeoutOrElse({
+      duration: ANSWER_LIMIT,
+      orElse: () => Effect.fail(new TakeOverRefused({ reason: "no-answer" })),
+    }),
+    Effect.raceFirst(Effect.andThen(this.#closed.await, REFUSE_CLOSED)),
+  );
 
   readonly save = (choice?: Conflict | "elsewhere") =>
     Effect.suspend((): ReturnType<Document["save"]> => {
@@ -266,8 +260,6 @@ export class LiveDocument implements Document {
     const keeper = this.#keeper;
     return keeper ? Effect.ignore(keeper.store(displaced)) : Effect.void;
   }
-
-  readonly refresh = Effect.suspend(() => this.#lane.withPermit(this.#look));
 
   readonly keepStoring = Effect.forever(
     Effect.andThen(
@@ -284,16 +276,8 @@ export class LiveDocument implements Document {
     Effect.forever,
   );
 
-  /** Reads once for all the news that came in the meantime. */
-  readonly followWriter = Effect.forever(
-    Effect.andThen(
-      this.#news.await,
-      Effect.suspend(() => {
-        this.#news.closeUnsafe();
-        return this.#lane.withPermit(this.#follow);
-      }).pipe(Effect.retry(RETRY)),
-    ),
-  );
+  readonly followWriter = Effect.suspend(() => this.#hearInLane(this.#news, this.#follow));
+  readonly followDisk = Effect.suspend(() => this.#hearInLane(this.#diskNews, this.#look));
 
   /** The browser sends no event when a writer goes away. */
   readonly watchWriter = Effect.sleep(LOOK_AGAIN).pipe(
@@ -339,12 +323,6 @@ export class LiveDocument implements Document {
     this.#keeper?.fail(reason);
   }
 
-  lose() {
-    this.#keeper?.doubt();
-    this.#news.openUnsafe();
-    this.#publish();
-  }
-
   get access() {
     if (this.#mode.is === "writing") return "write";
     return this.#mode.is === "reading" && this.#mode.shown.isFree ? "free" : "read";
@@ -354,21 +332,41 @@ export class LiveDocument implements Document {
     return this.#mode.shown instanceof Keeper ? this.#mode.shown : undefined;
   }
 
+  #lose() {
+    this.#news.openUnsafe();
+    this.#publish();
+  }
+
+  /** Reads once for all the news that came in the meantime. */
+  #hearInLane(news: Latch.Latch, read: Effect.Effect<void, StorageError>) {
+    const next = Effect.suspend(() => {
+      news.closeUnsafe();
+      return this.#lane.withPermit(read);
+    });
+    return Effect.forever(Effect.andThen(news.await, Effect.retry(next, RETRY)));
+  }
+
   readonly #writer = Effect.suspend(() =>
     this.#mode.is === "writing" ? Effect.succeed(this.#mode.shown) : Effect.fail(new ReadOnly()),
   );
 
   /** Reads a known document along if another tab has the lock. A new one has no lock yet. */
   #start(attached: Omit<Attached, "channel">, isKnown: boolean): Mode {
-    const { id, loaded, lock } = attached;
-    const changed = (changes: readonly Change[]) => this.#publish(changes);
-    if (isKnown && !lock) {
-      return { is: "reading", shown: new Reader(id, loaded, this.#connection, changed) };
-    }
+    const { id, loaded, lock, losses } = attached;
+    if (losses !== this.#connection.losses) this.#news.openUnsafe();
+    if (isKnown && !lock) return this.#readAlong(id, loaded);
+    // The tab just read the file of a new document.
+    if (lock) this.#diskNews.openUnsafe();
     const stored = (revision: number) => this.#channel.send({ type: "stored", revision });
-    const keeper = new Keeper(attached, isKnown, this.#connection, { changed, stored });
-    return { is: "writing", shown: keeper };
+    const listener = { changed: this.#changed, stored };
+    return { is: "writing", shown: new Keeper(attached, isKnown, this.#connection, listener) };
   }
+
+  #readAlong(id: DocumentId, loaded: Loaded): Mode {
+    return { is: "reading", shown: new Reader(id, loaded, this.#connection, this.#changed) };
+  }
+
+  readonly #changed = (changes: readonly Change[]) => this.#publish(changes);
 
   /**
    * Stores what memory holds at the call, and again if storage loses it in the meantime. If an
@@ -434,13 +432,11 @@ export class LiveDocument implements Document {
 
   #publish(changes: readonly Change[] = []) {
     const view = this.view();
-    if (this.#keeper && view.storage.state !== "saved") {
-      this.#unstored.openUnsafe();
-      addEventListener("beforeunload", this.#askBeforeClosing);
-    } else {
-      this.#unstored.closeUnsafe();
-      removeEventListener("beforeunload", this.#askBeforeClosing);
-    }
+    const keeper = view.storage.state === "saved" ? undefined : this.#keeper;
+    if (keeper) this.#unstored.openUnsafe();
+    else this.#unstored.closeUnsafe();
+    if (keeper?.isFresh === false) addEventListener("beforeunload", this.#askBeforeClosing);
+    else removeEventListener("beforeunload", this.#askBeforeClosing);
     this.#updates.publish({ view, changes });
   }
 
@@ -483,7 +479,6 @@ export class LiveDocument implements Document {
     keeper.release();
     this.#news.openUnsafe();
     this.#publish(changes);
-    yield* this.#look;
   });
 
   /** Takes the text of the disk, if this document has no edits. */
@@ -571,7 +566,7 @@ export class LiveDocument implements Document {
       if (this.#mode.is === "reading") this.#mode.shown.hear(message.revision);
       this.#news.openUnsafe();
     } else if (message.type === "disk") {
-      if (message.from !== this.#sender) yield* Effect.forkScoped(this.refresh);
+      if (message.from !== this.#sender) this.#diskNews.openUnsafe();
     } else if (message.type === "ask") {
       const isAnswering = this.#asked.size > 0;
       this.#asked.add(message.attempt);
@@ -593,17 +588,19 @@ export class LiveDocument implements Document {
       const { shown: keeper } = mode;
       const handing: Mode = { is: "handing", shown: keeper };
       this.#mode = handing;
+      this.#settled.closeUnsafe();
       this.#publish();
       yield* Effect.gen({ self: this }, function* () {
         yield* this.#store(this.#identify);
         if (!(yield* isAwaited(this.#id))) return;
         const { loaded } = keeper;
-        const next = () => this.#start({ id: this.#id, loaded, lock: undefined }, true);
+        const next = () => this.#readAlong(this.#id, loaded);
         // Storage can go away after the store. The other tab then asks again.
         yield* this.#leave(handing, () => (keeper.holds(loaded) ? next() : undefined));
       }).pipe(
         Effect.ensuring(
           Effect.sync(() => {
+            this.#settled.openUnsafe();
             if (this.#mode !== handing) return;
             this.#mode = mode;
             this.#publish();
@@ -621,7 +618,18 @@ export class LiveDocument implements Document {
     ),
   );
 
-  readonly #becomeWriter = Effect.gen({ self: this }, function* () {
+  /** A tab that hands over asks only if it lost the lock then. */
+  readonly #becomeWriter: Effect.Effect<void, TakeOverRefused | StorageError> = Effect.suspend(
+    () => {
+      const { is } = this.#mode;
+      if (is === "writing") return Effect.void;
+      if (is === "reading") return this.#askForLock;
+      if (is !== "handing") return REFUSE_CLOSED;
+      return Effect.andThen(this.#settled.await, this.#becomeWriter);
+    },
+  );
+
+  readonly #askForLock = Effect.gen({ self: this }, function* () {
     const attempt = crypto.randomUUID();
     const refusal = yield* Deferred.make<never, TakeOverRefused>();
     this.#attempt = { id: attempt, refusal };
@@ -634,7 +642,7 @@ export class LiveDocument implements Document {
       // The time limit can end this attempt just after it succeeded.
       Effect.onError(() =>
         Effect.sync(() => {
-          if (!this.#keeper) lock.release();
+          if (!this.#keeper?.has(lock)) lock.release();
         }),
       ),
     );
@@ -646,10 +654,10 @@ export class LiveDocument implements Document {
    */
   readonly #writeWith = Effect.fnUntraced({ self: this }, function* (lock: Lock) {
     const mode = this.#mode;
+    const { losses } = this.#connection;
     const isStored = mode.is === "reading" && (yield* mode.shown.reload);
-    if (mode.is !== "reading" || this.#mode !== mode)
-      yield* new TakeOverRefused({ reason: "closed" });
-    const attached = { id: this.#id, loaded: mode.shown.loaded, lock };
+    if (mode.is !== "reading" || this.#mode !== mode) yield* REFUSE_CLOSED;
+    const attached = { id: this.#id, loaded: mode.shown.loaded, lock, losses };
     this.#mode = this.#start(attached, isStored);
     this.#publish();
   });

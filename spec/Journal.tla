@@ -51,8 +51,7 @@ NoTransaction == [phase |-> None, compact |-> FALSE, history |-> Empty, entries 
 \* A tab is closed, read, taking (it has the lock but not the text), write, hand (it hands over),
 \* closing, or ended. An ended tab still shows its last view.
 Closed == [mode |-> "closed", history |-> Empty, queue |-> <<>>, dirty |-> FALSE,
-           shown |-> "saved", tx |-> NoTransaction, told |-> FALSE, tried |-> FALSE,
-           opening |-> FALSE]
+           shown |-> "saved", tx |-> NoTransaction, told |-> FALSE, tried |-> FALSE]
 
 Init ==
     /\ tab = [t \in Tabs |-> Closed]
@@ -76,13 +75,13 @@ Unstored(t) == tab[t].queue # <<>> \/ tab[t].dirty
 \* identity.ts: attachKnown. A tab that opens the document tries once to store the time.
 Opened(t) ==
     IF lock \in {None, t} \/ Mutant = "OneWriter"
-    THEN [Closed EXCEPT !.mode = "write", !.history = Load, !.dirty = Gone(t), !.opening = Gone(t)]
+    THEN [Closed EXCEPT !.mode = "write", !.history = Load, !.dirty = Gone(t)]
     ELSE [Closed EXCEPT !.mode = "read", !.history = Load]
 
 \* keeper.ts: record
 Record(t, act, group, big) ==
     LET e == [id |-> used.entries + 1, act |-> act, group |-> group, big |-> big]
-    IN /\ tab[t].mode = "write" /\ ~tab[t].opening
+    IN /\ tab[t].mode = "write"
        /\ used.entries < MaxEntries
        /\ used' = [used EXCEPT !.entries = @ + 1]
        /\ tab' = [tab EXCEPT ![t].history = Apply(@, e), ![t].queue = Append(@, e),
@@ -108,7 +107,7 @@ BeginNow(t) ==
     /\ UNCHANGED <<lock, waiting, disk, full, log, acked, used>>
 
 \* document.ts: #handOver starts
-CanHear(t) == tab[t].mode = "write" /\ ~tab[t].opening /\ waiting # <<>>
+CanHear(t) == tab[t].mode = "write" /\ waiting # <<>>
 HearNow(t) ==
     /\ CanHear(t)
     /\ Mutant # "HandOverEnds"
@@ -218,7 +217,6 @@ Ack(t) ==
        /\ acked' = acked \cup {e.id : e \in Range(tx.entries)}
        /\ tab' = [u \in Tabs |->
             IF u = t THEN [tab[t] EXCEPT !.queue = rest, !.dirty = FALSE, !.tx = NoTransaction,
-                                         !.opening = FALSE,
                                          !.shown = IF rest = <<>> THEN "saved" ELSE "saving"]
             ELSE [tab[u] EXCEPT !.told = tab[u].mode = "read"]]
        /\ UNCHANGED <<lock, waiting, disk, full, log, used>>
@@ -229,7 +227,7 @@ Fail(t) ==
     LET refuses == tab[t].mode = "hand" /\ tab[t].tried
     IN /\ Quiet
        /\ tab[t].tx.phase = "sent" /\ full
-       /\ tab' = [tab EXCEPT ![t].tx = NoTransaction, ![t].opening = FALSE, ![t].dirty = FALSE,
+       /\ tab' = [tab EXCEPT ![t].tx = NoTransaction, ![t].dirty = FALSE,
                              ![t].shown = IF tab[t].queue = <<>> THEN "saved" ELSE "unsaved",
                              ![t].queue = IF Mutant = "EditsStay" THEN <<>> ELSE @,
                              ![t].mode = IF refuses THEN "write" ELSE @]
@@ -254,7 +252,7 @@ Close(t) ==
     LET ends == ~Writes(t)
         holds == Mutant = "GoneHoldsNothing"
     IN /\ Quiet
-       /\ tab[t].mode \in {"read", "taking", "write", "hand"} /\ ~tab[t].opening
+       /\ tab[t].mode \in {"read", "taking", "write", "hand"}
        /\ used.closes < MaxCloses
        /\ used' = [used EXCEPT !.closes = @ + 1]
        /\ tab' = [tab EXCEPT ![t].mode = IF ends THEN "ended" ELSE "closing",

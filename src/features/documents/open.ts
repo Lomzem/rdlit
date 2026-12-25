@@ -31,7 +31,7 @@ type DiskSource = FileSystemFileHandle | File;
 
 interface Opened {
   readonly document: LiveDocument;
-  readonly begin: Effect.Effect<void>;
+  readonly begin: Effect.Effect<unknown>;
 }
 
 function live(links: Links, attached: Attached, isKnown: boolean) {
@@ -46,7 +46,9 @@ const openKnown = Effect.fnUntraced(function* (links: Links, id: DocumentId) {
   const { connection, inbox, scope } = links;
   const attached = yield* Scope.provide(attachKnown(connection, id, inbox), scope);
   const document = yield* live(links, attached, true);
-  return { document, begin: Effect.andThen(document.refresh, document.begin()) } satisfies Opened;
+  // Only the list of documents needs this store.
+  const begin = Effect.forkIn(document.begin(), scope, { startImmediately: true });
+  return { document, begin } satisfies Opened;
 });
 
 const openNew = Effect.fnUntraced(function* (
@@ -64,7 +66,8 @@ const openNew = Effect.fnUntraced(function* (
     file: { ...file, version: 0 },
     stored: NOTHING_STORED,
   };
-  return yield* live(links, { id, channel, loaded, lock: undefined }, false);
+  const { losses } = links.connection;
+  return yield* live(links, { id, channel, loaded, lock: undefined, losses }, false);
 });
 
 const openCopy = Effect.fnUntraced(function* (links: Links, source: DiskSource) {
@@ -116,9 +119,8 @@ const openFile = Effect.fnUntraced(function* (
 const start = Effect.fnUntraced(function* <E>(
   openWith: (links: Links) => Effect.Effect<Opened, E, Scope.Scope>,
 ) {
-  let current: LiveDocument | undefined;
-  const connection: Connection = yield* Effect.acquireRelease(
-    Effect.sync(() => new Connection(() => current?.lose())),
+  const connection = yield* Effect.acquireRelease(
+    Effect.sync(() => new Connection()),
     (opened) => Effect.sync(() => opened.close()),
   );
   const inbox = yield* Queue.unbounded<Message>();
@@ -127,11 +129,12 @@ const start = Effect.fnUntraced(function* <E>(
   const { document, begin } = yield* openWith({ connection, inbox, scope }).pipe(
     Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
   );
-  current = document;
   yield* begin;
   yield* Effect.forkScoped(document.keepStoring);
   yield* Effect.forkScoped(document.answerTabs);
   yield* Effect.forkScoped(document.followWriter);
+  // The first look at the disk gets the lane before any save.
+  yield* Effect.forkScoped(document.followDisk, { startImmediately: true });
   yield* Effect.forkScoped(document.watchWriter);
   yield* Effect.addFinalizer(() => Effect.sync(() => document.stop()));
   return document satisfies Document;
@@ -139,7 +142,8 @@ const start = Effect.fnUntraced(function* <E>(
 
 /**
  * Opens a document until the scope closes. A file that is already known continues with its edits
- * and its undo history. The first tab writes, and later tabs read along. Only a source that is a
+ * and its undo history, and a newer text of the file comes as an update. The first tab writes, and
+ * later tabs read along. Only a source that is a
  * document ID needs storage: any other source opens in memory without it. Closing the scope cannot
  * report edits that storage refuses, so call `flush` before.
  */
@@ -167,7 +171,7 @@ export function open(
 
 function once<A>(run: (database: IDBDatabase) => Effect.Effect<A, StorageError>) {
   return Effect.acquireUseRelease(
-    Effect.sync(() => new Connection(() => undefined)),
+    Effect.sync(() => new Connection()),
     (connection) => connection.use((database) => run(database)),
     (connection) => Effect.sync(() => connection.close()),
   );

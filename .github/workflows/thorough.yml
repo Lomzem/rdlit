@@ -35,6 +35,7 @@ jobs:
           - verify:flush
           - verify:known
           - verify:moves
+          - verify:takes
           - verify:returns
     env:
       BROWSER: ${{ !startsWith(matrix.check, 'verify:') }}

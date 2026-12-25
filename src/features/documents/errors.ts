@@ -37,9 +37,18 @@ export class TakeOverRefused extends Data.TaggedError("TakeOverRefused")<{
  * - `not-encodable`: the text holds half of a surrogate pair, which UTF-8 cannot hold.
  * - `denied`: the user or the browser refuses access.
  * - `missing`: the file is no longer there.
+ * - `no-answer`: the disk does not answer, for example a network drive. After a save, nobody knows
+ *   whether the file has the text.
  * - `changed`: another program wrote the file that the user just chose, so nothing was saved.
  */
-export type FileReason = "not-utf8" | "not-encodable" | "denied" | "missing" | "changed" | "failed";
+export type FileReason =
+  | "not-utf8"
+  | "not-encodable"
+  | "denied"
+  | "missing"
+  | "no-answer"
+  | "changed"
+  | "failed";
 
 export class FileError extends Data.TaggedError("FileError")<{
   readonly reason: FileReason;

@@ -197,6 +197,62 @@ export function recordDurability() {
   return seen;
 }
 
+/** Runs `before` at the next transaction of this mode. */
+function atTransaction(
+  wanted: IDBTransactionMode,
+  before: (database: IDBDatabase, begin: () => IDBTransaction) => IDBTransaction,
+) {
+  let isDone = false;
+  wrap(
+    IDBDatabase.prototype,
+    "transaction",
+    (begin) =>
+      function (this: IDBDatabase, stores, mode, options) {
+        const now = () => begin.call(this, stores, mode, options);
+        if (isDone || mode !== wanted) return now();
+        isDone = true;
+        return before(this, now);
+      },
+  );
+}
+
+/** Storage loses the document just before the next store, and no tab hears of it. */
+export function loseDocumentBeforeStore(id: string) {
+  atTransaction("readwrite", (database, begin) => {
+    const transaction = database.transaction(database.objectStoreNames, "readwrite");
+    for (const name of database.objectStoreNames)
+      transaction.objectStore(name).delete(rowsOf(name, id));
+    return begin();
+  });
+}
+
+/** Storage goes away right after the next read, before the module hears the answer. */
+export function deleteStorageAfterRead() {
+  atTransaction("readonly", (database, begin) => {
+    const transaction = begin();
+    transaction.addEventListener("complete", () => {
+      void deleteStorage();
+      database.dispatchEvent(new Event("versionchange"));
+    });
+    return transaction;
+  });
+}
+
+/** The module hears the answer to the next read late. */
+export function holdReadAnswer() {
+  const point = stopPoint();
+  atTransaction("readonly", (_, begin) => {
+    const transaction = begin();
+    transaction.addEventListener("complete", (event) => {
+      if (!event.isTrusted) return;
+      event.stopImmediatePropagation();
+      void point.stop().then(() => transaction.dispatchEvent(new Event("complete")));
+    });
+    return transaction;
+  });
+  return point;
+}
+
 export function endedReads() {
   return reads.active === 0 ? reads.ended : 0;
 }
@@ -241,6 +297,13 @@ export function deliverNews() {
   const news = undelivered.splice(0);
   for (const deliver of news) deliver();
   return news.length > 0;
+}
+
+/** Another tab changed a file. */
+export function tellAboutDisk() {
+  const everyone = new BroadcastChannel("rdlit:everyone");
+  everyone.postMessage({ type: "disk", from: "another tab" });
+  everyone.close();
 }
 
 type FileStep = "opening" | "closed";
@@ -346,14 +409,15 @@ function changeStorage(change: (database: IDBDatabase) => void) {
   });
 }
 
+function rowsOf(store: string, id: string) {
+  return ["documents", "snapshots"].includes(store) ? id : IDBKeyRange.bound([id], [id, []]);
+}
+
 /** Removes the first row of a document, as a damaged storage could. */
 export function deleteRow(store: string, id: string) {
   return changeStorage((database) => {
     const rows = database.transaction(store, "readwrite").objectStore(store);
-    const range = ["documents", "snapshots"].includes(store)
-      ? id
-      : IDBKeyRange.bound([id], [id, []]);
-    const first = rows.getAllKeys(range, 1);
+    const first = rows.getAllKeys(rowsOf(store, id), 1);
     first.addEventListener("success", () => {
       for (const key of first.result) rows.delete(key);
     });
@@ -441,6 +505,11 @@ export function whileIdentifying<A>(run: () => Promise<A>) {
   return navigator.locks.request(IDENTIFY, run);
 }
 
+/** Whether a tab looks for the document of a file, or waits for that. */
+export async function isIdentifying() {
+  return (await hasLock("held", IDENTIFY)) || (await hasLock("pending", IDENTIFY));
+}
+
 export async function untilIdentifying() {
   while (!(await hasLock("pending", IDENTIFY)));
 }
@@ -489,6 +558,50 @@ export function holdFileRead() {
   const point = stopPoint();
   atFileRead(point.stop);
   return point;
+}
+
+/** The module gets the text of the next read late. */
+export function holdFileText() {
+  const point = stopPoint();
+  wrap(
+    Blob.prototype,
+    "arrayBuffer",
+    (read) =>
+      async function (this: Blob) {
+        wrap(Blob.prototype, "arrayBuffer", () => read);
+        const bytes = await read.call(this);
+        await point.stop();
+        return bytes;
+      },
+  );
+  return point;
+}
+
+/** No read of a file with this name ends any more, as on a network drive that went away. */
+export function stopDisk(name: string) {
+  wrap(
+    FileSystemFileHandle.prototype,
+    "getFile",
+    (read) =>
+      function (this: FileSystemFileHandle) {
+        return this.name === name ? new Promise(() => undefined) : read.call(this);
+      },
+  );
+}
+
+/** Counts the reads of files from now on. */
+export function countFileReads() {
+  let begun = 0;
+  wrap(
+    FileSystemFileHandle.prototype,
+    "getFile",
+    (read) =>
+      function (this: FileSystemFileHandle) {
+        begun += 1;
+        return read.call(this);
+      },
+  );
+  return () => begun;
 }
 
 /** The next read of a file fails. */

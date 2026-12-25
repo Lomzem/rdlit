@@ -2,10 +2,14 @@ import { Effect } from "effect";
 import { Cancelled, FileError, nameOf, type FileReason } from "./errors.ts";
 
 const BOM = "\uFEFF";
+const READ_LIMIT = 5000;
+/** A write to a network drive can end with the upload of the whole file. */
+const WRITE_LIMIT = 30_000;
 const REASONS: Readonly<Record<string, FileReason>> = {
   NotAllowedError: "denied",
   SecurityError: "denied",
   NotFoundError: "missing",
+  TimeoutError: "no-answer",
 };
 
 export interface DiskText {
@@ -27,6 +31,15 @@ function attempt<A>(run: () => Promise<A>) {
   return Effect.tryPromise({ try: run, catch: fileError });
 }
 
+/** A network drive that went away never answers, and a save waits for it uninterruptibly. */
+function answered<A>(run: () => Promise<A>, limit = READ_LIMIT) {
+  return attempt(() => {
+    const late = Promise.withResolvers<never>();
+    const timer = setTimeout(() => late.reject(new DOMException("", "TimeoutError")), limit);
+    return Promise.race([run(), late.promise]).finally(() => clearTimeout(timer));
+  });
+}
+
 function hashOf(bytes: Uint8Array<ArrayBuffer>) {
   return attempt(() => crypto.subtle.digest("SHA-256", bytes)).pipe(
     Effect.map((digest) => new Uint8Array(digest).toHex()),
@@ -40,7 +53,7 @@ export const encode = Effect.fnUntraced(function* (content: string, bom: boolean
 });
 
 export const readText = Effect.fnUntraced(function* (file: File) {
-  const bytes = new Uint8Array(yield* attempt(() => file.arrayBuffer()));
+  const bytes = new Uint8Array(yield* answered(() => file.arrayBuffer()));
   const text = yield* Effect.try({
     try: () => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
     catch: () => new FileError({ reason: "not-utf8" }),
@@ -55,17 +68,18 @@ function stampOf({ size, lastModified }: File): Stamp {
 }
 
 export const readHandle = Effect.fnUntraced(function* (handle: FileSystemFileHandle) {
-  const file = yield* attempt(() => handle.getFile());
+  const file = yield* answered(() => handle.getFile());
   return { ...(yield* readText(file)), stamp: stampOf(file) };
 });
 
 export function readStamp(handle: FileSystemFileHandle) {
   return Effect.map(
-    attempt(() => handle.getFile()),
+    answered(() => handle.getFile()),
     stampOf,
   );
 }
 
+/** Compares the places of the files, which needs no answer of the disk. */
 export function isSameFile(handle: FileSystemFileHandle, other: FileSystemFileHandle | undefined) {
   if (other === undefined) return Effect.succeed(false);
   return Effect.orElseSucceed(
@@ -75,7 +89,7 @@ export function isSameFile(handle: FileSystemFileHandle, other: FileSystemFileHa
 }
 
 function mayRead(handle: FileSystemFileHandle) {
-  return attempt(async () => (await handle.queryPermission?.({ mode: "read" })) ?? "granted").pipe(
+  return answered(async () => (await handle.queryPermission?.({ mode: "read" })) ?? "granted").pipe(
     Effect.map((state) => state === "granted"),
     Effect.orElseSucceed(() => false),
   );
@@ -106,16 +120,16 @@ export const replaceFile = Effect.fnUntraced(function* (
   bytes: Uint8Array<ArrayBuffer>,
   expected: Stamp,
 ) {
-  const stream = yield* attempt(() => handle.createWritable());
-  const abort = Effect.ignore(attempt(() => stream.abort()));
+  const stream = yield* answered(() => handle.createWritable());
+  const abort = Effect.ignore(answered(() => stream.abort()));
   return yield* Effect.gen(function* () {
-    yield* attempt(() => stream.write(bytes));
+    yield* answered(() => stream.write(bytes), WRITE_LIMIT);
     const { size, lastModified } = yield* readStamp(handle);
     if (size !== expected.size || lastModified !== expected.lastModified) {
       yield* abort;
       return false;
     }
-    yield* attempt(() => stream.close());
+    yield* answered(() => stream.close(), WRITE_LIMIT);
     return true;
   }).pipe(Effect.tapError(() => abort));
 });

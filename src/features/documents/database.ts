@@ -103,10 +103,12 @@ export function transact<A>(
  */
 export class Connection {
   #database: IDBDatabase | undefined;
-  readonly #onLost: () => void;
+  #losses = 0;
+  onLost: () => void = () => undefined;
 
-  constructor(onLost: () => void) {
-    this.#onLost = onLost;
+  /** What storage acknowledged before the last loss may be gone. */
+  get losses() {
+    return this.#losses;
   }
 
   use<A>(run: (database: IDBDatabase) => Effect.Effect<A, StorageError>) {
@@ -127,7 +129,8 @@ export class Connection {
   #lose() {
     if (!this.#database) return;
     this.close();
-    this.#onLost();
+    this.#losses += 1;
+    this.onLost();
   }
 
   readonly #open = Effect.map(connect, (database) => {

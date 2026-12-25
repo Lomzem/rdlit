@@ -84,11 +84,15 @@ function holdLock(name: string, mode: LockMode) {
     Effect.sync(() => queueForLock(name, mode)),
     ({ release }) => Effect.sync(release),
   ).pipe(
-    Effect.tap(({ granted }) => granted),
-    Effect.timeoutOrElse({
-      duration: LOCK_LIMIT,
-      orElse: () => Effect.fail(new StorageError({ reason: "blocked" })),
-    }),
+    Effect.tap(({ granted, release }) =>
+      granted.pipe(
+        Effect.timeoutOrElse({
+          duration: LOCK_LIMIT,
+          orElse: () => Effect.fail(new StorageError({ reason: "blocked" })),
+        }),
+        Effect.onError(() => Effect.sync(release)),
+      ),
+    ),
   );
 }
 

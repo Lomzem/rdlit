@@ -364,6 +364,7 @@ test("an unedited document takes a change on disk, and undo brings the old text 
     await (await rdlit.open(handle)).close();
     await rdlit.writeOutside(handle, "one\n2\n");
     const document = await rdlit.open(handle);
+    await rdlit.until(document, () => document.base() === "one\n2\n");
     const opened = { text: document.text(), base: document.base(), view: document.view().edited };
     document.undo();
     return { opened, undone: document.text(), edited: document.view().edited };

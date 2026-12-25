@@ -119,6 +119,31 @@ export async function typeAndFlush(sessions: readonly Session[]) {
   return (await Promise.all(problems)).flat();
 }
 
+/** Storage refuses each store of the shared document until it writes again. */
+export async function refuseHandOver() {
+  const refusing = setInterval(() => void gate.heldTransaction()?.refuse());
+  await until(shared, ({ access }) => access === "write");
+  clearInterval(refusing);
+}
+
+/** What an editor shows that applies only the changes of each update. */
+export function follow(session: Session) {
+  let text = session.text();
+  session.subscribe(({ changes }) => {
+    for (const { from, to, insert } of changes)
+      text = text.slice(0, from) + insert + text.slice(to);
+  });
+  return () => text;
+}
+
+/** "late" if the call does not end soon. */
+export function soon<A>(ending: Promise<A>, limit = 300) {
+  return Promise.race([
+    ending,
+    new Promise<"late">((resolve) => setTimeout(() => resolve("late"), limit)),
+  ]);
+}
+
 /** The same whole numbers below a limit for the same seed. */
 function randomFrom(seed: number) {
   let state = seed;
@@ -142,6 +167,9 @@ const harness = {
   until,
   loseStorageAtLockQuery,
   typeAndFlush,
+  refuseHandOver,
+  follow,
+  soon,
   randomFrom,
   pick: () => Effect.runPromise(documents.pick),
   recent: () => Effect.runPromise(documents.recent),
@@ -158,5 +186,6 @@ declare global {
   var followed: string;
   var saving: ReturnType<Session["save"]>;
   var answer: () => void;
+  var shown: () => string;
 }
 globalThis.rdlit = harness;
