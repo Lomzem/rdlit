@@ -46,6 +46,13 @@ VARIABLES
 history == <<settled, theirs, forgot, lost>>
 storage == <<stored, pages, rival, works>>
 data == <<files, memory, link, compact, storage, save, shown, history, used, news>>
+\* Values that no action reads make many copies of one state, so a configuration can leave out those
+\* that its rules do not read either. The first view leaves out the pages and the earlier texts of a file, the second
+\* one the other history, and both how a save ended.
+lasting == [save EXCEPT !.outcome = "none"]
+ForTexts == <<[f \in Files |-> files[f].text], memory, link, compact, stored, rival, works, lasting,
+              shown, history, used, news>>
+ForBase == <<files, memory, link, compact, storage, lasting, shown, used, news>>
 
 None == -1
 Empty == -2 \* the text of an empty file, which nobody can lose
