@@ -42,7 +42,7 @@
     "verify:disk": "bun scripts/verify-formal.ts Disk",
     "verify:save": "bun scripts/verify-formal.ts DiskTexts DiskProgress DiskGone",
     "verify:owner": "bun scripts/verify-formal.ts DiskOwner DiskOwnerCrash",
-    "verify:choice": "bun scripts/verify-formal.ts DiskChoice",
+    "verify:choice": "bun scripts/verify-formal.ts DiskChoice DiskChoiceCrashBase",
     "verify:crash": "bun scripts/verify-formal.ts DiskChoiceCrash",
     "verify:flush": "bun scripts/verify-formal.ts Flush",
     "verify:known": "bun scripts/verify-formal.ts FlushKnown",
