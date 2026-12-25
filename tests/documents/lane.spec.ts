@@ -327,6 +327,30 @@ test("a writer that closes during a hand-over stores its edit and lets go", asyn
   expect(await reader.evaluate(() => shared.text())).toBe("last disk");
 });
 
+test("a document that closes while it shows its hand-over lets go", async ({ page }) => {
+  const reader = await ready(await page.context().newPage());
+  const id = await page.evaluate(async () => {
+    globalThis.shared = await rdlit.open(await rdlit.fileOnDisk("a.rdl", "disk"));
+    shared.insert(0, "last ");
+    await shared.flush();
+    return shared.view().id;
+  });
+  await reader.evaluate(async (known) => {
+    globalThis.shared = await rdlit.open(known);
+  }, id);
+  await page.evaluate(() => {
+    const shown: string[] = [];
+    shared.subscribe(({ view }) => {
+      shown.push(view.access);
+      // The first one tells that it hands over, and the second one that it did.
+      if (shown.length === 2) void shared.close();
+    });
+  });
+  expect(await reader.evaluate(() => shared.takeOver())).toBe("ok");
+  await reader.evaluate(() => shared.close());
+  await expect.poll(() => page.evaluate(() => rdlit.gate.countLocks())).toBe(0);
+});
+
 test("a document that closes shows a refusal of its running store", async ({ page }) => {
   const result = await page.evaluate(async () => {
     const { gate } = rdlit;

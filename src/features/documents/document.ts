@@ -413,7 +413,10 @@ export class LiveDocument implements Document {
     yield* keeper.store(displaced);
   }).pipe(Effect.scoped);
 
-  /** Only while no store runs, because a store needs the lock of the writer. */
+  /**
+   * Only while no store runs, because a store needs the lock of the writer. A listener can close
+   * the document as soon as it sees that this tab let go, and the lock must go back all the same.
+   */
   #leave(from: Mode, next: () => Mode | undefined) {
     const keeper = from.shown;
     if (!(keeper instanceof Keeper)) return Effect.void;
@@ -424,7 +427,7 @@ export class LiveDocument implements Document {
       this.#publish();
       return keeper.release;
     });
-    return keeper.whileIdle(leave);
+    return keeper.whileIdle(Effect.uninterruptible(leave));
   }
 
   /** Each document has its own listener, so that one cannot remove the question of another. */
