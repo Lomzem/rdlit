@@ -84,24 +84,27 @@ test("the map has the registers with their addresses, arrays and fields", async 
 test("the loaded text is a base without a second reading, and with the same answer", () => {
   const field = "field { sw = rw; hw = r; }";
   const register = (_: unknown, i: number) => `reg { ${field} A[7:0] = 1; } R${i} @ ${i * 4};\n`;
-  const text = `addrmap top {\n${Array.from({ length: 1500 }, register).join("")}};\n`;
+  const text = `addrmap top {\n${Array.from({ length: 600 }, register).join("")}};\n`;
   const at = text.indexOf("= 1") + 2;
   const change = { from: at, to: at + 1, insert: "2" };
+  const changed = `${text.slice(0, at)}2${text.slice(at + 1)}`;
   const later = { number: 2, partial: false, map: 1, bases: [] };
 
-  const { answer } = startReader();
-  answer({ text, number: 1, partial: false, map: undefined, bases: [] });
-  answer({ ...later, changes: [change] });
-  const other = startReader();
-  other.answer({ ...later, text: `${text.slice(0, at)}2${text.slice(at + 1)}` });
+  /** Asks for the loaded text as a base, after an edit or in a Worker that got only the new text. */
+  function asked(isLoaded: boolean) {
+    const { answer } = startReader();
+    if (isLoaded) answer({ text, number: 1, partial: false, map: undefined, bases: [] });
+    answer({ ...later, ...(isLoaded ? { changes: [change] } : { text: changed }) });
+    const start = process.cpuUsage();
+    const result = answer({ base: 1, text, map: 2, bases: [1] });
+    // Other tests run at the same time, so the clock tells more than what this work needs.
+    const time = process.cpuUsage(start).user;
+    return { time, compared: "base" in result ? result.compared : undefined };
+  }
 
-  const asked = { base: 1, text, map: 2, bases: [1] };
-  const start = performance.now();
-  const kept = answer(asked);
-  const between = performance.now();
-  const again = other.answer(asked);
-  const comparedIn = (one: typeof again) => ("base" in one ? one.compared : undefined);
-  expect(comparedIn(kept)?.[0]?.comparison.rowAfter).toHaveLength(1);
-  expect(comparedIn(kept)).toEqual(comparedIn(again));
-  expect((between - start) * 2).toBeLessThan(performance.now() - between);
+  const runs = Array.from({ length: 4 }, () => [asked(true), asked(false)] as const);
+  const [kept, again] = [0, 1].map((one) => Math.min(...runs.map((run) => run[one]?.time ?? 0)));
+  expect(runs[0]?.[0].compared?.[0]?.comparison.rowAfter).toHaveLength(1);
+  expect(runs[0]?.[0].compared).toEqual(runs[0]?.[1].compared);
+  expect((kept ?? 0) * 2).toBeLessThan(again ?? 0);
 });
