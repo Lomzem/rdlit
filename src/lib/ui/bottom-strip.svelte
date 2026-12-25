@@ -8,7 +8,7 @@
     flash?: number;
     /** Whether it stands on another strip. */
     isRaised?: boolean;
-    fact: Snippet;
+    fact?: Snippet;
     actions?: Snippet;
     onclose?: (() => void) | undefined;
   }
@@ -18,7 +18,7 @@
 
 <div class={["strip", { raised: isRaised }]} {@attach returnFocus}>
   <div class={["fact", { bad: isBad }]} role="status">
-    {#key flash}<div class={["text", { flash: flash > 0 }]}>{@render fact()}</div>{/key}
+    {#key flash}<div class={["text", { flash: flash > 0 }]}>{@render fact?.()}</div>{/key}
   </div>
   {#if actions || onclose}
     <div class="actions">

@@ -50,28 +50,6 @@
     const members = sheet.members(node, index);
     return members.length === 0 ? "" : (members.find(({ value }) => value === reset)?.name ?? "—");
   }
-
-  function focusField(index: number) {
-    const cell = document.getElementById(`field-${index}`);
-    cell?.focus({ preventScroll: true });
-    cell?.scrollIntoView({ block: "nearest" });
-  }
-
-  function keydown(event: KeyboardEvent, index: number) {
-    const steps: Readonly<Record<string, number>> = {
-      ArrowDown: index + 1,
-      ArrowUp: index - 1,
-      Home: 0,
-      End: fields.length - 1,
-      Enter: index + 1,
-    };
-    const next = steps[event.key];
-    if (next === undefined) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (next >= 0 && next < fields.length) focusField(next);
-    else if (event.key === "Enter") void map.focusRegister(node);
-  }
 </script>
 
 <div
@@ -104,7 +82,6 @@
           aria-current={index === selected || undefined}
           tabindex={index === Math.max(0, selected) ? 0 : -1}
           onfocus={() => index !== selected && map.host.select({ node, field: index }, true)}
-          onkeydown={(event) => keydown(event, index)}
         >
           <span role="cell">{field.bits}</span>
           <span class="field" role="cell">

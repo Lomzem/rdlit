@@ -99,8 +99,9 @@ export class Workbench {
 
   #refuse(name: string, reason: Reason) {
     return Effect.sync(() => {
-      if (this.session) this.session.files.tellUnopened(name, reason);
-      else this.unread = unreadFact(name, reason);
+      const fact = unreadFact(name, reason);
+      if (this.session) this.session.files.tell(fact);
+      else this.unread = fact;
     });
   }
 

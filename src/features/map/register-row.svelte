@@ -129,9 +129,6 @@
     width: 100%;
     min-height: var(--height);
   }
-  .row :global(.bars) {
-    min-width: 0;
-  }
   .open,
   .selected,
   .marked,

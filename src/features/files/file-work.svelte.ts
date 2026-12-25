@@ -14,7 +14,7 @@ import {
   type Act,
   type Attempt,
   type Cause,
-  type Reason,
+  type Fact,
   type TakeOver,
 } from "./facts.ts";
 
@@ -50,7 +50,10 @@ export class FileWork {
     this.#document = document;
     this.#view = $state.raw(document.view());
     this.#isRecovered = isRecovered && this.#view.edited;
-    document.subscribe(({ view }) => this.#follow(view));
+    document.subscribe(({ view, changes }) => {
+      this.#follow(view);
+      if (changes.length > 0) this.#forget();
+    });
     setTimeout(() => (this.#isSlow = true), SLOW);
   }
 
@@ -80,6 +83,11 @@ export class FileWork {
     this.#compareAgain();
   }
 
+  /** What a command said about the text from before is old. */
+  #forget() {
+    if (this.#attempt.is === "told" && !this.#attempt.fact.isWaiting) this.closeAnswer();
+  }
+
   /** A reading tab shows why it saves nothing, and a conflict needs a choice first. */
   save() {
     if (this.#view.access !== "write") this.refuse();
@@ -96,9 +104,9 @@ export class FileWork {
     this.refusals += 1;
   }
 
-  /** Another file did not open, and this one stays. A save that still runs has its own answer. */
-  tellUnopened(name: string, reason: Reason) {
-    if (this.#attempt.is !== "saving") this.#attempt = { is: "unopened", name, reason };
+  /** Tells what came of another command. A save that still runs has its own answer. */
+  tell(fact: Fact) {
+    if (this.#attempt.is !== "saving") this.#attempt = { is: "told", fact };
   }
 
   look() {

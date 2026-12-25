@@ -31,13 +31,13 @@ export interface Fact {
 
 export type Cause = Pick<FileError, "reason" | "emptied"> | "in-use";
 
-/** What came of the last thing that the user did with a file. */
+/** What came of the last thing that the user did. */
 export type Attempt =
   | { readonly is: "none" | "copied" }
   | { readonly is: "saving"; readonly isSlow: boolean }
   | { readonly is: "refused"; readonly cause: Cause }
-  /** Another file did not open. */
-  | { readonly is: "unopened"; readonly name: string; readonly reason: Reason };
+  /** What came of another command. */
+  | { readonly is: "told"; readonly fact: Fact };
 
 export type TakeOver = "none" | "asking" | TakeOverRefused["reason"];
 
@@ -95,12 +95,15 @@ function refusal(cause: Cause): Fact {
 /** The answer to the last thing that the user did. It stands beside `factOf` and hides none. */
 export function answerOf(attempt: Attempt, name: string): Fact | undefined {
   if (attempt.is === "refused") return refusal(attempt.cause);
-  if (attempt.is === "unopened") return unreadFact(attempt.name, attempt.reason);
+  if (attempt.is === "told") return attempt.fact;
   if (attempt.is === "copied") return { parts: ["Copy saved", IN_USE], acts: [] };
   return attempt.is === "saving" && attempt.isSlow ? waitingFact("Saving", name) : undefined;
 }
 
-export function waitingFact(what: "Saving" | "Opening" | "Reading", name: string): Fact {
+export function waitingFact(
+  what: "Saving" | "Opening" | "Reading" | "Exporting",
+  name: string,
+): Fact {
   return { parts: [`${what} ${name}…`], isWaiting: true, acts: [] };
 }
 

@@ -297,6 +297,31 @@ export class MapState {
     await this.#focus(node);
   }
 
+  #focusField(field: number) {
+    const cell = document.getElementById(`field-${field}`);
+    cell?.focus({ preventScroll: true });
+    cell?.scrollIntoView({ block: "nearest" });
+  }
+
+  get #lastField() {
+    return (this.host.sheet?.fieldCount(this.openNode) ?? 0) - 1;
+  }
+
+  /** Moves the focus in the fields of the open register. */
+  stepField(to: Step) {
+    const at = this.host.selected?.field ?? 0;
+    const places = { next: at + 1, previous: at - 1, first: 0, last: this.#lastField };
+    this.#focusField(Math.max(0, Math.min(this.#lastField, places[to])));
+  }
+
+  /** Goes to the next field, and from the last one back to the register. */
+  async leaveField() {
+    const { selected } = this.host;
+    if (!selected) return;
+    if (selected.field < this.#lastField) this.stepField("next");
+    else await this.focusRegister(selected.node);
+  }
+
   /** Opens a register below its row, and moves it up only if its form would not fit. */
   async open(node: number, field = -1) {
     const isSearch = this.searching;

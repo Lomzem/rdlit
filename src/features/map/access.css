@@ -1,0 +1,40 @@
+/* How the bits of a field look by what software can do with them, in the map and in its marks. */
+[data-access] {
+  position: relative;
+  background: var(--bit);
+  box-shadow:
+    2px 0 light-dark(transparent, var(--bg)),
+    inset 0 0 0 1px light-dark(var(--block-edge, var(--bit-edge)), transparent);
+}
+[data-access="read"],
+[data-access="none"] {
+  --block-edge: var(--read-edge);
+  background: var(--read);
+}
+[data-access="read"]::after,
+[data-access="write"]::after,
+[data-access="clear"]::after {
+  position: absolute;
+  inset: var(--stroke-edge) var(--stroke-ends, 3px) auto;
+  height: 2px;
+  background: var(--bit-ink);
+  content: "";
+}
+[data-access="write"]::after,
+[data-access="clear"]::after {
+  top: auto;
+  bottom: var(--stroke-edge);
+}
+[data-access="clear"]::after {
+  background: repeating-linear-gradient(
+    to right,
+    var(--bit-ink) 0 var(--dash, 3px),
+    transparent var(--dash, 3px) calc(var(--dash, 3px) + 2px)
+  );
+}
+@media (width < 960px) {
+  [data-access] {
+    --stroke-ends: 1px;
+    --dash: 2px;
+  }
+}
