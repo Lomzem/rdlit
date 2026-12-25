@@ -29,7 +29,6 @@ const TOKEN = new RegExp(
   "y",
 );
 
-/** Reads a text from its start, in turn the layout before a token and the token. */
 class Reader {
   readonly text: string;
   start = 0;

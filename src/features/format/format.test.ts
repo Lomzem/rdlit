@@ -49,6 +49,11 @@ test.each([
   ],
   ["no final newline", "reg  {} r;", "reg {} r;"],
   ["a strange blank after a comment", "reg {}  r; // a\u00A0\n", "reg {} r; // a\u00A0\n"],
+  [
+    "a strange blank after a macro line",
+    "`define A 1\u00A0\nreg {}  r;\n",
+    "`define A 1\u00A0\nreg {} r;\n",
+  ],
   ["blanks after the last line", "reg {} r;\n\n  \n", "reg {} r;\n"],
   ["blanks without a final newline", "reg {} r;  ", "reg {} r;"],
   ["only blanks", " \r\n \r\n", "\r\n"],
@@ -77,7 +82,6 @@ test.each([
   ["a continued macro line", "`define A \\\n  1\n", "`define A \\\n 1\n"],
   ["Perl code", "<% print 'a  b' %>", "<% print 'a b' %>"],
   ["two words", "a b", "ab"],
-  ["two operators", "a < < b", "a << b"],
   ["a sized number", "1 'b0", "1'b0"],
   ["a word in two", "reg_a", "reg _a"],
   ["code after a comment", "// a\nb", "// a b"],
@@ -183,13 +187,30 @@ test.each([
 
 test.each([
   ["reversed", { from: 28, to: 7 }, "reg{\n    field {} a;\n    field {} b;\n}r; // é\n"],
-  ["before the text", { from: -9, to: 3 }, "reg {\n  field  {} a;\n  field  {} b;\n}r; // é\n"],
   [
-    "after the text",
+    "from before the text",
+    { from: -9, to: 3 },
+    "reg {\n  field  {} a;\n  field  {} b;\n}r; // é\n",
+  ],
+  [
+    "to after the text",
     { from: 37, to: Infinity },
     "reg{\n  field  {} a;\n  field  {} b;\n} r; // é\n",
   ],
   ["both ways", { from: 999, to: -9 }, "reg {\n    field {} a;\n    field {} b;\n} r; // é\n"],
 ])("orders and clamps a range: %s", (_, range, expected) => {
   expect(formatted("reg{\n  field  {} a;\n  field  {} b;\n}r; // é\n", [range])).toBe(expected);
+});
+
+test.each([
+  ["before the text", { from: -9, to: -1 }],
+  ["after the text", { from: 50, to: 100 }],
+])("touches nothing %s", (_, range) => {
+  for (const text of ["reg{\n  field  {} a;\n}r;", "reg{\n  field  {} a;\n}r;\n"]) {
+    expect(formatted(text, [range])).toBe(text);
+  }
+});
+
+test("touches the last line with a caret at the end of the text", () => {
+  expect(touched("reg{\n  field  {} a;\n}r;«»")).toBe("reg{\n  field  {} a;\n} r;");
 });

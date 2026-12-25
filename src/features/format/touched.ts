@@ -2,7 +2,8 @@ import type { Change } from "./layout.ts";
 
 /**
  * A part of the text, between two UTF-16 offsets. An empty one stands for a deletion. At the start
- * of a line it touches no line, because the deletion took whole lines.
+ * of a line it touches no line, because the deletion took whole lines. A range
+ * completely outside the text touches no line either.
  */
 export interface Range {
   readonly from: number;
@@ -34,6 +35,7 @@ function linesOf(text: string, { from, to }: Range) {
 }
 
 function linesOfEdit(text: string, range: Range) {
+  if (Math.min(range.from, range.to) > text.length) return [];
   const offsetIn = (offset: number) => Math.min(Math.max(offset, 0), text.length);
   const from = offsetIn(Math.min(range.from, range.to));
   const to = offsetIn(Math.max(range.from, range.to));

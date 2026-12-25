@@ -49,7 +49,10 @@ const ask = Effect.fnUntraced(function* (request: Request) {
       new Promise<Answer>((resolve, reject) => {
         worker.addEventListener("message", ({ data }: MessageEvent<Answer>) => resolve(data));
         worker.addEventListener("messageerror", reject);
-        worker.addEventListener("error", reject);
+        worker.addEventListener("error", (event) => {
+          event.preventDefault();
+          reject(event);
+        });
         worker.postMessage(request);
       }),
   );

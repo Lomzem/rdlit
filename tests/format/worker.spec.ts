@@ -51,10 +51,19 @@ test("a stuck Worker ends with a timeout and delays no other request", async ({ 
   await expect.poll(() => page.workers()).toEqual([]);
 });
 
-test("a Worker that crashes gives an answer, and the next request works", async ({ page }) => {
+test("a Worker that crashes gives only an answer, and the next request works", async ({ page }) => {
+  const pageErrors: Error[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error));
+  const windowErrors = await page.evaluateHandle(() => {
+    const messages: string[] = [];
+    window.addEventListener("error", ({ message }) => messages.push(message));
+    return messages;
+  });
   await replaceNextWorker(page, "throw new Error()");
   expect(await formatted(page)).toBe("unavailable");
   expect(await formatted(page)).toBe(TIDY);
+  expect(await windowErrors.jsonValue()).toEqual([]);
+  expect(pageErrors).toEqual([]);
 });
 
 test("an engine that does not load gives an answer, and the next request loads it", async ({
@@ -85,6 +94,15 @@ test("requests at the same time share a failed load, and the next one works", as
   );
   expect(answers).toEqual(["unavailable", "unavailable"]);
   expect(await formatted(page)).toBe(TIDY);
+});
+
+test("a retry right after a failed load loads again", async ({ page }) => {
+  await page.route(ENGINE, (route) => route.abort(), { times: 1 });
+  const answers = await page.evaluate(async () => [
+    await formatter.all(""),
+    await formatter.all(""),
+  ]);
+  expect(answers).toEqual(["unavailable", []]);
 });
 
 const BROKEN = {
