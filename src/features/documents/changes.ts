@@ -3,6 +3,7 @@ import type { Change } from "./text.ts";
 
 export const LINE_BREAK = "\n";
 
+/** The changes come one after the other, so each has its place in the text of the ones before it. */
 export function changeSetOf(changes: readonly Change[], length: number) {
   return changes.reduce(
     (set, change) => set.compose(ChangeSet.of(change, set.newLength, LINE_BREAK)),

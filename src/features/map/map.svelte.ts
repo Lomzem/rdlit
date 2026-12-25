@@ -1,13 +1,23 @@
 import { tick } from "svelte";
-import type { Declaration, Sheet } from "#features/compile";
+import { addressParts, timesText, type Declaration, type Sheet } from "#features/compile";
+import type { Arranging } from "#features/arrange";
+import { propertyOf, type Box, type Editing } from "#features/edit";
 import { find, queryOf, type Hits } from "./find.ts";
-import { formHeight, frameOf } from "./frame.ts";
+import { focusControl } from "./cells.ts";
+import { formHeight, frameOf, PANEL_ROWS, phoneDeclaration } from "./frame.ts";
 import { loadFonts, measureIn, wrapLines, type Family } from "./measure.ts";
-import { RowList, Rows } from "./rows.ts";
+import { hexOf } from "#lib/hex.ts";
+import { resetValue, valueText } from "./numbers.ts";
+import { elementsOf, RowList, Rows } from "./rows.ts";
 import { balancedName, wordsOf } from "./strip.ts";
 
 const ROWS_ABOVE = 4;
 const ROWS_BELOW = 6;
+/** The types of TypeScript do not have `focusVisible` yet. */
+const MARKED: FocusOptions & { readonly focusVisible: boolean } = {
+  preventScroll: true,
+  focusVisible: true,
+};
 
 export type Step = "next" | "previous" | "first" | "last";
 
@@ -26,6 +36,12 @@ export interface MapHost {
   readonly closeRegister: () => void;
   /** Whether a notice covers the strip. */
   readonly notice: boolean;
+  /** The values of the open register that the user changes. */
+  readonly editing: Editing;
+  readonly arranging: Arranging;
+  /** Whether the document takes edits. */
+  readonly canEdit: boolean;
+  readonly undo: () => void;
 }
 
 /** One element of an array of containers, or several closed ones, with its bytes. */
@@ -34,6 +50,8 @@ export interface Container {
   readonly name: string;
   readonly from: bigint;
   readonly to: bigint;
+  /** What another compiler does with it. */
+  readonly others: readonly string[];
 }
 
 export interface Place {
@@ -59,6 +77,17 @@ export class MapState {
   #moved = $state.raw<{ readonly hits: object; readonly at: number }>();
   #elements = $state.raw<ReadonlyMap<string, number>>(new Map());
   #viewport: HTMLElement | undefined;
+  /** A press of the mouse gives the focus before its click, and nothing may move between them. */
+  isPressed = false;
+  /** A long touch chose a register, so the click after it does nothing. */
+  isHeld = false;
+  isTouch = false;
+  /** The heading of the open register shows its folder instead of its name. */
+  editsFolder = $state(false);
+  /** The value of the open register that has the focus, by the name of its property. */
+  #focusedValue = $state.raw<{ readonly field: number; readonly property: string }>();
+  /** The button for a new field has the focus, but there is no bit for one. */
+  showsCapacity = $state(false);
 
   constructor(host: MapHost) {
     this.host = host;
@@ -80,10 +109,43 @@ export class MapState {
     const at = this.#moved?.hits === this.hits ? this.#moved.at : this.hits.best;
     return this.hits.nodes[at] ?? -1;
   });
+  #panel = $state.raw<{ readonly node: number; readonly field: number }>();
+  /** The field with its properties open, -1 for the register, or `undefined`. */
+  readonly properties = $derived.by(() =>
+    this.#panel?.node === this.openNode ? this.#panel.field : undefined,
+  );
+  readonly panelRows = PANEL_ROWS;
   readonly openNode = $derived.by(() => (this.host.open ? (this.host.selected?.node ?? -1) : -1));
 
+  /** What else the value with the focus changes. */
+  readonly shared = $derived.by(() => {
+    if (!this.#focusedValue || this.openNode < 0) return undefined;
+    const { field, property } = this.#focusedValue;
+    return this.host.sheet?.sharedBy({ node: this.openNode, field }, property);
+  });
+
+  /** The values of the other uses that the same change replaces. */
+  readonly otherValues = $derived.by(() => {
+    const { sheet } = this.host;
+    if (!this.#focusedValue || !sheet || this.openNode < 0) return [];
+    const { field, property } = this.#focusedValue;
+    const others = sheet.otherValues({ node: this.openNode, field }, property);
+    return others.map(({ use, count }) => {
+      const register = sheet.path(use.node);
+      // One register can use the type more than once, and then its name does not tell the field.
+      const isLone = others.filter(({ use: { node } }) => node === use.node).length === 1;
+      const isOwn = use.node === this.openNode;
+      const name = isLone && !isOwn ? register : `${register}.${sheet.nameOf(use)}`;
+      return {
+        value: valueText(sheet.field(use.node, use.field), property),
+        name: count > 1 ? timesText(name, count) : name,
+      };
+    });
+  });
+
   readonly measureName = $derived.by(() => this.#measure("label", this.frame.nameSize));
-  readonly measureOpenName = $derived.by(() => this.#measure("active", this.frame.nameSize));
+  readonly measureOpenName = $derived.by(() => this.#measure("active", this.frame.openSize));
+  readonly measureField = $derived.by(() => this.#measure("label", this.frame.fieldSize));
   readonly measureLabel = $derived.by(() => this.#measure("label", this.frame.labelSize));
 
   /** The declaration of the open register. A phone breaks its lines here, so that the height is known. */
@@ -99,7 +161,9 @@ export class MapState {
     if (!sheet || this.openNode < 0) return 0;
     const words = wordsOf(sheet.width(this.openNode), sheet.isMsb0(this.openNode)).length;
     const fields = sheet.fieldCount(this.openNode);
-    return formHeight(this.frame, fields, words, this.declaration.length);
+    const lines = this.declaration.length;
+    const hasPanel = this.properties !== undefined;
+    return formHeight(this.frame, { fields, words, lines, hasPanel });
   });
 
   readonly #list = $derived.by(() => {
@@ -130,9 +194,13 @@ export class MapState {
     return kept < first ? [kept, ...shown] : [...shown, kept];
   });
 
+  /** The short view above the source has no room for commands. */
+  readonly canArrange = $derived.by(() => this.host.canEdit && this.host.source !== "below");
+
   /** The strip names the parts of the selected register, or the bytes of a container. */
   readonly showsStrip = $derived.by(() => {
-    const { notice, selected, source } = this.host;
+    const { arranging, notice, selected, source } = this.host;
+    if (arranging.isActive) return true;
     if (this.focused && !notice && source === "closed") return true;
     if (notice || !selected || this.searching || (this.rows?.of(selected.node) ?? -1) < 0) {
       return false;
@@ -151,6 +219,18 @@ export class MapState {
     return this.viewHeight - this.frame.strip;
   }
 
+  /** On a phone, how far below the strip the actions of the open register end. */
+  readonly hiddenActions = $derived.by(() => {
+    const row = this.rows?.of(this.openNode) ?? -1;
+    if (!this.rows || row < 0 || !this.frame.phone) return 0;
+    const end = this.rows.bottom(row) - phoneDeclaration(this.declaration.length);
+    return Math.max(0, end - this.scrollTop - this.usableHeight);
+  });
+
+  showActions() {
+    this.#viewport?.scrollBy({ top: this.hiddenActions + 6 });
+  }
+
   attach = (viewport: HTMLElement) => {
     this.#viewport = viewport;
     [this.width, this.height] = [innerWidth, innerHeight];
@@ -161,13 +241,109 @@ export class MapState {
   /** The name of an open register, as long as its row allows. */
   openName(node: number) {
     const room = this.nameWidth - this.frame.openMargin;
-    return balancedName(this.host.sheet?.name(node) ?? "", room, this.measureOpenName);
+    const { register } = this.host.editing;
+    const name = register?.node === node ? register.name : this.host.sheet?.name(node);
+    return balancedName(name ?? "", room, this.measureOpenName);
   }
 
   #path(node: number): string {
     const sheet = this.host.sheet;
     if (!sheet || node < 0) return "";
     return `${this.#path(sheet.parent(node))}/${sheet.name(node)}`;
+  }
+
+  /** The fields as the form shows them, so a draft shows in the bar too. */
+  fieldsOf(node: number) {
+    return this.host.editing.fieldsOf(node);
+  }
+
+  /** Follows the focus to a value of the open register, or away from all of them. */
+  followFocus({ target }: FocusEvent) {
+    const control = target instanceof Element ? target.closest("[data-key]") : null;
+    const key = control?.getAttribute("data-key") ?? "";
+    const field = Number(
+      control?.closest("[data-field-row]")?.getAttribute("data-field-row") ?? -1,
+    );
+    const property = key === "" ? undefined : propertyOf(key);
+    this.#focusedValue = property === undefined ? undefined : { field, property };
+  }
+
+  leaveFocus({ relatedTarget }: FocusEvent) {
+    if (!(relatedTarget instanceof Node && this.#viewport?.contains(relatedTarget))) {
+      this.#focusedValue = undefined;
+    }
+  }
+
+  showProperties(of: "register" | "field") {
+    const field = of === "register" ? -1 : Math.max(0, this.host.selected?.field ?? 0);
+    this.#panel = { node: this.openNode, field };
+  }
+
+  closeProperties() {
+    this.#panel = undefined;
+  }
+
+  hideProperties() {
+    this.closeProperties();
+    return this.focusSelected();
+  }
+
+  toggleProperties() {
+    if (this.properties === undefined) this.showProperties("field");
+    else this.closeProperties();
+  }
+
+  /** The registers with a row between two others, with those two. */
+  between(one: number, other: number) {
+    const { rows } = this;
+    const ends = [one, other].map((node) => rows?.of(node) ?? -1);
+    const [first, last] = [Math.min(...ends), Math.max(...ends)];
+    if (!rows || first < 0) return [other];
+    const between = Array.from({ length: last - first + 1 }, (_, index) => first + index);
+    return between.filter((row) => !rows.elements(row)).map((row) => rows.node(row));
+  }
+
+  /** Gives `true` if a click on a register chooses it for a command, and does not open it. */
+  takeClick(node: number, { shiftKey, ctrlKey, metaKey }: MouseEvent) {
+    const { arranging, canEdit } = this.host;
+    if (this.isHeld) {
+      this.isHeld = false;
+      return true;
+    }
+    const isMore = ctrlKey || metaKey || arranging.chosen.length > 0;
+    if (!canEdit || !(shiftKey || isMore)) return false;
+    if (shiftKey) arranging.extendTo(node);
+    else arranging.toggle(node);
+    return true;
+  }
+
+  /** Leaves the question of a command, and gives the focus back to its register. */
+  cancelCommand() {
+    const { arranging } = this.host;
+    if (arranging.push) {
+      this.host.editing.cancel();
+      void this.focusBox({ field: -1, key: "address" });
+      return;
+    }
+    const node = arranging.chosen[0];
+    arranging.cancel();
+    if (this.host.open || node === undefined) void this.focusSelected();
+    else void this.focusRegister(node);
+  }
+
+  editFolder() {
+    return this.focusBox({ field: -1, key: "folder" });
+  }
+
+  async toggleDecode() {
+    const { editing } = this.host;
+    if (!editing.commit()) return;
+    const isOver = editing.word !== undefined;
+    if (isOver) editing.endDecode();
+    else editing.decode(resetValue(editing.register?.fields ?? []));
+    await tick();
+    const form = document.querySelector(`[data-node="${this.openNode}"]`);
+    focusControl(form?.querySelector<HTMLElement>(isOver ? "[data-decode]" : "[data-key=word]"));
   }
 
   openElement(node: number) {
@@ -178,6 +354,15 @@ export class MapState {
   toggleElement(node: number, element: number) {
     const open = this.openElement(node) === element ? -1 : element;
     this.#elements = new Map(this.#elements).set(this.#path(node), open);
+  }
+
+  /** Opens or closes an element. The focus goes to its row, or to the run that has it then. */
+  async chooseElement(node: number, element: number) {
+    this.toggleElement(node, element);
+    await tick();
+    const runs = elementsOf(this.host.sheet?.count(node) ?? 1, this.openElement(node));
+    const run = runs.find(({ first, last }) => first <= element && element <= last);
+    document.getElementById(`branch-${node}-${run?.first ?? 0}`)?.focus({ preventScroll: true });
   }
 
   /** The distance to the open elements around a node, for one stride of each container. */
@@ -209,6 +394,19 @@ export class MapState {
       this.#distance(node, (around) => sheet.strideShift(around));
     if (shift === 0n) return undefined;
     return this.addressOf(node) + sheet.stride(node) * BigInt(element) + shift;
+  }
+
+  /** What `systemrdl-compiler` gives instead of the numbers in the row of some elements. */
+  otherNumbersOf(node: number, { first, last }: { readonly first: number; readonly last: number }) {
+    const sheet = this.host.sheet;
+    if (!sheet) return [];
+    const address = this.otherAddressOf(node, first);
+    const shift = sheet.strideShift(node);
+    const showsStride = sheet.count(node) > 1 && (first === 0 || first < last);
+    return [
+      ...(address === undefined ? [] : [addressParts(address).join("")]),
+      ...(showsStride && shift !== 0n ? [`+= ${hexOf(sheet.stride(node) + shift)}`] : []),
+    ];
   }
 
   /** Opens the containers around a register, so that it has a row. */
@@ -279,16 +477,83 @@ export class MapState {
     await this.#scrollTo(isSmall ? top : top - this.frame.heights.folder);
   }
 
-  async #focus(node: number, field = -1) {
+  async #focus(node: number, field = -1, isMarked = false) {
     await tick();
     const id = field < 0 ? `register-${node}` : `field-${field}`;
-    document.getElementById(id)?.focus({ preventScroll: true });
+    const control = document.getElementById(id);
+    if (control instanceof HTMLInputElement) focusControl(control);
+    else {
+      // An element that has the focus from a press of the mouse takes no mark.
+      if (isMarked) control?.blur();
+      control?.focus(isMarked ? MARKED : { preventScroll: true });
+    }
+  }
+
+  /** A new map can move a field to another row, and the focus goes with it. */
+  async followField() {
+    const field = this.host.selected?.field ?? -1;
+    const control = document.activeElement;
+    const row = control?.closest("[data-row]");
+    const key = control instanceof HTMLElement ? control.dataset.key : undefined;
+    if (!row || field < 0 || Number(row.getAttribute("data-row")) === field) return;
+    await tick();
+    const next = document.querySelector<HTMLElement>(
+      `[data-node="${this.openNode}"] [data-row="${field}"] [data-key="${key}"]`,
+    );
+    const isDraft = this.host.editing.box !== undefined;
+    const caret = control instanceof HTMLInputElement ? control.selectionStart : 0;
+    this.host.editing.keepDraft(() => focusControl(next));
+    if (isDraft && next instanceof HTMLInputElement) next.setSelectionRange(caret, caret);
+  }
+
+  /** Puts the focus into a value of the open register. */
+  async focusBox({ field, key }: Box) {
+    if (key === "folder") this.editsFolder = true;
+    await tick();
+    const form = document.querySelector(`[data-node="${this.openNode}"]`);
+    const place = field < 0 ? "" : `[data-field-row="${field}"] `;
+    focusControl(form?.querySelector<HTMLElement>(`${place}[data-key="${key}"]`));
+  }
+
+  /**
+   * Escape takes back a command that is on its way, then gives the box its value back, and then
+   * leaves the register.
+   */
+  async leaveBox(control: EventTarget | null) {
+    if (this.host.arranging.isBusy) {
+      this.host.arranging.cancel();
+      return;
+    }
+    const isChanged = this.host.editing.cancel();
+    await tick();
+    if (isChanged && control instanceof HTMLInputElement) control.select();
+    else await this.focusRegister(this.openNode);
+  }
+
+  /** Enter goes from the name to the address, and from there to the fields. */
+  async enterHeading(key: string | undefined) {
+    const { arranging, editing } = this.host;
+    if (key === "address" && arranging.push) {
+      document.querySelector<HTMLElement>("[data-push]")?.focus();
+      return;
+    }
+    if (!editing.commit()) return;
+    if (key === "name") await this.focusBox({ field: -1, key: "address" });
+    else if (key === "address") await this.#focus(this.openNode, 0);
+    else await this.focusBox({ field: -1, key: "name" });
   }
 
   focusSelected() {
     const selected = this.host.selected;
     if (selected) return this.#focus(selected.node, this.host.open ? selected.field : -1);
     return Promise.resolve();
+  }
+
+  /** Shows where a command put the register, also after a click. */
+  async showRegister(node: number) {
+    this.host.select({ node, field: -1 }, false);
+    await this.reveal(node);
+    await this.#focus(node, -1, true);
   }
 
   async focusRegister(node: number) {

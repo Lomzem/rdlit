@@ -7,7 +7,7 @@ import { addressParts, type Sheet } from "./sheet.ts";
 const REG = "reg { field { sw = rw; hw = r; } value[8] = 0x5; }";
 
 function read(text: string) {
-  return startReader()({ text, partial: false });
+  return startReader().read({ text, partial: false });
 }
 
 function list(sheet: Sheet) {
@@ -24,7 +24,7 @@ test("changes give the same answer as the whole text", () => {
   const change = record({ at: nat(), length: nat(3), insert: piece });
   return assert(
     property(array(change, { minLength: 1, maxLength: 6 }), (all) => {
-      const incremental = startReader();
+      const { read: incremental } = startReader();
       incremental({ text: start, partial: false });
       let text = start;
       for (const { at, length, insert } of all) {

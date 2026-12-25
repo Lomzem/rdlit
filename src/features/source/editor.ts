@@ -7,9 +7,9 @@ import {
   lineNumbers,
   type ViewUpdate,
 } from "@codemirror/view";
-import { changesOf, type Editable } from "#features/documents";
+import { changeSetOf, changesOf, type Editable } from "#features/documents";
 import { lineBreaks } from "./line-breaks.ts";
-import { problemMarks, showProblems, type Problem } from "./marks.ts";
+import { hintMarks, problemMarks, showHints, showProblems, type Problem } from "./marks.ts";
 import { theme } from "./theme.ts";
 
 const NEW_STEP_AFTER = 1_000;
@@ -32,6 +32,8 @@ export interface Editor {
   readonly focus: () => void;
   readonly moveTo: (position: number) => void;
   readonly mark: (problems: readonly Problem[]) => void;
+  /** Underlines what is unusual. */
+  readonly hint: (places: readonly Problem[]) => void;
   readonly destroy: () => void;
 }
 
@@ -110,13 +112,11 @@ export function startEditor(host: HTMLElement, options: EditorOptions): Editor {
       selection: { anchor: position },
       extensions: [
         // A document that takes no edits would not know what the user typed.
-        EditorState.changeFilter.of(
-          (change) =>
-            change.annotation(fromDocument) === true || document.view().access === "write",
-        ),
-        lineBreaks(text),
+        EditorState.changeFilter.of(() => document.view().access === "write"),
+        lineBreaks,
         lineNumbers(),
         highlightActiveLineGutter(),
+        hintMarks,
         problemMarks,
         theme,
         EditorView.lineWrapping,
@@ -131,11 +131,13 @@ export function startEditor(host: HTMLElement, options: EditorOptions): Editor {
   scrollTo(position);
 
   const unsubscribe = document.subscribe(({ changes, view: { access } }) => {
-    const [last] = changes;
+    const last = changes.at(-1);
     if (isOwn || !last) return;
     view.dispatch({
-      changes: changes.map(({ from, to, insert }) => ({ from, to, insert })),
+      changes: changeSetOf(changes, view.state.doc.length),
       annotations: fromDocument.of(true),
+      // A filter would make a transaction without the annotation, which counts as typing.
+      filter: false,
     });
     // The caret of a tab that reads along stays where its user put it.
     if (access !== "write") return;
@@ -160,6 +162,7 @@ export function startEditor(host: HTMLElement, options: EditorOptions): Editor {
       if (!isVisible) scrollTo(target);
     },
     mark: (problems) => view.dispatch({ effects: showProblems.of(problems) }),
+    hint: (places) => view.dispatch({ effects: showHints.of(places) }),
     destroy: () => {
       unsubscribe();
       view.destroy();

@@ -13,6 +13,7 @@ class BrokenLine extends GutterMarker {
 const brokenLine = new BrokenLine();
 const brokenPlace = Decoration.mark({ class: "broken-place" });
 
+export const showHints = StateEffect.define<readonly Problem[]>();
 export const showProblems = StateEffect.define<readonly Problem[]>();
 
 /** A missing symbol has no text of its own, so the character before it gets the mark. */
@@ -53,4 +54,22 @@ export const problemMarks = StateField.define({
     EditorView.decorations.from(field, ({ places }) => places),
     gutterLineClass.from(field, ({ lines }) => lines),
   ],
+});
+
+const hintPlace = Decoration.mark({ class: "hint-place" });
+
+/** A quiet line below what is unusual but no error. */
+export const hintMarks = StateField.define({
+  create: () => Decoration.none,
+  update: (places, transaction) => {
+    const effect = transaction.effects.find((entry) => entry.is(showHints));
+    if (!effect?.is(showHints)) return places.map(transaction.changes);
+    const { length } = transaction.newDoc;
+    const inside = effect.value.filter(({ from, to }) => from < to && to <= length);
+    return Decoration.set(
+      inside.map(({ from, to }) => hintPlace.range(from, to)),
+      true,
+    );
+  },
+  provide: (field) => EditorView.decorations.from(field),
 });

@@ -11,6 +11,25 @@
 
   let { map, input = $bindable(), onsearch, onleave }: Props = $props();
 
+  const { arranging } = $derived(map.host);
+  /** While the user moves registers, the box finds folders. */
+  const folder = $derived(arranging.prompt?.kind === "folder" ? arranging.prompt : undefined);
+
+  function search(value: string) {
+    if (folder) {
+      arranging.answer({ query: value });
+      return;
+    }
+    onsearch();
+    void map.search(value);
+  }
+
+  function folderKeydown(event: KeyboardEvent) {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    if (arranging.destination !== undefined) arranging.moveTo(arranging.destination);
+  }
+
   function openTarget() {
     const { sheet } = map.host;
     if (!sheet || map.target < 0) return;
@@ -18,6 +37,10 @@
   }
 
   function keydown(event: KeyboardEvent) {
+    if (folder) {
+      folderKeydown(event);
+      return;
+    }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       if (map.searching) void map.step(event.key === "ArrowDown" ? "next" : "previous");
     } else if (event.key === "Enter") openTarget();
@@ -28,7 +51,7 @@
   }
 </script>
 
-<div class={["find", { filled: map.query !== "" }]}>
+<div class={["find", { filled: (folder?.query ?? map.query) !== "", moving: folder }]}>
   <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true">
     <circle cx="8" cy="8" r="5.5" />
     <path d="m12 12 5 5" />
@@ -37,22 +60,19 @@
     bind:this={input}
     aria-label="Find"
     aria-controls="registers"
-    placeholder="Find"
+    placeholder={folder ? "Find folder" : "Find"}
     autocomplete="off"
     spellcheck="false"
-    value={map.query}
-    oninput={(event) => {
-      const { value } = event.currentTarget;
-      onsearch();
-      void map.search(value);
-    }}
+    value={folder?.query ?? map.query}
+    oninput={(event) => search(event.currentTarget.value)}
     onkeydown={keydown}
   />
   <kbd aria-hidden="true">/</kbd>
   <button
     aria-label="Clear search"
     onclick={() => {
-      void map.search("");
+      if (folder) search("");
+      else void map.search("");
       input?.focus();
     }}
   >
@@ -98,16 +118,16 @@
     font-size: 20px;
     text-align: center;
   }
-  .find:is(:focus-within, .filled) {
+  .find:is(:focus-within, .filled, .moving) {
     width: min(350px, 100%);
   }
-  .find:is(:focus-within, .filled) input {
+  .find:is(:focus-within, .filled, .moving) input {
     flex: 1;
   }
   .find:focus-within {
     box-shadow: inset 0 -2px var(--focus);
   }
-  .find:is(:focus-within, .filled) kbd {
+  .find:is(:focus-within, .filled, .moving) kbd {
     display: none;
   }
   .filled button {
@@ -126,7 +146,7 @@
     input {
       font-size: 16px;
     }
-    .find:not(:focus-within, .filled) kbd {
+    .find:not(:focus-within, .filled, .moving) kbd {
       display: block;
     }
   }

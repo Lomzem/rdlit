@@ -2,6 +2,7 @@
   import { FindBox, RegisterMap } from "#features/map";
   import FileMenu from "./file-menu.svelte";
   import { keysOf } from "./keys.ts";
+  import LeaveGuard from "./leave-guard.svelte";
   import Notice from "./notice.svelte";
   import type { Session } from "./session.svelte.ts";
   import SourcePane from "./source-pane.svelte";
@@ -26,6 +27,7 @@
 </script>
 
 <svelte:window onkeydown={keydown} />
+{#if session.hasUnsaved}<LeaveGuard />{/if}
 <svelte:document onvisibilitychange={() => session.takeFree()} />
 
 <header>
@@ -50,9 +52,9 @@
     <button
       title="Undo · Ctrl Z"
       aria-label="Undo"
-      disabled={!session.view.canUndo}
+      disabled={!session.canUndo}
       onpointerdown={keepFocus}
-      onclick={() => session.document.undo()}
+      onclick={() => session.undo()}
     >
       <svg viewBox="0 0 24 24"><path d="M9 5 3 11l6 6M4 11h10q7 0 7 8" /></svg>
     </button>

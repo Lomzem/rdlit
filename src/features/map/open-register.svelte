@@ -1,8 +1,12 @@
 <script lang="ts">
   import type { Field, Sheet } from "#features/compile";
+  import { DraftLabel } from "#features/edit";
+  import { isListOpen, moveInFields } from "./cells.ts";
+  import FormActions from "./form-actions.svelte";
+  import FieldRow from "./field-row.svelte";
   import { shownFields } from "./frame.ts";
   import type { MapState } from "./map.svelte.ts";
-  import { resetOf } from "./numbers.ts";
+  import Properties from "./properties.svelte";
   import { wordsOf } from "./strip.ts";
 
   interface Props {
@@ -23,11 +27,13 @@
 
   const shown = $derived(shownFields(fields.length));
   const isLong = $derived(!map.frame.phone && fields.length > shown);
+  const { editing } = $derived(map.host);
   const selected = $derived(map.host.selected?.field ?? -1);
   const extraWords = $derived(wordsOf(sheet.width(node), sheet.isMsb0(node)).length - 1);
   const hasSource = $derived(map.host.source === "closed");
 
-  const lines = $derived(shown + extraWords + 2);
+  const panel = $derived(map.properties);
+  const lines = $derived(shown + extraWords + 2 + (panel === undefined ? 0 : map.panelRows));
   const hasMore = $derived(!map.frame.phone && above + lines < map.declaration.length);
 
   function turn() {
@@ -45,41 +51,39 @@
     if (Math.abs(to.scrollTop - top) > 1) to.scrollTop = top;
   }
 
-  function enumName(index: number) {
-    const reset = fields[index]?.reset;
-    const members = sheet.members(node, index);
-    return members.length === 0 ? "" : (members.find(({ value }) => value === reset)?.name ?? "—");
+  /** The properties close before the register does. */
+  function leave({ target }: KeyboardEvent) {
+    const isPanel = target instanceof Element && target.closest("[data-panel]") !== null;
+    if (isPanel && editing.box === undefined) void map.hideProperties();
+    else void map.leaveBox(target);
   }
 
-  function focusField(index: number) {
-    const cell = document.getElementById(`field-${index}`);
-    cell?.focus({ preventScroll: true });
-    cell?.scrollIntoView({ block: "nearest" });
-  }
-
-  function keydown(event: KeyboardEvent, index: number) {
-    const steps: Readonly<Record<string, number>> = {
-      ArrowDown: index + 1,
-      ArrowUp: index - 1,
-      Home: 0,
-      End: fields.length - 1,
-      Enter: index + 1,
-    };
-    const next = steps[event.key];
-    if (next === undefined) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (next >= 0 && next < fields.length) focusField(next);
-    else if (event.key === "Enter") void map.focusRegister(node);
+  function keydown(event: KeyboardEvent) {
+    const isBox = event.target instanceof HTMLInputElement;
+    if (isListOpen(event)) event.stopPropagation();
+    else if (event.key === "Escape") {
+      event.preventDefault();
+      leave(event);
+    } else if (event.key === "Enter" && !isBox) return;
+    else if (event.key === "Enter" && !editing.commit()) event.preventDefault();
+    else {
+      const moved = moveInFields(event);
+      if (moved) event.preventDefault();
+      if (moved === "end") void map.focusRegister(node);
+    }
   }
 </script>
 
 <div
   class={["form", { broken: isBroken, alone: !hasSource, wide: extraWords > 0 }]}
+  role="presentation"
+  onkeydown={keydown}
   style:--rows={shown + extraWords}
+  style:--field-panel={(panel ?? -1) >= 0 ? map.panelRows : 0}
   style:--height="{map.formHeight}px"
 >
   <div role="table" aria-label="Fields">
+    {#if panel === -1}<Properties {map} {sheet} {node} field={-1} />{/if}
     <div class="cells labels" role="row" style:--extra={extraWords}>
       <span role="columnheader">Bits</span>
       <span role="columnheader">
@@ -92,33 +96,31 @@
       </span>
       <span role="columnheader">SW</span>
       <span role="columnheader">HW</span>
-      <span role="columnheader">Reset</span>
+      <span role="columnheader">{editing.word === undefined ? "Reset" : "Value"}</span>
     </div>
     <div class="entries" role="rowgroup" bind:this={table} onscroll={() => follow(table, source)}>
       {#each fields as field, index (index)}
-        {const member = $derived(enumName(index))}
         <div
           class={["cells entry", { selected: index === selected }]}
           role="row"
-          id="field-{index}"
+          data-row={index}
+          data-field-row={index}
           aria-current={index === selected || undefined}
-          tabindex={index === Math.max(0, selected) ? 0 : -1}
-          onfocus={() => index !== selected && map.host.select({ node, field: index }, true)}
-          onkeydown={(event) => keydown(event, index)}
+          onfocusin={() => index !== selected && map.host.select({ node, field: index }, true)}
         >
-          <span role="cell">{field.bits}</span>
-          <span class="field" role="cell">
-            <span class="name" title={field.name}>{field.name}</span>
-            {#if member}<span class="member">{member}</span>{/if}
-          </span>
-          <span role="cell">{field.software}</span>
-          <span role="cell">{field.hardware}</span>
-          <span class="reset" role="cell" title={field.resetSource || undefined}>
-            {resetOf(field)}
-          </span>
+          <FieldRow
+            {map}
+            {field}
+            {index}
+            members={sheet.members(node, index)}
+            isStop={index === Math.max(0, selected)}
+            disabled={isBroken}
+          />
         </div>
+        {#if panel === index}<Properties {map} {sheet} {node} field={index} />{/if}
       {/each}
     </div>
+    <FormActions {map} {sheet} {node} {isBroken} />
   </div>
   {#if hasSource}
     <div class="declaration">
@@ -135,6 +137,7 @@
       {/if}
     </div>
   {/if}
+  <DraftLabel {editing} />
 </div>
 
 <style>
@@ -186,35 +189,16 @@
     font-weight: 400;
   }
   .entries {
-    height: calc(var(--rows) * var(--row));
+    height: calc((var(--rows) + var(--field-panel, 0)) * var(--row));
     overflow: auto;
     scrollbar-width: none;
   }
+  .entry > :global(*) {
+    padding: 0;
+  }
   .entry:hover,
-  .entry:focus,
   .entry.selected {
     background: var(--track);
-  }
-  .field {
-    display: flex;
-    gap: 12px;
-    justify-content: space-between;
-    white-space: nowrap;
-  }
-  .name,
-  .reset {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .member {
-    flex: none;
-    max-width: 48%;
-    margin-right: 6px;
-    overflow: hidden;
-    color: var(--quiet);
-    font-size: 13px;
-    text-overflow: ellipsis;
   }
   .declaration {
     position: relative;
@@ -264,6 +248,7 @@
       padding-inline: 1px;
     }
     .source {
+      padding: 0 6px;
       font-size: 12px;
     }
   }
@@ -283,9 +268,6 @@
     .cells {
       grid-template-columns: 13% minmax(0, 1fr) 9% 9% 14%;
     }
-    .entry > :not(:first-child, :last-child) {
-      font-size: 12px;
-    }
     .labels {
       height: 30px;
       font-size: 12px;
@@ -301,7 +283,7 @@
     }
     .source {
       height: auto;
-      margin: 10px 0 8px;
+      margin: 0 0 8px;
       padding: 4px;
       font-size: 12px;
       line-height: 20px;

@@ -1,5 +1,6 @@
 import { Effect, Fiber } from "effect";
 import { recent, remove } from "#features/documents";
+import { prefer, preference } from "./preferences.ts";
 import { openSession, type Opening, type Session } from "./session.svelte.ts";
 import { remembered } from "./tab.ts";
 
@@ -12,6 +13,8 @@ export class Workbench {
   unread = $state<string>();
   proportional = $state(false);
   isDark = $state(false);
+  /** Whether the buttons work. The page has its first paint before that. */
+  isReady = $state(false);
 
   /** The file that is on its way. Only the last one opens. */
   #opening: Fiber.Fiber<void> | undefined;
@@ -25,7 +28,7 @@ export class Workbench {
     function* (opening: Opening) {
       if (this.session) {
         const { id, edited, access } = this.session.view;
-        const discards = edited && access === "write";
+        const discards = (edited || this.session.hasUnsaved) && access === "write";
         if (discards && !globalThis.confirm("Discard edits?")) return;
         yield* this.session.close;
         if (discards) yield* Effect.ignore(remove(id));
@@ -105,16 +108,27 @@ export class Workbench {
     const theme: Theme = this.isDark ? "light" : "dark";
     this.isDark = !this.isDark;
     const { dataset } = document.documentElement;
-    if (matchMedia("(prefers-color-scheme: dark)").matches === this.isDark) delete dataset.theme;
+    const isSystem = matchMedia("(prefers-color-scheme: dark)").matches === this.isDark;
+    if (isSystem) delete dataset.theme;
     else dataset.theme = theme;
+    prefer("theme", isSystem ? undefined : theme);
   }
 
-  followSystem = () => {
+  toggleFont() {
+    this.proportional = !this.proportional;
+    prefer("font", this.proportional ? "proportional" : undefined);
+  }
+
+  /** Takes up the choices from before a reload, and follows the system where there are none. */
+  attach = () => {
     const system = matchMedia("(prefers-color-scheme: dark)");
     const follow = () => {
-      if (!document.documentElement.dataset.theme) this.isDark = system.matches;
+      const { theme } = document.documentElement.dataset;
+      this.isDark = theme ? theme === "dark" : system.matches;
     };
     follow();
+    this.proportional = preference("font") !== null;
+    this.isReady = true;
     system.addEventListener("change", follow);
     return () => system.removeEventListener("change", follow);
   };

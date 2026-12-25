@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { addressParts, type Sheet } from "#features/compile";
 import { nodesOf, sheetOf } from "../../../tests/support/sheet.ts";
-import { hex, maskOf, resetOf, resetWord } from "./numbers.ts";
+import { hexOf } from "#lib/hex.ts";
+import { maskOf, resetOf, resetWord } from "./numbers.ts";
 
 /**
  * What the map says about each register, as a reader sees it. `systemrdl-compiler` 1.32.2 gave the
@@ -21,7 +22,7 @@ function factsOf(sheet: Sheet) {
           const { bits, software, access, hardware } = field;
           const members = sheet
             .members(node, index)
-            .map((member) => `${member.name}=${hex(member.value)}`);
+            .map((member) => `${member.name}=${hexOf(member.value)}`);
           const facts = [bits, field.name, software, access, hardware, resetOf(field)];
           return [...facts, maskOf(field, width), ...members].join(" ");
         }),
@@ -148,7 +149,7 @@ addrmap top {
 `);
   const facts = nodesOf(sheet).map((node) => {
     const [address, shift] = [sheet.address(node), sheet.addressShift(node)];
-    return [sheet.name(node), hex(address), hex(address + shift), ...sheet.notes(node)];
+    return [sheet.name(node), hexOf(address), hexOf(address + shift), ...sheet.notes(node)];
   });
   expect(facts).toEqual([
     ["outer", "0x100", "0x100"],

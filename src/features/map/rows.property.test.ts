@@ -62,6 +62,15 @@ test("an open element of an array shows its registers, and the others stay toget
   expect(rowsOf(2, 0).of(channel)).toBe(3);
 });
 
+test("a folder has a new heading where the first digits of the address change", async () => {
+  const register = "reg { field {} value[8]; }";
+  const paged = await sheetOf(
+    `addrmap top { ${register} A; ${register} B; ${register} C @ 0x20000; ${register} D; };`,
+  );
+  const rows = new RowList({ sheet: paged, heights, openElement: () => 0, hits: undefined });
+  expect(rows.folders).toEqual([true, false, true, false]);
+});
+
 test("the runs of an array cover each element once", () => {
   return assert(
     property(integer({ min: 1, max: 50 }), nat(), (count, seed) => {
