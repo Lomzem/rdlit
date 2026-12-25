@@ -1,5 +1,12 @@
 import { Layout, movesIn, type ElementOf, type Moves, type Sheet } from "#features/compile";
-import { distanceFor, parseName, parseNumber, placeFor, obstacleIn } from "#features/edit";
+import {
+  distanceFor,
+  parseName,
+  parseNumber,
+  placeFor,
+  conflictIn,
+  obstacleIn,
+} from "#features/edit";
 import { hexOf } from "#lib/hex.ts";
 
 /** New places for registers. The numbers are offsets in their containers. */
@@ -77,7 +84,7 @@ export function planDeletion(
     [...byParent(sheet, all)].flatMap(([parent, own]) => inAllUses(sheet, parent, own).flat()),
   );
   const layout = new Layout(sheet, { gone });
-  const obstacle = obstacleIn(sheet, layout);
+  const obstacle = obstacleIn(sheet, layout) ?? conflictIn(sheet, layout, all);
   if (obstacle !== undefined) return obstacle;
   return {
     also: movesIn(sheet, layout),
@@ -153,7 +160,7 @@ export function planMove(sheet: Sheet, nodes: readonly number[], target: Target)
     sheet,
     [first, ...nodes],
     target,
-    (by) => new Layout(sheet, { offsets: inUses(sheet, offsetsAt(by)) }),
+    (by) => new Layout(sheet, { offsets: inUses(sheet, offsetsAt(by)) }, first),
   );
   if (typeof distance === "string") return distance;
   const stepOf = (node: number) => sheet.registerStep(sheet.parent(node), sheet.width(node));
@@ -197,12 +204,8 @@ export function planMove(sheet: Sheet, nodes: readonly number[], target: Target)
     (node) => layout.address(node, elementOf) + sheet.extent(node) > 1n << 64n,
   );
   if (isTooHigh) return "Max 64 bits";
-  for (const parent of new Set(nodes.map((node) => sheet.parent(node)))) {
-    const [one, other] = layout.clashIn(parent) ?? [];
-    if (one !== undefined && other !== undefined) {
-      return `${sheet.name(one)} overlaps ${sheet.name(other)}`;
-    }
-  }
+  const conflict = conflictIn(sheet, layout, nodes);
+  if (conflict !== undefined) return conflict;
   const also = movesIn(sheet, layout, all);
   const [next] = pushed;
   if (!next) return { offsets, pushed: undefined, count: 0, distance: undefined, also };
@@ -237,6 +240,24 @@ function wholeRange(sheet: Sheet, node: number): Range {
   return { from, to: end > to ? end : to };
 }
 
+/**
+ * The nodes around a new register, and those that have another place in another use of the same
+ * text, for example because of a parameter.
+ */
+function neighborsOf(sheet: Sheet, after: number) {
+  const own = sheet.membersOf(after < 0 ? -1 : sheet.parent(after));
+  const isElsewhere = (node: number, index: number) => {
+    const twin = own[index] ?? -1;
+    if (twin < 0) return true;
+    return sheet.offset(node) !== sheet.offset(twin) || sheet.extent(node) !== sheet.extent(twin);
+  };
+  const others = inAllUses(sheet, after < 0 ? -1 : sheet.parent(after), [after])
+    .flat()
+    .filter((node) => node !== after)
+    .flatMap((node) => sheet.membersOf(sheet.parent(node)).filter(isElsewhere));
+  return [...own, ...others];
+}
+
 /** What the container of a new register asks of it. */
 interface Room {
   /** The container, or -1 for the file. */
@@ -268,44 +289,53 @@ export function placeAfter(sheet: Sheet, node: number) {
   return sheet.isBridge && sheet.parent(place) < 0 ? lastIn(place) : place;
 }
 
-/** The offset after a register, or after the ones that follow it without a gap, if there is room. */
-export function freeOffset(sheet: Sheet, after: number) {
+/**
+ * The offset after a register, or after the ones that follow it without a gap, if there is room. Or
+ * the first one from the start of its container.
+ */
+export function freeOffset(sheet: Sheet, after: number, isFromStart = false) {
   if (after < 0) return 0n;
-  const { parent, bytes, step, end } = roomAt(sheet, after);
+  const { bytes, step, end } = roomAt(sheet, after);
   const aligned = (offset: bigint) => ((offset + step - 1n) / step) * step;
-  const free = sheet
-    .membersOf(parent)
+  const free = neighborsOf(sheet, after)
     .map((node) => wholeRange(sheet, node))
     .toSorted((one, other) => (one.from < other.from ? -1 : 1))
     .reduce(
       (from, range) => (overlaps(range, { from, to: from + bytes }) ? aligned(range.to) : from),
-      aligned(wholeRange(sheet, after).to),
+      isFromStart ? 0n : aligned(wholeRange(sheet, after).to),
     );
   return end !== undefined && free + bytes > end ? undefined : free;
 }
 
 /** The map with a new register at an offset in the container of `after`. */
-function layoutWith(sheet: Sheet, after: number, offset: bigint) {
+function layoutWith(sheet: Sheet, after: number, offset: bigint, only?: number) {
   const { parent, bytes } = roomAt(sheet, after);
   if (parent < 0) return new Layout(sheet, {});
   const { uses } = sheet.sharedBy({ node: after, field: -1 }, "address");
   const ends = new Map(uses.map(({ node }) => [sheet.parent(node), offset + bytes]));
-  return new Layout(sheet, { ends });
+  return new Layout(sheet, { ends }, only);
 }
 
 /** The map with a new register, and its address as the user sees it there. */
 function landingAt(sheet: Sheet, after: number, offset: bigint, elementOf: ElementOf) {
-  const layout = layoutWith(sheet, after, offset);
+  const layout = layoutWith(sheet, after, offset, after);
   const parent = after < 0 ? -1 : sheet.parent(after);
   return { layout, address: layout.start(parent, elementOf) + offset };
 }
 
 /** The first address for a new register, or a short reason if there is none. */
 export function firstAddress(sheet: Sheet, after: number, elementOf: ElementOf): bigint | string {
-  const offset = freeOffset(sheet, after);
-  if (offset === undefined) return `Full · ${sheet.name(sheet.parent(after))}`;
-  const { layout, address } = landingAt(sheet, after, offset, elementOf);
-  return obstacleIn(sheet, layout) ?? address;
+  for (const isFromStart of [false, true]) {
+    const offset = freeOffset(sheet, after, isFromStart);
+    if (offset === undefined) continue;
+    const { address } = landingAt(sheet, after, offset, elementOf);
+    const layout = layoutWith(sheet, after, offset);
+    const obstacle = obstacleIn(sheet, layout);
+    if (obstacle !== undefined) return obstacle;
+    // A larger container can come onto what stands behind it.
+    if (conflictIn(sheet, layout, []) === undefined) return address;
+  }
+  return `Full · ${sheet.name(sheet.parent(after))}`;
 }
 
 export interface NewRegister {
@@ -356,7 +386,8 @@ function offsetFor(sheet: Sheet, after: number, { address, elementOf }: Target):
     .membersOf(parent)
     .find((node) => overlaps(rangeAt(sheet, node, sheet.offset(node)), range));
   if (owner !== undefined) return `In use by ${sheet.name(owner)}`;
-  return obstacleIn(sheet, layoutWith(sheet, after, offset)) ?? offset;
+  const layout = layoutWith(sheet, after, offset);
+  return obstacleIn(sheet, layout) ?? conflictIn(sheet, layout, []) ?? offset;
 }
 
 /** The lowest bit that no field has, or `undefined`. */

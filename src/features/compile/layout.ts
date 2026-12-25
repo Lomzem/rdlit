@@ -41,6 +41,12 @@ export function levelOf(step: bigint) {
   return (step & (step - 1n)) === 0n ? step.toString(2).length - 1 : ODD;
 }
 
+/** A node behind something that the map does not have, or a container with it. */
+interface Unseen {
+  readonly place: "before" | "in";
+  readonly node: number;
+}
+
 /** What an edit does to the nodes directly in containers. The offsets count from the container. */
 export interface Placing {
   /** Without an offset, a node stands behind the one before it. */
@@ -107,20 +113,22 @@ export class Layout {
    * A node whose place or size follows from something that the map does not have. No place in the
    * layout is known then.
    */
-  unseen: number | undefined;
+  unseen: Unseen | undefined;
   /** A memory that is too small for what is in it. */
   overflow: number | undefined;
 
-  constructor(sheet: Sheet, placing: Placing) {
+  /** With a node, the layout has only what counts for the address of that one. */
+  constructor(sheet: Sheet, placing: Placing, only = -1) {
     this.#sheet = sheet;
     this.#placing = placing;
     /** The containers to place, by their depth, because the inner ones have to be ready first. */
     const open = new Map<number, Set<number>>();
+    const until = only < 0 ? sheet.size : this.#endAround(only);
     for (const node of [...(placing.offsets?.keys() ?? []), ...(placing.gone ?? [])]) {
-      added(this.#changed, sheet.parent(node), node);
+      if (node < until) added(this.#changed, sheet.parent(node), node);
     }
     for (const container of [...this.#changed.keys(), ...(placing.ends?.keys() ?? [])]) {
-      added(open, this.#depth(container), container);
+      if (container < until) added(open, this.#depth(container), container);
     }
     for (let depth = Math.max(0, ...open.keys()); depth >= 0; depth -= 1) {
       for (const container of open.get(depth) ?? []) {
@@ -129,6 +137,13 @@ export class Layout {
         added(open, depth - 1, sheet.parent(container));
       }
     }
+  }
+
+  /** The end of the outermost container around a node. What is behind it has no part in its place. */
+  #endAround(node: number) {
+    let outermost = node;
+    while (this.#sheet.parent(outermost) >= 0) outermost = this.#sheet.parent(outermost);
+    return this.#sheet.end(outermost);
   }
 
   #depth(container: number) {
@@ -161,7 +176,7 @@ export class Layout {
       const level = levelOf(distance & -distance);
       let count = 1;
       if (sheet.level(node) > level) {
-        if (sheet.level(node) === UNSEEN) this.unseen ??= node;
+        if (sheet.level(node) === UNSEEN) this.unseen ??= { place: "before", node };
         const start = sheet.endOffset(last) + distance;
         distance = this.#offsetBehind(node, start) - sheet.offset(node);
         last = node;
@@ -194,14 +209,16 @@ export class Layout {
       }
       if (gone?.has(one) !== true) {
         const own = offsets?.has(one) || !sheet.isPlaced(one) ? undefined : sheet.offset(one);
-        if (offsets?.get(one) === undefined && sheet.level(one) === UNSEEN) this.unseen ??= one;
+        if (offsets?.get(one) === undefined && sheet.level(one) === UNSEEN) {
+          this.unseen ??= { place: "before", node: one };
+        }
         const offset = own ?? offsets?.get(one) ?? this.#offsetBehind(one, end);
         const distance = offset - sheet.offset(one);
         if (distance !== 0n) runs.push({ first: one, last: one, count: 1, distance });
         end = offset + this.#extentOf(one).span;
         size = largest(size, end);
       } else if (sheet.level(one) === UNSEEN && sheet.followersOf(one).length > 0) {
-        this.unseen ??= sheet.end(one);
+        this.unseen ??= { place: "before", node: sheet.end(one) };
       }
       ({ node, end } = this.#follow(one, changed[index + 1] ?? stop, end, runs));
       size = largest(size, end);
@@ -209,12 +226,20 @@ export class Layout {
     if (runs.length > 0) this.#runs.set(container, runs);
     if (container >= 0 && isFixed && size > sheet.bytes(container)) this.overflow ??= container;
     if (isFixed) return false;
-    if (sheet.hasUnseenEnd(container)) this.unseen ??= container;
     if (node < stop) size = largest(size, sheet.largestEnd(node, stop));
+    // Something that the map does not have can be the last one now.
+    const hasUnseen =
+      sheet.hasUnseenEnd(container) ||
+      (size < sheet.bytes(container) && this.#hasUnseen(container));
+    if (hasUnseen) this.unseen ??= { place: "in", node: container };
     if (size === sheet.bytes(container)) return false;
     this.#sizes.set(container, size);
     if (sheet.count(container) > 1 && !sheet.isStrided(container)) this.stretched.add(container);
     return true;
+  }
+
+  #hasUnseen(container: number) {
+    return this.#sheet.membersOf(container).some((node) => this.#sheet.level(node) === UNSEEN);
   }
 
   /** What moves, in the order of the text for each container. */
@@ -255,12 +280,42 @@ export class Layout {
   }
 
   /**
+   * The first clash in one of these containers or around a container with another size. An array is
+   * there twice if its elements come onto each other.
+   */
+  clash(containers: Iterable<number>): readonly [node: number, other: number] | undefined {
+    const sheet = this.#sheet;
+    const around = new Set(containers);
+    for (const [node, size] of this.#sizes) {
+      around.add(sheet.parent(node));
+      if (sheet.count(node) === 1 || !sheet.isStrided(node)) continue;
+      const stride = sheet.stride(node);
+      if (size > stride && sheet.bytes(node) <= stride) return [node, node];
+    }
+    for (const container of around) {
+      // The two sides of a bridge have addresses of their own.
+      const found = container < 0 && sheet.isBridge ? undefined : this.clashIn(container);
+      if (found) return found;
+    }
+    return undefined;
+  }
+
+  /** What moves in a container, and what gets another size at its place. */
+  #touchedIn(container: number): readonly Run[] {
+    const runs = this.#runs.get(container) ?? [];
+    const resized = [...(this.#changed.get(container) ?? [])]
+      .filter((node) => this.#sizes.has(node) && !this.#runOf(node))
+      .map((node): Run => ({ first: node, last: node, count: 1, distance: 0n }));
+    return [...runs, ...resized].toSorted((one, other) => one.first - other.first);
+  }
+
+  /**
    * The first node of a container that comes onto another one, and that one. Two that had bytes
    * together before can keep them.
    */
   clashIn(container: number): readonly [node: number, other: number] | undefined {
     const sheet = this.#sheet;
-    const runs = this.#runs.get(container) ?? [];
+    const runs = this.#touchedIn(container);
     const ranges = this.#rangesOf(runs);
     if (ranges.length === 0) return undefined;
     const alone = new Set(ranges.flatMap(({ run, isAlone }) => (isAlone ? [run] : [])));

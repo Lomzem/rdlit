@@ -88,6 +88,7 @@ const shapes = record({
     memories: array(memories, { maxLength: 1 }),
   }),
   order: array(nat(), { minLength: 4, maxLength: 9 }),
+  isTight: constantFrom(false, false, false, true),
   isBridge: constantFrom(...Array.from({ length: 12 }, (_, index) => index === 9)),
 });
 type RandomMap = typeof shapes extends Arbitrary<infer T> ? T : never;
@@ -100,6 +101,8 @@ export interface Change {
 
 interface Next {
   number: number;
+  /** Whether the text gives only little space, so that something larger comes onto the next. */
+  readonly isTight: boolean;
   readonly change: Change | undefined;
 }
 
@@ -107,12 +110,13 @@ function partText(part: Part, name: string, next: Next): string {
   const isChanged = !part.isAbsent && next.change?.node === next.number;
   if (!part.isAbsent) next.number += 1;
   /** Enough for all that stands inside, so that most of the maps have no overlap. */
-  const room = 0x40000 >> (3 * (name.split("_").length - 1));
+  const room = (next.isTight ? 0x100 : 0x40000) >> (3 * (name.split("_").length - 1));
   const start = Number(name.split(/\D/u).at(-1)) * room;
-  const given = part.address === undefined ? undefined : start + part.address * 32;
+  const given =
+    part.address === undefined ? undefined : start + part.address * (next.isTight ? 4 : 32);
   const address = isChanged ? next.change?.to : given;
   // What stands in something absent is no node either.
-  const inner = part.isAbsent ? { number: 0, change: undefined } : next;
+  const inner = part.isAbsent ? { ...next, number: 0, change: undefined } : next;
   const inside = part.inside.map((one, index) => partText(one, `${name}_${index}`, inner));
   const settings =
     part.kind === "reg"
@@ -122,7 +126,7 @@ function partText(part: Part, name: string, next: Next): string {
   const dimensions = part.count > 1 ? `[${part.count}]` : "";
   const place = address === undefined ? "" : ` @ ${address}`;
   const isStrided = part.count > 1 && part.stride !== undefined;
-  const step = (part.kind === "reg" ? 16 : room / 4) * ((part.stride ?? 0) + 1);
+  const step = (part.kind === "reg" ? 16 : Math.max(4, room / 4)) * ((part.stride ?? 0) + 1);
   const stride = isStrided ? ` += ${step}` : "";
   // An address and an alignment exclude each other, and an edit writes none.
   const alignment = place === "" && part.address === undefined ? part.alignment : "";
@@ -132,13 +136,13 @@ function partText(part: Part, name: string, next: Next): string {
 }
 
 /** The parts in the order of the text, each with a name. */
-export function mapText({ mode, all, order, isBridge }: RandomMap, change?: Change) {
+export function mapText({ mode, all, order, isTight, isBridge }: RandomMap, change?: Change) {
   const { registers: lone, files: some, deep, maps: inner, memories: kept } = all;
   const pool = isBridge ? inner : [...lone, ...some, ...deep, ...inner, ...kept];
   const chosen = order
     .map((place) => pool[place % pool.length])
     .filter((part) => part !== undefined);
-  const next = { number: 0, change };
+  const next = { number: 0, isTight, change };
   const inside = chosen.map((part, index) => partText(part, `N${index}`, next)).join("\n");
   return `addrmap top { ${isBridge ? "bridge; " : ""}${mode}\n${inside}\n};`;
 }

@@ -121,6 +121,22 @@ const cases: readonly (readonly [string, string, string, number, string, string]
   ],
   ["a memory", `${MEMORY} ${REG} Z;`, "M.A", 0, "8", "+ B"],
   ["the end of a memory", MEMORY, "M.A", 0, "C", "Outside M"],
+  [
+    "a container that grows onto a register",
+    `regfile { ${REG} A; ${REG} B; } G; ${REG} Z @ 8;`,
+    "G.B",
+    0,
+    "8",
+    "G overlaps Z",
+  ],
+  [
+    "elements that grow onto each other",
+    `regfile { ${REG} A; ${REG} B; } G[4] += 8;`,
+    "G.B",
+    1,
+    "10",
+    "Elements overlap",
+  ],
   ["something absent", `${REG} A; ${ABSENT} ${REG} R;`, "A", 0, "10", "Hidden before R"],
 ];
 

@@ -20,7 +20,7 @@
 
 <!-- A shortened line tells all of it at the pointer. -->
 <span
-  class={["others", { fixed: room !== undefined }]}
+  class={["others", { given: room !== undefined }]}
   style:--full="{full}px"
   title={line === all ? undefined : all}
   bind:clientWidth={width}
@@ -36,7 +36,7 @@
     color: var(--quiet);
     white-space: nowrap;
   }
-  .fixed {
+  .given {
     flex: none;
   }
 </style>

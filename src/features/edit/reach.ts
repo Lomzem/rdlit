@@ -19,7 +19,7 @@ interface Landing {
 /**
  * The place that has a typed address after the edit, or a short reason if none has. The edit can
  * give the containers around it another address or size, so the place is not always the direct one.
- * A larger place always has a larger address.
+ * A larger place has an address that is larger by at least the same distance.
  */
 export function placeFor(
   sheet: Sheet,
@@ -27,31 +27,37 @@ export function placeFor(
   landingAt: (place: bigint) => Landing,
 ): bigint | string {
   let obstacle: string | undefined;
-  const addressAt = (place: bigint) => {
-    const landing = landingAt(place);
+  /** How far each place is behind the typed address. The places are counted in steps. */
+  const known = new Map<bigint, bigint>();
+  const missAt = (count: bigint) => {
+    const old = known.get(count);
+    if (old !== undefined) return old;
+    const landing = landingAt(least + count * step);
     obstacle ??= obstacleIn(sheet, landing.layout);
-    return landing.address;
+    const miss = landing.address - address;
+    known.set(count, miss);
+    return miss;
   };
   const isFit = (direct - least) % step === 0n;
-  if (isFit && direct >= least && addressAt(direct) === address) return direct;
-  const lowest = addressAt(least);
-  if (lowest === address) return least;
-  let next = lowest;
-  if (lowest < address) {
-    let low = 0n;
-    let high = (address - lowest + step - 1n) / step;
-    while (high - low > 1n) {
-      const middle = (low + high) / 2n;
-      if (addressAt(least + middle * step) < address) low = middle;
-      else high = middle;
-    }
-    const place = least + high * step;
-    next = addressAt(place);
-    if (next === address) return place;
+  let guess = direct > least ? (direct - least) / step : 0n;
+  let miss = missAt(guess);
+  // The place is behind `low` and not behind `high`, and the first one is number 0.
+  let [low, high] = [-1n, guess];
+  if (miss < 0n) [low, high] = [guess, guess + (step - 1n - miss) / step];
+  for (let isNear = true; miss !== 0n && high - low > 1n; isNear = !isNear) {
+    // Most of the edits move the containers by the same distance at the next place too.
+    guess = isNear ? guess - miss / step : (low + high) / 2n;
+    if (guess <= low) guess = low + 1n;
+    if (guess >= high) guess = high - 1n;
+    miss = missAt(guess);
+    if (miss < 0n) low = guess;
+    else high = guess;
   }
+  const over = missAt(high);
+  if (over === 0n) return least + high * step;
   if (obstacle !== undefined) return obstacle;
   if (!isFit) return `Align to ${step} bytes`;
-  return `${lowest > address ? "Min" : "Next"} ${addressText(next)}`;
+  return `${high === 0n ? "Min" : "Next"} ${addressText(address + over)}`;
 }
 
 function largest(values: readonly bigint[]) {
@@ -90,7 +96,12 @@ export function distanceFor(
  */
 export function obstacleIn(sheet: Sheet, { unseen, overflow }: Layout) {
   if (overflow !== undefined) return `Outside ${sheet.name(overflow)}`;
-  if (unseen === undefined) return undefined;
-  const isEnd = sheet.hasUnseenEnd(unseen);
-  return `Hidden ${isEnd ? "in" : "before"} ${sheet.name(unseen)}`;
+  return unseen && `Hidden ${unseen.place} ${sheet.name(unseen.node)}`;
+}
+
+/** What comes onto something else beside these nodes or around them. */
+export function conflictIn(sheet: Sheet, layout: Layout, nodes: Iterable<number>) {
+  const [one, other] = layout.clash(Array.from(nodes, (node) => sheet.parent(node))) ?? [];
+  if (one === undefined || other === undefined) return undefined;
+  return one === other ? "Elements overlap" : `${sheet.name(one)} overlaps ${sheet.name(other)}`;
 }

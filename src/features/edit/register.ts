@@ -14,7 +14,7 @@ import {
 } from "#features/compile";
 import { hexOf } from "#lib/hex.ts";
 import { addressText, largest, parseBits, parseName, parseNumber } from "./numbers.ts";
-import { distanceFor, obstacleIn } from "./reach.ts";
+import { distanceFor, conflictIn, obstacleIn } from "./reach.ts";
 
 /** A register as the form shows it. With a draft, it has the values that a commit would give it. */
 export interface Register {
@@ -119,13 +119,12 @@ function placed(sheet: Sheet, register: Register, given: bigint | undefined): Tr
   if (obstacle !== undefined) return unset(register, obstacle);
   const address = layout.address(node, elementOf);
   if (address + sheet.extent(node) > 1n << 64n) return unset(register, "Max 64 bits");
-  const [one, other = -1] = layout.clashIn(sheet.parent(node)) ?? [];
+  const [one] = layout.clashIn(sheet.parent(node)) ?? [];
   if (one === node) {
     return { register, error: "In use", ...(given !== undefined && { takenAddress: address }) };
   }
-  if (one !== undefined) {
-    return unset(register, `${sheet.name(one)} overlaps ${sheet.name(other)}`);
-  }
+  const conflict = conflictIn(sheet, layout, [node]);
+  if (conflict !== undefined) return unset(register, conflict);
   const { label, told } = movesIn(sheet, layout, own);
   const follows = given === undefined ? { follows: layout.offset(node) } : {};
   return {
@@ -152,12 +151,11 @@ function addressTrial(sheet: Sheet, register: Register, text: string): Trial {
   const address = parsed.value;
   if (address === register.address) return { register };
   const offset = sheet.offset(node);
-  const distance = distanceFor(
-    sheet,
-    [node],
-    { address, elementOf },
-    (by) => new Layout(sheet, { offsets: offsetsWith(sheet, node, offset + by) }),
-  );
+  const { uses } = sheet.sharedBy({ node, field: -1 }, "address");
+  const distance = distanceFor(sheet, [node], { address, elementOf }, (by) => {
+    const offsets = new Map(uses.map((use) => [use.node, offset + by]));
+    return new Layout(sheet, { offsets }, node);
+  });
   return typeof distance === "string"
     ? unset(register, distance)
     : placed(sheet, register, offset + distance);

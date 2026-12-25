@@ -40,9 +40,9 @@ test("the page puts each node where the library puts it after an edit", () => {
         return;
       }
       // The library gives no map if two registers overlap.
-      const isClash = layout.clashIn(before.parent(node)) !== undefined;
+      const isClash = layout.clash([before.parent(node)]) !== undefined;
       clashes += Number(isClash);
-      expect(isClash && after !== undefined).toBe(false);
+      expect(isClash || layout.overflow !== undefined).toBe(after === undefined);
       if (!after) return;
       checked += 1;
       moves += layout.runs.reduce((sum, { count }) => sum + count, 0);
@@ -60,7 +60,7 @@ test("the page puts each node where the library puts it after an edit", () => {
     RUNS,
   );
   if (process.env["RUNS"]) console.log({ checked, moves, clashes, unseen });
-  expect(checked).toBeGreaterThan(80);
+  expect(checked).toBeGreaterThan(50);
   expect(moves).toBeGreaterThan(checked / 2);
   if (process.env["RUNS"]) expect(clashes).toBeGreaterThan(0);
   return compared;

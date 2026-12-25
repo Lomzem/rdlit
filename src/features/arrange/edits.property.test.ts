@@ -154,6 +154,35 @@ const cases: readonly (readonly [string, string, string, number, string])[] = [
     0,
     "0x0000_000C",
   ],
+  [
+    "a container before a register with an address",
+    `regfile { ${REG} A; ${REG} B; } G; ${REG} Z @ 8;`,
+    "G.B",
+    0,
+    "Full · G",
+  ],
+  [
+    "room before the register in a full container",
+    `regfile { ${REG} A @ 4; ${REG} B; } G; ${REG} Z @ 0xC;`,
+    "G.B",
+    0,
+    "0x0000_0000",
+  ],
+  [
+    "elements without room",
+    `regfile { regfile { ${REG} A; } G[4] += 4; } H[2] @ 0x40 += 0x10;`,
+    "H.G.A",
+    1,
+    "Full · G",
+  ],
+  [
+    "another use with another width",
+    `regfile f_t #(longint W = 32) { ${REG} A; reg { regwidth = W; field { sw = rw; } f; } B; };
+     f_t P; f_t #(.W(64)) Q @ 0x40;`,
+    "P.B",
+    0,
+    "0x0000_0010",
+  ],
   ["a size with something absent", `regfile { ${REG} A; ${ABSENT} } G;`, "G.A", 0, "Hidden in G"],
 ];
 
