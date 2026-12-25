@@ -45,7 +45,7 @@
     const top =
       ends.slice(0, map.height <= 600 ? 1 : above).findLast((end) => limit - end >= least) ?? 0;
     const bottom = Math.min(limit, top + wanted);
-    return { top, height: (ends.find((end) => end >= bottom) ?? bottom) - top };
+    return { top, height: (ends.find((end) => end >= bottom) ?? map.viewHeight) - top };
   });
 
   /** The register and what differs in it, or the line of a text that belongs to none. */

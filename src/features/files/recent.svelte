@@ -180,7 +180,7 @@
   }
   time {
     grid-row: 2;
-    grid-column: 1;
+    grid-column: 1 / span 2;
     color: var(--quiet);
     font-size: 14px;
   }
