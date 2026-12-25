@@ -199,6 +199,25 @@ test("a save without an answer is known when the disk answers again", async ({ p
   });
 });
 
+test("a slow drive has the time that a large file needs", async ({ page }) => {
+  await page.clock.install();
+  await page.evaluate(async () => {
+    const handle = await rdlit.fileOnDisk("large.rdl", "x".repeat(1024 * 1024));
+    rdlit.gate.slowDisk(2000);
+    globalThis.running = [rdlit.open(handle).then((opened) => (globalThis.shared = opened))];
+  });
+  const isOpen = () => page.evaluate(() => "shared" in globalThis);
+  let seconds = 0;
+  while (!(await isOpen()) && seconds < 30) {
+    await page.clock.fastForward(1000);
+    seconds += 1;
+  }
+  // Opening reads the file twice at most, and no part of it takes 5 seconds.
+  expect(seconds).toBeGreaterThan(5);
+  expect(seconds).toBeLessThan(30);
+  expect(await page.evaluate(() => shared.text().length)).toBe(1024 * 1024);
+});
+
 test("a file that opens for a write after the time limit is let go", async ({ page }) => {
   await page.clock.install();
   await page.evaluate(async () => {

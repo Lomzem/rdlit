@@ -5,6 +5,8 @@ import { tellEveryone } from "./tabs.ts";
 const SUFFIX = ".rdl";
 const TYPES = [{ description: "SystemRDL", accept: { "text/plain": [SUFFIX] } }];
 const BOM = "\uFEFF";
+/** Each part of a file has its own limit, so a slow drive has time for a large file. */
+const PART = 256 * 1024;
 const READ_LIMIT = 5000;
 /** Shorter than the time that another tab waits to take over, because a look holds it up. */
 const LOOK_LIMIT = 3000;
@@ -48,20 +50,34 @@ function attempt<A>(run: () => Promise<A>) {
  * A network drive that went away never answers, and a save waits for it uninterruptibly. The
  * browser cannot cancel the call, so `whenLate` gets an answer that comes after the limit.
  */
-function answered<A>(
-  run: () => Promise<A>,
+function inTime<A>(
+  answer: Promise<A>,
   limit = READ_LIMIT,
   whenLate: (answer: A) => unknown = () => undefined,
 ) {
-  return attempt(() => {
-    const late = Promise.withResolvers<never>();
-    const answer = run();
-    const timer = setTimeout(() => {
-      late.reject(new DOMException("", "TimeoutError"));
-      answer.then(whenLate).catch(() => undefined);
-    }, limit);
-    return Promise.race([answer, late.promise]).finally(() => clearTimeout(timer));
-  });
+  const late = Promise.withResolvers<never>();
+  const timer = setTimeout(() => {
+    late.reject(new DOMException("", "TimeoutError"));
+    answer.then(whenLate).catch(() => undefined);
+  }, limit);
+  return Promise.race([answer, late.promise]).finally(() => clearTimeout(timer));
+}
+
+function answered<A>(run: () => Promise<A>, limit?: number, whenLate?: (answer: A) => unknown) {
+  return attempt(() => inTime(run(), limit, whenLate));
+}
+
+function partsOf({ size }: { readonly size: number }) {
+  return Array.from({ length: Math.ceil(size / PART) }, (_, index) => index * PART);
+}
+
+async function bytesOf(file: File) {
+  const bytes = new Uint8Array(file.size);
+  for (const from of partsOf(file)) {
+    const part = await inTime(file.slice(from, from + PART).arrayBuffer());
+    bytes.set(new Uint8Array(part), from);
+  }
+  return bytes;
 }
 
 function hashOf(bytes: Uint8Array<ArrayBuffer>) {
@@ -76,8 +92,7 @@ export const encode = Effect.fnUntraced(function* (content: string, bom: boolean
   return { bytes, hash: yield* hashOf(bytes) };
 });
 
-const decode = Effect.fnUntraced(function* (buffer: ArrayBuffer) {
-  const bytes = new Uint8Array(buffer);
+const decode = Effect.fnUntraced(function* (bytes: Uint8Array<ArrayBuffer>) {
   const text = yield* Effect.try({
     try: () => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
     catch: () => new FileError({ reason: "not-utf8" }),
@@ -89,7 +104,7 @@ const decode = Effect.fnUntraced(function* (buffer: ArrayBuffer) {
 
 export function readText(file: File) {
   return Effect.flatMap(
-    answered(() => file.arrayBuffer()),
+    attempt(() => bytesOf(file)),
     decode,
   );
 }
@@ -99,17 +114,17 @@ function stampOf({ size, lastModified }: File): Stamp {
 }
 
 async function contentsOf(handle: FileSystemFileHandle) {
-  const file = await handle.getFile();
-  return { buffer: await file.arrayBuffer(), stamp: stampOf(file) };
+  const file = await inTime(handle.getFile());
+  return { bytes: await bytesOf(file), stamp: stampOf(file) };
 }
 
-function found({ buffer, stamp }: Awaited<ReturnType<typeof contentsOf>>) {
-  return Effect.map(decode(buffer), (text): Found => ({ ...text, stamp }));
+function found({ bytes, stamp }: Awaited<ReturnType<typeof contentsOf>>) {
+  return Effect.map(decode(bytes), (text): Found => ({ ...text, stamp }));
 }
 
 export function readHandle(handle: FileSystemFileHandle) {
   return Effect.flatMap(
-    answered(() => contentsOf(handle)),
+    attempt(() => contentsOf(handle)),
     found,
   );
 }
@@ -169,7 +184,10 @@ export const replaceFile = Effect.fnUntraced(function* (
   );
   const abort = Effect.ignore(answered(() => stream.abort()));
   return yield* Effect.gen(function* () {
-    yield* answered(() => stream.write(bytes), WRITE_LIMIT);
+    for (const from of partsOf({ size: bytes.length })) {
+      const part = bytes.subarray(from, from + PART);
+      yield* answered(() => stream.write(part), WRITE_LIMIT);
+    }
     const { size, lastModified } = yield* readStamp(handle);
     if (size !== expected.size || lastModified !== expected.lastModified) {
       yield* abort;
