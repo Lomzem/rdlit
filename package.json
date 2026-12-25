@@ -23,6 +23,7 @@
     "format:check": "oxfmt --check",
     "test:unit": "bun test src scripts tools",
     "test:browser": "playwright test",
+    "build:engine": "bun scripts/build-engine.ts",
     "browser": "playwright install chromium --no-shell",
     "deploy:check": "wrangler deploy --dry-run"
   },
