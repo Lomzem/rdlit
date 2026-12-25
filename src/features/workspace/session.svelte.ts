@@ -1,6 +1,16 @@
 import { Effect, Exit, Scope } from "effect";
-import { startCompiler, type Compiled, type Compiler, type Declaration } from "#features/compile";
-import { openDocument, type Document, type View } from "#features/document";
+import {
+  startCompiler,
+  startPreview,
+  type Compiled,
+  type Compiler,
+  type Declaration,
+  type MapEdit,
+  type Preview,
+  type Span,
+} from "#features/compile";
+import { openDocument, type Change, type Document, type View } from "#features/document";
+import { Editing } from "#features/edit";
 import { MapState, type MapHost, type Place } from "#features/map";
 import type { Caret, Editor } from "#features/source";
 import { Cursor } from "#features/selection";
@@ -33,6 +43,10 @@ interface Before {
   readonly focus: "find" | "map" | "none";
 }
 
+function withChange(text: string, { from, to, insert }: Change) {
+  return text.slice(0, from) + insert + text.slice(to);
+}
+
 /** One open file: its text, its map, and the selection and the errors that both show. */
 export class Session implements MapHost {
   readonly map: MapState;
@@ -40,6 +54,8 @@ export class Session implements MapHost {
   readonly #scope = Effect.runSync(Scope.make());
   readonly #compiler: Compiler;
   readonly #cursor: Cursor;
+  readonly #preview: Preview;
+  readonly editing: Editing;
 
   view = $state.raw<View>({
     name: "",
@@ -47,6 +63,7 @@ export class Session implements MapHost {
     edited: false,
     canUndo: false,
     canRedo: false,
+    undoLabel: undefined,
   });
   #compiled = $state.raw<Compiled>({
     progress: "reading",
@@ -76,6 +93,17 @@ export class Session implements MapHost {
       ),
     );
     this.#cursor = new Cursor(this.document, this.#compiler);
+    this.#preview = Effect.runSync(Scope.provide(startPreview, this.#scope));
+    this.editing = new Editing({
+      sheet: () => this.sheet,
+      selected: () => this.selected,
+      addressOf: (node) => this.map.addressOf(node),
+      declared: (declaration) => this.#compiler.declared(declaration),
+      change: (edits, label, settle) => this.#compiler.change(edits, label, settle),
+      preview: (edits, show) => this.#showPreview(edits, show),
+      focus: (box) => void this.map.focusBox(box),
+      refuse: () => undefined,
+    });
     this.document.subscribe(({ view }) => {
       this.view = view;
       this.#update();
@@ -174,17 +202,45 @@ export class Session implements MapHost {
   );
   readonly notice = $derived(this.problem !== undefined || this.progress === "stopped");
 
-  declaration(node: number) {
+  /** The declaration with the start of its first line, which gives the indentation. */
+  #spanOf(node: number): Span | undefined {
     const span = this.sheet?.typeSpan(node);
-    if (!span) return "";
+    if (!span) return undefined;
     const { compiler, document } = this.#live;
     const from = compiler.toText(span.from) ?? 0;
-    const to = compiler.toText(span.to, -1) ?? from;
-    const lines = document.slice(from, to).replaceAll("\r", "").split("\n");
+    const line = from - document.placeOf(from).column + 1;
+    const isFirst = document.slice(line, from).trim() === "";
+    return { from: isFirst ? line : from, to: compiler.toText(span.to, -1) ?? from };
+  }
+
+  /** The declaration of a register. A draft shows in the one of the open register. */
+  declaration(node: number) {
+    const span = this.#spanOf(node);
+    if (!span) return "";
+    const text = this.#live.document.slice(span.from, span.to);
+    const changes = node === this.selected?.node ? this.editing.changes : [];
+    const lines = changes.reduce(withChange, text).replaceAll("\r", "").split("\n");
     const [, indent = ""] = /^([ \t]*)/u.exec(lines.at(-1) ?? "") ?? [];
     return lines
       .map((line) => (line.startsWith(indent) ? line.slice(indent.length) : line))
-      .join("\n");
+      .join("\n")
+      .trimStart();
+  }
+
+  #showPreview(edits: readonly MapEdit[], show: (changes: readonly Change[]) => void) {
+    const span = this.#spanOf(this.selected?.node ?? -1);
+    if (!span) return;
+    const local = ({ from, to }: Span) => ({ from: from - span.from, to: to - span.from });
+    const placed = edits.map((edit) =>
+      edit.at
+        ? { ...edit, at: { ...edit.at, own: local(edit.at.own), type: local(edit.at.type) } }
+        : edit,
+    );
+    this.#preview({ declaration: this.document.slice(span.from, span.to), edits: placed }, show);
+  }
+
+  undo() {
+    if (!this.editing.cancel() && !this.editing.dropLast()) this.document.undo();
   }
 
   select(declaration: Declaration, open: boolean) {

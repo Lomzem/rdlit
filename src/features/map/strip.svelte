@@ -9,7 +9,7 @@
   let listHeight = $state(0);
   let scrolled = $state(0);
 
-  const fields = $derived(sheet.fields(node));
+  const fields = $derived(map.fieldsOf(node));
   const isOpen = $derived(map.openNode === node);
   const selected = $derived(map.host.selected?.field ?? -1);
   const field = $derived(fields[selected]);

@@ -5,7 +5,7 @@ function shortcuts(session: Session): Readonly<Record<string, () => unknown>> {
   return {
     "mod+e": () => session.toggleSource(),
     "mod+.": () => session.repair(),
-    "mod+z": () => session.document.undo(),
+    "mod+z": () => session.undo(),
     "mod+y": () => session.document.redo(),
     "mod+shift+z": () => session.document.redo(),
     F8: () => session.showNextProblem(),
@@ -43,7 +43,7 @@ export function keysOf(session: Session) {
   return (event: KeyboardEvent) => {
     if (event.defaultPrevented || isIn(event, "[role=menu]")) return;
     const name = nameOf(event);
-    const isNative = isIn(event, "input") && /^mod\+(?:shift\+)?[zy]$/u.test(name);
+    const isNative = isIn(event, "input:not([data-key])") && /^mod\+(?:shift\+)?[zy]$/u.test(name);
     const isText = isIn(event, "input, [aria-label=Source], [aria-label=Declaration]");
     const run = isNative ? undefined : (anywhere[name] ?? (isText ? undefined : onMap[name]));
     if (!run) return;

@@ -19,6 +19,14 @@ export interface View {
   readonly edited: boolean;
   readonly canUndo: boolean;
   readonly canRedo: boolean;
+  /** What `undo` takes back, if that step has a name. */
+  readonly undoLabel: string | undefined;
+}
+
+export interface EditOptions {
+  /** Consecutive edits with the same group are one undo step. */
+  readonly group?: string;
+  readonly label?: string;
 }
 
 /** Both count from 1. */
@@ -40,14 +48,14 @@ export interface Document {
   readonly slice: (from: number, to: number) => string;
   /** Calls `listener` before the call that caused the update returns, in the order of revisions. */
   readonly subscribe: (listener: (update: Update) => void) => () => void;
-  /** Consecutive edits with the same group are one undo step. */
-  readonly edit: (changes: readonly Change[], group?: string) => void;
+  readonly edit: (changes: readonly Change[], options?: EditOptions) => void;
   readonly undo: () => void;
   readonly redo: () => void;
 }
 
 interface Step {
   readonly group: string | undefined;
+  readonly label: string | undefined;
   readonly inverse: ChangeSet;
 }
 
@@ -81,6 +89,7 @@ export function openDocument(name: string, content: string): Document {
     edited: undoSteps.length > 0,
     canUndo: undoSteps.length > 0,
     canRedo: redoSteps.length > 0,
+    undoLabel: undoSteps.at(-1)?.label,
   });
 
   function apply(set: ChangeSet, changes: readonly Change[]) {
@@ -94,7 +103,7 @@ export function openDocument(name: string, content: string): Document {
   function step(from: Step[], to: Step[]) {
     const last = from.pop();
     if (!last) return;
-    to.push({ group: undefined, inverse: last.inverse.invert(text) });
+    to.push({ group: undefined, label: last.label, inverse: last.inverse.invert(text) });
     apply(last.inverse, changesOf(last.inverse));
   }
 
@@ -111,14 +120,14 @@ export function openDocument(name: string, content: string): Document {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    edit: (changes, group) => {
+    edit: (changes, { group, label } = {}) => {
       const set = changeSetOf(changes, text.length);
       if (set.empty) return;
       const inverse = set.invert(text);
       const last = undoSteps.at(-1);
       if (last && group !== undefined && last.group === group && redoSteps.length === 0) {
-        undoSteps[undoSteps.length - 1] = { group, inverse: inverse.compose(last.inverse) };
-      } else undoSteps.push({ group, inverse });
+        undoSteps[undoSteps.length - 1] = { group, label, inverse: inverse.compose(last.inverse) };
+      } else undoSteps.push({ group, label, inverse });
       redoSteps.length = 0;
       apply(set, changes);
     },

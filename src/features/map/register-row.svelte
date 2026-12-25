@@ -1,5 +1,6 @@
 <script lang="ts">
   import { addressParts, type Sheet } from "#features/compile";
+  import { addressText, ValueBox } from "#features/edit";
   import Bars from "./bars.svelte";
   import { markAddress, markText, matchingField } from "./find.ts";
   import type { MapState } from "./map.svelte.ts";
@@ -11,8 +12,10 @@
   let { map, sheet, row }: { map: MapState; sheet: Sheet; row: number } = $props();
 
   const node = $derived(map.rows?.node(row) ?? 0);
-  const fields = $derived(sheet.fields(node));
+  const fields = $derived(map.fieldsOf(node));
   const isOpen = $derived(map.openNode === node);
+  const { editing } = $derived(map.host);
+  const register = $derived(isOpen ? editing.register : undefined);
   const isBroken = $derived(map.host.broken.has(node));
   const isSelected = $derived(map.host.selected?.node === node);
   const isTarget = $derived(map.target === node);
@@ -23,7 +26,11 @@
     shortName(fullName, map.nameWidth - map.frame.nameMargin - depthOf(node) * 19, map.measureName),
   );
   const openName = $derived(
-    balancedName(sheet.name(node), map.nameWidth - map.frame.openMargin, map.measureOpenName),
+    balancedName(
+      register?.name ?? sheet.name(node),
+      map.nameWidth - map.frame.openMargin,
+      map.measureOpenName,
+    ),
   );
   const label = $derived(
     [
@@ -64,8 +71,25 @@
       <button class="fold" aria-label="Collapse register" onclick={() => map.close()}>
         {isBroken ? "!" : "⌄"}
       </button>
-      <span class="name" title={sheet.name(node)}>{openName}</span>
-      <span class="address">{address.join("")}</span>
+      <span class="name">
+        <ValueBox
+          {editing}
+          box={{ field: -1, key: "name" }}
+          value={register?.name ?? sheet.name(node)}
+          short={openName}
+          label="Register name"
+          disabled={isBroken}
+        />
+      </span>
+      <span class="address">
+        <ValueBox
+          {editing}
+          box={{ field: -1, key: "address" }}
+          value={addressText(register?.address ?? map.addressOf(node))}
+          label="Address"
+          disabled={isBroken}
+        />
+      </span>
     </div>
     <button
       class="target"
@@ -202,7 +226,13 @@
     align-items: center;
     padding-right: var(--name-gap);
   }
+  .heading > .name,
+  .heading > .address {
+    --box: 0;
+    height: 32px;
+  }
   .heading .address {
+    --box: 0 0 0 4px;
     font-size: var(--address-size, 13px);
   }
   .heading .name {
@@ -244,6 +274,10 @@
       height: 34px;
       padding-bottom: 8px;
       padding-right: 24px;
+    }
+    .heading > .name,
+    .heading > .address {
+      height: 26px;
     }
   }
 </style>

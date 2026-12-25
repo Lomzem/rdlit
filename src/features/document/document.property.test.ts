@@ -60,7 +60,7 @@ test("undo and redo go through the texts that the steps made, and each update te
             to: Math.min(now.length, from + next.removed),
             insert: next.insert,
           };
-          document.edit([change], next.group);
+          document.edit([change], { group: next.group });
           if (change.from === change.to && change.insert === "") continue;
           const after = applied(now, [change]);
           past = isTyping && next.group ? [...past.slice(0, -1), after] : [...past, after];

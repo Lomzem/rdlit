@@ -111,7 +111,7 @@ export function startEditor(host: HTMLElement, options: EditorOptions): Editor {
     const isUser = !update.transactions.some((entry) => entry.annotation(fromDocument));
     if (update.docChanged && isUser) {
       isOwn = true;
-      document.edit(changesOf(update.changes), stepOf(update));
+      document.edit(changesOf(update.changes), { group: stepOf(update) });
       isOwn = false;
     }
     if (update.docChanged || update.selectionSet) oncaret(caretOf(update.state), isUser);

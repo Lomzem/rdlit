@@ -1,4 +1,10 @@
-import type { Compiler, Declaration, Sheet, Span } from "#features/compile";
+import {
+  moveSpan,
+  type Compiler,
+  type Declaration,
+  type Sheet,
+  type Span,
+} from "#features/compile";
 import type { Change, Document } from "#features/document";
 
 type Positions = Pick<Compiler, "compiled" | "toText" | "toSheet">;
@@ -12,27 +18,10 @@ interface Place {
   readonly field: Span | undefined;
 }
 
-/** Text that takes the place of the start keeps the declaration, unless nothing of it is left. */
-function moved({ from, to }: Span, changes: readonly Change[]): Span | undefined {
-  let place = { from, to };
-  for (const change of changes) {
-    const { from: start, to: end, insert } = change;
-    const isCut = start < place.from && place.from < end;
-    if (isCut || (start === place.from && place.to <= end && start < end)) return undefined;
-    const shift = insert.length - (end - start);
-    const isBefore = start < place.from || (start === place.from && start === end);
-    place = {
-      from: isBefore ? place.from + shift : place.from,
-      to: start < place.to ? Math.max(place.to, end) + shift : place.to,
-    };
-  }
-  return place;
-}
-
 function follow(place: Place | undefined, changes: readonly Change[]): Place | undefined {
-  const node = place && moved(place.node, changes);
+  const node = place && moveSpan(place.node, changes);
   if (!node) return undefined;
-  return { ...place, node, field: place.field && moved(place.field, changes) };
+  return { ...place, node, field: place.field && moveSpan(place.field, changes) };
 }
 
 /**

@@ -5,7 +5,17 @@ import type {
   RegisterMap,
   SourceProvenance,
 } from "@lomzem/rdl";
-import { ACCESSES, BREAK, digitsOf, KINDS, packed, type Access, type Columns } from "./columns.ts";
+import {
+  accessOf,
+  ACCESSES,
+  BREAK,
+  digitsOf,
+  KINDS,
+  packed,
+  SEPARATOR,
+  WRITE_CODES,
+  type Columns,
+} from "./columns.ts";
 
 type Node = Exclude<Instance, { kind: "field" | "signal" }>;
 type Span = readonly [from: number, to: number];
@@ -53,17 +63,6 @@ function groupOf(instance: Instance) {
   return names.join(" / ");
 }
 
-const WRITE_CODES: Readonly<Record<string, string>> = {
-  woclr: "w1c",
-  woset: "w1s",
-  wot: "w1t",
-  wzc: "w0c",
-  wzs: "w0s",
-  wzt: "w0t",
-  wclr: "wc",
-  wset: "ws",
-};
-
 function softwareCode(field: FieldInstance) {
   const code = memberOf(field, "sw") ?? "rw";
   const effect =
@@ -71,11 +70,22 @@ function softwareCode(field: FieldInstance) {
   return (code.includes("w") && effect !== undefined && WRITE_CODES[effect]) || code;
 }
 
-function accessOf(code: string): Access {
-  if (code === "na") return "none";
-  if (code === "r") return "read";
-  if (code === "w1c") return "clear";
-  return code === "w" || code === "w1" ? "write" : "readWrite";
+const NODE_SETTINGS = ["desc", "accesswidth", "shared"];
+const FIELD_SETTINGS = ["desc", "onread", "onwrite", "we", "counter", "intr"];
+
+/** What the form of the properties shows. Most declarations set none of them. */
+function settingsOf(instance: Instance, names: readonly string[]) {
+  const set = names.flatMap((name) => {
+    const property = instance.properties[name];
+    if (property?.state !== "known") return [];
+    if (property.origin === "builtin" || property.origin === "derived") return [];
+    const { value } = property;
+    if (value.kind === "string") return [[name, value.value]];
+    if (value.kind === "boolean") return value.value ? [[name, "true"]] : [];
+    if (value.kind === "enum") return [[name, value.memberName]];
+    return value.kind === "integer" ? [[name, value.value.toString()]] : [[name, "…"]];
+  });
+  return set.flat().join(SEPARATOR);
 }
 
 function spanOf(provenance: SourceProvenance | undefined): Span | undefined {
@@ -131,6 +141,7 @@ class Packer {
     folderId: numbers(),
     flat: numbers(),
     fieldStart: numbers(),
+    nodeSettingsId: numbers(),
     nodeFrom: numbers(),
     nodeTo: numbers(),
     typeFrom: numbers(),
@@ -144,9 +155,12 @@ class Packer {
     softwareId: numbers(),
     hardwareId: numbers(),
     resetId: numbers(),
+    fieldSettingsId: numbers(),
     enumeration: numbers(),
     fieldFrom: numbers(),
     fieldTo: numbers(),
+    fieldTypeFrom: numbers(),
+    fieldTypeTo: numbers(),
   };
   readonly #addresses: bigint[] = [];
   readonly #strides: bigint[] = [];
@@ -188,6 +202,7 @@ class Packer {
     this.#nodes.folderId.push(this.#strings.place(folder));
     this.#nodes.flat.push(Number(flat));
     this.#nodes.fieldStart.push(this.#fields.msb.length);
+    this.#nodes.nodeSettingsId.push(this.#strings.place(settingsOf(node, NODE_SETTINGS)));
     this.#nodes.nodeFrom.push(own[0]);
     this.#nodes.nodeTo.push(own[1]);
     this.#nodes.typeFrom.push(type[0]);
@@ -224,9 +239,12 @@ class Packer {
     this.#fields.softwareId.push(this.#strings.place(software));
     this.#fields.hardwareId.push(this.#strings.place(memberOf(field, "hw") ?? "rw"));
     this.#fields.resetId.push(this.#strings.place(field.reset?.toString() ?? ""));
+    this.#fields.fieldSettingsId.push(this.#strings.place(settingsOf(field, FIELD_SETTINGS)));
     this.#fields.enumeration.push(this.#enumOf(field));
     this.#fields.fieldFrom.push(own[0]);
     this.#fields.fieldTo.push(own[1]);
+    this.#fields.fieldTypeFrom.push(type[0]);
+    this.#fields.fieldTypeTo.push(type[1]);
     this.#declare(own, node, index);
     this.#declare(type, node, index);
   }
@@ -309,6 +327,7 @@ class Packer {
       folderId: Uint32Array.from(nodes.folderId),
       flat: Uint8Array.from(nodes.flat),
       fieldStart: Uint32Array.from(nodes.fieldStart),
+      nodeSettingsId: Uint32Array.from(nodes.nodeSettingsId),
       nodeFrom: Uint32Array.from(nodes.nodeFrom),
       nodeTo: Uint32Array.from(nodes.nodeTo),
       typeFrom: Uint32Array.from(nodes.typeFrom),
@@ -320,9 +339,12 @@ class Packer {
       softwareId: Uint32Array.from(fields.softwareId),
       hardwareId: Uint32Array.from(fields.hardwareId),
       resetId: Uint32Array.from(fields.resetId),
+      fieldSettingsId: Uint32Array.from(fields.fieldSettingsId),
       enumeration: Uint32Array.from(fields.enumeration),
       fieldFrom: Uint32Array.from(fields.fieldFrom),
       fieldTo: Uint32Array.from(fields.fieldTo),
+      fieldTypeFrom: Uint32Array.from(fields.fieldTypeFrom),
+      fieldTypeTo: Uint32Array.from(fields.fieldTypeTo),
       enumStart: Uint32Array.from(this.#enumStart),
       memberNameId: Uint32Array.from(this.#memberNames),
       memberValueId: Uint32Array.from(this.#memberValues),

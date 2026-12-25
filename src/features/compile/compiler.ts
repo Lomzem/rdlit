@@ -1,9 +1,11 @@
 import { Data, Deferred, Duration, Effect, Latch, Queue } from "effect";
 import type { Change, Document, Update } from "#features/document";
 import { Drift } from "./drift.ts";
+import { EditQueue, type Settle } from "./edit-queue.ts";
+import type { Declared, MapEdit } from "./edits.ts";
 import type { Issue } from "./issues.ts";
-import type { Answer, Request } from "./reader.ts";
-import { Sheet } from "./sheet.ts";
+import type { Answer, Reading, Request } from "./reader.ts";
+import { Sheet, type Declaration, type Span } from "./sheet.ts";
 
 /** Each limit that ends doubles the next one, so a slow computer gets its answer in the end. */
 const BASE_LIMIT = Duration.seconds(10);
@@ -35,6 +37,31 @@ export interface Compiler {
   readonly toSheet: (position: number) => number;
   /** From the text of `issues` to the current one. */
   readonly toCurrent: (position: number) => number;
+  /** Where a declaration of `sheet` is in the current text, unless an edit removed it. */
+  readonly declared: (declaration: Declaration) => Declared | undefined;
+  /**
+   * Changes the text as one step of undo, together with its map. The library prepares the edits for
+   * the text of that moment. If the text changes meanwhile, it prepares them again. The function
+   * that it gives back drops the edits, and says whether the text did not have them yet.
+   */
+  readonly change: (edits: readonly MapEdit[], label: string, settle: Settle) => () => boolean;
+}
+
+function limitFor(length: number) {
+  return Duration.sum(BASE_LIMIT, Duration.times(LIMIT_PER_CHARACTER, length));
+}
+
+function declaredIn(sheet: Sheet | undefined, drift: Drift, { node, field }: Declaration) {
+  if (!sheet) return undefined;
+  const spanOf = ({ from, to }: Span): Span | undefined => {
+    const start = drift.toText(from);
+    return start === undefined ? undefined : { from: start, to: drift.toText(to, -1) ?? start };
+  };
+  const isField = field >= 0;
+  const own = spanOf(isField ? sheet.fieldSpan(node, field) : sheet.span(node));
+  const type = spanOf(isField ? sheet.fieldTypeSpan(node, field) : sheet.typeSpan(node));
+  const name = isField ? sheet.field(node, field).name.replace(/\[.*$/u, "") : sheet.name(node);
+  return own && type && { own, type, name };
 }
 
 class WorkerFailed extends Data.TaggedError("WorkerFailed")<{
@@ -76,10 +103,19 @@ const startWorker = Effect.gen(function* () {
   });
 });
 
-function follow(document: Document, listener: (update: Update) => void) {
+function subscribe(document: Document, listener: (update: Update) => void) {
   return Effect.acquireRelease(
     Effect.sync(() => document.subscribe(listener)),
     (unsubscribe) => Effect.sync(unsubscribe),
+  );
+}
+
+/** Runs in the background. After each failure it starts again. */
+function restart(run: Effect.Effect<never, WorkerFailed>, onfail: (failed: WorkerFailed) => void) {
+  return run.pipe(
+    Effect.catch((failed) => Effect.sync(() => onfail(failed))),
+    Effect.forever,
+    Effect.forkScoped,
   );
 }
 
@@ -101,6 +137,7 @@ export const startCompiler = Effect.fnUntraced(function* (
   let patience = 1;
   /** The edits since the last request to the Worker in use, or `undefined` before the first one. */
   let unsent: Change[] | undefined;
+  const queue = new EditQueue();
 
   function show(next: Partial<Compiled>) {
     compiled = { ...compiled, ...next };
@@ -113,21 +150,29 @@ export const startCompiler = Effect.fnUntraced(function* (
     if (compiled.progress !== "reading") show({ progress: "reading" });
   }
 
-  function receive({ columns, issues }: Answer, revision: number, length: number) {
-    failures = 0;
+  const now = () => ({ revision: document.view().revision, length: document.length() });
+
+  function receive({ columns, issues }: Reading, { revision, length }: ReturnType<typeof now>) {
     issueDrift.settle(revision, length);
     if (columns) {
       sheetDrift.settle(revision, length);
       hasMap ||= issues.length === 0;
     }
-    const isNewest = document.view().revision === revision;
-    if (isNewest) work.closeUnsafe();
     show({
-      progress: isNewest ? "ready" : "reading",
+      progress: revision === now().revision ? "ready" : "reading",
       sheet: columns ? new Sheet(columns) : compiled.sheet,
       issues,
       revision,
     });
+  }
+
+  /** The text and its map change together, unless the user dropped the edits. */
+  function changeText(id: number, answer: Reading) {
+    const change = queue.remove(id);
+    if (!change) return;
+    document.edit(answer.changes ?? [], { label: change.label });
+    receive(answer, now());
+    change.settle(undefined);
   }
 
   function refuse({ reason }: WorkerFailed) {
@@ -135,7 +180,8 @@ export const startCompiler = Effect.fnUntraced(function* (
     if (reason === "timeout") patience *= 2;
     if (failures < MOST_FAILURES) return;
     work.closeUnsafe();
-    show({ progress: "stopped" });
+    if (compiled.progress === "reading") show({ progress: "stopped" });
+    queue.refuseAll("Compiler stopped");
   }
 
   const useWorker = Effect.gen(function* () {
@@ -143,30 +189,34 @@ export const startCompiler = Effect.fnUntraced(function* (
     unsent = undefined;
     for (;;) {
       yield* work.await;
-      const { revision } = document.view();
-      const length = document.length();
-      const partial = !hasMap;
-      const request: Request = unsent
-        ? { changes: unsent, partial }
-        : { text: document.text(), partial };
+      const read = now();
+      const change = queue.first;
+      const request: Request = {
+        ...(unsent ? { changes: unsent } : { text: document.text() }),
+        partial: !hasMap,
+        ...(change && { edits: change.pending.edits }),
+      };
       unsent = [];
-      const limit = Duration.sum(BASE_LIMIT, Duration.times(LIMIT_PER_CHARACTER, length));
-      receive(yield* ask(request, Duration.times(limit, patience)), revision, length);
+      const answer = yield* ask(request, Duration.times(limitFor(read.length), patience));
+      failures = 0;
+      // After another edit of the text, the loop prepares the same edits again.
+      const isCurrent = read.revision === now().revision;
+      if ("refused" in answer) {
+        if (change && isCurrent) queue.refuse(change.id, answer.refused);
+      } else if (!change) receive(answer, read);
+      else if (isCurrent) changeText(change.id, answer);
+      if (compiled.progress === "ready" && queue.isEmpty) work.closeUnsafe();
     }
   });
 
-  yield* follow(document, (update) => {
+  yield* subscribe(document, (update) => {
     sheetDrift.add(update);
     issueDrift.add(update);
     unsent?.push(...update.changes);
+    queue.follow(update.changes);
     resume();
   });
-  yield* work.await.pipe(
-    Effect.andThen(Effect.scoped(useWorker)),
-    Effect.catch((failed) => Effect.sync(() => refuse(failed))),
-    Effect.forever,
-    Effect.forkScoped,
-  );
+  yield* restart(Effect.andThen(work.await, Effect.scoped(useWorker)), refuse);
 
   return {
     compiled: () => compiled,
@@ -174,5 +224,12 @@ export const startCompiler = Effect.fnUntraced(function* (
     toText: (position, side) => sheetDrift.toText(position, side),
     toSheet: (position) => sheetDrift.toSheet(position),
     toCurrent: (position) => issueDrift.toText(position) ?? position,
+    declared: (declaration) => declaredIn(compiled.sheet, sheetDrift, declaration),
+    change: (edits, label, settle) => {
+      const id = queue.add({ edits, label, settle });
+      failures = 0;
+      work.openUnsafe();
+      return () => queue.remove(id) !== undefined;
+    },
   } satisfies Compiler;
 });

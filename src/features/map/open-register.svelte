@@ -1,8 +1,12 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import type { Field, Sheet } from "#features/compile";
+  import { DraftLabel } from "#features/edit";
+  import { moveInFields } from "./cells.ts";
+  import FieldRow from "./field-row.svelte";
   import { shownFields } from "./frame.ts";
   import type { MapState } from "./map.svelte.ts";
-  import { bitsOf, resetOf } from "./numbers.ts";
+  import Properties from "./properties.svelte";
   import { wordsOf } from "./strip.ts";
 
   interface Props {
@@ -21,6 +25,7 @@
 
   const shown = $derived(shownFields(fields.length));
   const isLong = $derived(!map.frame.phone && fields.length > shown);
+  const { editing } = $derived(map.host);
   const selected = $derived(map.host.selected?.field ?? -1);
   const extraWords = $derived(wordsOf(sheet.width(node)).length - 1);
   const hasSource = $derived(map.host.source === "closed");
@@ -44,41 +49,40 @@
     if (Math.abs(to.scrollTop - top) > 1) to.scrollTop = top;
   }
 
-  function enumName(index: number) {
-    const reset = fields[index]?.reset;
-    const members = sheet.members(node, index);
-    return members.length === 0 ? "" : (members.find(({ value }) => value === reset)?.name ?? "—");
+  const panel = $derived(map.properties);
+
+  /** Escape gives the box its value back, and then leaves the form. */
+  function leave({ target }: KeyboardEvent) {
+    const isBox = target instanceof HTMLInputElement;
+    if (editing.cancel() && isBox) void tick().then(() => target.select());
+    else void map.focusRegister(node);
   }
 
-  function focusField(index: number) {
-    const cell = document.getElementById(`field-${index}`);
-    cell?.focus({ preventScroll: true });
-    cell?.scrollIntoView({ block: "nearest" });
-  }
-
-  function keydown(event: KeyboardEvent, index: number) {
-    const steps: Readonly<Record<string, number>> = {
-      ArrowDown: index + 1,
-      ArrowUp: index - 1,
-      Home: 0,
-      End: fields.length - 1,
-      Enter: index + 1,
-    };
-    const next = steps[event.key];
-    if (next === undefined) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (next >= 0 && next < fields.length) focusField(next);
-    else if (event.key === "Enter") void map.focusRegister(node);
+  function keydown(event: KeyboardEvent) {
+    const isBox = event.target instanceof HTMLInputElement;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      leave(event);
+    } else if (event.key === "Enter" && !isBox) return;
+    else if (event.key === "Enter" && !editing.commit()) event.preventDefault();
+    else {
+      const moved = moveInFields(event);
+      if (moved) event.preventDefault();
+      if (moved === "end") void map.focusRegister(node);
+    }
   }
 </script>
 
 <div
   class={["form", { broken: isBroken, alone: !hasSource, wide: extraWords > 0 }]}
+  role="presentation"
+  onkeydown={keydown}
   style:--rows={shown + extraWords}
+  style:--field-panel={(panel ?? -1) >= 0 ? map.panelRows : 0}
   style:--height="{map.formHeight}px"
 >
   <div role="table" aria-label="Fields">
+    {#if panel === -1}<Properties {map} {sheet} {node} field={-1} />{/if}
     <div class="cells labels" role="row" style:--extra={extraWords}>
       <span role="columnheader">Bits</span>
       <span role="columnheader">
@@ -95,26 +99,28 @@
     </div>
     <div class="entries" role="rowgroup" bind:this={table} onscroll={() => follow(table, source)}>
       {#each fields as field, index (index)}
-        {const member = $derived(enumName(index))}
         <div
           class={["cells entry", { selected: index === selected }]}
           role="row"
-          id="field-{index}"
-          aria-selected={index === selected}
-          tabindex={index === Math.max(0, selected) ? 0 : -1}
-          onfocus={() => index !== selected && map.host.select({ node, field: index }, true)}
-          onkeydown={(event) => keydown(event, index)}
+          data-row={index}
+          onfocusin={() => index !== selected && map.host.select({ node, field: index }, true)}
         >
-          <span role="cell">{bitsOf(field)}</span>
-          <span class="field" role="cell">
-            <span class="name" title={field.name}>{field.name}</span>
-            {#if member}<span class="member">{member}</span>{/if}
-          </span>
-          <span role="cell">{field.software}</span>
-          <span role="cell">{field.hardware}</span>
-          <span role="cell">{resetOf(field)}</span>
+          <FieldRow
+            {map}
+            {field}
+            {index}
+            members={sheet.members(node, index)}
+            isStop={index === Math.max(0, selected)}
+            disabled={isBroken}
+          />
         </div>
+        {#if panel === index}<Properties {map} {sheet} {node} field={index} />{/if}
       {/each}
+    </div>
+    <div class="actions">
+      <button class={{ on: panel !== undefined }} title="P" onclick={() => map.toggleProperties()}>
+        Properties
+      </button>
     </div>
   </div>
   {#if hasSource}
@@ -132,6 +138,7 @@
       {/if}
     </div>
   {/if}
+  <DraftLabel {editing} />
 </div>
 
 <style>
@@ -183,33 +190,35 @@
     font-weight: 400;
   }
   .entries {
-    height: calc(var(--rows) * var(--row));
+    height: calc((var(--rows) + var(--field-panel, 0)) * var(--row));
     overflow: auto;
     scrollbar-width: none;
   }
+  .entry > :global(*) {
+    padding: 0;
+  }
   .entry:hover,
-  .entry:focus,
   .entry.selected {
     background: var(--track);
   }
-  .field {
+  .actions {
     display: flex;
     gap: 12px;
-    justify-content: space-between;
-    white-space: nowrap;
+    align-items: center;
+    height: var(--row);
+    padding: 0 4px;
+    font-size: 14px;
   }
-  .name {
-    overflow: hidden;
-    text-overflow: ellipsis;
+  .actions button {
+    height: 100%;
   }
-  .member {
-    flex: none;
-    max-width: 48%;
-    margin-right: 6px;
-    overflow: hidden;
-    color: var(--quiet);
-    font-size: 13px;
-    text-overflow: ellipsis;
+  .actions button:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .actions .on,
+  .actions button:focus-visible {
+    color: var(--focus);
   }
   .declaration {
     position: relative;

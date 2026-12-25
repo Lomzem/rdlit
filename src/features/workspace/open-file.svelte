@@ -51,7 +51,7 @@
       aria-label="Undo"
       disabled={!session.view.canUndo}
       onpointerdown={keepFocus}
-      onclick={() => session.document.undo()}
+      onclick={() => session.undo()}
     >
       <svg viewBox="0 0 24 24"><path d="M9 5 3 11l6 6M4 11h10q7 0 7 8" /></svg>
     </button>

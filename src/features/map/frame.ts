@@ -11,6 +11,8 @@ export interface Frame {
   readonly nameSize: number;
   readonly nameMargin: number;
   readonly labelSize: number;
+  /** The type size in the table of fields. */
+  readonly fieldSize: number;
   /** What the chevron, the whole address and the gaps take from the name of an open register. */
   readonly openMargin: number;
 }
@@ -30,6 +32,7 @@ export function frameOf(width: number, height: number, split: boolean): Frame {
       nameSize: 14,
       nameMargin: 64,
       labelSize: 12,
+      fieldSize: 12,
       openMargin: 150,
     };
   }
@@ -43,6 +46,7 @@ export function frameOf(width: number, height: number, split: boolean): Frame {
     nameSize: isNarrow ? 14 : 15,
     nameMargin: split ? 68 : 100,
     labelSize: isNarrow ? 12 : 13,
+    fieldSize: width <= 1160 ? 13 : 14,
     openMargin: split ? 118 : 148,
   };
 }
@@ -55,9 +59,21 @@ export function shownFields(count: number) {
   return Math.max(LEAST_ROWS, Math.min(MOST_ROWS, count));
 }
 
+/** The rows of a form for properties. */
+export const PANEL_ROWS = 3;
+
+interface Form {
+  readonly fields: number;
+  readonly words: number;
+  /** The lines of the declaration. */
+  readonly lines: number;
+  readonly hasPanel: boolean;
+}
+
 /** The height of the open register below its bar. */
-export function formHeight(frame: Frame, fields: number, words: number, lines: number) {
-  if (frame.phone) return 7 + 30 + frame.fieldRow * fields + 10 + lines * 20 + 10;
-  const rows = shownFields(fields) + (words - 1) + 2;
-  return 12 + (frame.stacked ? 2 * rows * frame.fieldRow + 4 : rows * frame.fieldRow);
+export function formHeight(frame: Frame, { fields, words, lines, hasPanel }: Form) {
+  const panel = hasPanel ? PANEL_ROWS * frame.fieldRow : 0;
+  if (frame.phone) return 7 + 30 + frame.fieldRow * fields + panel + 44 + 10 + lines * 20 + 10;
+  const rows = (shownFields(fields) + (words - 1) + 2) * frame.fieldRow;
+  return 12 + rows + panel + (frame.stacked ? rows + 4 : 0);
 }

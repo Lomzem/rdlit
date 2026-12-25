@@ -1,7 +1,9 @@
 import { tick } from "svelte";
 import type { Declaration, Sheet } from "#features/compile";
+import type { Box, Editing } from "#features/edit";
 import { find, queryOf, type Hits } from "./find.ts";
-import { formHeight, frameOf } from "./frame.ts";
+import { focusControl } from "./cells.ts";
+import { formHeight, frameOf, PANEL_ROWS } from "./frame.ts";
 import { loadFonts, measureIn, wrapLines, type Family } from "./measure.ts";
 import { Rows } from "./rows.ts";
 import { wordsOf } from "./strip.ts";
@@ -26,6 +28,8 @@ export interface MapHost {
   readonly closeRegister: () => void;
   /** Whether a notice covers the strip. */
   readonly notice: boolean;
+  /** The values of the open register that the user changes. */
+  readonly editing: Editing;
 }
 
 /** One element of an array of containers, or several closed ones, with its bytes. */
@@ -77,10 +81,17 @@ export class MapState {
     const at = this.#moved?.hits === this.hits ? this.#moved.at : this.hits.best;
     return this.hits.nodes[at] ?? -1;
   });
+  #panel = $state.raw<{ readonly node: number; readonly field: number }>();
+  /** The field with its properties open, -1 for the register, or `undefined`. */
+  readonly properties = $derived.by(() =>
+    this.#panel?.node === this.openNode ? this.#panel.field : undefined,
+  );
+  readonly panelRows = PANEL_ROWS;
   readonly openNode = $derived.by(() => (this.host.open ? (this.host.selected?.node ?? -1) : -1));
 
   readonly measureName = $derived.by(() => this.#measure("label", this.frame.nameSize));
   readonly measureOpenName = $derived.by(() => this.#measure("active", this.frame.nameSize));
+  readonly measureField = $derived.by(() => this.#measure("label", this.frame.fieldSize));
   readonly measureLabel = $derived.by(() => this.#measure("label", this.frame.labelSize));
 
   /** The declaration of the open register. A phone breaks its lines here, so that the height is known. */
@@ -96,7 +107,9 @@ export class MapState {
     if (!sheet || this.openNode < 0) return 0;
     const words = wordsOf(sheet.width(this.openNode)).length;
     const fields = sheet.fieldCount(this.openNode);
-    return formHeight(this.frame, fields, words, this.declaration.length);
+    const lines = this.declaration.length;
+    const hasPanel = this.properties !== undefined;
+    return formHeight(this.frame, { fields, words, lines, hasPanel });
   });
 
   readonly rows = $derived.by(() => {
@@ -148,6 +161,28 @@ export class MapState {
     const sheet = this.host.sheet;
     if (!sheet || node < 0) return "";
     return `${this.#path(sheet.parent(node))}/${sheet.name(node)}`;
+  }
+
+  /** The fields as the form shows them, so a draft shows in the bar too. */
+  fieldsOf(node: number) {
+    const { editing, sheet } = this.host;
+    if (editing.register?.node === node) return editing.register.fields;
+    return sheet?.fields(node) ?? [];
+  }
+
+  showProperties(of: "register" | "field") {
+    const field = of === "register" ? -1 : Math.max(0, this.host.selected?.field ?? 0);
+    this.#panel = { node: this.openNode, field };
+  }
+
+  hideProperties() {
+    this.#panel = undefined;
+    return this.focusSelected();
+  }
+
+  toggleProperties() {
+    if (this.properties === undefined) this.showProperties("field");
+    else this.#panel = undefined;
   }
 
   openElement(node: number) {
@@ -220,7 +255,17 @@ export class MapState {
   async #focus(node: number, field = -1) {
     await tick();
     const id = field < 0 ? `register-${node}` : `field-${field}`;
-    document.getElementById(id)?.focus({ preventScroll: true });
+    const control = document.getElementById(id);
+    if (control instanceof HTMLInputElement) focusControl(control);
+    else control?.focus({ preventScroll: true });
+  }
+
+  /** Puts the focus into a value of the open register. */
+  async focusBox({ field, key }: Box) {
+    await tick();
+    const form = document.querySelector(`[data-node="${this.openNode}"]`);
+    const place = field < 0 ? "" : `[data-row="${field}"] `;
+    focusControl(form?.querySelector<HTMLElement>(`${place}[data-key="${key}"]`));
   }
 
   focusSelected() {

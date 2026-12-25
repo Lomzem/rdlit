@@ -6,6 +6,31 @@ export type Kind = (typeof KINDS)[number];
 export const ACCESSES = ["readWrite", "read", "write", "clear", "none"] as const;
 export type Access = (typeof ACCESSES)[number];
 
+/** The effect of a write as software people write it. The keys are the words of the language. */
+export const WRITE_CODES: Readonly<Record<string, string>> = {
+  woclr: "w1c",
+  woset: "w1s",
+  wot: "w1t",
+  wzc: "w0c",
+  wzs: "w0s",
+  wzt: "w0t",
+  wclr: "wc",
+  wset: "ws",
+};
+
+/** How the bits of a field with this access code look. */
+export function accessOf(code: string): Access {
+  if (code === "na") return "none";
+  if (code === "r") return "read";
+  if (code === "w1c") return "clear";
+  return code === "w" || code === "w1" ? "write" : "readWrite";
+}
+
+/** The value of `sw` below an access code. */
+export function baseCode(code: string) {
+  return Object.values(WRITE_CODES).includes(code) ? "rw" : code;
+}
+
 /**
  * A whole map in a few buffers, so the Worker can transfer it and the page creates objects only for
  * the rows it shows. Nodes are registers and the containers around them, in the order of the text.
@@ -35,6 +60,8 @@ export interface Columns {
   readonly flat: Uint8Array;
   /** The fields of node `n` start at `fieldStart[n]` and end at `fieldStart[n + 1]`. */
   readonly fieldStart: Uint32Array;
+  /** The properties that the text sets: name, value, name, value, with `SEPARATOR` between them. */
+  readonly nodeSettingsId: Uint32Array;
 
   readonly fieldNameId: Uint32Array;
   readonly msb: Uint32Array;
@@ -44,6 +71,7 @@ export interface Columns {
   readonly hardwareId: Uint32Array;
   /** Decimal digits, or empty without a known reset. */
   readonly resetId: Uint32Array;
+  readonly fieldSettingsId: Uint32Array;
   /** The enum of the field plus one, or 0. */
   readonly enumeration: Uint32Array;
   readonly enumStart: Uint32Array;
@@ -64,6 +92,8 @@ export interface Columns {
   readonly typeTo: Uint32Array;
   readonly fieldFrom: Uint32Array;
   readonly fieldTo: Uint32Array;
+  readonly fieldTypeFrom: Uint32Array;
+  readonly fieldTypeTo: Uint32Array;
 
   /**
    * One entry for each register, in the order of the addresses: name, folder, address digits, then
@@ -76,6 +106,7 @@ export interface Columns {
 }
 
 export const BREAK = "\n";
+export const SEPARATOR = "\0";
 
 export function packed(text: string) {
   return text.toLowerCase().replaceAll(/[\s_/]/gu, "");

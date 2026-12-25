@@ -1,0 +1,75 @@
+<script lang="ts">
+  import type { Editing } from "./editing.svelte.ts";
+
+  let { editing }: { editing: Editing } = $props();
+
+  const key = $derived(editing.box?.key);
+  const isNumber = $derived(key === "reset");
+  const isStart = $derived(key === "name" || key === "field" || key === "desc");
+</script>
+
+<div role="alert" class="alert">
+  {#if editing.error !== undefined}
+    <div class={["label wrong", { bits: key === "bits", start: isStart, number: isNumber }]}>
+      {editing.error}
+    </div>
+  {/if}
+</div>
+{#if editing.error === undefined && key === "address" && editing.note !== undefined}
+  <div class="label address">{editing.note}</div>
+{/if}
+
+<style>
+  .alert {
+    display: contents;
+  }
+  .label {
+    position: fixed;
+    right: anchor(right);
+    bottom: calc(anchor(top) + 2px);
+    z-index: 14;
+    width: max-content;
+    max-width: calc(100vw - 16px);
+    padding: 0 5px;
+    border: 1px solid var(--line);
+    background: var(--pad);
+    font-size: 13px;
+    line-height: 19px;
+    overflow-wrap: anywhere;
+    pointer-events: none;
+    position-anchor: --draft;
+    position-try-fallbacks: flip-block;
+  }
+  .wrong {
+    color: var(--bad);
+  }
+  .address {
+    color: var(--quiet);
+    font-family: var(--font-number);
+  }
+  .start {
+    right: auto;
+    left: anchor(left);
+  }
+  .bits {
+    display: grid;
+    inset: anchor(top) auto anchor(bottom) calc(anchor(right) + 2px);
+    align-content: center;
+    max-width: var(--bits-label, 220px);
+    padding: 0 6px;
+    border: 0;
+    background: var(--track);
+    line-height: 15px;
+  }
+  @position-try --to-the-left {
+    right: anchor(right);
+    left: auto;
+  }
+  @media (width < 720px) {
+    .number {
+      right: auto;
+      left: anchor(left);
+      position-try-fallbacks: --to-the-left, flip-block;
+    }
+  }
+</style>

@@ -1,0 +1,138 @@
+<script lang="ts">
+  import type { EnumMember, Field } from "#features/compile";
+  import { ValueBox } from "#features/edit";
+  import AccessSelect from "./access-select.svelte";
+  import type { MapState } from "./map.svelte.ts";
+  import { bitsOf, hex } from "./numbers.ts";
+  import { balancedName } from "./strip.ts";
+
+  interface Props {
+    map: MapState;
+    field: Field;
+    index: number;
+    members: readonly EnumMember[];
+    /** Whether the Tab key stops at this row. */
+    isStop: boolean;
+    disabled: boolean;
+  }
+
+  let { map, field, index, members, isStop, disabled }: Props = $props();
+
+  let nameWidth = $state(0);
+
+  const { editing } = $derived(map.host);
+  const isWrong = $derived(editing.isWrong({ field: index, key: "bits" }));
+  const reset = $derived(field.reset === undefined ? "" : hex(field.reset));
+  const member = $derived(members.find(({ value }) => value === field.reset)?.name ?? "—");
+  const short = $derived(balancedName(field.name, nameWidth - 10, map.measureField));
+</script>
+
+<span role="cell">
+  <ValueBox
+    {editing}
+    box={{ field: index, key: "bits" }}
+    value={bitsOf(field)}
+    label="{field.name} bits"
+    tabindex={-1}
+    {disabled}
+  />
+</span>
+<span class={["field", { covered: isWrong }]} role="cell">
+  <span class="name" bind:clientWidth={nameWidth}>
+    <ValueBox
+      {editing}
+      id="field-{index}"
+      box={{ field: index, key: "field" }}
+      value={field.name}
+      {short}
+      label="{field.name} name"
+      tabindex={isStop ? 0 : -1}
+      {disabled}
+    />
+  </span>
+  {#if members.length > 0}<span class="member">{member}</span>{/if}
+</span>
+<span role="cell">
+  <AccessSelect
+    key="software"
+    value={field.software}
+    codes={["rw", "r", "w", "w1c"]}
+    label="{field.name} SW"
+    tabindex={-1}
+    {disabled}
+    onchange={(code) => editing.set({ field: index, key: "software" }, code)}
+  />
+</span>
+<span role="cell">
+  <AccessSelect
+    key="hardware"
+    value={field.hardware}
+    codes={["r", "rw", "w", "na"]}
+    label="{field.name} HW"
+    tabindex={-1}
+    {disabled}
+    onchange={(code) => editing.set({ field: index, key: "hardware" }, code)}
+  />
+</span>
+<span role="cell">
+  <ValueBox
+    {editing}
+    box={{ field: index, key: "reset" }}
+    value={reset}
+    label="{field.name} reset"
+    placeholder="—"
+    tabindex={-1}
+    {disabled}
+    hasNote
+  />
+</span>
+
+<style>
+  span {
+    --box: 0 4px;
+    min-width: 0;
+    height: 100%;
+  }
+  span[role="cell"]:last-child {
+    --box: 0 7px 0 4px;
+    text-align: right;
+  }
+  .field {
+    display: flex;
+    white-space: nowrap;
+  }
+  .covered {
+    opacity: 0;
+  }
+  .name {
+    flex: 1;
+  }
+  .member {
+    display: grid;
+    flex: none;
+    align-items: center;
+    max-width: 48%;
+    margin-right: 6px;
+    overflow: hidden;
+    color: var(--quiet);
+    font-size: 13px;
+    text-overflow: ellipsis;
+  }
+  @media (width <= 1100px) {
+    span,
+    span[role="cell"]:last-child {
+      --box: 0 1px;
+    }
+    span[role="cell"]:last-child {
+      --box: 0 7px 0 1px;
+    }
+  }
+  @media (width < 720px) {
+    .name {
+      font-size: 12px;
+    }
+    span[role="cell"]:last-child {
+      --box: 0 5px 0 4px;
+    }
+  }
+</style>

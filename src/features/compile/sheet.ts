@@ -1,4 +1,12 @@
-import { ACCESSES, digitsOf, KINDS, type Access, type Columns, type Kind } from "./columns.ts";
+import {
+  ACCESSES,
+  digitsOf,
+  KINDS,
+  SEPARATOR,
+  type Access,
+  type Columns,
+  type Kind,
+} from "./columns.ts";
 
 export interface EnumMember {
   readonly name: string;
@@ -91,6 +99,11 @@ export class Sheet {
     return this.#columns.address[node] ?? 0n;
   }
 
+  /** The address inside the container. */
+  offset(node: number) {
+    return this.address(node) - this.address(this.parent(node));
+  }
+
   /** The digits before the last four. Equal numbers mean equal digits. */
   page(node: number) {
     return this.address(node) >> 16n;
@@ -132,6 +145,18 @@ export class Sheet {
     return Array.from({ length: this.fieldCount(node) }, (_, index) => this.field(node, index));
   }
 
+  /** The properties that the text sets on a register, or on one of its fields. */
+  settings({ node, field }: Declaration): ReadonlyMap<string, string> {
+    const { nodeSettingsId, fieldSettingsId, fieldStart } = this.#columns;
+    const text = this.#string(
+      field < 0 ? nodeSettingsId[node] : fieldSettingsId[(fieldStart[node] ?? 0) + field],
+    );
+    const parts = text === "" ? [] : text.split(SEPARATOR);
+    const settings = new Map<string, string>();
+    for (let at = 0; at < parts.length; at += 2) settings.set(parts[at] ?? "", parts[at + 1] ?? "");
+    return settings;
+  }
+
   members(node: number, index: number): readonly EnumMember[] {
     const { fieldStart, enumeration, enumStart, memberNameId, memberValueId } = this.#columns;
     const place = enumeration[(fieldStart[node] ?? 0) + index] ?? 0;
@@ -159,6 +184,12 @@ export class Sheet {
     const { fieldStart, fieldFrom, fieldTo } = this.#columns;
     const place = (fieldStart[node] ?? 0) + index;
     return { from: fieldFrom[place] ?? 0, to: fieldTo[place] ?? 0 };
+  }
+
+  fieldTypeSpan(node: number, index: number): Span {
+    const { fieldStart, fieldTypeFrom, fieldTypeTo } = this.#columns;
+    const place = (fieldStart[node] ?? 0) + index;
+    return { from: fieldTypeFrom[place] ?? 0, to: fieldTypeTo[place] ?? 0 };
   }
 
   /** All nodes that the same part of the text makes, for example in two uses of one container. */
