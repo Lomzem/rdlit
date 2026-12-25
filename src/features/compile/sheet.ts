@@ -35,6 +35,24 @@ export interface Declaration {
   readonly field: number;
 }
 
+/** What changes together with a value, and the name of the type that holds it. */
+export interface Shared {
+  readonly type: string;
+  readonly uses: readonly Declaration[];
+}
+
+/** They belong to an instance. The other values belong to its type. */
+const OF_INSTANCE = new Set(["name", "address", "bits"]);
+
+function placesOf(column: Uint32Array, place: number) {
+  const start = column[place] ?? 0;
+  const places: number[] = [];
+  for (let at = column.indexOf(start); at >= 0; at = column.indexOf(start, at + 1)) {
+    places.push(at);
+  }
+  return places;
+}
+
 /** The map of one valid text. A node is a number from 0 to `size`, in the order of the text. */
 export class Sheet {
   readonly #columns: Columns;
@@ -97,6 +115,12 @@ export class Sheet {
 
   address(node: number) {
     return this.#columns.address[node] ?? 0n;
+  }
+
+  /** The nodes that start at an address. */
+  atAddress(address: bigint): readonly number[] {
+    const { address: addresses } = this.#columns;
+    return [...addresses.keys()].filter((node) => addresses[node] === address);
   }
 
   /** The address inside the container. */
@@ -194,13 +218,74 @@ export class Sheet {
 
   /** All nodes that the same part of the text makes, for example in two uses of one container. */
   instancesOf(node: number): readonly number[] {
-    const { nodeFrom } = this.#columns;
-    const start = nodeFrom[node] ?? 0;
-    const instances: number[] = [];
-    for (let at = nodeFrom.indexOf(start); at >= 0; at = nodeFrom.indexOf(start, at + 1)) {
-      instances.push(at);
+    return placesOf(this.#columns.nodeFrom, node);
+  }
+
+  #fieldAt(place: number): Declaration {
+    const { fieldStart } = this.#columns;
+    const node = countUpTo(fieldStart, place) - 1;
+    return { node, field: place - (fieldStart[node] ?? 0) };
+  }
+
+  /** The closest type with a name around the text of a node, or around its fields. */
+  #typeAround(node: number) {
+    for (let around = node; around >= 0; around = this.parent(around)) {
+      const name = this.#string(this.#columns.typeNameId[around]);
+      if (name !== "") return name;
     }
-    return instances;
+    return "";
+  }
+
+  /** Where a field has this property if not in its type. */
+  #ownPlace(place: number, property: string) {
+    const names = this.#string(this.#columns.fieldOwnId[place]).split(SEPARATOR);
+    return names.find((name) => name.split("@")[0] === property);
+  }
+
+  /** All that the declaration at a place of the compiled text makes. */
+  usesAt(position: number): readonly Declaration[] {
+    const found = this.declarationAt(position);
+    return found ? this.usesOf(found) : [];
+  }
+
+  /** All that the same part of the text makes, for example in two uses of a type. */
+  usesOf({ node, field }: Declaration): readonly Declaration[] {
+    const { fieldStart, fieldFrom } = this.#columns;
+    if (field < 0) return this.instancesOf(node).map((use) => ({ node: use, field }));
+    const place = (fieldStart[node] ?? 0) + field;
+    return placesOf(fieldFrom, place).map((use) => this.#fieldAt(use));
+  }
+
+  /** Whether the text assigns the property to this field from outside its type. */
+  isOverridden({ node, field }: Declaration, property: string) {
+    const place = (this.#columns.fieldStart[node] ?? 0) + field;
+    return field >= 0 && (this.#ownPlace(place, property)?.includes("@") ?? false);
+  }
+
+  /** What else a change of this value changes. */
+  sharedBy({ node, field }: Declaration, property: string): Shared {
+    const { nodeFrom, typeFrom, typeNameId, fieldFrom, fieldTypeFrom } = this.#columns;
+    if (field < 0) {
+      const isOwn = OF_INSTANCE.has(property) || typeNameId[node] === 0;
+      const uses = placesOf(isOwn ? nodeFrom : typeFrom, node);
+      return {
+        type: this.#typeAround(isOwn ? this.parent(node) : node),
+        uses: uses.map((use) => ({ node: use, field: -1 })),
+      };
+    }
+    const place = (this.#columns.fieldStart[node] ?? 0) + field;
+    const own = this.#ownPlace(place, property);
+    const typeName = this.#string(this.#columns.fieldTypeNameId[place]);
+    if (OF_INSTANCE.has(property) || own !== undefined || typeName === "") {
+      const uses = placesOf(fieldFrom, place).filter(
+        (use) => OF_INSTANCE.has(property) || this.#ownPlace(use, property) === own,
+      );
+      return { type: this.#typeAround(node), uses: uses.map((use) => this.#fieldAt(use)) };
+    }
+    const uses = placesOf(fieldTypeFrom, place).filter(
+      (use) => this.#ownPlace(use, property) === undefined,
+    );
+    return { type: typeName, uses: uses.map((use) => this.#fieldAt(use)) };
   }
 
   /** The smallest declaration around a place in the compiled text. */

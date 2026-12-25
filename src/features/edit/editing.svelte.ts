@@ -104,6 +104,7 @@ export class Editing {
   readonly box = $derived(this.#draft?.box);
   readonly error = $derived(this.#draft?.refusal ?? this.#trial?.error);
   readonly note = $derived(this.#trial?.note);
+  readonly takenAddress = $derived(this.#trial?.takenAddress);
   /** The changes of a draft in the declaration, or none. */
   readonly changes = $derived(
     this.#sent.length > 0 || (this.#draft && !this.error) ? this.#changes : [],

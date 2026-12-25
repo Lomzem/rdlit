@@ -1,0 +1,55 @@
+import { expect, test } from "bun:test";
+import { asyncProperty, assert, integer, nat, uniqueArray } from "fast-check";
+import { nodeNamed, nodesOf, sheetOf } from "../../../tests/support/sheet.ts";
+import { freeAddress, planMove } from "./plan.ts";
+
+const REG = "reg { field { sw = rw; hw = r; } value[8] = 0x5; }";
+
+/** A map with a register at each of these words. */
+function mapOf(words: readonly number[]) {
+  return sheetOf(
+    `addrmap top {\n${words.map((word) => `${REG} R${word} @ ${word * 4};`).join("\n")}\n};`,
+  );
+}
+
+const words = uniqueArray(nat(24), { minLength: 1, maxLength: 12 });
+
+test("moved registers keep their distances, nothing overlaps, and only what is in the way moves", () =>
+  assert(
+    asyncProperty(words, nat(), integer({ min: -24, max: 24 }), async (all, mask, shift) => {
+      const sheet = await mapOf(all);
+      const nodes = nodesOf(sheet);
+      const chosen = nodes.filter(
+        (node) => node === mask % nodes.length || (mask >> node) % 2 === 1,
+      );
+      const distance = BigInt(shift * 4);
+      const plan = planMove(sheet, chosen, distance);
+      if (typeof plan === "string") {
+        expect(chosen.some((node) => sheet.address(node) + distance < 0n)).toBe(true);
+        return;
+      }
+      for (const node of chosen) {
+        expect(plan.offsets.get(node)).toBe(sheet.address(node) + distance);
+      }
+      const after = nodes.map((node) => plan.offsets.get(node) ?? sheet.address(node));
+      expect(new Set(after).size).toBe(nodes.length);
+      const isFree = chosen.every((node) => {
+        const [owner = node] = sheet.atAddress(sheet.address(node) + distance);
+        return chosen.includes(owner);
+      });
+      expect(plan.count === 0).toBe(isFree);
+      expect(plan.offsets.size).toBe(chosen.length + plan.count);
+    }),
+    { numRuns: 60 },
+  ));
+
+test("a move cannot push an array or go below its container", async () => {
+  const sheet = await sheetOf(
+    `addrmap top { ${REG} A @ 0x0; ${REG} B[4] @ 0x10; regfile { ${REG} C; } F @ 0x100; };`,
+  );
+  expect(planMove(sheet, [nodeNamed(sheet, "A")], 0x14n)).toBe("In use by B");
+  expect(planMove(sheet, [nodeNamed(sheet, "A")], 0x2n)).toBe("Align to 4 bytes");
+  expect(planMove(sheet, [nodeNamed(sheet, "C")], -4n)).toBe("Min 0x0000_0100");
+  expect(freeAddress(sheet, nodeNamed(sheet, "A"))).toBe(4n);
+  expect(freeAddress(sheet, nodeNamed(sheet, "B"))).toBe(0x20n);
+});

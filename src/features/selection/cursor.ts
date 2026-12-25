@@ -31,6 +31,8 @@ function follow(place: Place | undefined, changes: readonly Change[]): Place | u
 export class Cursor {
   #place: Place | undefined;
   #kept: Place | undefined;
+  /** The registers that the user chose for one command. */
+  #chosen: readonly Place[] = [];
   readonly #compiler: Positions;
 
   constructor(document: Pick<Document, "subscribe">, compiler: Positions) {
@@ -38,19 +40,38 @@ export class Cursor {
     document.subscribe(({ changes }) => {
       this.#place = follow(this.#place, changes);
       this.#kept = follow(this.#kept, changes);
+      this.#chosen = this.#chosen.flatMap((place) => follow(place, changes) ?? []);
     });
   }
 
   /** The selected register and field in the shown map. */
   get selected(): Declaration | undefined {
     const { sheet } = this.#compiler.compiled();
-    if (!sheet || !this.#place) return undefined;
-    const start = this.#compiler.toSheet(this.#place.node.from);
-    const found = sheet.declarationAt(start);
+    if (!sheet) return undefined;
+    const node = this.#nodeAt(sheet, this.#place);
+    return node === undefined ? undefined : { node, field: this.#fieldOf(sheet, node) };
+  }
+
+  #nodeAt(sheet: Sheet, place: Place | undefined) {
+    if (!place) return undefined;
+    const found = sheet.declarationAt(this.#compiler.toSheet(place.node.from));
     if (!found || !sheet.isRegister(found.node)) return undefined;
-    const instances = sheet.instancesOf(found.node);
-    const node = instances[this.#place.instance] ?? found.node;
-    return { node, field: this.#fieldOf(sheet, node) };
+    return sheet.instancesOf(found.node)[place.instance] ?? found.node;
+  }
+
+  /** The chosen registers in the shown map, from the first one in the text to the last one. */
+  get chosen(): readonly number[] {
+    const { sheet } = this.#compiler.compiled();
+    if (!sheet) return [];
+    const nodes = this.#chosen.flatMap((place) => this.#nodeAt(sheet, place) ?? []);
+    return [...new Set(nodes)].toSorted((one, other) => one - other);
+  }
+
+  choose(nodes: readonly number[]) {
+    const { sheet } = this.#compiler.compiled();
+    this.#chosen = sheet
+      ? nodes.flatMap((node) => this.#placeOf(sheet, { node, field: -1 }) ?? [])
+      : [];
   }
 
   #fieldOf(sheet: Sheet, node: number) {
@@ -67,16 +88,21 @@ export class Cursor {
     return { from: start, to: Math.max(start, this.#compiler.toText(to, -1) ?? start) };
   }
 
+  #placeOf(sheet: Sheet, { node, field }: Declaration): Place | undefined {
+    const place = this.#inText(sheet.span(node));
+    return (
+      place && {
+        node: place,
+        instance: sheet.instancesOf(node).indexOf(node),
+        field: field < 0 ? undefined : this.#inText(sheet.fieldSpan(node, field)),
+      }
+    );
+  }
+
   /** Selects in the map. */
-  select({ node, field }: Declaration) {
+  select(declaration: Declaration) {
     const { sheet } = this.#compiler.compiled();
-    const place = sheet && this.#inText(sheet.span(node));
-    if (!place) return;
-    this.#place = {
-      node: place,
-      instance: sheet.instancesOf(node).indexOf(node),
-      field: field < 0 ? undefined : this.#inText(sheet.fieldSpan(node, field)),
-    };
+    this.#place = (sheet && this.#placeOf(sheet, declaration)) ?? this.#place;
   }
 
   /** Selects the register around a place in the text. Without one there, the selection stays. */

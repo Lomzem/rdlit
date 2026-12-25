@@ -34,6 +34,8 @@ export interface Trial {
   readonly error?: string;
   /** What the value is in another notation. */
   readonly note?: string;
+  /** The address if something else has it. */
+  readonly takenAddress?: bigint;
   /** Nothing if the text means the value that is there. */
   readonly assignment?: Assignment;
   readonly register: Register;
@@ -90,7 +92,7 @@ function addressTrial(sheet: Sheet, register: Register, text: string): Trial {
   if (absolute + extentOf(sheet, node) > 1n << 64n) return unset(register, "Max 64 bits");
   const note = addressText(address);
   const owner = ownerOf(sheet, node, absolute);
-  if (owner !== undefined) return unset(register, "In use");
+  if (owner !== undefined) return { register, error: "In use", takenAddress: address };
   return { register: { ...register, address }, note, assignment: { kind: "offset", offset } };
 }
 

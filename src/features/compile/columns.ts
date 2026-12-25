@@ -62,6 +62,8 @@ export interface Columns {
   readonly fieldStart: Uint32Array;
   /** The properties that the text sets: name, value, name, value, with `SEPARATOR` between them. */
   readonly nodeSettingsId: Uint32Array;
+  /** The name of a type that stands alone. Empty for an inline one. */
+  readonly typeNameId: Uint32Array;
 
   readonly fieldNameId: Uint32Array;
   readonly msb: Uint32Array;
@@ -72,6 +74,12 @@ export interface Columns {
   /** Decimal digits, or empty without a known reset. */
   readonly resetId: Uint32Array;
   readonly fieldSettingsId: Uint32Array;
+  readonly fieldTypeNameId: Uint32Array;
+  /**
+   * The properties that are not in the type: `reset` for a value at the instance, and `reset@120` for
+   * an assignment to it that starts at this place of the text. `SEPARATOR` stands between them.
+   */
+  readonly fieldOwnId: Uint32Array;
   /** The enum of the field plus one, or 0. */
   readonly enumeration: Uint32Array;
   readonly enumStart: Uint32Array;

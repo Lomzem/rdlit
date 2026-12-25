@@ -1,0 +1,236 @@
+import type { Sheet } from "#features/compile";
+import { addressText, hexOf, parseName, parseNumber, type Parsed } from "#features/edit";
+
+/** New places for registers. The numbers are offsets in their containers. */
+export interface Plan {
+  readonly offsets: ReadonlyMap<number, bigint>;
+  /** The first register that has to leave its place, with its old and its new address. */
+  readonly pushed:
+    | { readonly node: number; readonly from: bigint; readonly to: bigint }
+    | undefined;
+  readonly count: number;
+  readonly step: bigint;
+}
+
+interface Range {
+  readonly from: bigint;
+  readonly to: bigint;
+}
+
+function bytesOf(sheet: Sheet, node: number) {
+  return BigInt(Math.max(8, sheet.width(node)) / 8);
+}
+
+function rangeAt(sheet: Sheet, node: number, from: bigint): Range {
+  return { from, to: from + sheet.stride(node) * BigInt(sheet.count(node)) };
+}
+
+function overlaps(one: Range, other: Range) {
+  return one.from < other.to && other.from < one.to;
+}
+
+/** The nodes directly in a container, or at the top for -1. */
+export function membersOf(sheet: Sheet, parent: number) {
+  const members: number[] = [];
+  const end = parent < 0 ? sheet.size : sheet.end(parent);
+  for (let node = parent + 1; node < end; node = sheet.end(node)) members.push(node);
+  return members;
+}
+
+/** Ranges that do not overlap, in the order of their addresses. */
+class Taken {
+  readonly #ranges: Range[];
+
+  constructor(ranges: readonly Range[]) {
+    this.#ranges = ranges.toSorted((one, other) => (one.from < other.from ? -1 : 1));
+  }
+
+  #after(address: bigint) {
+    let [low, high] = [0, this.#ranges.length];
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if ((this.#ranges[middle]?.from ?? 0n) < address) low = middle + 1;
+      else high = middle;
+    }
+    return low;
+  }
+
+  has(range: Range) {
+    const last = this.#ranges[this.#after(range.to) - 1];
+    return last !== undefined && overlaps(last, range);
+  }
+
+  add(range: Range) {
+    this.#ranges.splice(this.#after(range.from), 0, range);
+  }
+}
+
+/**
+ * Moves registers by the same distance. A register at one of the new places goes up in steps to the
+ * next free one, and pushes the ones there. Gives a short reason if that is not possible.
+ */
+export function planMove(sheet: Sheet, nodes: readonly number[], distance: bigint): Plan | string {
+  const moved = new Set(nodes);
+  const step = nodes.reduce((most, node) => {
+    const bytes = bytesOf(sheet, node);
+    return bytes > most ? bytes : most;
+  }, 1n);
+  const offsets = new Map<number, bigint>();
+  let pushed: Plan["pushed"];
+  let count = 0;
+
+  for (const parent of new Set(nodes.map((node) => sheet.parent(node)))) {
+    const base = sheet.address(parent);
+    const own = nodes.filter((node) => sheet.parent(node) === parent);
+    for (const node of own) {
+      const address = sheet.address(node) + distance;
+      if (address % bytesOf(sheet, node) !== 0n) return `Align to ${bytesOf(sheet, node)} bytes`;
+      if (address < base) return `Min ${addressText(base)}`;
+      offsets.set(node, address - base);
+    }
+    const taken = new Taken(
+      own.map((node) => rangeAt(sheet, node, sheet.address(node) + distance)),
+    );
+    const others = membersOf(sheet, parent)
+      .filter((node) => !moved.has(node))
+      .toSorted((one, other) => (sheet.address(one) < sheet.address(other) ? -1 : 1));
+    for (const node of others) {
+      const from = sheet.address(node);
+      const range = rangeAt(sheet, node, from);
+      if (!taken.has(range)) continue;
+      if (!sheet.isRegister(node) || sheet.count(node) > 1 || bytesOf(sheet, node) > step) {
+        return `In use by ${sheet.name(node)}`;
+      }
+      let to = from + step;
+      while (taken.has(rangeAt(sheet, node, to))) to += step;
+      taken.add(rangeAt(sheet, node, to));
+      offsets.set(node, to - base);
+      pushed ??= { node, from, to };
+      count += 1;
+    }
+  }
+  const isTooHigh = [...offsets].some(
+    ([node, offset]) =>
+      rangeAt(sheet, node, sheet.address(sheet.parent(node)) + offset).to > 1n << 64n,
+  );
+  return isTooHigh ? "Max 64 bits" : { offsets, pushed, count, step };
+}
+
+/** The address after a register, or after the ones that follow it without a gap. */
+export function freeAddress(sheet: Sheet, after: number) {
+  if (after < 0) return 0n;
+  const taken = new Taken(
+    membersOf(sheet, sheet.parent(after)).map((node) => rangeAt(sheet, node, sheet.address(node))),
+  );
+  let address = rangeAt(sheet, after, sheet.address(after)).to;
+  address += (4n - (address % 4n)) % 4n;
+  while (taken.has({ from: address, to: address + 4n })) address += 4n;
+  return address;
+}
+
+export interface NewRegister {
+  readonly name: string;
+  readonly address: bigint;
+}
+
+/** Reads a new register for the container of `after`, or finds the box with a wrong value. */
+export function parseRegister(
+  sheet: Sheet,
+  after: number,
+  typed: { readonly name: string; readonly address: string },
+): NewRegister | { readonly wrong: "name" | "address"; readonly error: string } {
+  const parent = after < 0 ? -1 : sheet.parent(after);
+  const members = membersOf(sheet, parent);
+  const name = parseName(typed.name);
+  if ("error" in name) return { wrong: "name", error: name.error };
+  if (members.some((node) => sheet.name(node) === name.value)) {
+    return { wrong: "name", error: "Name in use" };
+  }
+  const address = placeFor(sheet, parent, members, parseNumber(typed.address, "hex"));
+  if ("error" in address) return { wrong: "address", error: address.error };
+  return { name: name.value, address: address.value };
+}
+
+function placeFor(
+  sheet: Sheet,
+  parent: number,
+  members: readonly number[],
+  address: Parsed<bigint>,
+): Parsed<bigint> {
+  if ("error" in address) return address;
+  const from = address.value;
+  if (from % 4n !== 0n) return { error: "Align to 4 bytes" };
+  if (from < sheet.address(parent)) return { error: `Min ${addressText(sheet.address(parent))}` };
+  if (from + 4n > 1n << 64n) return { error: "Max 64 bits" };
+  const owner = members.find((node) =>
+    overlaps(rangeAt(sheet, node, sheet.address(node)), { from, to: from + 4n }),
+  );
+  return owner === undefined ? address : { error: `In use by ${sheet.name(owner)}` };
+}
+
+/** The lowest bit that no field has, or `undefined`. */
+export function freeBit(sheet: Sheet, node: number) {
+  const fields = sheet.fields(node);
+  const bits = Array.from({ length: sheet.width(node) }, (_, bit) => bit);
+  return bits.find((bit) => fields.every(({ msb, lsb }) => bit < lsb || msb < bit));
+}
+
+/** A folder as the destination of a move. */
+export interface Destination {
+  readonly path: string;
+  readonly from: bigint;
+  /** The last byte. */
+  readonly to: bigint;
+  /** The first free bytes after its first register. Without an end, all that follow are free. */
+  readonly free: { readonly from: bigint; readonly to: bigint | undefined };
+  /** Some of its registers, in the order of the addresses. */
+  readonly sample: readonly number[];
+}
+
+const MOST_SAMPLES = 7;
+
+/** The folders in the order of the map, without the one that has all chosen registers already. */
+export function destinationsOf(sheet: Sheet, chosen: readonly number[]): readonly Destination[] {
+  const folders = new Map<string, number[]>();
+  for (let node = 0; node < sheet.size; node += 1) {
+    if (!sheet.isRegister(node)) continue;
+    const path = sheet.folder(node);
+    const known = folders.get(path);
+    if (known) known.push(node);
+    else folders.set(path, [node]);
+  }
+  const [source, ...others] = new Set(chosen.map((node) => sheet.folder(node)));
+  if (source !== undefined && others.length === 0) folders.delete(source);
+  return [...folders].map(([path, members]) => destinationOf(sheet, path, members));
+}
+
+function destinationOf(sheet: Sheet, path: string, members: readonly number[]): Destination {
+  const ranges = members
+    .map((node) => ({ node, ...rangeAt(sheet, node, sheet.address(node)) }))
+    .toSorted((one, other) => (one.from < other.from ? -1 : 1));
+  const from = ranges[0]?.from ?? 0n;
+  let free = from;
+  let next: bigint | undefined;
+  let to = from;
+  for (const range of ranges) {
+    if (next === undefined && range.from > free) next = range.from;
+    if (next === undefined && range.to > free) free = range.to;
+    if (range.to > to) to = range.to;
+  }
+  const count = Math.min(MOST_SAMPLES, ranges.length);
+  const sample = Array.from(
+    { length: count },
+    (_, index) => ranges[Math.floor((index * ranges.length) / count)]?.node ?? 0,
+  );
+  return {
+    path,
+    from,
+    to: to - 1n,
+    free: { from: free, to: next === undefined ? undefined : next - 1n },
+    sample,
+  };
+}
+
+export function stepText(step: bigint) {
+  return `+${hexOf(step)}`;
+}

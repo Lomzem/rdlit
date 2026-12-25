@@ -103,6 +103,25 @@ function declarationOf({ source, definition }: Instance): { own: Span; type: Spa
   return { own: contains(type, instance) ? type : instance, type };
 }
 
+const EDITED = [...new Set(["reset", "sw", "hw", ...FIELD_SETTINGS])];
+
+/** What a field has beside its type: the reset at the instance, or an assignment to it. */
+function ownOf(field: FieldInstance, { own, type }: { own: Span; type: Span }) {
+  const names = EDITED.flatMap((name) => {
+    const property = field.properties[name];
+    const span = property?.state === "known" && spanOf(property.provenance);
+    if (!span) return [];
+    if (property.origin === "dynamic") return [`${name}@${span[0]}`];
+    return contains(own, span) && !contains(type, span) ? [name] : [];
+  });
+  return names.join(SEPARATOR);
+}
+
+/** The library gives a type without a name the name of its instance. */
+function namedType({ name, typeName = "" }: Instance) {
+  return typeName === name ? "" : typeName;
+}
+
 function isNode(instance: Instance): instance is Node {
   return instance.kind !== "field" && instance.kind !== "signal";
 }
@@ -142,6 +161,7 @@ class Packer {
     flat: numbers(),
     fieldStart: numbers(),
     nodeSettingsId: numbers(),
+    typeNameId: numbers(),
     nodeFrom: numbers(),
     nodeTo: numbers(),
     typeFrom: numbers(),
@@ -156,6 +176,8 @@ class Packer {
     hardwareId: numbers(),
     resetId: numbers(),
     fieldSettingsId: numbers(),
+    fieldTypeNameId: numbers(),
+    fieldOwnId: numbers(),
     enumeration: numbers(),
     fieldFrom: numbers(),
     fieldTo: numbers(),
@@ -203,6 +225,7 @@ class Packer {
     this.#nodes.flat.push(Number(flat));
     this.#nodes.fieldStart.push(this.#fields.msb.length);
     this.#nodes.nodeSettingsId.push(this.#strings.place(settingsOf(node, NODE_SETTINGS)));
+    this.#nodes.typeNameId.push(this.#strings.place(namedType(node)));
     this.#nodes.nodeFrom.push(own[0]);
     this.#nodes.nodeTo.push(own[1]);
     this.#nodes.typeFrom.push(type[0]);
@@ -231,7 +254,8 @@ class Packer {
   #addField(field: FieldInstance, node: number) {
     const index = this.#fields.msb.length;
     const software = softwareCode(field);
-    const { own, type } = declarationOf(field);
+    const declaration = declarationOf(field);
+    const { own, type } = declaration;
     this.#fields.fieldNameId.push(this.#strings.place(field.name + dimensionsOf(field)));
     this.#fields.msb.push(field.msb);
     this.#fields.lsb.push(field.lsb);
@@ -240,6 +264,8 @@ class Packer {
     this.#fields.hardwareId.push(this.#strings.place(memberOf(field, "hw") ?? "rw"));
     this.#fields.resetId.push(this.#strings.place(field.reset?.toString() ?? ""));
     this.#fields.fieldSettingsId.push(this.#strings.place(settingsOf(field, FIELD_SETTINGS)));
+    this.#fields.fieldTypeNameId.push(this.#strings.place(namedType(field)));
+    this.#fields.fieldOwnId.push(this.#strings.place(ownOf(field, declaration)));
     this.#fields.enumeration.push(this.#enumOf(field));
     this.#fields.fieldFrom.push(own[0]);
     this.#fields.fieldTo.push(own[1]);
@@ -328,6 +354,7 @@ class Packer {
       flat: Uint8Array.from(nodes.flat),
       fieldStart: Uint32Array.from(nodes.fieldStart),
       nodeSettingsId: Uint32Array.from(nodes.nodeSettingsId),
+      typeNameId: Uint32Array.from(nodes.typeNameId),
       nodeFrom: Uint32Array.from(nodes.nodeFrom),
       nodeTo: Uint32Array.from(nodes.nodeTo),
       typeFrom: Uint32Array.from(nodes.typeFrom),
@@ -340,6 +367,8 @@ class Packer {
       hardwareId: Uint32Array.from(fields.hardwareId),
       resetId: Uint32Array.from(fields.resetId),
       fieldSettingsId: Uint32Array.from(fields.fieldSettingsId),
+      fieldTypeNameId: Uint32Array.from(fields.fieldTypeNameId),
+      fieldOwnId: Uint32Array.from(fields.fieldOwnId),
       enumeration: Uint32Array.from(fields.enumeration),
       fieldFrom: Uint32Array.from(fields.fieldFrom),
       fieldTo: Uint32Array.from(fields.fieldTo),

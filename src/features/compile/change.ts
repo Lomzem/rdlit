@@ -5,6 +5,7 @@ import { commandsOf, type MapEdit } from "./edits.ts";
 import { pack } from "./pack.ts";
 import { Sheet } from "./sheet.ts";
 import { moveSpan } from "./spans.ts";
+import { strayOf } from "./strays.ts";
 
 export interface Prepared {
   readonly project: Project;
@@ -27,7 +28,7 @@ function hasEffect(edit: MapEdit, sheet: Sheet, changes: readonly Change[]) {
   if (edit.kind === "delete" || edit.kind === "addField" || edit.kind === "addRegister")
     return true;
   const own = moveSpan(edit.at.own, changes);
-  const found = own && sheet.declarationAt(own.from);
+  const found = own && sheet.usesAt(own.from)[edit.at.instance];
   if (!found) return false;
   const { node, field: index } = found;
   const field = index < 0 ? undefined : sheet.field(node, index);
@@ -87,6 +88,8 @@ export function change(project: Project, edits: readonly MapEdit[]): Prepared | 
   if (analysis.status === "failed") {
     return { project: applied.value, analysis, changes, columns: undefined };
   }
+  const stray = before.value.status !== "failed" && strayOf(before.value.map, analysis.map, edits);
+  if (stray) return `Also moves ${stray}`;
   const columns = pack(analysis.map);
   const sheet = new Sheet(columns);
   if (!edits.every((edit) => hasEffect(edit, sheet, changes))) return "Set elsewhere";
