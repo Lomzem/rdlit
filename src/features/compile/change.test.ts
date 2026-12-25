@@ -382,6 +382,18 @@ test("another access takes the properties of the one before with it", () => {
   expect(software("w1crc", "r")).toBe(fieldWith(" sw = r; hw = r; rclr; ").replace(" rclr;", ""));
 });
 
+test("two properties in an empty body leave no line with only blanks", () => {
+  const text = "addrmap top {\n  reg {\n    field {} A[0:0] = 0;\n  } R;\n};\n";
+  const wanted: Wanted = { kind: "software", from: "rw", to: "w1crc" };
+  const changed = edit(text, "R.A", wanted);
+  expect(changed).toContain("onwrite = woclr;\n");
+  expect(changed).toContain("onread = rclr;\n");
+  expect(changed).not.toMatch(/[ \t]\r?\n/u);
+  // A text of the user keeps all of its lines.
+  const note: Wanted = { kind: "property", property: "desc", value: { text: "a\n  \nb" } };
+  expect(edit(text, "R", note)).toContain('"a\n  \nb"');
+});
+
 test("a reset beside the bits cannot go, and the reason does not deny that it is there", () => {
   const text = `addrmap top { reg { ${FIELD} A[8] = 0x5; } R; };`;
   expect(edit(text, "R.A", { kind: "reset", value: undefined })).toBe("Cannot be removed");
@@ -420,4 +432,79 @@ test("what the library has against an edit comes in the words of the page", () =
   expect(edit(ranges.replace("reset = 0; }", "reset = 0; intr; }"), "R.A", counted)).toBe(
     "counter excludes intr",
   );
+});
+
+/** Two registers of one type, with assignments to the second one. */
+function twoOf(properties: string, ...assignments: readonly string[]) {
+  const lines = assignments.map((one) => `  ${one}\n`).join("");
+  return `addrmap top {
+  reg r_t {
+    field {${properties}} EN[0:0] = 1;
+  };
+  r_t A @ 0x0;
+  r_t B @ 0x4;
+${lines}};
+`;
+}
+
+const BASE = " sw = rw; hw = r; ";
+
+test.each<[string, string, string, string, string]>([
+  [
+    "goes beside an access from outside",
+    "r",
+    "w1c",
+    twoOf(BASE, "B.EN->sw = r;"),
+    twoOf(BASE, "B.EN->sw = rw;", "B.EN->onwrite = woclr;"),
+  ],
+  [
+    "wins there over the one in the type",
+    "w1c",
+    "w1s",
+    twoOf(`${BASE}woclr; `, "B.EN->sw = rw;"),
+    twoOf(`${BASE}woclr; `, "B.EN->sw = rw;", "B.EN->onwrite = woset;"),
+  ],
+  [
+    "takes the place of another form of it from outside",
+    "w1c",
+    "w1s",
+    twoOf(BASE, "B.EN->woclr = true;"),
+    twoOf(BASE, "B.EN->onwrite = woset;"),
+  ],
+])("an effect %s", (_name, from, to, before, after) => {
+  expect(edit(before, "B.EN", { kind: "software", from, to })).toBe(after);
+});
+
+test("an effect inside a type reaches the same field in each use of the type", () => {
+  const text = `reg r_t { field {${BASE}} EN[0:0]; };
+regfile pair_t { r_t A; r_t B; B.EN->sw = rw; };
+addrmap top { pair_t X; pair_t Y; };
+`;
+  const { columns } = startReader().read({
+    text: edit(text, "Y.B.EN", { kind: "software", from: "rw", to: "w1c" }),
+    partial: false,
+  });
+  const sheet = columns && new Sheet(columns);
+  const codes = ["X.A", "X.B", "Y.A", "Y.B"].map(
+    (path) => sheet?.field(find(sheet, path).node, 0).software,
+  );
+  expect(codes).toEqual(["rw", "w1c", "rw", "w1c"]);
+});
+
+/** The registers that a new access of a field changes. */
+function sharingAccess(text: string, path: string) {
+  const { columns } = startReader().read({ text, partial: false });
+  const sheet = columns && new Sheet(columns);
+  const shared = sheet?.sharedBy(find(sheet, path), "sw");
+  return shared?.uses.map(({ node }) => sheet?.name(node)).join(" ");
+}
+
+test("the access of a field shares what any of its properties shares", () => {
+  const own = twoOf(BASE, "B.EN->sw = r;");
+  expect(sharingAccess(own, "B.EN")).toBe("B");
+  // An effect for A goes into the type, and B has it too.
+  expect(sharingAccess(own, "A.EN")).toBe("A B");
+  // Without its effect, B needs another type.
+  expect(sharingAccess(twoOf(`${BASE}woclr; `, "B.EN->sw = rw;"), "B.EN")).toBe("A B");
+  expect(sharingAccess(twoOf(BASE), "B.EN")).toBe("A B");
 });

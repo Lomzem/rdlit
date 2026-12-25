@@ -30,3 +30,16 @@ test("edits that wait follow the text, and one without its place ends", () => {
   queue.follow([{ from: 20, to: 40, insert: "" }]);
   expect(queue.isEmpty).toBe(true);
 });
+
+test("undo takes back only the last of the edits that wait", () => {
+  const queue = new EditQueue(() => undefined);
+  const endings: string[] = [];
+  queue.add({ edits: [resetAt(20, 30)], settle: ({ how }) => endings.push(`first ${how}`) });
+  queue.add({ edits: [resetAt(60, 70)], settle: ({ how }) => endings.push(`last ${how}`) });
+  expect(queue.dropLast()).toBe(true);
+  expect(endings).toEqual(["last dropped"]);
+  expect(queue.first?.pending.edits).toEqual([resetAt(20, 30)]);
+  expect(queue.dropLast()).toBe(true);
+  expect(endings).toEqual(["last dropped", "first dropped"]);
+  expect(queue.dropLast()).toBe(false);
+});

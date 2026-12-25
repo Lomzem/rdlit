@@ -11,7 +11,7 @@ import {
   type SyntaxNode,
 } from "@lomzem/rdl";
 import { hexOf } from "#lib/hex.ts";
-import { softwareOf } from "./access.ts";
+import { EFFECT_PROPERTIES, softwareOf } from "./access.ts";
 import type { Bits, Span } from "./sheet.ts";
 
 /** Where the text declares a register or a field that the map shows. */
@@ -188,6 +188,8 @@ interface Target extends Found {
   readonly nodes: readonly SyntaxNode[];
   /** Missing in a preview, which has no other declarations. */
   readonly shown: Instance | undefined;
+  /** All instances that the declaration makes. */
+  readonly same: readonly Instance[];
 }
 
 function propertyCommands(
@@ -213,28 +215,58 @@ function resetCommands(target: Target, value: bigint | undefined): Translated {
   return [{ kind: "replaceExpression", target: target.instance, expression }];
 }
 
-/** Some effects have a property of their own beside `onread` and `onwrite`. */
-const OWN_PROPERTIES = { onwrite: ["woclr", "woset"], onread: ["rclr", "rset"] } as const;
+type Effect = keyof typeof EFFECT_PROPERTIES;
+
+/**
+ * An effect belongs to the access, so it goes where the text sets the access. If that is outside the
+ * type, the other uses of the type keep their access.
+ */
+function outsideEffect(
+  { nodes, same }: Target,
+  assignments: readonly AssignmentNode[],
+  name: Effect,
+  expression: string,
+): readonly EditCommand[] {
+  const effects = assignments.filter(({ property: own }) => own !== "sw");
+  const there = effects.find(({ property: own }) => own === name);
+  const deletions = effects
+    .filter((one) => one !== there)
+    .map((target) => ({ kind: "delete", target }) as const);
+  if (there) return [...deletions, { kind: "replaceExpression", target: there, expression }];
+  // An assignment inside a type is for each use of that type.
+  const uses = same.filter((instance) =>
+    assignments.some((one) => overrideOf(nodes, instance, one.property) === one),
+  );
+  return [
+    ...deletions,
+    ...uses.map(
+      (target) => ({ kind: "setInstanceProperty", target, property: name, expression }) as const,
+    ),
+  ];
+}
+
+function effectCommands(target: Target, name: Effect, word: string | undefined): Translated {
+  const { component, nodes, shown } = target;
+  const properties = EFFECT_PROPERTIES[name];
+  const outside = ["sw", ...properties].flatMap((own) => overrideOf(nodes, shown, own) ?? []);
+  if (word !== undefined && outside.length > 0) return outsideEffect(target, outside, name, word);
+  const old = properties.filter(
+    (own) =>
+      (word === undefined || own !== name) &&
+      (outside.some((one) => one.property === own) || (component && ownOf(component, own))),
+  );
+  return joined([
+    ...old.map((own) => propertyCommands(target, own, undefined)),
+    word === undefined ? [] : propertyCommands(target, name, { word }),
+  ]);
+}
 
 function softwareCommands(target: Target, from: string, to: string): Translated {
-  const { component } = target;
   const [before, after] = [softwareOf(from), softwareOf(to)];
-  const isWritten = (name: string) =>
-    (component !== undefined && ownOf(component, name) !== undefined) ||
-    overrideOf(target.nodes, target.shown, name) !== undefined;
-  const effectCommands = (name: "onwrite" | "onread") => {
-    if (before[name] === after[name]) return [];
-    const word = after[name];
-    const others = word === undefined ? [name, ...OWN_PROPERTIES[name]] : OWN_PROPERTIES[name];
-    return [
-      ...others.filter(isWritten).map((own) => propertyCommands(target, own, undefined)),
-      word === undefined ? [] : propertyCommands(target, name, { word }),
-    ];
-  };
+  const effects = (["onwrite", "onread"] as const).filter((name) => before[name] !== after[name]);
   return joined([
     before.sw === after.sw ? [] : propertyCommands(target, "sw", { word: after.sw }),
-    ...effectCommands("onwrite"),
-    ...effectCommands("onread"),
+    ...effects.map((name) => effectCommands(target, name, after[name])),
   ]);
 }
 
@@ -449,11 +481,12 @@ export function commandsOf(
   const commands = joined(
     edits.map((edit, index) => {
       const one = found[index];
-      const shown = one && instanceOf(instances.get(one.instance.range.start) ?? [], edit.at);
+      const same = (one && instances.get(one.instance.range.start)) ?? [];
+      const shown = instanceOf(same, edit.at);
       if (edit.at && !one) return STALE;
       if (edit.kind === "addRegister") return insertRegister(source, edit, shown);
       if (!one) return STALE;
-      return commandsFor(source, edit, { ...one, nodes, shown });
+      return commandsFor(source, edit, { ...one, nodes, shown, same });
     }),
   );
   if (typeof commands === "string") return commands;

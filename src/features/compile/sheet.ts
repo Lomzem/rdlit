@@ -1,4 +1,4 @@
-import { ACCESSES, type Access } from "./access.ts";
+import { ACCESSES, EFFECT_PROPERTIES, softwareOf, type Access } from "./access.ts";
 import { digitsOf, KINDS, SEPARATOR, type Columns, type Kind } from "./columns.ts";
 
 export interface EnumMember {
@@ -63,6 +63,12 @@ export function timesText(name: string, count: number) {
 
 /** They belong to an instance. The other values belong to its type. */
 const OF_INSTANCE = new Set(["name", "address", "bits"]);
+
+const EFFECTS = ["onwrite", "onread"] as const;
+
+function isEffect(property: string): property is (typeof EFFECTS)[number] {
+  return property in EFFECT_PROPERTIES;
+}
 
 function placesOf(column: Uint32Array, value: number) {
   const places: number[] = [];
@@ -393,7 +399,8 @@ export class Sheet {
   /** Where a register or a field has this property if not in its type. */
   #ownPlace(owns: Uint32Array, place: number, property: string) {
     const names = this.#string(owns[place]).split(SEPARATOR);
-    return names.find((name) => name.split("@")[0] === property);
+    const forms = isEffect(property) ? EFFECT_PROPERTIES[property] : [property];
+    return names.find((name) => forms.some((form) => form === name.split("@")[0]));
   }
 
   /** `PORT.Q0`, or nothing for the map of the whole file. */
@@ -461,6 +468,8 @@ export class Sheet {
     const column = isOwn ? own : type;
     return {
       type: isOwn ? 0 : (typeName[place] ?? 0),
+      /** An assignment from outside has its place behind its name. */
+      isOutside: from?.includes("@") === true,
       uses: () => sameAs(column, place).filter((use) => has(use)),
       has,
     };
@@ -470,6 +479,23 @@ export class Sheet {
       if (column[use] !== column[place] || (isOwn && name[use] !== name[place])) return false;
       return hasSame(use);
     }
+  }
+
+  /** The access of a field has its effects in properties of their own. */
+  #sharings(from: Declaration, property: string) {
+    const properties = property === "sw" ? ["sw", ...EFFECTS] : [property];
+    return properties.map((name) => ({ name, ...this.#sharing(from, name) }));
+  }
+
+  /** The places where a change of this value can write. */
+  #written(from: Declaration, property: string) {
+    const all = this.#sharings(from, property);
+    if (property !== "sw" || all[0]?.isOutside !== true) return all;
+    // Then a new effect goes outside too, and only an old one has to leave the type.
+    const software = softwareOf(this.field(from.node, from.field).software);
+    return all.filter(({ name, isOutside }) =>
+      isEffect(name) ? isOutside || software[name] !== undefined : true,
+    );
   }
 
   /** How many assignments from outside go with some declarations. Two uses can have the same one. */
@@ -487,12 +513,14 @@ export class Sheet {
 
   /** What else a change of this value changes. */
   sharedBy(from: Declaration, property: string): Shared {
-    const { type, uses } = this.#sharing(from, property);
+    const written = this.#written(from, property);
+    const uses = [...new Set(written.flatMap((one) => one.uses()))].toSorted((a, b) => a - b);
+    const type = written.find((one) => one.type !== 0)?.type ?? 0;
     const around = from.field < 0 && type === 0 ? this.parent(from.node) : from.node;
     const isField = from.field >= 0;
     return {
       type: type === 0 ? this.#typeAround(around) : this.#string(type),
-      uses: uses().map((use) => (isField ? this.#fieldAt(use) : { node: use, field: -1 })),
+      uses: uses.map((use) => (isField ? this.#fieldAt(use) : { node: use, field: -1 })),
     };
   }
 
@@ -516,7 +544,9 @@ export class Sheet {
     const keyOf = (use: number) => parts.map((column) => column[use]).join();
     const own = keyOf(place);
     const found = new Map<string, { place: number; count: number }>();
-    for (const use of this.#sharing(from, property).uses()) {
+    const [first, ...others] = this.#sharings(from, property);
+    for (const use of first?.uses() ?? []) {
+      if (!others.every(({ has }) => has(use))) continue;
       const key = keyOf(use);
       const known = found.get(key);
       if (known) known.count += 1;
@@ -527,10 +557,10 @@ export class Sheet {
 
   /** The fields of a register that a change of this value changes. */
   sharedFields(from: Declaration, property: string, node: number): readonly number[] {
-    const { has } = this.#sharing(from, property);
+    const all = this.#sharings(from, property);
     const start = this.#columns.fieldStart[node] ?? 0;
     return Array.from({ length: this.fieldCount(node) }, (_, field) => field).filter((field) =>
-      has(start + field),
+      all.every(({ has }) => has(start + field)),
     );
   }
 

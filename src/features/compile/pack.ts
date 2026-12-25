@@ -9,7 +9,14 @@ import type {
 } from "@lomzem/rdl";
 import { assignedNames } from "./deletions.ts";
 import { differencesOf, NO_DIFFERENCES, placeOf, type Differences } from "./differences.ts";
-import { accessOf, ACCESSES, codeOf, READ_EFFECTS, WRITE_EFFECTS } from "./access.ts";
+import {
+  accessOf,
+  ACCESSES,
+  codeOf,
+  EFFECT_PROPERTIES,
+  READ_EFFECTS,
+  WRITE_EFFECTS,
+} from "./access.ts";
 import { hintsOf } from "./hints.ts";
 import { countUpTo } from "./sheet.ts";
 import { BREAK, digitsOf, KINDS, packed, SEPARATOR, type Columns } from "./columns.ts";
@@ -126,7 +133,8 @@ function declarationOf({ source, definition }: Instance): { own: Span; type: Spa
   return { own: contains(type, instance) ? type : instance, type };
 }
 
-const EDITED = [...new Set(["reset", "sw", "hw", ...FIELD_SETTINGS])];
+const EFFECTS = Object.values(EFFECT_PROPERTIES).flat();
+const EDITED = [...new Set(["reset", "sw", "hw", ...EFFECTS, ...FIELD_SETTINGS])];
 
 /** What an instance has beside its type: the reset of a field, or an assignment to it. */
 function ownOf({ source, properties }: Instance, names: readonly string[]) {
