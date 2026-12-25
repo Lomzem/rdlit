@@ -1,4 +1,5 @@
 import type { Change } from "#features/documents";
+import { CRLF, lineBreakOf } from "#lib/line-break.ts";
 
 const BLANKS = " \t";
 
@@ -16,7 +17,7 @@ function blanksAfter(text: string, place: number) {
 
 /** The length of the line break at a place, or 0. */
 function breakAt(text: string, place: number) {
-  if (text.startsWith("\r\n", place)) return 2;
+  if (text.startsWith(CRLF, place)) return 2;
   return text[place] === "\n" ? 1 : 0;
 }
 
@@ -44,12 +45,20 @@ function tidy(text: string, { from, to, insert }: Change, limit: number): Change
   return { from: start, to: isEnded ? after + breakAt(text, after) : to, insert: kept };
 }
 
+/** Two commands for the end of one body leave a line with only blanks between them. */
+const BLANK_LINE_OR_STRING = /"(?:\\.|[^"\\])*"|\n[ \t]+(?=\n)/gsu;
+
+function withoutBlankLines(insert: string) {
+  return insert.replaceAll(BLANK_LINE_OR_STRING, (found) => (found.startsWith("\n") ? "" : found));
+}
+
 /** The changes stand from the last one in the text to the first one, as the library gives them. */
 export function tidied(text: string, changes: readonly Change[]): readonly Change[] {
-  const isCrlf = /\r?\n/u.exec(text)?.[0] === "\r\n";
+  const lineBreak = lineBreakOf(text);
   let current = text;
   return changes.map((change, index) => {
-    const insert = change.insert.replaceAll(/\r?\n/gu, isCrlf ? "\r\n" : "\n");
+    const lines = change.insert.replaceAll(CRLF, "\n");
+    const insert = withoutBlankLines(lines).replaceAll("\n", lineBreak);
     const limit = changes[index + 1]?.to ?? 0;
     const clean = tidy(current, { ...change, insert }, limit);
     current = current.slice(0, clean.from) + clean.insert + current.slice(clean.to);
