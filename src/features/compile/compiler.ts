@@ -10,6 +10,8 @@ import { Sheet, type Declaration, type Span } from "./sheet.ts";
 const BASE_LIMIT = Duration.seconds(10);
 const LIMIT_PER_CHARACTER = Duration.micros(10n);
 const MOST_FAILURES = 3;
+/** The Worker takes a whole text faster than more changes than this. */
+const MOST_CHANGES = 1000;
 
 /**
  * - `reading`: the map or the errors belong to an older text.
@@ -156,9 +158,10 @@ export const startCompiler = Effect.fnUntraced(function* (
       const { revision } = document.view();
       const length = document.length();
       const partial = !hasMap;
-      const request: Request = unsent
-        ? { changes: unsent, partial }
-        : { text: document.text(), partial };
+      const request: Request =
+        unsent && unsent.length <= MOST_CHANGES
+          ? { changes: unsent, partial }
+          : { text: document.text(), partial };
       unsent = [];
       const limit = Duration.sum(BASE_LIMIT, Duration.times(LIMIT_PER_CHARACTER, length));
       receive(yield* ask(request, Duration.times(limit, patience)), revision, length);
@@ -168,7 +171,7 @@ export const startCompiler = Effect.fnUntraced(function* (
   yield* followText(document, (update) => {
     sheetDrift.add(update);
     issueDrift.add(update);
-    unsent?.push(...update.changes);
+    unsent = unsent?.concat(update.changes);
     resume();
   });
   yield* work.await.pipe(

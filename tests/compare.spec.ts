@@ -123,3 +123,18 @@ test("Undo to the text of the disk ends the recovery and its Compare", async ({ 
   await expectNoStrip(page);
   await expect(panelIn(page)).toHaveCount(0);
 });
+
+test("the source has the text of the document after an undo of several choices", async ({
+  page,
+  disk,
+}) => {
+  const theirs = TEXT.replaceAll("mode[3:1] = 0x2", "mode[3:1] = 0b101");
+  await compareWith(page, join(disk, "chip.rdl"), TEXT, theirs);
+  for (const choice of await panelIn(page).getByRole("button", { name: "Disk 0b101" }).all())
+    await choice.click();
+  await page.getByRole("button", { name: "Apply" }).click();
+  await expect(editor(page)).toContainText("0b101");
+  await page.keyboard.press("Control+z");
+  const lines = await editor(page).locator(".cm-line").allTextContents();
+  expect(lines.join("\n")).toBe(`// mine\n${TEXT}`);
+});
