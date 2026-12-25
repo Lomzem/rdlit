@@ -12,6 +12,8 @@
     bodyHeight: number;
     /** Whether the body is there. */
     isReady?: boolean;
+    /** Whether the body is about an earlier choice. */
+    isWaiting?: boolean;
     children: Snippet;
     onapply: () => void;
     onclose: () => void;
@@ -23,6 +25,7 @@
     title,
     bodyHeight,
     isReady = true,
+    isWaiting = false,
     children,
     onapply,
     onclose,
@@ -33,19 +36,23 @@
   /** The room for two choices. */
   const LEAST = 280;
 
+  const below = $derived(map.host.panelStrips.length * map.frame.strip);
+
   /** Leaves a few rows of the map above it if there is room, and covers only whole ones below. */
   const place = $derived.by(() => {
     const wanted = HEADER + bodyHeight + 2;
     // The short view above the source has no room, so the panel goes on over the source.
     if (map.host.source === "below") return { top: map.rowEnds[0] ?? 0, height: wanted };
-    const limit = map.viewHeight - EDGE;
+    const view = map.viewHeight - below;
+    const limit = view - EDGE;
     const ends = map.rowEnds.filter((end) => end > 0 && end <= limit);
     const least = Math.min(wanted, LEAST);
     const above = map.frame.phone ? 2 : 3;
     const top =
       ends.slice(0, map.height <= 600 ? 1 : above).findLast((end) => limit - end >= least) ?? 0;
     const bottom = Math.min(limit, top + wanted);
-    return { top, height: (ends.find((end) => end >= bottom) ?? map.viewHeight) - top };
+    const last = map.rowEnds.some((end) => end > limit) ? view : bottom;
+    return { top, height: (ends.find((end) => end >= bottom) ?? last) - top };
   });
 
   function focusChosen(panel: HTMLElement) {
@@ -63,16 +70,17 @@
 <section
   class={map.host.source}
   aria-label={label}
-  aria-busy={!isReady}
+  aria-busy={!isReady || isWaiting}
   tabindex="-1"
   style:--panel-top="{place.top}px"
   style:--panel-height="{place.height}px"
+  style:--panel-end="{below}px"
   {@attach returnFocus}
   {@attach focusChosen}
 >
   <header>
     {@render title()}
-    <button class="apply" disabled={!isReady} onclick={onapply}>Apply</button>
+    <button class="apply" disabled={!isReady || isWaiting} onclick={onapply}>Apply</button>
     <button class="close" aria-label="Close" onclick={onclose}>×</button>
   </header>
   {#if isReady}<div class="body" {@attach focusLater}>{@render children()}</div>{/if}
@@ -90,7 +98,7 @@
     grid-template-rows: 46px minmax(0, 1fr);
     grid-template-columns: minmax(0, 1fr);
     height: var(--panel-height);
-    max-height: calc(100% - var(--ruler) - var(--panel-top));
+    max-height: calc(100% - var(--ruler) - var(--panel-top) - var(--panel-end));
     border: 1px solid var(--line);
     background: var(--pad);
   }

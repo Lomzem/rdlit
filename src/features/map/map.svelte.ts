@@ -26,6 +26,8 @@ export interface MapHost {
   readonly closeRegister: () => void;
   /** What stands on the end of the map in place of its own strip. */
   readonly strips: readonly unknown[];
+  /** The strips below a panel. */
+  readonly panelStrips: readonly unknown[];
 }
 
 /** One element of an array of containers, or several closed ones, with its bytes. */
