@@ -6,6 +6,7 @@ import {
   Latch,
   Option,
   Queue,
+  Result,
   Schedule,
   Scope,
   Semaphore,
@@ -579,30 +580,28 @@ export class LiveDocument implements Document {
 
   /**
    * Takes the text of the disk, if this document has no edits. A large file on a slow drive can take
-   * minutes, so only the end of the look has the lane, and sees whether the text is still the one.
+   * minutes, so only the end of the look has the lane. If the file or what the document knows about
+   * it changed meanwhile, neither the text nor an error counts, and the look goes again.
    */
   readonly #look = Effect.gen({ self: this }, function* () {
     const mode = this.#mode;
     if (mode.is !== "writing") return;
     const { shown: keeper } = mode;
+    const { news } = keeper;
     const { handle } = keeper.loaded.file;
     if (!handle) return;
     const read = yield* Effect.result(Disk.readGranted(handle));
-    const isMine = () => this.#mode === mode && keeper.loaded.file.handle === handle;
     const end = Effect.gen({ self: this }, function* () {
-      if (!isMine()) return;
-      const disk = yield* Effect.fromResult(read);
-      const isCurrent = yield* Disk.isUnchanged(handle, disk);
-      if (!isMine()) return;
-      if (isCurrent) adopt(keeper, disk);
-      else yield* this.look;
-    }).pipe(
-      Effect.catch(({ reason }) =>
-        Effect.sync(() => {
-          if (isMine()) giveUp(keeper, reason);
-        }),
-      ),
-    );
+      const found = yield* Effect.fromResult(read).pipe(
+        Effect.tap((disk) => Disk.requireUnchanged(handle, disk)),
+        Effect.result,
+      );
+      if (this.#mode !== mode || keeper.loaded.file.handle !== handle) return;
+      if (keeper.news !== news) yield* this.look;
+      else if (Result.isSuccess(found)) adopt(keeper, found.success);
+      else if (found.failure.reason === "changed") yield* this.look;
+      else giveUp(keeper, found.failure.reason);
+    });
     yield* this.#lane.withPermit(end);
   });
 

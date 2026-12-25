@@ -11,15 +11,17 @@
 \* With choices, the user also comes back to the page, settles conflicts, gives up edits and saves
 \* copies. A copy to file 2 changes nothing in the document, so one file is enough for that.
 \* The model does not cover these, and tests/documents does:
-\* - A file that is gone, which counts as unsaved until a look finds it again.
+\* - What a file that is gone does to a save, an edit or storage. The model has only the news about
+\*   it: a look that failed, and what the disk told before that look ends.
 \* - A write that ends after its limit and replaces the file late, and a download.
-\* - The parts of a look. It reads outside the lane and then compares the size and time of the file
+\* - The parts of a look that finds a text. It reads outside the lane and then compares the size and time of the file
 \*   in the lane, so here it is one step.
 \* - The parts of a choice. The code edits the text first and settles the conflict when it has the
 \*   lane, so a save can come between. Here both are one step, and only while no save runs.
 \* - Choices together with two files, another document, or a fault, except in the replay.
 EXTENDS Integers
-CONSTANTS Files, WithRival, WithChoices, MaxTexts, MaxWrites, MaxCrashes, MaxFaults, Replay, Mutant
+CONSTANTS Files, WithRival, WithChoices, WithFailures, MaxTexts, MaxWrites, MaxCrashes, MaxFaults, Replay,
+          Mutant
 VARIABLES
     files,    \* on disk: the text, and every text held so far
     memory,   \* the tab: the file of the document, its text, base, and writing
@@ -38,10 +40,12 @@ VARIABLES
     lost,     \* history: an unseen text was overwritten
     used,     \* counts texts, writes of other programs, crashes and faults to bound the model, and
               \* tells whether a look at the file is still to come
+    news,     \* whether a failed look waits for the lane, whether the disk told more meanwhile, whether
+              \* the document says that the file is gone, and history: whether the disk told that last
     step      \* the last action and its file, only for a replay
 history == <<settled, theirs, forgot, lost>>
 storage == <<stored, pages, rival, works>>
-data == <<files, memory, link, compact, storage, save, shown, history, used>>
+data == <<files, memory, link, compact, storage, save, shown, history, used, news>>
 
 None == -1
 Empty == -2 \* the text of an empty file, which nobody can lose
@@ -67,6 +71,7 @@ Init ==
     /\ forgot = FALSE
     /\ lost = FALSE
     /\ used = [texts |-> 1, writes |-> 0, crashes |-> 0, faults |-> 0, looks |-> FALSE]
+    /\ news = [waits |-> FALSE, old |-> FALSE, gone |-> FALSE, last |-> FALSE]
     /\ step = <<"Init", 0>>
 
 File == files[memory.file]
@@ -342,13 +347,34 @@ Skip ==
     /\ used' = [used EXCEPT !.looks = FALSE]
     /\ UNCHANGED <<files, memory, link, compact, storage, save, shown, history>>
 
+\* document.ts: #look finds no file, and waits for the lane to say so.
+Miss ==
+    /\ WithFailures /\ used.faults < MaxFaults /\ ~news.waits
+    /\ used' = [used EXCEPT !.faults = @ + 1, !.looks = FALSE]
+    /\ news' = [news EXCEPT !.waits = TRUE, !.old = FALSE, !.last = TRUE]
+    /\ UNCHANGED <<files, memory, link, compact, storage, save, shown, history, step>>
+\* The end of that look, which goes again if the disk told something meanwhile.
+TellMissing ==
+    LET again == news.old /\ Mutant # "LastNewsCounts"
+    IN /\ news.waits /\ ~HasLane
+       /\ used' = [used EXCEPT !.looks = @ \/ again]
+       /\ news' = [news EXCEPT !.waits = FALSE, !.old = FALSE, !.gone = @ \/ ~again]
+       /\ UNCHANGED <<files, memory, link, compact, storage, save, shown, history, step>>
+
 \* The code stores and reads at once. A replay must not choose another step before that.
 Quiet == Replay => ~CanFlush /\ ~used.looks /\ save.at \notin {"chosen", "reading"}
-Named(name, f) == step' = IF Replay THEN <<name, f>> ELSE step
+\* keeper.ts: news. In these steps the disk tells what the file of the document holds.
+Tells(name) == name \in {"Look", "Read"} \/ (name = "Record" /\ ~save.copies)
+Named(name, f) ==
+    /\ step' = IF Replay THEN <<name, f>> ELSE step
+    /\ news' = IF Tells(name) THEN [news EXCEPT !.old = news.waits, !.gone = FALSE, !.last = FALSE]
+               ELSE news
 Next ==
     \/ FlushNow /\ Named("Flush", 0)
     \/ Look /\ Named("Look", 0)
     \/ ~Replay /\ Skip /\ Named("Skip", 0)
+    \/ Miss
+    \/ TellMissing
     \/ (Replay => ~CanFlush) /\ Read /\ Named("Read", 0)
     \/ (Replay => ~CanFlush) /\ Take /\ Named("Take", 0)
     \/ /\ Quiet
@@ -373,8 +399,10 @@ Next ==
           \/ TakeTheirs /\ Named("TakeTheirs", 0)
           \/ Discard /\ Named("Discard", 0)
           \/ \E f \in Files : Copy(f) /\ Named("Copy", f)
-Spec == Init /\ [][Next]_data /\ WF_data(Look) /\ WF_data(FlushNow) /\ WF_data(Take) /\ WF_data(Read)
-        /\ WF_data(Replace) /\ WF_data(Record)
+Spec == Init /\ [][Next]_data
+        /\ WF_data(Look /\ Named("Look", 0)) /\ WF_data(FlushNow /\ Named("Flush", 0))
+        /\ WF_data(Take /\ Named("Take", 0)) /\ WF_data(Read /\ Named("Read", 0))
+        /\ WF_data(Replace /\ Named("Replace", 0)) /\ WF_data(Record /\ Named("Record", 0))
 
 ----
 \* A text of another program is never overwritten before the user saw it or chose its file.
@@ -405,6 +433,8 @@ DecidesLast == InUse
 NeverLeftEmpty == save.outcome = "inuse" => files[2].text # Empty
 \* A look at the disk never replaces the text of a document with that of an empty file.
 TextKept == [][Look /\ files[memory.file].text = Empty => memory'.text = memory.text]_data
+\* The document calls its file gone only if the disk told nothing else since.
+LastNewsCounts == news.gone => news.last
 \* Neither a look nor a save replaces a text that has edits.
 EditsKept == [][(Look \/ Read) /\ memory.text # memory.base => memory'.text = memory.text]_data
 \* The base changes only on open, on a look, on a save that found or wrote it, when the user settles

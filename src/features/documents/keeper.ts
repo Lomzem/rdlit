@@ -74,6 +74,7 @@ export class Keeper {
   #failure: StorageReason | undefined;
   #conflict: Conflict | undefined;
   #unread: Unread | undefined;
+  #news = 0;
   /** What a save without an answer wrote after all. The file can hold it until the next look. */
   late: Version | undefined;
 
@@ -153,7 +154,13 @@ export class Keeper {
     return this.#unread;
   }
 
+  /** Grows each time the document learns or changes something about its file. */
+  get news() {
+    return this.#news;
+  }
+
   set unread(unread: Unread | undefined) {
+    this.#news += 1;
     if (unread === this.#unread) return;
     this.#unread = unread;
     this.#listener.changed([]);
@@ -170,6 +177,7 @@ export class Keeper {
   changeFile(change: Partial<Omit<FileState, "version">>) {
     const { file } = this.#loaded;
     const version = versionAfter(file.version);
+    this.#news += 1;
     this.#loaded = { ...this.#loaded, file: { ...file, ...change, version } };
     this.#listener.changed([]);
   }

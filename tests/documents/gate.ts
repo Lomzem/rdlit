@@ -610,6 +610,16 @@ export function holdFileRead() {
   return point;
 }
 
+/** The disk answers the next read late, and with an error. */
+export function holdFailedRead(name: string) {
+  const point = stopPoint();
+  atFileRead(async () => {
+    await point.stop();
+    throw new DOMException("Refused by the test", name);
+  });
+  return point;
+}
+
 /** The module gets the text of the next read late. */
 export function holdFileText() {
   const point = stopPoint();
