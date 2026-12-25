@@ -285,9 +285,3 @@ function destinationOf(sheet: Sheet, path: string, members: readonly number[]): 
 export function distanceText(distance: bigint) {
   return `+${hexOf(distance)}`;
 }
-
-/** The path that a user typed for a folder, or an empty one. */
-export function folderPath(typed: string) {
-  const names = typed.split("/").map((name) => name.trim());
-  return names.filter(Boolean).join(" / ");
-}

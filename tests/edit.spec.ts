@@ -17,6 +17,10 @@ addrmap top {
 };
 `;
 
+const FIELD_TYPE = `reg f_t {
+  field { sw = rw; hw = r; } low; field { sw = rw; hw = r; } high;
+};`;
+
 /** The bits that the bar of a register gives to its fields. */
 function barOf(page: Page, name: string) {
   return page
@@ -122,6 +126,40 @@ test("a value from a parameter shows the other values that go before it changes"
   await expect(strip(page).locator(".item")).toHaveText([/0x6\s*B/u, /0x7\s*C/u]);
   await box(page, "F bits").focus();
   await expect(strip(page).locator(".item")).toHaveCount(0);
+});
+
+test("two fields of one type in one register each show the value that goes", async ({ page }) => {
+  await open(
+    page,
+    "field f_t #(longint unsigned V = 1) { sw = rw; hw = r; reset = V; };\n" +
+      "addrmap top {\n  reg { f_t A[3:0]; f_t #(.V(2)) B[7:4]; f_t #(.V(3)) C[11:8]; } R;\n};\n",
+  );
+  await registerIn(page, "R").click();
+  await box(page, "A reset").focus();
+  await expect(strip(page)).toContainText("0x2R.B");
+  await expect(strip(page)).toContainText("0x3R.C");
+});
+
+test("a value that the text refuses after the register closed shows its reason below the map", async ({
+  page,
+}) => {
+  const text = `${FIELD_TYPE}
+addrmap other { f_t R; R.high->reset = 0; };
+addrmap top { f_t R; };
+`;
+  await open(page, text);
+  await registerIn(page, "R").click();
+  await fieldIn(page, "high").fill("top_bit");
+  await page.evaluate(() => {
+    // All in one task, so that the register closes before the Worker answers.
+    document.activeElement?.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+    document.querySelector<HTMLElement>("[aria-label='Collapse register']")?.click();
+  });
+  await expect(strip(page)).toContainText("Used elsewhere");
+  await page.keyboard.press("n");
+  await expect(box(page, "Register name")).toBeVisible();
 });
 
 test("a field comes by key, takes the lowest free bit, and goes from its properties", async ({
@@ -395,8 +433,7 @@ test("a folder that the text cannot have comes back into its box with the reason
 test("a refused value comes back into its box while the next one has the focus", async ({
   page,
 }) => {
-  const field = "field { sw = rw; hw = r; }";
-  const text = `reg f_t { ${field} low; ${field} high; };
+  const text = `${FIELD_TYPE}
 addrmap other { f_t R; R.high->reset = 0; };
 addrmap top { f_t R; };
 `;

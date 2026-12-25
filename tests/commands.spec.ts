@@ -132,6 +132,22 @@ test("a deletion names what goes with the registers before it runs", async ({ pa
   expect(await textOf(page)).not.toContain("regfile");
 });
 
+test("a deletion tells two files of registers with one name apart", async ({ page }) => {
+  const reg = "reg { field {} F; }";
+  await open(
+    page,
+    `addrmap top { regfile { ${reg} A; regfile { ${reg} X; } inner; } one @ 0x0; regfile { ${reg} B; regfile { ${reg} Y; } inner; } two @ 0x10; };`,
+  );
+  await registerIn(page, "X").click({ modifiers: ["Control"] });
+  await registerIn(page, "Y").click({ modifiers: ["Control"] });
+  await page.keyboard.press("Delete");
+  await expect(strip(page)).toContainText("regfile one.inner");
+  await expect(strip(page)).toContainText("regfile two.inner");
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(registerIn(page, "X")).toHaveCount(0);
+  await expect(registerIn(page, "A")).toBeVisible();
+});
+
 test("a register that comes in an open element of an array has its address in the element", async ({
   page,
 }) => {
@@ -192,6 +208,49 @@ test("a typed name makes a new folder, and the list keeps the ones that match", 
   await page.keyboard.press("Enter");
   await expect(strip(page)).toContainText("Move 1 → Clock / PLL");
   expect(await textOf(page)).toContain('Q0->doc_group = \'{"Clock", "PLL"};');
+});
+
+test("Enter in the search for a folder takes the one with the mark", async ({ page }) => {
+  await open(page, TEXT);
+  const marked = page.locator("[data-destination][aria-current=true]");
+  const move = async (typed: string) => {
+    await registerIn(page, "Q0").focus();
+    await page.keyboard.press("m");
+    await expect(page.locator("[data-destination]").first()).toBeVisible();
+    await expect(marked).toHaveCount(0);
+    await page.keyboard.type(typed);
+  };
+  await move("Tim");
+  await expect(marked).toHaveText(/^Timer/u);
+  await page.keyboard.press("Enter");
+  await expect(strip(page)).toContainText("Move 1 → Timer");
+  await page.keyboard.press("Control+z");
+
+  await move("Tim");
+  await expect(marked).toHaveText(/^Timer/u);
+  await page.keyboard.press("ArrowUp");
+  await expect(page.getByRole("button", { name: "New folder Tim" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(strip(page)).toContainText(/Move 1 → Tim\s/u);
+});
+
+test("a slash means the same in both boxes for a folder", async ({ page }) => {
+  await open(page, TEXT);
+  await registerIn(page, "Q0").focus();
+  await page.keyboard.press("m");
+  await page.keyboard.type("Bus / I/O");
+  await page.keyboard.press("Enter");
+  await expect(strip(page)).toContainText("Move 1 → Bus / I/O");
+  const moved = await textOf(page);
+  expect(moved).toContain('\'{"Bus", "I/O"}');
+  await page.keyboard.press("Control+z");
+  await registerIn(page, "Q0").click();
+  await page.getByRole("button", { name: "Move / Delete" }).click();
+  await page.getByRole("menuitem", { name: "Edit folder" }).click();
+  await box(page, "Folder").fill("Bus / I/O");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("h2").first()).toContainText("Bus");
+  expect(await textOf(page)).toBe(moved);
 });
 
 test("only a block of a bar shows its name at the pointer", async ({ page }) => {

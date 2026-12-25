@@ -17,8 +17,10 @@
   let listTop = $state(0);
 
   const { arranging } = $derived(map.host);
-  const { chosen, destinations, newFolder } = $derived(arranging);
-  const count = $derived(destinations.length + (newFolder === undefined ? 0 : 1));
+  const { chosen, destination, destinations, newFolder } = $derived(arranging);
+  /** A new folder has the row above the ones that are there. */
+  const above = $derived(newFolder === undefined ? 0 : 1);
+  const count = $derived(destinations.length + above);
   const rowHeight = $derived(map.frame.phone ? 64 : 62);
   const first = $derived(Math.max(0, Math.floor((scrollTop - listTop) / rowHeight) - ROWS_AROUND));
   const shown = $derived(
@@ -35,8 +37,24 @@
     return `Free ${start}${to === undefined ? "…" : `–${addressParts(to)[1]}`}`;
   }
 
+  /** Only the rows near the view are there, so a far one needs the scroll first. */
+  async function reveal(row: number) {
+    const isFar = row >= above && (row - above < first || row - above >= first + shown.length);
+    if (view && isFar) {
+      view.scrollTop = listTop + row * rowHeight;
+      ({ scrollTop } = view);
+    }
+    await tick();
+    const button = view?.querySelector<HTMLElement>(`[data-destination="${row}"]`);
+    button?.scrollIntoView({ block: "nearest" });
+    return button;
+  }
+
   async function step(event: KeyboardEvent) {
-    const at = Number(document.activeElement?.getAttribute("data-destination") ?? -1);
+    const focused = document.activeElement?.getAttribute("data-destination") ?? undefined;
+    // From the search, the arrows start at the mark.
+    const marked = destination === undefined || destination === newFolder ? -1 : above;
+    const at = focused === undefined ? marked : Number(focused);
     const places: Readonly<Record<string, number>> = {
       ArrowDown: at + 1,
       ArrowUp: at - 1,
@@ -44,22 +62,21 @@
       End: count - 1,
     };
     const next = places[event.key];
-    if (next === undefined || !view || (at < 0 && event.key !== "ArrowDown")) return;
+    const isArrow = event.key.startsWith("Arrow");
+    if (next === undefined || !view || (focused === undefined && !isArrow)) return;
     event.preventDefault();
     event.stopPropagation();
     if (next < 0 || next >= count) return;
-    if (next < first || next >= first + shown.length) {
-      view.scrollTop = listTop + next * rowHeight;
-      ({ scrollTop } = view);
-      await tick();
-    }
-    const row = view.querySelector<HTMLElement>(`[data-destination="${next}"]`);
-    row?.focus({ preventScroll: true });
-    row?.scrollIntoView({ block: "nearest" });
+    (await reveal(next))?.focus({ preventScroll: true });
+  }
+
+  async function showMark() {
+    await tick();
+    if (destination !== undefined) await reveal(destination === newFolder ? 0 : above);
   }
 </script>
 
-<svelte:window onkeydown={step} />
+<svelte:window onkeydown={step} oninput={showMark} />
 
 <div
   class="picker"
@@ -79,11 +96,25 @@
   </div>
   {#if count === 0}<div class="nothing">∅</div>{/if}
   <div class="list" style:--height="{count * rowHeight}px">
-    {#each shown as { path, from, to, free, sample }, index (path)}
+    {#if newFolder !== undefined}
       <button
-        class="destination"
-        data-destination={first + index}
-        style:--top="{(first + index) * rowHeight}px"
+        class={["destination", { marked: destination === newFolder }]}
+        aria-label="New folder {newFolder}"
+        aria-current={destination === newFolder}
+        data-destination={0}
+        style:--top="0px"
+        onclick={() => arranging.moveTo(newFolder)}
+      >
+        <span class="path">+ {newFolder}</span>
+      </button>
+    {/if}
+    {#each shown as { path, from, to, free, sample }, index (path)}
+      {const row = $derived(above + first + index)}
+      <button
+        class={["destination", { marked: destination === path }]}
+        aria-current={destination === path}
+        data-destination={row}
+        style:--top="{row * rowHeight}px"
         onclick={() => arranging.moveTo(path)}
       >
         <span class="path">{path}</span>
@@ -92,17 +123,6 @@
         <Print {sheet} nodes={sample} />
       </button>
     {/each}
-    {#if newFolder !== undefined}
-      <button
-        class="destination"
-        aria-label="New folder {newFolder}"
-        data-destination={destinations.length}
-        style:--top="{destinations.length * rowHeight}px"
-        onclick={() => arranging.moveTo(newFolder)}
-      >
-        <span class="path">+ {newFolder}</span>
-      </button>
-    {/if}
   </div>
 </div>
 
@@ -167,11 +187,13 @@
     height: 62px;
     text-align: left;
   }
-  .destination:is(:hover, :focus-visible) {
+  .destination:is(:hover, :focus-visible),
+  .picker:not(:focus-within) .marked {
     background: var(--hover);
     outline: none;
   }
-  .destination:is(:hover, :focus-visible) .path {
+  .destination:is(:hover, :focus-visible) .path,
+  .picker:not(:focus-within) .marked .path {
     color: var(--focus);
   }
   .path,

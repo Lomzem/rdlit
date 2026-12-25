@@ -110,6 +110,7 @@ export class Session implements MapHost {
       sheet: () => this.sheet,
       selected: () => this.selected,
       addressOf: (node) => this.map.addressOf(node),
+      isOpen: () => this.open,
       canEdit: () => this.canEdit,
       declared: (declaration) => this.#compiler.declared(declaration),
       placeOf: (declaration) => places.of(declaration),

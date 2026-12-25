@@ -104,7 +104,7 @@
     {:else if prompt?.kind === "delete"}
       <span>Delete {count}</span><span>·</span>
       <span>{first} {chosen.length > 1 ? "…" : ""}</span>
-      {#each arranging.losses as loss (loss)}
+      {#each arranging.losses as loss, index (index)}
         <span>·</span><span>{loss}</span>
       {/each}
     {:else if prompt?.kind === "drag"}
