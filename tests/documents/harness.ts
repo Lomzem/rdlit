@@ -25,6 +25,13 @@ function calls(document: documents.Document) {
     redo: () => outcomeNow(document.redo),
     flush: () => outcome(document.flush),
     takeOver: () => outcome(document.takeOver),
+    look: () => Effect.runSync(document.look),
+    resolve: (changes: readonly documents.Change[], conflict?: Conflict) =>
+      outcome(document.resolve(changes, conflict)),
+    saveCopy: async () => {
+      const result = await Effect.runPromise(Effect.result(document.saveCopy));
+      return Result.isSuccess(result) ? result.success : nameOf(result);
+    },
     save: async (choice?: Conflict | "elsewhere") => {
       const result = await Effect.runPromise(Effect.result(document.save(choice)));
       const failure = Result.isFailure(result) ? result.failure : undefined;
@@ -36,6 +43,7 @@ function calls(document: documents.Document) {
     },
   };
 }
+
 export type Conflict = documents.Conflict;
 export type Session = Awaited<ReturnType<typeof open>>;
 

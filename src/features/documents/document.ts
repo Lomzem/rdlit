@@ -23,12 +23,12 @@ import {
   type InUse,
   type StorageReason,
 } from "./errors.ts";
-import { edit, positionOf, redoLast, undoLast, type Move } from "./history.ts";
+import { edit, redoLast, undoLast, type Move } from "./history.ts";
 import { attachKnown, claimFile, findKnown, type Attached } from "./identity.ts";
-import type { DocumentId, Loaded, Version } from "./journal.ts";
+import { isEdited, type DocumentId, type Loaded, type Version } from "./journal.ts";
 import { Keeper, type StorageState } from "./keeper.ts";
 import { Reader } from "./reader.ts";
-import { adopt, capture, choose, replaceChosen, replaceOwn } from "./saving.ts";
+import { adopt, capture, choose, replaceChosen, replaceOwn, settle } from "./saving.ts";
 import {
   identifying,
   isAwaited,
@@ -68,11 +68,13 @@ export interface View {
   readonly storage: StorageState;
   /** Whether the text differs from the last known version on disk. */
   readonly edited: boolean;
+  /** The time of the last edit, also of one from before the document opened. */
+  readonly changed: Date | undefined;
   /**
-   * The last look at the file found a text that this document does not know, so a save gives a
-   * `Conflict`. A document without edits takes such a text instead.
+   * The last look at the file found this text, which the document does not know. A save fails with
+   * it. A document without edits takes such a text instead.
    */
-  readonly diskChanged: boolean;
+  readonly conflict: Conflict | undefined;
   /** What `save` does: write the file of this document, ask for a file, or download. */
   readonly savesTo: "file" | "dialog" | "download";
   readonly canUndo: boolean;
@@ -111,6 +113,16 @@ export interface Document {
   readonly flush: Effect.Effect<void, StorageError>;
   /** Makes this tab the writer after the current writer stored its edits. */
   readonly takeOver: Effect.Effect<void, TakeOverRefused | StorageError>;
+  /** Looks at the file again, for example when the user comes back to the page. */
+  readonly look: Effect.Effect<void>;
+  /**
+   * Goes on from the version of a conflict, or from the last known version without one. The changes
+   * are one undo step. The next save replaces that version without another conflict.
+   */
+  readonly resolve: (
+    changes: readonly Change[],
+    conflict?: Conflict,
+  ) => Effect.Effect<void, ReadOnly | OutOfRange>;
   /**
    * Writes the text to the file on disk. Pass a conflict to replace the version that it holds.
    * Pass "elsewhere" to let the user choose another file, which becomes the file of this document.
@@ -126,6 +138,11 @@ export interface Document {
     "written" | "copied" | "downloaded",
     ReadOnly | Conflict | FileError | InUse | Cancelled
   >;
+  /**
+   * Writes the text to a file that the user chooses, or downloads it. The document keeps its own
+   * file and its edits. A tab that reads along can do this too.
+   */
+  readonly saveCopy: Effect.Effect<"copied" | "downloaded", FileError | Cancelled>;
 }
 
 let askedToPersist = false;
@@ -148,7 +165,7 @@ export interface Links {
   readonly scope: Scope.Scope;
 }
 
-interface Last extends Pick<Keeper, "loaded" | "storage" | "storedRevision" | "diskChanged"> {}
+interface Last extends Pick<Keeper, "loaded" | "storage" | "storedRevision" | "conflict"> {}
 
 /** What this tab does with the document, and who knows its text. */
 type Mode =
@@ -157,8 +174,8 @@ type Mode =
   | { readonly is: "closed"; readonly shown: Last };
 
 function closed(shown: Last, storage: StorageState = shown.storage): Mode {
-  const { loaded, storedRevision, diskChanged } = shown;
-  return { is: "closed", shown: { loaded, storage, storedRevision, diskChanged } };
+  const { loaded, storedRevision, conflict } = shown;
+  return { is: "closed", shown: { loaded, storage, storedRevision, conflict } };
 }
 
 export class LiveDocument implements Document {
@@ -199,7 +216,7 @@ export class LiveDocument implements Document {
   }
 
   readonly view = (): View => {
-    const { loaded, storage, storedRevision, diskChanged } = this.#mode.shown;
+    const { loaded, storage, storedRevision, conflict } = this.#mode.shown;
     const { history, file } = loaded;
     const { access } = this;
     return {
@@ -209,8 +226,9 @@ export class LiveDocument implements Document {
       storedRevision,
       access,
       storage,
-      edited: positionOf(history) !== (file.base?.position ?? 0),
-      diskChanged,
+      edited: isEdited(loaded),
+      changed: loaded.changed === undefined ? undefined : new Date(loaded.changed),
+      conflict,
       savesTo: file.handle ? "file" : Disk.saveTarget(),
       canUndo: access === "write" && history.undo !== undefined,
       canRedo: access === "write" && history.redo !== undefined,
@@ -231,9 +249,26 @@ export class LiveDocument implements Document {
     function* (changes: readonly Change[], group?: string) {
       const keeper = yield* this.#writer;
       const move = edit(keeper.loaded.history, changes, group);
-      if (!move) yield* new OutOfRange();
-      else this.#change(keeper, move);
-      yield* askToPersist;
+      if (!move) return yield* new OutOfRange();
+      this.#change(keeper, move);
+      return yield* askToPersist;
+    },
+  );
+
+  readonly look = Effect.sync(() => {
+    this.#diskNews.openUnsafe();
+  });
+
+  readonly resolve = Effect.fnUntraced(
+    { self: this },
+    function* (changes: readonly Change[], conflict?: Conflict) {
+      const keeper = yield* this.#writer;
+      yield* this.edit(changes);
+      const mine = capture(keeper);
+      yield* this.#changeFileOf(
+        keeper,
+        Effect.sync(() => settle(keeper, mine, conflict)),
+      );
     },
   );
 
@@ -255,6 +290,24 @@ export class LiveDocument implements Document {
       const { handle } = this.#mode.shown.loaded.file;
       return handle && choice !== "elsewhere" ? this.#saveOwn(handle, choice) : this.#saveElsewhere;
     });
+
+  readonly saveCopy = Effect.gen({ self: this }, function* () {
+    const { history, file } = this.#mode.shown.loaded;
+    const { bytes } = yield* Disk.encode(contentOf(history.text), file.bom);
+    const name = `copy-${file.name}`;
+    return yield* Effect.uninterruptible(
+      Effect.gen({ self: this }, function* () {
+        const handle = yield* Disk.pickTarget(name);
+        if (!handle) return yield* Effect.as(Disk.download(bytes, name), "downloaded" as const);
+        const copied = Effect.flatMap(choose(handle, bytes), ({ replace }) => replace);
+        // The user can choose a file that a document has, also the one of this document.
+        return yield* copied.pipe(
+          Effect.as("copied" as const),
+          Effect.ensuring(Effect.andThen(this.#tellAboutDisk, this.look)),
+        );
+      }),
+    );
+  });
 
   /** The first attempt to store. `flush` would wait for the lock that the opening tab has. */
   begin(displaced?: readonly DocumentId[]) {
@@ -554,7 +607,7 @@ export class LiveDocument implements Document {
       next: Version,
       bytes: Uint8Array<ArrayBuffer>,
     ) {
-      const chosen = yield* choose(handle, next, bytes);
+      const chosen = yield* choose(handle, bytes);
       const copy = <E>(refusal: E) =>
         chosen.isEmpty ? Effect.as(chosen.replace, "copied" as const) : Effect.fail(refusal);
       const file = { name: handle.name, handle };
@@ -562,7 +615,7 @@ export class LiveDocument implements Document {
         identifying,
         Effect.suspend(() => claimFile(this.#connection, this.#id, file)),
       );
-      return yield* this.#changeFileOf(keeper, replaceChosen(keeper, chosen, claim)).pipe(
+      return yield* this.#changeFileOf(keeper, replaceChosen(keeper, next, chosen, claim)).pipe(
         Effect.catchTags({
           InUse: (refusal) => copy(refusal),
           ReadOnly: (refusal) => copy(refusal),

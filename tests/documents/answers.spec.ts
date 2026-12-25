@@ -429,7 +429,8 @@ test("a look at the disk from before a save changes nothing after it", async ({ 
     read.release();
     const { outcome } = await saving;
     await document.flush();
-    const { edited, diskChanged } = document.view();
+    const { edited, conflict } = document.view();
+    const diskChanged = conflict !== undefined;
     return { outcome, edited, diskChanged, text: document.text(), disk: await rdlit.textOf(file) };
   });
   expect(result).toEqual({

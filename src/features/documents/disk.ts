@@ -29,6 +29,11 @@ interface Stamp {
   readonly lastModified: number;
 }
 
+/** What a look at a file found. */
+export interface Found extends DiskText {
+  readonly stamp: Stamp;
+}
+
 function fileError(cause: unknown) {
   return new FileError({ reason: REASONS[nameOf(cause)] ?? "failed" });
 }
@@ -96,10 +101,16 @@ async function contentsOf(handle: FileSystemFileHandle) {
   return { buffer: await file.arrayBuffer(), stamp: stampOf(file) };
 }
 
-export const readHandle = Effect.fnUntraced(function* (handle: FileSystemFileHandle) {
-  const { buffer, stamp } = yield* answered(() => contentsOf(handle));
-  return { ...(yield* decode(buffer)), stamp };
-});
+function found({ buffer, stamp }: Awaited<ReturnType<typeof contentsOf>>) {
+  return Effect.map(decode(buffer), (text): Found => ({ ...text, stamp }));
+}
+
+export function readHandle(handle: FileSystemFileHandle) {
+  return Effect.flatMap(
+    answered(() => contentsOf(handle)),
+    found,
+  );
+}
 
 export function readStamp(handle: FileSystemFileHandle) {
   return Effect.map(
@@ -124,7 +135,7 @@ export function readGranted(handle: FileSystemFileHandle) {
     return (state ?? "granted") === "granted" ? contentsOf(handle) : undefined;
   }, LOOK_LIMIT);
   return read.pipe(
-    Effect.flatMap((contents) => (contents ? decode(contents.buffer) : Effect.succeed(undefined))),
+    Effect.flatMap((contents) => (contents ? found(contents) : Effect.succeed(undefined))),
     Effect.orElseSucceed(() => undefined),
   );
 }

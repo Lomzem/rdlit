@@ -101,7 +101,10 @@ for (const edited of [false, true]) {
     expect(await page.evaluate(() => shared.view().savesTo)).toBe("dialog");
 
     const owner = () =>
-      other.evaluate(() => ({ text: shared.text(), diskChanged: shared.view().diskChanged }));
+      other.evaluate(() => ({
+        text: shared.text(),
+        diskChanged: shared.view().conflict !== undefined,
+      }));
     await expect
       .poll(owner)
       .toEqual(

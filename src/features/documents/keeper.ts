@@ -1,7 +1,7 @@
 import { Effect, Semaphore } from "effect";
 import type { Connection } from "./database.ts";
 import type { Attached } from "./identity.ts";
-import { StorageError, type StorageReason } from "./errors.ts";
+import { StorageError, type Conflict, type StorageReason } from "./errors.ts";
 import { trim, type Entry, type Move } from "./history.ts";
 import {
   store,
@@ -69,7 +69,7 @@ export class Keeper {
   readonly #entries: Entry[] = [];
   #units = 0;
   #failure: StorageReason | undefined;
-  #diskChanged = false;
+  #conflict: Conflict | undefined;
   /** What a save without an answer wrote after all. The file can hold it until the next look. */
   late: Version | undefined;
 
@@ -125,19 +125,20 @@ export class Keeper {
     return this.#identity === "known" && this.#connection.losses === this.#lossesAtStore;
   }
 
-  get diskChanged() {
-    return this.#diskChanged;
+  /** What the last look at the file found, if the document does not know that text. */
+  get conflict() {
+    return this.#conflict;
   }
 
-  set diskChanged(changed: boolean) {
-    if (changed === this.#diskChanged) return;
-    this.#diskChanged = changed;
+  set conflict(conflict: Conflict | undefined) {
+    if (conflict?.theirHash === this.#conflict?.theirHash) return;
+    this.#conflict = conflict;
     this.#listener.changed([]);
   }
 
   record({ history, entry, changes }: Move) {
     if (changes.length === 0) return;
-    this.#loaded = { ...this.#loaded, history };
+    this.#loaded = { ...this.#loaded, history, changed: Date.now() };
     this.#entries.push(entry);
     this.#units += unitsOf(entry);
     this.#listener.changed(changes);
@@ -152,7 +153,7 @@ export class Keeper {
 
   /** Another tab has the document of the file. */
   loseFile() {
-    this.#diskChanged = false;
+    this.#conflict = undefined;
     this.changeFile({ handle: undefined });
   }
 
@@ -199,7 +200,7 @@ export class Keeper {
     return this.whileIdle(
       Effect.suspend(() => {
         this.#identity = "loose";
-        this.#diskChanged = false;
+        this.#conflict = undefined;
         this.changeFile(file);
         return Effect.ignore(this.#attempt(displaced, this.#loaded));
       }),
@@ -230,13 +231,13 @@ export class Keeper {
         this.#loaded.history.revision - stored.seq >= ENTRIES_BEFORE_SNAPSHOT ||
         this.#units >= UNITS_BEFORE_SNAPSHOT;
       if (compact) this.#loaded = { ...this.#loaded, history: trim(this.#loaded.history) };
-      const { history, file } = this.#loaded;
+      const { history, file, changed } = this.#loaded;
       const unsaved = {
         id: this.#id,
         opened: this.#opened,
         history,
         file,
-        fileChanged: !this.#isListed || this.#storedVersion !== file.version,
+        changed,
         entries: compact ? [] : [...this.#entries],
         compact,
         displaced,

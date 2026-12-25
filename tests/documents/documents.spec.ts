@@ -386,12 +386,12 @@ test("a save over another program's text gives both texts, and overwrites only a
     document.insert(0, "my ");
     await rdlit.writeOutside(handle, "their");
     const { conflict } = await document.save();
-    const refused = { mine: conflict?.mine, theirs: conflict?.theirs, disk: await disk() };
+    const refused = { theirs: conflict?.theirs, disk: await disk() };
     const { outcome } = await document.save(conflict);
     return { refused, outcome, disk: await disk(), base: document.base() };
   });
   expect(result).toEqual({
-    refused: { mine: "my base", theirs: "their", disk: "their" },
+    refused: { theirs: "their", disk: "their" },
     outcome: "written",
     disk: "my base",
     base: "my base",

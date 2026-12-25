@@ -2,7 +2,7 @@ import { Effect, Result, type Scope } from "effect";
 import * as Disk from "./disk.ts";
 import { Conflict, FileError, InUse, type ReadOnly, type StorageError } from "./errors.ts";
 import { edit, positionOf } from "./history.ts";
-import type { DocumentId, FileState, Version } from "./journal.ts";
+import { isEdited, type DocumentId, type FileState, type Version } from "./journal.ts";
 import type { Keeper } from "./keeper.ts";
 import { contentOf, difference, textOf } from "./text.ts";
 
@@ -18,6 +18,14 @@ function versionOnDisk({ content, hash }: Pick<Disk.DiskText, "content" | "hash"
   return { hash, position: NOWHERE, text: textOf(content) };
 }
 
+function conflictOf({ content, hash, stamp }: Disk.Found) {
+  return new Conflict({
+    theirs: content,
+    theirHash: hash,
+    modified: new Date(stamp.lastModified),
+  });
+}
+
 /** The version with the hash of the disk, if only a byte order mark can differ. */
 function matching(version: Version | undefined, { content, hash }: Disk.DiskText) {
   if (version === undefined) return undefined;
@@ -30,7 +38,7 @@ function matching(version: Version | undefined, { content, hash }: Disk.DiskText
  * disk, and the first read tells which. An empty file has no text to lose, so the text of the
  * document only counts as unsaved then.
  */
-function recognize(keeper: Keeper, disk: Disk.DiskText) {
+function recognize(keeper: Keeper, disk: Disk.Found) {
   const { late } = keeper;
   const { base, writing } = keeper.loaded.file;
   if (writing || late) {
@@ -41,23 +49,40 @@ function recognize(keeper: Keeper, disk: Disk.DiskText) {
   const { history, file } = keeper.loaded;
   const isEmpty = disk.content === "";
   const known = matching(file.base, disk) ?? (isEmpty ? versionOnDisk(disk) : undefined);
-  keeper.diskChanged = !known && disk.content !== contentOf(history.text);
+  const isKnown = known !== undefined || disk.content === contentOf(history.text);
+  keeper.conflict = isKnown ? undefined : conflictOf(disk);
   return { known, bom: disk.bom || (isEmpty && file.bom) };
 }
 
-/** Takes a version that another program wrote, unless the text has edits. */
-export function adopt(keeper: Keeper, disk: Disk.DiskText) {
+/** Takes a version that another program wrote, unless the text has edits that it has not. */
+export function adopt(keeper: Keeper, disk: Disk.Found) {
   const { known, bom } = recognize(keeper, disk);
   const { history, file } = keeper.loaded;
   if (known) {
     if (known.hash !== file.base?.hash) keeper.changeFile({ bom, base: known });
     return;
   }
-  if (positionOf(history) !== (file.base?.position ?? 0)) return;
+  if (isEdited(keeper.loaded) && disk.content !== contentOf(history.text)) return;
   const move = edit(history, difference(contentOf(history.text), disk.content), undefined);
   if (move) keeper.record(move);
   keeper.changeFile({ bom, base: { ...capture(keeper), hash: disk.hash } });
-  keeper.diskChanged = false;
+  keeper.conflict = undefined;
+}
+
+/**
+ * The user saw the version of the conflict, or without one the last known version. If the text is
+ * the same now, it has no edits.
+ */
+export function settle(keeper: Keeper, mine: Captured, conflict: Conflict | undefined) {
+  const { base } = keeper.loaded.file;
+  const seen = conflict
+    ? versionOnDisk({ content: conflict.theirs, hash: conflict.theirHash })
+    : base;
+  if (!seen) return;
+  const isSame = contentOf(seen.text) === contentOf(mine.text);
+  keeper.changeFile({ base: isSame ? { ...mine, hash: seen.hash } : seen });
+  // The next look can have found another version meanwhile.
+  if (keeper.conflict?.theirHash === seen.hash) keeper.conflict = undefined;
 }
 
 /**
@@ -84,10 +109,7 @@ function write(
 const replaceOnce = Effect.fnUntraced(function* (
   keeper: Keeper,
   handle: FileSystemFileHandle,
-  {
-    mine,
-    disk,
-  }: { readonly mine: Captured; readonly disk: Effect.Success<ReturnType<typeof Disk.readHandle>> },
+  { mine, disk }: { readonly mine: Captured; readonly disk: Disk.Found },
   accepted: Conflict | undefined,
 ) {
   const wasSure = keeper.isSure;
@@ -98,12 +120,11 @@ const replaceOnce = Effect.fnUntraced(function* (
     if (before?.hash !== disk.hash || before.position !== mine.position) {
       keeper.changeFile({ bom: disk.bom, base: { ...mine, hash: disk.hash } });
     }
+    keeper.conflict = undefined;
     return true;
   }
   const base = known ?? (accepted?.theirHash === disk.hash ? versionOnDisk(disk) : undefined);
-  if (!base) {
-    return yield* new Conflict({ mine: text, theirs: disk.content, theirHash: disk.hash });
-  }
+  if (!base) return yield* conflictOf(disk);
   const { bytes, hash } = yield* Disk.encode(text, bom);
   const next = { ...mine, hash };
   const replace = (isAnswered: boolean) =>
@@ -115,7 +136,7 @@ const replaceOnce = Effect.fnUntraced(function* (
   if (!(yield* write(keeper, { bom, base, writing: next }, replace))) return false;
   keeper.touch();
   keeper.changeFile({ bom, base: next, writing: undefined });
-  keeper.diskChanged = false;
+  keeper.conflict = undefined;
   return true;
 }, Effect.uninterruptible);
 
@@ -149,7 +170,6 @@ export const replaceOwn = Effect.fnUntraced(function* (
 /** The choice covers what the file holds now, but no later version. */
 export const choose = Effect.fnUntraced(function* (
   handle: FileSystemFileHandle,
-  next: Version,
   bytes: Uint8Array<ArrayBuffer>,
 ) {
   const read = yield* Effect.result(Disk.readStamp(handle));
@@ -160,13 +180,14 @@ export const choose = Effect.fnUntraced(function* (
     Effect.mapError(({ reason }) => new FileError({ reason, emptied: isEmpty })),
     Effect.filterOrFail(Boolean, () => new FileError({ reason: "changed" })),
   );
-  return { handle, next, isEmpty, replace };
+  return { handle, isEmpty, replace };
 });
 
 export const replaceChosen = Effect.fnUntraced(
   function* (
     keeper: Keeper,
-    { handle, next, isEmpty, replace }: Effect.Success<ReturnType<typeof choose>>,
+    next: Version,
+    { handle, isEmpty, replace }: Effect.Success<ReturnType<typeof choose>>,
     claim: Effect.Effect<readonly DocumentId[], StorageError | InUse, Scope.Scope>,
   ) {
     // Until storage knows the new owner, no other tab may look for the document of this file.

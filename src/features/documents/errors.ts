@@ -58,9 +58,10 @@ export class FileError extends Data.TaggedError("FileError")<{
 
 export class Cancelled extends Data.TaggedError("Cancelled") {}
 
-/** The file on disk changed outside this document. */
+/** The file on disk has a text that this document does not know. */
 export class Conflict extends Data.TaggedError("Conflict")<{
-  readonly mine: string;
   readonly theirs: string;
   readonly theirHash: string;
+  /** The time of the file. */
+  readonly modified: Date;
 }> {}
