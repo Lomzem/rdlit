@@ -104,7 +104,7 @@ function apply(text: Text, changes: readonly Change[]) {
   while (removed.length < changes.length) {
     const { atOnce, isDown } = nextRun(changes, removed.length);
     const before = next;
-    if (atOnce.length === 0 || !atOnce.every((change) => fits(change, before))) return undefined;
+    if (!atOnce.every((change) => fits(change, before))) return undefined;
     const done = replaceAll(before, atOnce);
     next = done.text;
     for (const part of isDown ? done.removed.toReversed() : done.removed) removed.push(part);

@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, spyOn, test } from "bun:test";
 import {
   assert,
   array,
@@ -134,16 +134,18 @@ test("an edit with many changes gives the text of the changes one after the othe
   );
 });
 
-test("a new layout of a large text and its undo take no seconds", async () => {
+test("a new layout of a large text and its undo do not copy the text for each change", async () => {
   const document = await opened(LINE.repeat(LINES));
   const layout = Array.from({ length: LINES }, (_, index) => {
     const from = (LINES - 1 - index) * LINE.length;
     return { from, to: from + 2, insert: "    " };
   });
-  const start = performance.now();
+  using slices = spyOn(String.prototype, "slice");
   document.edit(layout);
   expect(document.text() === `    reg R;\n`.repeat(LINES)).toBe(true);
   document.undo();
   expect(document.text() === LINE.repeat(LINES)).toBe(true);
-  expect(performance.now() - start).toBeLessThan(400);
+  const copied = slices.mock.results.reduce((sum, { value }) => sum + String(value).length, 0);
+  expect(copied).toBeGreaterThan(0);
+  expect(copied).toBeLessThan(20 * LINE.length * LINES);
 });
