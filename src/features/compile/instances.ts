@@ -1,5 +1,5 @@
 import type { FieldInstance, Instance, RegisterMap, SourceProvenance } from "@lomzem/rdl";
-import { READ_EFFECTS, WRITE_EFFECTS, type Software } from "./access.ts";
+import { EFFECT_PROPERTIES, READ_EFFECTS, WRITE_EFFECTS, type Software } from "./access.ts";
 import { SEPARATOR } from "./columns.ts";
 
 /** An instance that has a node in the columns. */
@@ -100,7 +100,8 @@ export function declarationOf(map: PlacedMap, instance: Instance): { own: Span; 
   return { own: contains(type, place) ? type : place, type };
 }
 
-export const EDITED = [...new Set(["reset", "sw", "hw", ...FIELD_SETTINGS])];
+const EFFECTS = Object.values(EFFECT_PROPERTIES).flat();
+export const EDITED = [...new Set(["reset", "sw", "hw", ...EFFECTS, ...FIELD_SETTINGS])];
 
 /** What an instance has beside its type: the reset of a field, or an assignment to it. */
 export function ownOf(map: PlacedMap, instance: Instance, names: readonly string[]) {

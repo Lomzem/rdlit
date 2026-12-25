@@ -27,8 +27,7 @@
   function folderKeydown(event: KeyboardEvent) {
     if (event.key !== "Enter") return;
     event.preventDefault();
-    const path = arranging.destinations[0]?.path ?? arranging.newFolder;
-    if (path !== undefined) arranging.moveTo(path);
+    if (arranging.destination !== undefined) arranging.moveTo(arranging.destination);
   }
 
   function openTarget() {

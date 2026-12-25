@@ -20,6 +20,12 @@ export const READ_EFFECTS: Readonly<Record<string, string>> = {
   ruser: "ru",
 };
 
+/** The properties that say what a write or a read does. A declaration has one of each list at most. */
+export const EFFECT_PROPERTIES = {
+  onwrite: ["onwrite", "woclr", "woset"],
+  onread: ["onread", "rclr", "rset"],
+} as const;
+
 /** The properties of the language behind an access code. */
 export interface Software {
   readonly sw: string;

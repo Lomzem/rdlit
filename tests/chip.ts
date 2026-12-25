@@ -53,7 +53,7 @@ export function editor(page: Page) {
 }
 
 /** The whole text of the editor, which draws only the lines in view. */
-function copyOf(page: Page) {
+export function copyOf(page: Page) {
   // Both events go in one task, so that a new map cannot move the caret between them.
   return editor(page).evaluate((content: HTMLElement) => {
     content.focus();
@@ -65,13 +65,46 @@ function copyOf(page: Page) {
   });
 }
 
-/** The source takes each change of the document, but a new one starts with the whole text. */
+/**
+ * The source takes each change of the document, but a new one starts with the whole text. Both are
+ * read in one task, so that no answer of the Worker comes between them. The lines that it draws have
+ * to be in that text too.
+ */
 export async function expectSource(page: Page) {
-  const shown = await copyOf(page);
-  await page.keyboard.press("Control+e");
-  await expect(editor(page)).toHaveCount(0);
-  await page.keyboard.press("Control+e");
-  expect(await copyOf(page)).toBe(shown);
+  const { shown, whole, strange } = await page.evaluate(async () => {
+    const event = { bubbles: true, cancelable: true, composed: true, ctrlKey: true };
+    const { body } = document;
+    const source = () =>
+      body.querySelector(".editor")?.shadowRoot?.querySelector<HTMLElement>(".cm-content");
+    const copy = () => {
+      const clipboardData = new DataTransfer();
+      source()?.focus();
+      source()?.dispatchEvent(new KeyboardEvent("keydown", { ...event, key: "a" }));
+      source()?.dispatchEvent(new ClipboardEvent("copy", { ...event, clipboardData }));
+      return clipboardData.getData("text/plain");
+    };
+    const toggle = async (isOpen: boolean) => {
+      body.dispatchEvent(new KeyboardEvent("keydown", { ...event, key: "e" }));
+      for (let turn = 0; turn < 1000 && Boolean(source()) !== isOpen; turn += 1) {
+        await Promise.resolve();
+      }
+      return Boolean(source()) === isOpen;
+    };
+    const text = copy();
+    const lines = new Set(text.split(/\r?\n/u));
+    // A line outside the view, which the editor draws only for the caret, keeps its CR.
+    const drawn = [...(source()?.querySelectorAll(".cm-line") ?? [])].map((line) =>
+      line.textContent.replace(/\r$/u, ""),
+    );
+    const isNew = (await toggle(false)) && (await toggle(true));
+    return {
+      shown: text,
+      whole: isNew ? copy() : "The source did not open again in one task.",
+      strange: drawn.filter((line) => !lines.has(line)),
+    };
+  });
+  expect(strange).toEqual([]);
+  expect(whole).toBe(shown);
 }
 
 /** Each test that ends with an open source also checks that the source shows the document. */

@@ -6,11 +6,10 @@ import {
   type Settle,
   type Sheet,
 } from "#features/compile";
-import { addressText, parseNumber, type Editing } from "#features/edit";
+import { addressText, parseNumber, pathOf, type Editing } from "#features/edit";
 import {
   destinationsOf,
   distanceText,
-  folderPath,
   freeAddress,
   freeBit,
   parseRegister,
@@ -168,7 +167,12 @@ export class Arranging {
     const deletion = this.#deletion;
     if (!sheet || !deletion || "last" in deletion) return [];
     const { containers, assignments } = deletion;
-    const names = containers.map((node) => `${sheet.kind(node)} ${sheet.name(node)}`);
+    const all = containers.map((node) => sheet.name(node));
+    const names = containers.map((node, index) => {
+      const name = all[index] ?? "";
+      const isAlone = all.indexOf(name) === all.lastIndexOf(name);
+      return `${sheet.kind(node)} ${isAlone ? name : sheet.path(node)}`;
+    });
     return assignments > 0 ? [...names, plural(assignments, "assignment")] : names;
   });
 
@@ -198,26 +202,40 @@ export class Arranging {
     const sheet = this.#host.sheet();
     return sheet && this.#isMoving ? destinationsOf(sheet, this.chosen) : [];
   });
+  readonly #typed = $derived.by(() => {
+    const query = this.#prompt?.kind === "folder" ? this.#prompt.query.trim() : "";
+    return { query, path: pathOf(query).join(" / ") };
+  });
+  /** The folders that match what the user typed. The one with exactly that path comes first. */
   readonly destinations = $derived.by(() => {
-    if (this.#prompt?.kind !== "folder") return [];
-    const words = this.#prompt.query
+    const { query, path: typed } = this.#typed;
+    const words = query
       .toLowerCase()
       .split(/[\s/]+/u)
       .filter(Boolean);
-    return this.#folders.filter(({ path }) =>
+    const found = this.#folders.filter(({ path }) =>
       words.every((word) => path.toLowerCase().includes(word)),
     );
+    // A folder can have a slash in its name.
+    const isExact = ({ path }: { path: string }) => path === typed || path === query;
+    const exact = found.filter(isExact);
+    return exact.length === 0 ? found : [...exact, ...found.filter((one) => !isExact(one))];
   });
 
   /** The typed path if no folder has it yet, so that the user can make one. */
   readonly newFolder = $derived.by(() => {
-    if (this.#prompt?.kind !== "folder") return undefined;
-    const path = folderPath(this.#prompt.query);
+    const { query, path } = this.#typed;
     const sheet = this.#host.sheet();
-    const isThere =
-      this.#folders.some((folder) => folder.path === path) ||
-      this.chosen.some((node) => sheet?.folder(node) === path);
-    return path === "" || isThere ? undefined : path;
+    const all = [
+      ...this.#folders.map((folder) => folder.path),
+      ...this.chosen.map((node) => sheet?.folder(node)),
+    ];
+    return path === "" || all.includes(path) || all.includes(query) ? undefined : path;
+  });
+  /** The folder that Enter in the search takes. The list marks it. */
+  readonly destination = $derived.by(() => {
+    if (this.#typed.path === "") return undefined;
+    return this.destinations[0]?.path ?? this.newFolder;
   });
 
   readonly isFull = $derived.by(() => {

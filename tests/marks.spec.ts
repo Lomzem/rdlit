@@ -209,6 +209,8 @@ test("the numbers above a field are the ones in its text, also with msb0", async
   const plain = "reg { field { sw = rw; } LEVEL[3:0]; } PLAIN;";
   await page.reload();
   await open(page, `addrmap top { ${plain} addrmap { msb0; ${PPC} PPC; } bridge; };`);
+  // The file from before the reload shows until the new one is ready.
+  await expect(registerIn(page, "PLAIN")).toBeVisible();
   expect(await numbersAt(page, "PLAIN", "LEVEL")).toEqual(["3", "0"]);
   expect(await numbersAt(page, "PPC", "MODE")).toEqual(["0", "3"]);
   await registerIn(page, "PPC").click();

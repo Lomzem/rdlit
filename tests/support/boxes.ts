@@ -54,6 +54,7 @@ export const startBoxes = Effect.fnUntraced(function* (document: Editable, { onE
     sheet: () => shown.sheet,
     selected: () => shown.selected,
     addressOf: (node) => shown.sheet?.address(node) ?? 0n,
+    isOpen: () => true,
     canEdit: () => true,
     declared: (declaration) => compiler.declared(declaration),
     placeOf: (declaration) => places.of(declaration),

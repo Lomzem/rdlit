@@ -112,11 +112,8 @@ export function startEditor(host: HTMLElement, options: EditorOptions): Editor {
       selection: { anchor: position },
       extensions: [
         // A document that takes no edits would not know what the user typed.
-        EditorState.changeFilter.of(
-          (change) =>
-            change.annotation(fromDocument) === true || document.view().access === "write",
-        ),
-        lineBreaks(text),
+        EditorState.changeFilter.of(() => document.view().access === "write"),
+        lineBreaks,
         lineNumbers(),
         highlightActiveLineGutter(),
         hintMarks,
@@ -139,6 +136,8 @@ export function startEditor(host: HTMLElement, options: EditorOptions): Editor {
     view.dispatch({
       changes: changeSetOf(changes, view.state.doc.length),
       annotations: fromDocument.of(true),
+      // A filter would make a transaction without the annotation, which counts as typing.
+      filter: false,
     });
     // The caret of a tab that reads along stays where its user put it.
     if (access !== "write") return;

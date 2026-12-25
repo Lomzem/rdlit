@@ -14,7 +14,7 @@
         node,
         blocks: blocks.map(({ field, column, bits }) => {
           const access = fields[field]?.access;
-          return { column, bits, isRead: access === "read" || access === "none" };
+          return { field, column, bits, isRead: access === "read" || access === "none" };
         }),
       };
     }),
@@ -24,7 +24,7 @@
 <span class="print" aria-hidden="true">
   {#each bars as { node, blocks } (node)}
     <span class="bar">
-      {#each blocks as { column, bits, isRead } (column)}
+      {#each blocks as { field, column, bits, isRead } (field)}
         <span
           class={["block", { read: isRead }]}
           style:--column={column}

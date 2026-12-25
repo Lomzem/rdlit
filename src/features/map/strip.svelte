@@ -72,14 +72,14 @@
       {#if isOpen}
         {#if isShortened}<span class="item whole">{name}</span>{/if}
         {#if notation && !notation.isInside}<span class="item">{notation.text}</span>{/if}
-        {#each map.otherValues as { value, name: use } (use)}
+        {#each map.otherValues as { value, name: use }, index (index)}
           <span class="item"><span class="number">{value}</span>{use}</span>
         {/each}
-        {#each others as fact (fact)}
+        {#each others as fact, index (index)}
           <span class="item">{otherFact(fact)}</span>
         {/each}
-        {#each hints as fact (fact)}<span class="item">{fact}</span>{/each}
-        {#each members as { name, value } (name)}
+        {#each hints as fact, index (index)}<span class="item">{fact}</span>{/each}
+        {#each members as { name, value }, index (index)}
           <span class="item"><span class="number">{hexOf(value)}</span>{name}</span>
         {/each}
       {:else}

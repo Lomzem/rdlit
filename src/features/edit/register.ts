@@ -218,8 +218,8 @@ function fieldTrial(
   return withField({ hardware: text }, { kind: "property", property: "hw", value: { word: text } });
 }
 
-/** ` / ` parts a path. A name can have a slash of its own, so a slash without spaces counts only alone. */
-function pathOf(text: string) {
+/** The folders in a typed path. ` / ` parts it. A name can have a slash of its own, so a slash without spaces counts only alone. */
+export function pathOf(text: string) {
   const parts = text.split(/\s+\/\s+/u);
   const names = parts.length > 1 ? parts : text.split("/");
   return names.map((name) => name.trim()).filter(Boolean);

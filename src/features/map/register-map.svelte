@@ -191,7 +191,7 @@
         {const [from, to] = $derived([map.focused.from, map.focused.to].map(addressText))}
         <div class="bytes">
           <span>{map.focused.name}</span><span class="interval">{from} – {to}</span>
-          {#each map.focused.others as fact (fact)}<span>{fact}</span>{/each}
+          {#each map.focused.others as fact, index (index)}<span>{fact}</span>{/each}
         </div>
       {:else}
         <Strip {map} {sheet} node={selected} />

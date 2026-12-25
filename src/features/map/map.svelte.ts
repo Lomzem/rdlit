@@ -129,8 +129,13 @@ export class MapState {
     const { sheet } = this.host;
     if (!this.#focusedValue || !sheet || this.openNode < 0) return [];
     const { field, property } = this.#focusedValue;
-    return sheet.otherValues({ node: this.openNode, field }, property).map(({ use, count }) => {
-      const name = sheet.path(use.node);
+    const others = sheet.otherValues({ node: this.openNode, field }, property);
+    return others.map(({ use, count }) => {
+      const register = sheet.path(use.node);
+      // One register can use the type more than once, and then its name does not tell the field.
+      const isLone = others.filter(({ use: { node } }) => node === use.node).length === 1;
+      const isOwn = use.node === this.openNode;
+      const name = isLone && !isOwn ? register : `${register}.${sheet.nameOf(use)}`;
       return {
         value: valueText(sheet.field(use.node, use.field), property),
         name: count > 1 ? timesText(name, count) : name,

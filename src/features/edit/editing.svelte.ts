@@ -27,6 +27,8 @@ export interface EditHost {
   readonly selected: () => Declaration | undefined;
   /** The address of a register with the open elements around it. */
   readonly addressOf: (node: number) => bigint;
+  /** Whether the selected register shows its boxes. */
+  readonly isOpen: () => boolean;
   /** Whether the document takes edits. */
   readonly canEdit: () => boolean;
   readonly declared: (declaration: Declaration) => Declared | undefined;
@@ -350,11 +352,11 @@ export class Editing {
   }
 
   /**
-   * The value goes back into its box with the reason. If there is no such box any more, or the user
+   * The value goes back into its box with the reason. If the box does not show any more, or the user
    * types in another one, only the reason shows.
    */
   #refuse(sent: Sent | undefined, refusal: string) {
-    if (!sent || this.#draft || sent.node !== this.#node) {
+    if (!sent || this.#draft || sent.node !== this.#node || !this.#host.isOpen()) {
       this.#host.refuse(refusal);
       return;
     }
