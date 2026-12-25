@@ -10,7 +10,6 @@
   },
   "aliases": {
     "components": "#lib",
-    "utils": "#lib/utils",
     "ui": "#lib/ui",
     "hooks": "#lib/hooks",
     "lib": "#lib"

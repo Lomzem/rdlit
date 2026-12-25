@@ -1,0 +1,258 @@
+import { expect, test, type Page } from "@playwright/test";
+import { chip, editor, open, registerIn, start } from "./chip.ts";
+
+const REGISTER = "reg { field { sw = rw; } value[8]; }";
+
+/** The registers that the map draws as the ones with an error. */
+function broken(page: Page) {
+  return page
+    .locator("[data-node]:has(.broken)")
+    .evaluateAll((rows) => rows.map((row) => row.querySelector(".name")?.textContent.trim()));
+}
+
+test.describe("an error marks the registers that it belongs to", () => {
+  for (const { fault, end, message } of [
+    { fault: "covers another one", end: "NEW @ 0x0;", message: "overlap" },
+    { fault: "has no end", end: "NEW\n", message: "Missing ;" },
+  ]) {
+    test(`a new register that ${fault} marks no sound one`, async ({ page }) => {
+      await open(page, `addrmap top {\n${REGISTER} A;\n${REGISTER} B;\n};`);
+      await registerIn(page, "B").focus();
+      await page.keyboard.press("Control+e");
+      await page.keyboard.type(`${REGISTER} ${end}`);
+      await expect(page.locator("[role=status]").filter({ hasText: message })).toBeVisible();
+      expect(await broken(page)).toEqual([]);
+    });
+  }
+
+  test("a shared type marks each of its uses", async ({ page }) => {
+    const type = `reg shared_t {\nfield { sw = rw; } value[8];\n};`;
+    await open(page, `${type}\naddrmap top { shared_t A; ${REGISTER} B; shared_t C; };`);
+    await registerIn(page, "A").focus();
+    await page.keyboard.press("Control+e");
+    await editor(page).getByText("field { sw = rw; } value[8];").first().click();
+    await page.keyboard.press("End");
+    await page.keyboard.press("Backspace");
+    await expect.poll(() => broken(page)).toEqual(["A", "C"]);
+  });
+});
+
+test("a text with an error that is pasted into a new file has a map", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await start(page);
+  await page.getByRole("button", { name: "New" }).click();
+  await page.evaluate(
+    (text) => navigator.clipboard.writeText(text),
+    `addrmap top { ${REGISTER} GOOD; reg { field { sw = rx; } on; } BAD; };`,
+  );
+  await expect(editor(page)).toBeFocused();
+  await page.keyboard.press("Control+v");
+  await expect(page.locator("[role=status]").filter({ hasText: "rx" })).toBeVisible();
+  await expect(registerIn(page, "GOOD")).toBeVisible();
+});
+
+test("an empty text has no map, and undo brings the map back, also with an error", async ({
+  page,
+}) => {
+  await open(page, `addrmap top { ${REGISTER} A; };`);
+  await page.keyboard.press("Control+e");
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("/");
+  await expect(page.locator("[role=status]").filter({ hasText: "/" })).toBeVisible();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("Delete");
+  await expect(page.locator("[data-node]")).toHaveCount(0);
+  await page.keyboard.press("Control+z");
+  await expect(registerIn(page, "A")).toBeVisible();
+});
+
+test("the last of two files that arrive together opens", async ({ page }) => {
+  await start(page);
+  await page.evaluate(
+    ([large, small]) => {
+      for (const [name, text] of [
+        ["large.rdl", large],
+        ["small.rdl", small],
+      ]) {
+        const files = new DataTransfer();
+        files.items.add(new File([text ?? ""], name ?? ""));
+        const drop = { bubbles: true, cancelable: true, dataTransfer: files };
+        document.body.dispatchEvent(new DragEvent("drop", drop));
+      }
+    },
+    [chip(20_000), `addrmap top { ${REGISTER} LAST; };`] as const,
+  );
+  await expect(registerIn(page, "LAST")).toBeVisible();
+  await page.waitForTimeout(500);
+  await expect(page.getByRole("button", { name: /small/u })).toBeVisible();
+});
+
+test("a cut across the start of the open register keeps it open, and undo repairs it", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, `addrmap top {\n${REGISTER} A;\nreg {\nfield { sw = rw; } value[8];\n} B;\n};`);
+  await registerIn(page, "B").click();
+  await page.keyboard.press("Control+e");
+  await editor(page).getByText("field { sw = rw; } value[8];", { exact: true }).click();
+  await page.keyboard.press("Home");
+  for (let step = 0; step < 8; step += 1) await page.keyboard.press("ArrowRight");
+  for (const key of ["ArrowUp", "Home", "ArrowLeft"]) await page.keyboard.press(`Shift+${key}`);
+  await page.keyboard.press("Delete");
+  await expect(page.locator(".form")).toBeVisible();
+  await expect(page.locator(".row.open.broken")).toContainText("B");
+  await page.keyboard.press("Control+z");
+  await expect(page.locator(".row.open:not(.broken)")).toContainText("B");
+  await expect(page.locator(".form")).toBeVisible();
+});
+
+test("an array with two dimensions names each element, and the arrows reach its closed runs", async ({
+  page,
+}) => {
+  await open(page, `addrmap top { ${REGISTER} FIRST; regfile { ${REGISTER} A; } grid[2][3]; };`);
+  await registerIn(page, "FIRST").focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("button", { name: "grid [0][0]" })).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(registerIn(page, "A")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  const others = page.getByRole("button", { name: "grid [0][1]…[1][2]" });
+  await expect(others).toBeFocused();
+  await others.press("Enter");
+  await expect(page.getByRole("button", { name: "grid [0][1]", exact: false })).toBeFocused();
+});
+
+test("a long declaration of a short register turns its pages", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const lines = Array.from({ length: 40 }, (_, index) => `// line ${index}`).join("\n");
+  await open(page, `addrmap top {\nreg {\n${lines}\nfield { sw = rw; } value[8];\n} A;\n};`);
+  await registerIn(page, "A").click();
+  const more = page.getByRole("button", { name: "More source" });
+  await expect(more).toBeVisible();
+  for (let turn = 0; turn < 12 && (await more.isVisible()); turn += 1) {
+    await more.click();
+    await page.waitForTimeout(50);
+  }
+  await expect(more).toHaveCount(0);
+  await expect(page.getByLabel("Declaration")).toBeVisible();
+  const { top, end } = await page.getByLabel("Declaration").evaluate((source) => ({
+    top: source.scrollTop,
+    end: source.scrollHeight - source.clientHeight,
+  }));
+  expect(end - top).toBeLessThan(32);
+});
+
+const PPC = `reg { field { sw = rw; } MODE[0:3] = 0x9; field { sw = r; } COUNT[8:31]; }`;
+
+/** The bit number above each end of a field, in the ruler that belongs to its strip. */
+function numbersAt(page: Page, register: string, field: string) {
+  return page.evaluate(
+    ([registerName, fieldName]) => {
+      const target = [...document.querySelectorAll("button[id^=register]")].find((button) =>
+        button.getAttribute("aria-label")?.startsWith(`${registerName},`),
+      );
+      const block = [...(target?.querySelectorAll("[data-field]") ?? [])].find((bits) =>
+        bits.textContent.includes(fieldName ?? ""),
+      );
+      const strip = block?.closest(".strip");
+      const own = strip?.previousElementSibling;
+      const ruler = own?.matches(".numbers") ? own : document.querySelector(".axis");
+      const { left = 0, right = 0 } = block?.getBoundingClientRect() ?? {};
+      const numbers = [...(ruler?.querySelectorAll(".ruler span") ?? [])].filter((number) => {
+        const box = number.getBoundingClientRect();
+        const middle = (box.left + box.right) / 2;
+        return left < middle && middle < right && number.textContent !== "";
+      });
+      return [numbers.at(0)?.textContent, numbers.at(-1)?.textContent];
+    },
+    [register, field] as const,
+  );
+}
+
+test("the numbers above a field are the ones in its text, also with msb0", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, `addrmap top { msb0; ${PPC} PPC; };`);
+  await expect(registerIn(page, "PPC")).toHaveAccessibleName(/MODE \[0:3\]/u);
+  expect(await numbersAt(page, "PPC", "MODE")).toEqual(["0", "3"]);
+  expect(await numbersAt(page, "PPC", "COUNT")).toEqual(["8", "31"]);
+
+  const plain = "reg { field { sw = rw; } LEVEL[3:0]; } PLAIN;";
+  await page.reload();
+  await open(page, `addrmap top { ${plain} addrmap { msb0; ${PPC} PPC; } bridge; };`);
+  expect(await numbersAt(page, "PLAIN", "LEVEL")).toEqual(["3", "0"]);
+  expect(await numbersAt(page, "PPC", "MODE")).toEqual(["0", "3"]);
+  await registerIn(page, "PPC").click();
+  await expect(page.getByRole("row", { name: /0:3 MODE rw/u })).toBeVisible();
+});
+
+test("a register that another compiler puts elsewhere has a sign and its other address", async ({
+  page,
+}) => {
+  const files = `regfile { ${REGISTER} A; regfile { ${REGISTER} X; } inner[2] += 0x10; ${REGISTER} B; } outer;`;
+  await open(page, `addrmap top { ${files} };`);
+  await expect(registerIn(page, "A")).not.toContainText("≠");
+  await expect(registerIn(page, "B")).toContainText("≠");
+  await registerIn(page, "B").click();
+  await expect(page.getByText("systemrdl-compiler 0x0000_0024")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Next error" })).toHaveCount(0);
+});
+
+test("each element of an array has its own other address", async ({ page }) => {
+  // B ends an element at 0x1C here, and at 0x28 in the other compiler, so the distance grows by 0xC.
+  const inner = `regfile { ${REGISTER} X; } inner[2] += 0x10;`;
+  await open(
+    page,
+    `addrmap top { regfile { ${REGISTER} A; ${inner} ${REGISTER} B; } outer[3] @ 0x100; };`,
+  );
+  const other = (element: number) =>
+    page.getByRole("button", { name: `outer [${element}]` }).locator(".other");
+  await expect(page.getByRole("button", { name: "outer [0]" })).toBeVisible();
+  await expect(other(0)).toHaveCount(0);
+  await expect(other(1)).toHaveAttribute("title", "systemrdl-compiler 0x0000_0128");
+  await expect(other(2)).toHaveAttribute("title", "systemrdl-compiler 0x0000_0150");
+});
+
+test("the selected register stays in view when the window gets narrow", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, chip(400));
+  await registerIn(page, "DMA0_LIMIT").click();
+  await page.keyboard.press("Control+e");
+  await expect(registerIn(page, "DMA0_LIMIT")).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 1100, height: 900 });
+  await expect(registerIn(page, "DMA0_LIMIT")).toBeVisible();
+  await expect
+    .poll(async () => {
+      const row = await registerIn(page, "DMA0_LIMIT").boundingBox();
+      const source = await page.getByRole("region", { name: "Source" }).boundingBox();
+      return row !== null && source !== null && row.y + row.height <= source.y && row.y > 60;
+    })
+    .toBe(true);
+});
+
+test("the selected register stays in view when the window gets low", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, chip(400));
+  await registerIn(page, "DMA0_CTRL").focus();
+  for (let row = 0; row < 14; row += 1) await page.keyboard.press("ArrowDown");
+  const register = registerIn(page, "DMA1_COUNT");
+  await expect(register).toBeFocused();
+  await expect(register).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 1440, height: 500 });
+  await expect
+    .poll(async () => {
+      const row = await register.boundingBox();
+      const strip = await page.locator(".foot").boundingBox();
+      return row !== null && strip !== null && row.y > 0 && row.y + row.height <= strip.y;
+    })
+    .toBe(true);
+});
+
+test("an open register with a long name shows all of it in the strip", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const name = `INTERRUPT_${"CONTROLLER_".repeat(6)}ENABLE`;
+  await open(page, `addrmap top { ${REGISTER} ${name}; ${REGISTER} SHORT; };`);
+  await registerIn(page, name).click();
+  await expect(page.locator(".foot").getByText(name)).toBeVisible();
+  await registerIn(page, "SHORT").click();
+  await expect(page.locator(".foot").getByText("SHORT")).toHaveCount(0);
+});

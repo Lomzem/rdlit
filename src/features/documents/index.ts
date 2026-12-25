@@ -1,4 +1,6 @@
+export { changesOf } from "./changes.ts";
 export type { Document, Update, View } from "./document.ts";
+export { editableOf, type Editable } from "./editable.ts";
 export type { DocumentId, Summary } from "./journal.ts";
 export type { StorageState } from "./keeper.ts";
 export type { Change } from "./text.ts";

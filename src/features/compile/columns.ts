@@ -1,0 +1,102 @@
+import type { Note } from "./differences.ts";
+
+/** What a row of the map stands for. The numbers are the values in `Columns.kind`. */
+export const KINDS = ["reg", "regfile", "addrmap", "mem"] as const;
+export type Kind = (typeof KINDS)[number];
+
+/** How software reaches a field. The numbers are the values in `Columns.fieldAccess`. */
+export const ACCESSES = ["readWrite", "read", "write", "clear", "none"] as const;
+export type Access = (typeof ACCESSES)[number];
+
+/**
+ * A whole map in a few buffers, so the Worker can transfer it and the page creates objects only for
+ * the rows it shows. Nodes are registers and the containers around them, in the order of the text.
+ * A column with the word `Id` holds places in `strings`.
+ */
+export interface Columns {
+  readonly strings: string;
+  readonly stringEnds: Uint32Array;
+
+  readonly kind: Uint8Array;
+  /** The container, or -1. */
+  readonly parent: Int32Array;
+  /** The first node after everything inside this node. */
+  readonly end: Uint32Array;
+  readonly nameId: Uint32Array;
+  readonly address: BigUint64Array;
+  readonly stride: BigUint64Array;
+  /** What `systemrdl-compiler` adds to the address and to the stride. */
+  readonly addressShift: BigInt64Array;
+  readonly strideShift: BigInt64Array;
+  /** The nodes that `systemrdl-compiler` puts elsewhere, each or in some elements. */
+  readonly shiftedNode: Uint32Array;
+  /** What else it does with some fields. */
+  readonly notes: readonly Note[];
+  readonly count: Uint32Array;
+  /** `[8]`, or empty for one instance. */
+  readonly dimensionsId: Uint32Array;
+  readonly width: Uint32Array;
+  /** 1 if the text counts the bits of this register from the most significant one. */
+  readonly msb0: Uint8Array;
+  /**
+   * The folder of a register. A container has 1 if the map shows its registers in folders, so it
+   * has no row of its own.
+   */
+  readonly folderId: Uint32Array;
+  readonly flat: Uint8Array;
+  /** The fields of node `n` start at `fieldStart[n]` and end at `fieldStart[n + 1]`. */
+  readonly fieldStart: Uint32Array;
+
+  readonly fieldNameId: Uint32Array;
+  /** Both count from the least significant bit, also in a register with `msb0`. */
+  readonly msb: Uint32Array;
+  readonly lsb: Uint32Array;
+  readonly fieldAccess: Uint8Array;
+  readonly softwareId: Uint32Array;
+  readonly hardwareId: Uint32Array;
+  /** Decimal digits, or empty without a known reset. */
+  readonly resetId: Uint32Array;
+  /** The signal or the field that gives the reset, or empty. */
+  readonly resetSourceId: Uint32Array;
+  /** The enum of the field plus one, or 0. */
+  readonly enumeration: Uint32Array;
+  readonly enumStart: Uint32Array;
+  readonly memberNameId: Uint32Array;
+  readonly memberValueId: Uint32Array;
+
+  /** The parts of the text that declare a node or a field, in the order of their starts. */
+  readonly spanFrom: Uint32Array;
+  readonly spanTo: Uint32Array;
+  /** The smallest span around this one, or -1. */
+  readonly spanParent: Int32Array;
+  readonly spanNode: Uint32Array;
+  /** A place in the field columns, or -1. */
+  readonly spanField: Int32Array;
+  readonly nodeFrom: Uint32Array;
+  readonly nodeTo: Uint32Array;
+  readonly typeFrom: Uint32Array;
+  readonly typeTo: Uint32Array;
+  readonly fieldFrom: Uint32Array;
+  readonly fieldTo: Uint32Array;
+  readonly fieldTypeFrom: Uint32Array;
+
+  /**
+   * One entry for each register, in the order of the addresses: name, folder, address digits, then
+   * the fields, each without case, spaces, `_` and `/`. `BREAK` ends each part.
+   */
+  readonly search: string;
+  readonly searchNode: Uint32Array;
+  /** The starts of the name, folder, digits and fields of entry `i`, from `4 * i`, and the end. */
+  readonly searchParts: Uint32Array;
+}
+
+export const BREAK = "\n";
+
+export function packed(text: string) {
+  return text.toLowerCase().replaceAll(/[\s_/]/gu, "");
+}
+
+/** At least eight digits, so that `0x2021_0110` has a prefix and an offset. */
+export function digitsOf(address: bigint) {
+  return address.toString(16).toUpperCase().padStart(8, "0");
+}
