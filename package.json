@@ -27,6 +27,7 @@
     "test:unit:2": "bun run test:unit --shard=2/2",
     "test:browser": "playwright test --project=chromium explore map marks shell",
     "test:files": "bun run build && playwright test files",
+    "test:commands": "bun run build && playwright test commands keys",
     "test:disk": "bun run build && playwright test --project=chromium disk compare",
     "test:format": "bun run build:format && playwright test -c tests/format/playwright.config.ts",
     "build:format": "vite build -c tests/format/vite.config.ts && bun scripts/check-workers.ts .svelte-kit/format-site",

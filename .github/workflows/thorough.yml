@@ -23,6 +23,7 @@ jobs:
           - check:app
           - test:files
           - test:disk
+          - test:commands
           - test:format
           - test:documents
           - test:tabs

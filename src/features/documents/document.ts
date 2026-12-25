@@ -150,6 +150,8 @@ export interface Document {
    * file and its edits. A tab that reads along can do this too.
    */
   readonly saveCopy: Effect.Effect<"copied" | "downloaded", FileError | Cancelled>;
+  /** Downloads the text under its own name. This is no save, so the edits stay. */
+  readonly download: Effect.Effect<void, FileError>;
 }
 
 /** Reads once for all the news that came in the meantime. */
@@ -338,6 +340,13 @@ export class LiveDocument implements Document {
           Effect.ensuring(Effect.andThen(this.#tellAboutDisk, this.look)),
         );
       }),
+    );
+  });
+
+  readonly download = Effect.suspend(() => {
+    const { history, file } = this.#mode.shown.loaded;
+    return Effect.flatMap(Disk.encode(contentOf(history.text), file.bom), ({ bytes }) =>
+      Disk.download(bytes, file.name),
     );
   });
 

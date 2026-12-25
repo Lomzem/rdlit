@@ -109,3 +109,24 @@ function canClose() {
 export function untilStored(page: Page) {
   return expect.poll(() => page.evaluate(canClose)).toBe(true);
 }
+
+/** Runs a command of the menu. */
+export async function choose(page: Page, command: string) {
+  await fileIn(page).click();
+  await page.getByRole("menuitem", { name: command }).click();
+}
+
+/** The panel that shows a new layout. */
+export function formatPanel(page: Page) {
+  return page.getByRole("region", { name: "Format" });
+}
+
+/** The line of the caret, from the source that shows it. */
+export function caretLine(page: Page) {
+  return editor(page).evaluate((content) => {
+    const root = content.getRootNode();
+    if (!(root instanceof ShadowRoot)) return "";
+    const caret = root.querySelector(".cm-activeLineGutter");
+    return caret?.textContent ?? "";
+  });
+}

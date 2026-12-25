@@ -1,8 +1,10 @@
 <script lang="ts">
   import { FindBox, RegisterMap } from "#features/map";
   import { ComparisonPanel, FileStrip } from "#features/files";
+  import { FormatPanel } from "#features/format";
   import FileMenu from "./file-menu.svelte";
-  import { keysOf } from "./keys.ts";
+  import { handlerOf, keyNames, shortcutsOf, type Shortcut } from "./keys.ts";
+  import KeysScreen from "./keys-screen.svelte";
   import Notice from "./notice.svelte";
   import type { Session } from "./session.svelte.ts";
   import SourcePane from "./source-pane.svelte";
@@ -17,7 +19,17 @@
 
   const map = $derived(session.map);
   const showsSource = $derived(session.source !== "closed");
-  const keydown = $derived(keysOf(session));
+  const tools = $derived(session.tools);
+  const shortcuts = $derived(shortcutsOf(session));
+  const keydown = $derived(handlerOf(shortcuts, () => session.isCovered));
+  const place = $derived.by(() => {
+    if (showsSource) return "Source";
+    return session.open ? "Fields" : "Map";
+  });
+
+  function titleOf(shortcut: Shortcut) {
+    return `${shortcut.label} · ${keyNames(shortcut)[0]}`;
+  }
   /** Whether the strip at the bottom of the page is in use. */
   const isTold = $derived(
     session.files.fact !== undefined ||
@@ -40,7 +52,7 @@
 />
 
 <header>
-  <FileMenu {workbench} {session} />
+  <FileMenu {workbench} {session} {shortcuts} />
   <FindBox
     {map}
     bind:input={session.find}
@@ -53,7 +65,7 @@
         "source",
         { broken: session.problem !== undefined || session.progress === "stopped" },
       ]}
-      title="Full source · Ctrl E"
+      title={titleOf(shortcuts.source)}
       aria-label="Full source"
       aria-pressed={showsSource}
       onpointerdown={keepFocus}
@@ -62,7 +74,7 @@
       <svg viewBox="0 0 24 24"><path d="m7 6-6 6 6 6m10-12 6 6-6 6M14 3l-4 18" /></svg>
     </button>
     <button
-      title="Undo · Ctrl Z"
+      title={titleOf(shortcuts.undo)}
       aria-label="Undo"
       disabled={!session.view.canUndo}
       onpointerdown={keepFocus}
@@ -72,7 +84,7 @@
     </button>
     <button
       class="save"
-      title="{session.files.verb} · Ctrl S"
+      title={titleOf(shortcuts.save)}
       aria-keyshortcuts="Control+S"
       disabled={!session.files.canSave}
       onpointerdown={keepFocus}
@@ -83,35 +95,47 @@
   </div>
 </header>
 <main tabindex="-1">
-  <RegisterMap {map} reading={session.progress === "reading"} />
-  {#if showsSource}<SourcePane {session} proportional={workbench.proportional} />{/if}
-  {#if session.files.comparison}
-    <ComparisonPanel
-      comparison={session.files.comparison}
-      name={session.view.name}
-      {map}
-      ownerAt={(position) => session.ownerAt(position)}
-      onapply={() => session.files.applyComparison()}
-      onclose={() => session.files.closeComparison()}
-    />
-  {:else}
-    {#if session.files.fact}
-      <FileStrip
-        fact={session.files.fact}
-        flash={session.files.refusals}
-        onact={(act) => session.files.act(act)}
+  <div class="contents" inert={tools.isShowingKeys}>
+    <RegisterMap {map} reading={session.progress === "reading"} />
+    {#if showsSource}<SourcePane {session} proportional={workbench.proportional} />{/if}
+    {#if session.files.comparison}
+      <ComparisonPanel
+        comparison={session.files.comparison}
+        name={session.view.name}
+        {map}
+        ownerAt={(position) => session.ownerAt(position)}
+        onapply={() => session.files.applyComparison()}
+        onclose={() => session.files.closeComparison()}
       />
-    {:else if session.problem || session.progress === "stopped"}
-      <Notice {session} />
-    {/if}
-    {#if session.files.answer}
-      <FileStrip
-        fact={session.files.answer}
-        isRaised={isTold}
-        onact={(act) => session.files.act(act)}
-        onclose={() => session.files.closeAnswer()}
+    {:else if tools.formatting}
+      <FormatPanel
+        formatting={tools.formatting}
+        {map}
+        onapply={() => tools.applyFormat()}
+        onclose={() => tools.close()}
       />
+    {:else}
+      {#if session.files.fact}
+        <FileStrip
+          fact={session.files.fact}
+          flash={session.files.refusals}
+          onact={(act) => session.files.act(act)}
+        />
+      {:else if session.problem || session.progress === "stopped"}
+        <Notice {session} />
+      {/if}
+      {#if session.files.answer}
+        <FileStrip
+          fact={session.files.answer}
+          isRaised={isTold}
+          onact={(act) => session.files.act(act)}
+          onclose={() => session.files.closeAnswer()}
+        />
+      {/if}
     {/if}
+  </div>
+  {#if tools.isShowingKeys}
+    <KeysScreen {shortcuts} current={place} width={map.width} onclose={() => tools.close()} />
   {/if}
 </main>
 

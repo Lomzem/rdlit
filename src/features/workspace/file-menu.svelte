@@ -1,58 +1,98 @@
 <script lang="ts">
-  import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui-sdk/svelte/menu";
+  import CommandMenu, { type Command } from "#lib/ui/command-menu.svelte";
+  import { keyNames, type Shortcuts } from "./keys.ts";
   import type { Session } from "./session.svelte.ts";
   import type { Workbench } from "./workbench.svelte.ts";
 
   interface Props {
     workbench: Workbench;
     session: Session;
+    shortcuts: Shortcuts;
   }
 
-  let { workbench, session }: Props = $props();
+  let { workbench, session, shortcuts }: Props = $props();
 
-  const { name, edited, canRedo } = $derived(session.view);
+  const { name, edited, canRedo, savesTo, access } = $derived(session.view);
+  const { files, tools } = $derived(session);
+
+  const fileCommands = $derived.by((): readonly Command[] => [
+    { value: "open", label: "Open…", onselect: () => workbench.pick() },
+    { value: "recent", label: "Recent", onselect: () => workbench.close() },
+    { value: "paste", label: "Paste…", onselect: () => workbench.paste() },
+    { value: "new", label: "New", onselect: () => workbench.create() },
+    ...(savesTo === "download"
+      ? []
+      : [
+          {
+            value: "save-as",
+            label: "Save as…",
+            disabled: !files.canSave,
+            onselect: () => files.saveElsewhere(),
+          },
+        ]),
+    {
+      value: "format",
+      label: "Format…",
+      disabled: access !== "write",
+      onselect: () => tools.format(),
+    },
+  ]);
+  const exportCommands = $derived.by((): readonly Command[] => [
+    {
+      value: "rdl",
+      label: "Export SystemRDL",
+      startsGroup: true,
+      onselect: () => tools.export("rdl"),
+    },
+    { value: "json", label: "Export JSON", onselect: () => tools.export("json") },
+    { value: "csv", label: "Export CSV", onselect: () => tools.export("csv") },
+  ]);
+  const pageCommands = $derived.by((): readonly Command[] => [
+    {
+      value: "theme",
+      label: workbench.isDark ? "Light" : "Dark",
+      startsGroup: true,
+      onselect: () => workbench.toggleTheme(),
+    },
+    {
+      value: "type",
+      label: workbench.proportional ? "Monospaced source" : "Proportional source",
+      onselect: () => (workbench.proportional = !workbench.proportional),
+    },
+    {
+      value: "redo",
+      label: "Redo",
+      key: keyNames(shortcuts.redo)[0],
+      disabled: !canRedo,
+      onselect: () => session.document.redo(),
+    },
+    {
+      value: "keys",
+      label: "Keys",
+      key: keyNames(shortcuts.keys)[0],
+      onselect: () => tools.toggleKeys(),
+    },
+  ]);
+  const commands = $derived([...fileCommands, ...exportCommands, ...pageCommands]);
 </script>
 
 <div class="file">
-  <Menu presentation="popover">
-    <MenuTrigger aria-label={edited ? `${name}, unsaved` : name}>
-      <span class="name">{name}</span>
-      <span class="fold" aria-hidden="true">⌄</span>
-      <span class="dot" aria-hidden="true">{edited ? "•" : ""}</span>
-    </MenuTrigger>
-    <MenuContent align="start" sideOffset={8}>
-      <MenuItem value="open" onSelect={() => workbench.pick()}>Open…</MenuItem>
-      <MenuItem value="recent" onSelect={() => workbench.close()}>Recent</MenuItem>
-      <MenuItem value="paste" onSelect={() => workbench.paste()}>Paste…</MenuItem>
-      <MenuItem value="new" onSelect={() => workbench.create()}>New</MenuItem>
-      {#if session.view.savesTo !== "download"}
-        <MenuItem
-          value="save-as"
-          disabled={!session.files.canSave}
-          onSelect={() => session.files.saveElsewhere()}
-        >
-          Save as…
-        </MenuItem>
-      {/if}
-      <MenuSeparator />
-      <MenuItem value="theme" onSelect={() => workbench.toggleTheme()}>
-        {workbench.isDark ? "Light" : "Dark"}
-      </MenuItem>
-      <MenuItem value="type" onSelect={() => (workbench.proportional = !workbench.proportional)}>
-        {workbench.proportional ? "Monospaced source" : "Proportional source"}
-      </MenuItem>
-      <MenuItem value="redo" disabled={!canRedo} onSelect={() => session.document.redo()}>
-        Redo <kbd>Ctrl Y</kbd>
-      </MenuItem>
-    </MenuContent>
-  </Menu>
+  <CommandMenu {commands} isMain>
+    {#snippet trigger({ props })}
+      <button {...props} aria-label={edited ? `${name}, unsaved` : name}>
+        <span class="name">{name}</span>
+        <span class="fold" aria-hidden="true">⌄</span>
+        <span class="dot" aria-hidden="true">{edited ? "•" : ""}</span>
+      </button>
+    {/snippet}
+  </CommandMenu>
 </div>
 
 <style>
   .file {
     min-width: 0;
   }
-  .file > :global(button) {
+  button {
     display: flex;
     gap: 5px;
     align-items: baseline;
@@ -75,41 +115,8 @@
     width: 8px;
     color: var(--focus);
   }
-  .file :global([role="menu"]) {
-    width: 270px;
-    padding: 0;
-    border: 1px solid var(--line);
-    background: var(--pad);
-    color: var(--fg);
-  }
-  .file :global([role="menuitem"]) {
-    height: 44px;
-    padding: 0 18px;
-    cursor: pointer;
-    line-height: 44px;
-  }
-  .file :global([role="menuitem"]:is(:hover, :focus)) {
-    background: var(--hover);
-    color: var(--focus);
-    outline: none;
-  }
-  .file :global([role="menuitem"][aria-disabled="true"]) {
-    color: var(--fg);
-    cursor: default;
-    opacity: 0.46;
-  }
-  .file :global([role="separator"]) {
-    height: 1px;
-    margin: 4px 0;
-    background: var(--line);
-  }
-  kbd {
-    float: right;
-    color: var(--quiet);
-    font: inherit;
-  }
   @media (width < 720px) {
-    .file > :global(button) {
+    button {
       font-size: 16px;
     }
   }
