@@ -1,5 +1,5 @@
+import type { Instance, ToolPlace } from "@lomzem/rdl";
 import type { Columns } from "./columns.ts";
-import { placeOf, type Differences } from "./differences.ts";
 import type { Node } from "./instances.ts";
 import { countUpTo } from "./sheet.ts";
 import type { Table } from "./table.ts";
@@ -14,38 +14,25 @@ export function countIn(places: readonly number[], from: Int32Array, to: Int32Ar
   });
 }
 
-type ShiftNames = "parent" | "end" | "placeFrom";
-
-/** What `systemrdl-compiler` adds. A declaration that moves takes its next siblings with it. */
+/** What `systemrdl-compiler` adds, for each node that it puts elsewhere, also in some elements. */
 export function shiftsOf(
-  { offsets, strides }: Differences,
+  places: readonly ToolPlace[],
   nodes: readonly Node[],
-  rows: Table<ShiftNames>,
 ): Pick<Columns, "addressShift" | "strideShift" | "shiftedNode"> {
   const addressShift = new BigInt64Array(nodes.length);
   const strideShift = new BigInt64Array(nodes.length);
-  if (offsets.size === 0 && strides.size === 0) {
-    return { addressShift, strideShift, shiftedNode: new Uint32Array() };
-  }
-  const [parents, ends, starts] = [rows.get("parent"), rows.get("end"), rows.get("placeFrom")];
-  const running = new Map<number, { readonly distance: bigint; readonly later: number }>();
+  if (places.length === 0) return { addressShift, strideShift, shiftedNode: new Uint32Array() };
+  const indexes = new Map<Instance, number>(nodes.map((node, index) => [node, index]));
   const shifted: number[] = [];
-  let end = 0;
-  for (const [index, { name }] of nodes.entries()) {
-    const parent = parents[index] ?? -1;
-    const place = placeOf(Math.max(0, starts[index] ?? 0), name);
-    const last = running.get(parent) ?? { distance: 0n, later: 0 };
-    const goesOn = last.later > 0 ? { ...last, later: last.later - 1 } : { distance: 0n, later: 0 };
-    const own = offsets.get(place) ?? goesOn;
-    running.set(parent, own);
-    const shift = (addressShift[parent] ?? 0n) + own.distance;
-    const strideBy = strides.get(place) ?? 0n;
-    addressShift[index] = shift;
-    strideShift[index] = strideBy;
-    if (strideBy !== 0n) end = Math.max(end, ends[index] ?? 0);
-    if (shift !== 0n || index < end) shifted.push(index);
+  for (const place of places) {
+    const index = indexes.get(place.instance);
+    if (index === undefined || !("address" in place)) continue;
+    const { address, stride = 0n } = place.instance;
+    addressShift[index] = place.address - address;
+    strideShift[index] = (place.stride ?? stride) - stride;
+    shifted.push(index);
   }
-  return { addressShift, strideShift, shiftedNode: Uint32Array.from(shifted) };
+  return { addressShift, strideShift, shiftedNode: Uint32Array.from(shifted).toSorted() };
 }
 
 /** The registers in the order of their addresses. */

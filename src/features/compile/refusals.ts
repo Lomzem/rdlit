@@ -78,6 +78,7 @@ const ERRORS: Readonly<Record<string, string>> = {
   "register.accesswidth": "accesswidth too wide",
   "register.width": "Width not possible",
   "resource.instances": "File too large",
+  "syntax.reserved-word": "Reserved word",
 };
 
 function namesIn(message: string) {

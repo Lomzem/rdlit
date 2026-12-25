@@ -8,7 +8,7 @@
         "@codemirror/commands": "6.11.2",
         "@codemirror/state": "6.7.6",
         "@codemirror/view": "6.44.5",
-        "@lomzem/rdl": "file:vendor/lomzem-rdl-0.1.0-df4c803.tgz",
+        "@lomzem/rdl": "file:vendor/lomzem-rdl-0.2.0-d8e883a.tgz",
         "@ui-sdk/core": "0.1.0-beta.26",
         "@ui-sdk/svelte": "0.1.0-beta.26",
         "effect": "4.2.2",
@@ -245,7 +245,7 @@
 
     "@lezer/lr": ["@lezer/lr@1.4.14", "", { "dependencies": { "@lezer/common": "^1.0.0" } }, "sha512-f1RBJ41YrcpBXZZyQ29T47mF0QiMlkyPzmAfjejqBIl4pbtsF2lXMVcxI6KR4JjDvT4Jn3Jl2KlQECP74L8r3Q=="],
 
-    "@lomzem/rdl": ["@lomzem/rdl@vendor/lomzem-rdl-0.1.0-df4c803.tgz", { "dependencies": { "chevrotain": "13.2.0" }, "bin": { "rdl-diff": "./dist/rdl-diff.js" } }, "sha512-BqxZZ8LvQk8xQfJTR2TbAZPF/C/NQ8JhAT4o8/yUu5+hcxF3m+5yAAOfsofcEyMKRbHvZA8UnNfCv7MQWkdP0Q=="],
+    "@lomzem/rdl": ["@lomzem/rdl@vendor/lomzem-rdl-0.2.0-d8e883a.tgz", { "dependencies": { "chevrotain": "13.2.0" }, "bin": { "rdl-diff": "./dist/rdl-diff.js" } }, "sha512-xEYHHj9E3pgaKoFDTgY4S6xdCG/hg/Hzg7BwVK+efkLA/s+sWCI9mmnHLBDFPQai00v91jRxoogkmih8zZlR1A=="],
 
     "@marijn/find-cluster-break": ["@marijn/find-cluster-break@1.0.4", "", {}, "sha512-Wy0V7+SGUjnF9/TkiM1hKVDPj7jKXduPNboMVtHTA8dySMURWqfg/JZ9E2Sq8JgSJmkl7k7Qe9FLeMSrSraWmQ=="],
 

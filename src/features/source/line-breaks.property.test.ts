@@ -71,10 +71,15 @@ function replaced(text: string, from: number, to: number) {
   return [first, isInside(to) ? to + 1 : to] as const;
 }
 
-/** What typing gives: a new line ends as the first one of the present text does. */
+/** What typing gives: a new line ends as the line around it does, or else the line above. */
 function typed(text: string, { from, to, insert }: Change) {
   const [first, last] = replaced(text, from, to);
-  const isCrlf = /\r?\n/u.exec(text)?.[0] === "\r\n";
+  const breaks = [...text.matchAll(/\r?\n/gu)].map(({ index, 0: found }) => ({
+    end: index + found.length,
+    found,
+  }));
+  const near = breaks.find(({ end }) => end > from) ?? breaks.at(-1);
+  const isCrlf = near?.found === "\r\n";
   const written = isCrlf ? insert.replaceAll("\n", "\r\n") : insert;
   return text.slice(0, first) + written + text.slice(last);
 }

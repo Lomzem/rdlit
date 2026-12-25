@@ -232,7 +232,7 @@ export class Sheet {
     return this.#columns.strideShift[node] ?? 0n;
   }
 
-  /** What else `systemrdl-compiler` does with the fields of this register. */
+  /** What else `systemrdl-compiler` does with a register or with its fields. */
   notes(node: number) {
     return this.#notes.get(node) ?? [];
   }
@@ -243,13 +243,12 @@ export class Sheet {
       const [found] = this.declarationsAt(at, 1);
       if (!found) continue;
       const { node, field, span } = found;
-      const fieldName = field < 0 ? name : this.field(node, field).name;
-      const text = rejects ? `rejects ${fieldName}: ${fact}` : `${fieldName} ${fact}`;
-      const registers = this.isRegister(node)
-        ? this.registersOf(span)
-        : this.#firstWith(node, name);
-      for (const register of registers) {
-        notes.set(register, [...(notes.get(register) ?? []), text]);
+      const own = field < 0 ? name : this.field(node, field).name;
+      const text = rejects ? `rejects ${own && `${own}: `}${fact}` : `${own} ${fact}`;
+      const isDefault = !this.isRegister(node) && name !== "";
+      const nodes = isDefault ? this.#firstWith(node, name) : this.#madeBy(span);
+      for (const one of nodes) {
+        notes.set(one, [...(notes.get(one) ?? []), text]);
       }
     }
     return notes;
@@ -565,12 +564,17 @@ export class Sheet {
   }
 
   /** All registers that a declaration makes or describes, for example all uses of a type. */
-  registersOf({ from }: Span): readonly number[] {
+  registersOf(span: Span): readonly number[] {
+    return this.#madeBy(span).filter((node) => this.isRegister(node));
+  }
+
+  /** The same with the containers. */
+  #madeBy({ from }: Span): readonly number[] {
     const { nodeFrom, typeFrom, fieldFrom, fieldTypeFrom, fieldStart } = this.#columns;
     const nodes = [nodeFrom, typeFrom].flatMap((column) => placesOf(column, from));
     const fields = [fieldFrom, fieldTypeFrom].flatMap((column) => placesOf(column, from));
     const around = fields.map((field) => countUpTo(fieldStart, field) - 1);
-    return [...new Set([...nodes, ...around])].filter((node) => this.isRegister(node));
+    return [...new Set([...nodes, ...around])];
   }
 
   /**

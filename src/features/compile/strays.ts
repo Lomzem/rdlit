@@ -1,6 +1,10 @@
 import type { Instance, RegisterMap } from "@lomzem/rdl";
-import { placeOf } from "./differences.ts";
 import type { MapEdit } from "./edits.ts";
+
+/** Names an instance by the place that makes it. One macro can make several at one place. */
+function placeOf(start: number, name: string) {
+  return `${start} ${name}`;
+}
 
 type Placed = Pick<RegisterMap, "roots" | "source" | "definition">;
 

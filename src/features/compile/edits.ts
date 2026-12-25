@@ -12,6 +12,7 @@ import {
   type SyntaxNode,
 } from "@lomzem/rdl";
 import { hexOf } from "#lib/hex.ts";
+import { lineBreakAt } from "#lib/line-break.ts";
 import { EFFECT_PROPERTIES, softwareOf } from "./access.ts";
 import type { Bits, Span } from "./sheet.ts";
 
@@ -215,7 +216,7 @@ function resetCommands(target: Target, value: bigint | undefined): Translated {
   // The library has no command for that.
   if (value === undefined) return "Cannot be removed";
   const expression = numberLike(reset.text, value);
-  return [{ kind: "replaceExpression", target: target.instance, expression }];
+  return [{ kind: "replaceExpression", target: target.instance, slot: "reset", expression }];
 }
 
 type Effect = keyof typeof EFFECT_PROPERTIES;
@@ -358,12 +359,8 @@ function overrideOf({ nodes, shown, map }: Target, name: string): AssignmentNode
   return node?.kind === "assignment" ? node : undefined;
 }
 
-/**
- * The library can only insert before a statement. That would part the statement from a comment
- * above it, so then the new register goes to the end of its container.
- */
 function insertRegister(
-  { nodes, comments, id, text }: Project["documents"][number],
+  { nodes, id }: Project["documents"][number],
   { at, name, offset }: Extract<MapEdit, { kind: "addRegister" }>,
   neighbour: Instance | undefined,
 ): Translated {
@@ -399,18 +396,18 @@ function insertRegister(
   const parent = pathTo(nodes, at.own).findLast(
     (node): node is ComponentNode => isComponent(node) && !isAt(node, at.own),
   );
-  if (!parent) return STALE;
-  const next = parent.body.find(({ range }) => range.start >= at.own.to);
-  const hasComment = comments.some(
-    ({ range }) => next && at.own.to <= range.start && range.end <= next.range.start,
-  );
-  // One of several instances in a statement is no place for another statement.
-  const isPart = next?.kind === "instance" && text[next.range.end - 1] !== ";";
-  const before = hasComment || isPart ? undefined : next;
+  const after = pathTo(parent?.body ?? [], at.own)[0];
+  if (!after) return STALE;
   return [
     ...declarations,
-    { kind: "insertComponent", documentId: id, parent, before, component: register },
+    { kind: "insertComponent", documentId: id, parent, after, component: register },
   ];
+}
+
+/** A text of more than one line gets the line breaks of the file. */
+function withBreaks(value: PropertyValue | undefined, lineBreak: string) {
+  if (typeof value !== "object" || !("text" in value)) return value;
+  return { text: value.text.replaceAll(/\r?\n/gu, lineBreak) };
 }
 
 function commandsFor(
@@ -432,7 +429,10 @@ function commandsFor(
     if (typeof commands === "string" || edit.path.length === 0) return commands;
     return [...folderDeclaration(source.nodes, source.id), ...commands];
   }
-  if (edit.kind === "property") return propertyCommands(target, edit.property, edit.value);
+  if (edit.kind === "property") {
+    const lineBreak = lineBreakAt(source.text, edit.at.own.from);
+    return propertyCommands(target, edit.property, withBreaks(edit.value, lineBreak));
+  }
   if (edit.kind === "software") return softwareCommands(target, edit.from, edit.to);
   if (!component) return STALE;
   return [

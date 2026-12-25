@@ -1,8 +1,15 @@
-import type { Analysis, FieldInstance, Instance, Project, RegisterMap } from "@lomzem/rdl";
+import type {
+  Analysis,
+  FieldInstance,
+  Instance,
+  Project,
+  RegisterMap,
+  ToolPlace,
+} from "@lomzem/rdl";
 import { accessOf, ACCESSES, codeOf } from "./access.ts";
 import { BREAK, digitsOf, KINDS, packed, type Columns } from "./columns.ts";
 import { assignedNames } from "./deletions.ts";
-import { differencesOf, NO_DIFFERENCES, type Differences } from "./differences.ts";
+import { notesOf } from "./differences.ts";
 import { hintsOf } from "./hints.ts";
 import {
   declarationOf,
@@ -374,16 +381,17 @@ function packingOf(map: RegisterMap, text: string, previous: Packing | undefined
 
 /** What only the whole map tells, beside the rows. */
 interface Facts {
-  readonly differences: Differences;
+  readonly toolPlaces: readonly ToolPlace[];
+  readonly notes: Columns["notes"];
   /** The names that assignments from elsewhere refer to, in the order of the text. */
   readonly assigned: readonly number[];
   readonly hints: Columns["hints"];
 }
 
-const NO_FACTS: Facts = { differences: NO_DIFFERENCES, assigned: [], hints: [] };
+const NO_FACTS: Facts = { toolPlaces: [], notes: [], assigned: [], hints: [] };
 
 /** Buffers of their own, because the page takes them away. */
-function columnsOf(packing: Packing, { differences, assigned, hints }: Facts): Columns {
+function columnsOf(packing: Packing, { toolPlaces, notes, assigned, hints }: Facts): Columns {
   const { nodes, fields, addresses, strides, searches, nodeInstances, words } = packing;
   return {
     ...words.finish(),
@@ -393,8 +401,8 @@ function columnsOf(packing: Packing, { differences, assigned, hints }: Facts): C
     nameId: new Uint32Array(nodes.get("nameId")),
     address: addresses.slice(),
     stride: strides.slice(),
-    ...shiftsOf(differences, nodeInstances, nodes),
-    notes: differences.notes,
+    ...shiftsOf(toolPlaces, nodeInstances),
+    notes,
     hints,
     count: new Uint32Array(nodes.get("count")),
     dimensionsId: new Uint32Array(nodes.get("dimensionsId")),
@@ -462,9 +470,10 @@ export function packedOf(
   analysis: Exclude<Analysis, { status: "failed" }>,
   previous?: Packed,
 ): Packed {
-  const { map, diagnostics } = analysis;
+  const { map, diagnostics, toolPlaces } = analysis;
   const facts = {
-    differences: differencesOf(diagnostics),
+    toolPlaces,
+    notes: notesOf(diagnostics),
     assigned: assignedNames(project, analysis),
     hints: hintsOf(diagnostics),
   };

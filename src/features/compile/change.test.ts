@@ -119,7 +119,8 @@ test("a new name reaches each use, or the text stays", () => {
   expect(edit(map, "R.reset", wanted)).toBe(map.replace("} reset;", "} g;"));
   const type = `reg f_t { ${FIELD} f; };\naddrmap other { f_t R; R.f->reset = 0; };\n`;
   const shown = "addrmap top { f_t R; };\n";
-  expect(edit(type + shown, "R.f", wanted)).toBe("Used elsewhere");
+  const all = type.replace("} f;", "} g;").replace("R.f", "R.g");
+  expect(edit(type + shown, "R.f", wanted)).toBe(all + shown);
 });
 
 test("one statement can make several fields, and each has its own values", () => {
@@ -311,10 +312,11 @@ describe("the text that an edit leaves", () => {
   test("keeps a comment with the statement below it, and parts no list of registers", () => {
     const S = `reg { ${FIELD} A; } S @ 0x4;`;
     const commented = mapWith(`  reg { ${FIELD} A; } R @ 0x0;\n  // about S\n  ${S}\n`);
-    expect(addBehindR(commented)).toContain(`  // about S\n  ${S}\n  reg {`);
+    expect(addBehindR(commented)).toContain(`R @ 0x0;\n  reg {`);
+    expect(addBehindR(commented)).toEndWith(`} NEW @ 0x20;\n  // about S\n  ${S}\n};\n`);
     const type = `  reg queue_t { ${FIELD} A; };\n`;
-    const list = mapWith(`${type}  queue_t R @ 0x0;\n  queue_t P0 @ 0x4, P1 @ 0x8;\n`);
-    expect(addBehindR(list)).toContain("queue_t P0 @ 0x4, P1 @ 0x8;\n  reg {");
+    const list = mapWith(`${type}  queue_t R @ 0x0, P0 @ 0x4, P1 @ 0x8;\n`);
+    expect(addBehindR(list)).toContain("queue_t R @ 0x0, P0 @ 0x4, P1 @ 0x8;\n  reg {");
   });
 });
 
@@ -385,8 +387,7 @@ test("two properties in an empty body leave no line with only blanks", () => {
   const text = "addrmap top {\n  reg {\n    field {} A[0:0] = 0;\n  } R;\n};\n";
   const wanted: Wanted = { kind: "software", from: "rw", to: "w1crc" };
   const changed = edit(text, "R.A", wanted);
-  expect(changed).toContain("onwrite = woclr;\n");
-  expect(changed).toContain("onread = rclr;\n");
+  expect(changed).toContain("field { onwrite = woclr; onread = rclr; }");
   expect(changed).not.toMatch(/[ \t]\r?\n/u);
   // A text of the user keeps all of its lines.
   const note: Wanted = { kind: "property", property: "desc", value: { text: "a\n  \nb" } };

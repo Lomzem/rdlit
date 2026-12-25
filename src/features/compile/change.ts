@@ -1,6 +1,5 @@
 import {
   apply,
-  openSource,
   prepare,
   type Analysis,
   type EditCandidate,
@@ -8,15 +7,13 @@ import {
   type Project,
 } from "@lomzem/rdl";
 import type { Change } from "#features/documents";
-import { deletionAt, deletionOf } from "./deletions.ts";
-import { moved, withChanges } from "./drift.ts";
+import { deletionOf } from "./deletions.ts";
+import { moved } from "./drift.ts";
 import { commandsOf, FOLDER, instancesFor, type MapEdit } from "./edits.ts";
 import { packedOf, type Packed } from "./pack.ts";
 import { commandRefusal, errorRefusal } from "./refusals.ts";
 import { Sheet } from "./sheet.ts";
-import { hasUnreadUse } from "./renames.ts";
 import { strayOf } from "./strays.ts";
-import { tidied } from "./tidy.ts";
 
 export interface Prepared {
   readonly project: Project;
@@ -34,7 +31,6 @@ export function changesOf({ edits }: EditCandidate): readonly Change[] {
   return edits.map(({ start, end, text }) => ({ from: start, to: end, insert: text })).toReversed();
 }
 
-/** A text on its way to the one that the user wants. */
 interface Step {
   readonly project: Project;
   readonly changes: readonly Change[];
@@ -48,38 +44,18 @@ function run(project: Project, commands: readonly EditCommand[]) {
   return prepare(project, commands, needsMap ? undefined : { mode: "sourceOnly" });
 }
 
-/** Reads the text again only if the library left blanks in it. */
-function stepOf(project: Project, candidate: EditCandidate): Step | string {
-  const text = project.documents[0]?.text ?? "";
-  const made = changesOf(candidate);
-  const changes = tidied(text, made);
-  const isSame = changes.every(({ from, to, insert }, index) => {
-    const before = made[index];
-    return before?.from === from && before.to === to && before.insert === insert;
-  });
-  const next = isSame ? apply(project, candidate, "draft") : openSource(withChanges(text, changes));
-  return next.ok ? { project: next.value, changes } : "Not valid here";
+function made(project: Project, candidate: EditCandidate): Step | string {
+  const next = apply(project, candidate, "draft");
+  return next.ok ? { project: next.value, changes: changesOf(candidate) } : "Not valid here";
 }
 
 function deleted(project: Project, analysis: Analysis, edits: readonly MapEdit[]): Step | string {
   const targets = instancesFor(project, edits);
   if (typeof targets === "string") return targets;
-  const deletion = deletionOf(project, analysis, [...targets.keys()]);
-  if (typeof deletion === "string") return deletion;
-  const prepared = run(project, deletion.commands);
-  if (!prepared.ok) return commandRefusal(prepared.error, edits);
-  const first = stepOf(project, prepared.value);
-  if (typeof first === "string" || deletion.later.size === 0) return first;
-
-  const places = [...deletion.later].flatMap(({ nameRange }) => {
-    const name = nameRange && { from: nameRange.start, to: nameRange.end };
-    return (name && moved(name, first.changes)?.from) ?? [];
-  });
-  const last = run(first.project, deletionAt(first.project, places));
-  if (!last.ok) return commandRefusal(last.error, edits);
-  const second = stepOf(first.project, last.value);
-  if (typeof second === "string") return second;
-  return { project: second.project, changes: [...first.changes, ...second.changes] };
+  const commands = deletionOf(project, analysis, [...targets.keys()]);
+  if (typeof commands === "string") return commands;
+  const prepared = run(project, commands);
+  return prepared.ok ? made(project, prepared.value) : commandRefusal(prepared.error, edits);
 }
 
 function isDeletion(edit: MapEdit): edit is Extract<MapEdit, { kind: "delete" }> {
@@ -91,15 +67,8 @@ function edited(project: Project, analysis: Analysis, edits: readonly MapEdit[])
   if (others.length < edits.length) return deleted(project, analysis, edits);
   const commands = commandsOf(project, others, analysis);
   if (typeof commands === "string") return commands;
-  const whole = run(project, commands);
-  const isIncomplete = !whole.ok && whole.error.code === "incomplete-rename";
-  const hasUse = (edit: MapEdit) =>
-    edit.kind === "name" && hasUnreadUse(project, analysis, edit.at.name);
-  if (isIncomplete && edits.some(hasUse)) return "Used elsewhere";
-  // A word such as `reset` can be a name and also a property. The check of the map below covers it.
-  const prepared = isIncomplete ? run(project, commands.map(partial)) : whole;
-  if (!prepared.ok) return commandRefusal(prepared.error, edits);
-  return stepOf(project, prepared.value);
+  const prepared = run(project, commands);
+  return prepared.ok ? made(project, prepared.value) : commandRefusal(prepared.error, edits);
 }
 
 function partial(command: EditCommand): EditCommand {
@@ -184,5 +153,5 @@ export function preview(project: Project, edits: readonly MapEdit[]): readonly C
   );
   if (typeof commands === "string") return [];
   const prepared = prepare(project, commands.map(partial));
-  return prepared.ok ? tidied(project.documents[0]?.text ?? "", changesOf(prepared.value)) : [];
+  return prepared.ok ? changesOf(prepared.value) : [];
 }

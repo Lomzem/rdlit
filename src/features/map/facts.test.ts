@@ -164,6 +164,23 @@ addrmap top {
   ]);
 });
 
+test("each refusal of systemrdl-compiler stands at what it refuses", async () => {
+  const sheet = await sheetOf(`
+addrmap top {
+  reg { field { sw = rw; hw = r; sticky; threshold = 3; } alarm[2]; } LIMIT @ 0x0;
+  regfile { errextbus; reg { field {} f; } A[2] += 0x10; } BLOCK @ 0x10;
+  reg { field {} f; } NEXT @ 0x24;
+};
+`);
+  const notes = nodesOf(sheet).map((node) => [sheet.name(node), ...sheet.notes(node)]);
+  expect(notes).toEqual([
+    ["LIMIT", "rejects alarm: sticky without hw = w", "rejects alarm: threshold without counter"],
+    ["BLOCK", "rejects errextbus without external"],
+    ["A"],
+    ["NEXT", "rejects 0x24, BLOCK ends 0x30"],
+  ]);
+});
+
 test("a note from a default belongs to the first register that has the field", async () => {
   const flag = "field { sw = rw; } flag[1];";
   const sheet = await sheetOf(`

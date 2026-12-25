@@ -29,7 +29,10 @@
     const parts = addressParts(start);
     return depth === 0 ? parts.join("") : parts[1];
   });
-  const others = $derived(map.otherNumbersOf(node, elements).map(otherFact));
+  const others = $derived.by(() => {
+    const notes = elements.first === 0 ? sheet.notes(node) : [];
+    return [...map.otherNumbersOf(node, elements), ...notes].map(otherFact);
+  });
   /** One register file has nothing to choose from, so it is only a heading. */
   const isStatic = $derived(count === 1);
   const sign = $derived.by(() => {

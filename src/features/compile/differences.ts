@@ -1,72 +1,63 @@
 import type { Diagnostic } from "@lomzem/rdl";
 
-/** `systemrdl-compiler` puts this declaration elsewhere, and so many of its next siblings too. */
-export interface Shift {
-  readonly distance: bigint;
-  readonly later: number;
-}
-
-/** Something else that `systemrdl-compiler` does with a field. */
+/** Something that `systemrdl-compiler` does with a declaration, beside its address. */
 export interface Note {
   /** Where the text says it. */
   readonly at: number;
   /** The instance, if the text sets a default for it. */
   readonly name: string;
-  /** Whether it rejects the field because of the fact. */
+  /** Whether it rejects the declaration because of the fact. */
   readonly rejects: boolean;
   readonly fact: string;
 }
 
-/** The library knows them only as sentences, so this file is the only one that reads those. */
-export interface Differences {
-  /** By `placeOf`. */
-  readonly offsets: ReadonlyMap<string, Shift>;
-  readonly strides: ReadonlyMap<string, bigint>;
-  readonly notes: readonly Note[];
-}
-
-export const NO_DIFFERENCES: Differences = { offsets: new Map(), strides: new Map(), notes: [] };
-
-const PLACE =
-  /^The (offset|stride|position) of '(.*)' is (\S+), but systemrdl-compiler gives (\S+)\.(?: (\d+) later)?/u;
 const DEFAULT =
   /^The nearest default of '(.*)' sets '.*', but systemrdl-compiler uses the default of '(.*)'\./u;
-const REJECTED = /^systemrdl-compiler rejects a field with both '(.*)' and '(.*)'\.$/u;
-const REJECTED_REFERENCE =
-  /^systemrdl-compiler rejects a reference to '(.*)' of a field with '(.*)'\.$/u;
+const REFUSED = /^systemrdl-compiler (?:rejects|refuses) (.*)\.$/su;
+/** The words of a refusal that tell its reason. The rest is the same for each. */
+const REASON =
+  /'(?<name>[^']+)'|0x[\da-f]+|\bwithout\b(?: bits)?|\bhardware cannot write|\bsoftware cannot write|\bnot external/gu;
+const SHORT: Readonly<Record<string, string>> = {
+  "hardware cannot write": "without hw = w",
+  "software cannot write": "without sw = w",
+  "not external": "without external",
+};
 
-/** Names an instance by the place that makes it. One macro can make several at one place. */
-export function placeOf(start: number, name: string) {
-  return `${start} ${name}`;
+const CONFLICT = /at (0x[\da-f]+), because it ends '(.*)' at (0x[\da-f]+)/u;
+
+/** `threshold without counter`, or `sticky, we` for two things that exclude each other. */
+function reasonOf(sentence: string) {
+  const [, own, other, end] = CONFLICT.exec(sentence) ?? [];
+  if (own !== undefined) return `${own}, ${other} ends ${end}`;
+  const words = [...sentence.matchAll(REASON)].map(
+    ({ 0: word, groups }) => groups?.name ?? SHORT[word] ?? word,
+  );
+  return words
+    .join(", ")
+    .replaceAll(/,? (without[^,]*),? ?/gu, " $1 ")
+    .trim();
 }
 
-function distanceOf(own: string, other: string) {
-  const isKnown = [own, other].every((address) => /^0x[\da-f]+$/u.test(address));
-  return isKnown ? BigInt(other) - BigInt(own) : undefined;
-}
-
-function noteOf(message: string): Omit<Note, "at"> | undefined {
-  const [, name = "", setting] = DEFAULT.exec(message) ?? [];
-  if (setting !== undefined) return { name, rejects: false, fact: setting };
-  const [, one, two] = REJECTED.exec(message) ?? REJECTED_REFERENCE.exec(message) ?? [];
-  return one === undefined ? undefined : { name: "", rejects: true, fact: `${one}, ${two}` };
-}
-
-export function differencesOf(diagnostics: readonly Diagnostic[]): Differences {
-  const found = diagnostics.filter(({ code }) => code.endsWith(".tool-dependent"));
-  if (found.length === 0) return NO_DIFFERENCES;
-  const offsets = new Map<string, Shift>();
-  const strides = new Map<string, bigint>();
-  const notes: Note[] = [];
-  for (const { message, range } of found) {
-    const at = range?.start ?? 0;
-    const [, what, name = "", own = "", other = "", later = "0"] = PLACE.exec(message) ?? [];
-    const distance = distanceOf(own, other);
-    const note = what === "position" ? { name: "", rejects: false, fact: other } : noteOf(message);
-    if (note) notes.push({ at, ...note });
-    if (distance === undefined) continue;
-    if (what === "stride") strides.set(placeOf(at, name), distance);
-    else offsets.set(placeOf(at, name), { distance, later: Number(later) });
+function noteOf({ message, toolDifference, range }: Diagnostic): Note | undefined {
+  const at = range?.start ?? 0;
+  if (toolDifference?.what === "position") {
+    const { msb, lsb } = toolDifference.other;
+    return { at, name: "", rejects: false, fact: `[${msb}:${lsb}]` };
   }
-  return { offsets, strides, notes };
+  const [, name = "", setting] = DEFAULT.exec(message) ?? [];
+  if (setting !== undefined) return { at, name, rejects: false, fact: setting };
+  const [, refusal] = REFUSED.exec(message) ?? [];
+  return refusal === undefined
+    ? undefined
+    : { at, name: "", rejects: true, fact: reasonOf(refusal) };
+}
+
+/**
+ * The library tells the other places as data, but the rest only as sentences, so this file is the
+ * only one that reads those.
+ */
+export function notesOf(diagnostics: readonly Diagnostic[]): readonly Note[] {
+  return diagnostics
+    .filter(({ code }) => code.endsWith(".tool-dependent"))
+    .flatMap((diagnostic) => noteOf(diagnostic) ?? []);
 }

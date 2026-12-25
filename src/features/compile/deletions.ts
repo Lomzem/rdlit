@@ -5,7 +5,6 @@ import {
   type EditCommand,
   type InstanceNode,
   type Project,
-  type SyntaxNode,
 } from "@lomzem/rdl";
 
 type Range = InstanceNode["range"];
@@ -54,30 +53,6 @@ function firstFrom(list: readonly number[], least: number) {
   return low;
 }
 
-/** The last two instances of each statement with more than one, such as `queue_t Q0, Q1;`. */
-function lastPairs(nodes: readonly SyntaxNode[]) {
-  const statements = new Map<number, InstanceNode[]>();
-  for (const node of nodes) {
-    if (node.kind === "component") statements.set(node.range.start, [...node.instances]);
-    else if (node.kind === "instance" && node.typeRange) {
-      const { start } = node.typeRange;
-      const known = statements.get(start);
-      if (known) known.push(node);
-      else statements.set(start, [node]);
-    }
-  }
-  return [...statements.values()].flatMap((all) => {
-    const [previous, last] = all.slice(-2);
-    return previous && last ? [{ previous, last }] : [];
-  });
-}
-
-export interface Deletion {
-  readonly commands: readonly EditCommand[];
-  /** The library cannot take the last two out of one statement at once, so these wait for it. */
-  readonly later: ReadonlySet<InstanceNode>;
-}
-
 /**
  * Deletes instances with the assignments to them, which mean nothing alone. Gives a short reason if
  * something else needs one of them.
@@ -86,7 +61,7 @@ export function deletionOf(
   project: Project,
   analysis: Analysis,
   targets: readonly InstanceNode[],
-): Deletion | string {
+): readonly EditCommand[] | string {
   const names = new Set(targets.flatMap(({ nameRange }) => nameRange?.start ?? []));
   const isGone = (place: number) => names.has(place);
   const all = assignmentsIn(project, analysis);
@@ -94,29 +69,8 @@ export function deletionOf(
   const user = all.find((one) => !assigned.includes(one) && one.used.some(isGone));
   if (user) return `Used by ${user.node.target ?? user.node.property}`;
 
-  const nodes = project.documents.flatMap((document) => [...walkSyntax(document)]);
-  const chosen = new Set(targets);
-  const pairs = lastPairs(nodes).filter(
-    ({ previous, last }) => chosen.has(previous) && chosen.has(last),
-  );
-  const later = new Set(pairs.map(({ last }) => last));
-  const now = [
-    ...targets.filter((target) => !later.has(target)),
-    ...assigned.map(({ node }) => node),
-  ];
-  return { commands: now.map((target) => ({ kind: "delete", target })), later };
-}
-
-/** Deletes the instances with their names at these places. */
-export function deletionAt(
-  { documents }: Project,
-  places: readonly number[],
-): readonly EditCommand[] {
-  const names = new Set(places);
-  return documents
-    .flatMap((document) => [...walkSyntax(document)])
-    .filter((node) => node.kind === "instance" && names.has(node.nameRange?.start ?? -1))
-    .map((target) => ({ kind: "delete", target }));
+  const gone = [...targets, ...assigned.map(({ node }) => node)];
+  return gone.map((target) => ({ kind: "delete", target }));
 }
 
 /** The start of each name that an assignment from outside refers to, in the order of the text. */
