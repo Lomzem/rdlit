@@ -24,7 +24,8 @@ jobs:
           - test:format
           - test:documents
           - test:tabs
-          - replay:journal
+          - replay:journal:1
+          - replay:journal:2
           - replay:disk
           - replay:flush
           - verify:journal
