@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 const NAMES = ["CTRL", "STATUS", "MASK", "CLEAR", "ENABLE", "TIMER", "COUNT", "LIMIT"];
 
@@ -67,9 +67,21 @@ export function expectNoStrip(page: Page) {
   return expect(stripIn(page)).toHaveCount(0);
 }
 
-/** What several strips say, from the bottom up. */
+/** What several strips say, from the bottom up. Each one stands on the one before. */
 export function expectStrips(page: Page, facts: readonly (string | RegExp)[]) {
   return expect(stripIn(page).getByRole("status")).toHaveText([...facts]);
+}
+
+/** Checks that no strip covers another one or this element. */
+export function expectAboveStrips(page: Page, element: Locator) {
+  return expect(async () => {
+    const strips = await stripIn(page).all();
+    const boxes = await Promise.all([...strips, element].map((each) => each.boundingBox()));
+    expect(boxes.length).toBeGreaterThan(1);
+    for (const [index, box] of boxes.slice(1).entries()) {
+      expect((box?.y ?? Infinity) + (box?.height ?? 0)).toBeLessThanOrEqual(boxes[index]?.y ?? 0);
+    }
+  }).toPass({ timeout: 3000 });
 }
 
 /** What the only strip at the bottom says and offers. */

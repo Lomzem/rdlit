@@ -72,10 +72,7 @@
     {@attach map.attach}
   >
     {#if sheet && rows}
-      <div
-        class={["canvas", { padded: map.showsStrip || map.host.notice }]}
-        style:--height="{rows.height}px"
-      >
+      <div class="canvas" style:--height="{rows.height}px">
         {#each map.range as row (`${rows.node(row)}:${rows.elements(row)?.first ?? ""}`)}
           {const node = $derived(rows.node(row))}
           <section style:--top="{rows.top(row)}px" data-node={node}>
@@ -147,12 +144,10 @@
     scrollbar-width: none;
   }
   .canvas {
+    box-sizing: content-box;
     position: relative;
     height: var(--height);
-  }
-  .padded {
-    box-sizing: content-box;
-    padding-bottom: var(--strip);
+    padding-bottom: calc(var(--strips) * var(--strip));
   }
   section {
     position: absolute;

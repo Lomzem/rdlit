@@ -4,6 +4,7 @@ import {
   chip,
   dropFile,
   editor,
+  expectAboveStrips,
   expectNoStrip,
   expectStrip,
   fileIn,
@@ -322,6 +323,27 @@ test("two new files have two names", async ({ page }) => {
   await expect(page.locator(".file .name")).toHaveText(["new-2.rdl", "new.rdl"]);
 });
 
+test("Compare of recovered edits ends when another tab takes over", async ({
+  page: first,
+  context,
+}) => {
+  await open(first, chip(3));
+  await type(first, "// mine\n");
+  await untilStored(first);
+  await first.close();
+  const page = await context.newPage();
+  await start(page);
+  await dropFile(page, chip(3));
+  await page.getByRole("button", { name: "Compare" }).click();
+  const panel = page.getByRole("region", { name: "Compare chip.rdl" });
+  await expect(panel).toBeVisible();
+  const other = await context.newPage();
+  await openRecent(other);
+  await other.getByRole("button", { name: "Take over" }).click();
+  await expect(panel).toHaveCount(0);
+  await expectStrip(page, "Read only · Open in another tab", ["Take over", "Save copy"]);
+});
+
 /** Repeats the stored document with other days, which would take a user years. */
 async function repeatDocument(times: number) {
   const opening = indexedDB.open("rdlit");
@@ -361,4 +383,11 @@ test("the list has only what is in view, and tells files with one name apart by 
     .locator("..")
     .evaluate((list) => list.scrollTo(0, 1e6));
   await expect(files.last()).toHaveAttribute("aria-posinset", "201");
+
+  const toEnd = () => files.last().evaluate((file) => file.scrollIntoView({ block: "end" }));
+  await files.last().getByRole("button", { name: "Remove chip.rdl" }).focus();
+  await dropFile(page, Buffer.from([0xff, 0xfe, 0x00]), "photo.png");
+  await expectStrip(page, "photo.png · Not UTF-8", ["×"]);
+  await toEnd();
+  await expectAboveStrips(page, files.last());
 });

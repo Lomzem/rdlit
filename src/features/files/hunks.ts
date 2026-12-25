@@ -54,7 +54,8 @@ type Ending = "LF" | "CRLF";
 function endingOf(text: string): Ending | undefined {
   if (!text.includes("\n")) return undefined;
   if (!text.includes("\r\n")) return "LF";
-  return /(?<!\r)\n/u.test(text) ? undefined : "CRLF";
+  // A return before a CRLF would be a part of the line break after a change of the endings.
+  return /(?<!\r)\n|\r\r\n/u.test(text) ? undefined : "CRLF";
 }
 
 /** `ending` is what a difference of the endings has as its text. */

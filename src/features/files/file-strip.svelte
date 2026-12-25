@@ -5,12 +5,13 @@
   interface Props {
     fact: Fact;
     flash?: number;
-    isRaised?: boolean;
+    /** How many strips are below it. */
+    level?: number;
     onact?: (act: Act) => void;
     onclose?: () => void;
   }
 
-  let { fact: shown, flash = 0, isRaised = false, onact, onclose }: Props = $props();
+  let { fact: shown, flash = 0, level = 0, onact, onclose }: Props = $props();
 
   const { parts, time, isBad, isWaiting, acts } = $derived(shown);
 
@@ -27,7 +28,7 @@
   };
 </script>
 
-<BottomStrip isBad={isBad === true} {flash} {isRaised} onclose={isWaiting ? undefined : onclose}>
+<BottomStrip isBad={isBad === true} {flash} {level} onclose={isWaiting ? undefined : onclose}>
   {#snippet fact()}
     {#if isWaiting && acts.length === 0}<span aria-hidden="true">◷</span>{/if}
     {#each parts as part, index (index)}

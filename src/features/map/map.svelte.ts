@@ -24,8 +24,8 @@ export interface MapHost {
   readonly declaration: (node: number) => string;
   readonly select: (declaration: Declaration, open: boolean) => void;
   readonly closeRegister: () => void;
-  /** Whether a notice covers the strip. */
-  readonly notice: boolean;
+  /** What stands on the end of the map in place of its own strip. */
+  readonly strips: readonly unknown[];
 }
 
 /** One element of an array of containers, or several closed ones, with its bytes. */
@@ -132,7 +132,8 @@ export class MapState {
 
   /** The strip names the parts of the selected register, or the bytes of a container. */
   readonly showsStrip = $derived.by(() => {
-    const { notice, selected, source } = this.host;
+    const { strips, selected, source } = this.host;
+    const notice = strips.length > 0;
     if (this.focused && !notice && source === "closed") return true;
     if (notice || !selected || this.searching || (this.rows?.of(selected.node) ?? -1) < 0) {
       return false;
@@ -148,7 +149,7 @@ export class MapState {
 
   /** The strip covers the end of the view while a register has the focus. */
   get usableHeight() {
-    return this.viewHeight - this.frame.strip;
+    return this.viewHeight - this.frame.strip * Math.max(1, this.host.strips.length);
   }
 
   attach = (viewport: HTMLElement) => {

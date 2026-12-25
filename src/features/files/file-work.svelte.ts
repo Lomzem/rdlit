@@ -135,6 +135,7 @@ export class FileWork {
 
   /** The other version of the text, if the user has a choice about one. */
   get #theirs() {
+    if (this.#view.access !== "write") return undefined;
     return this.#view.conflict?.theirs ?? (this.#isRecovered ? this.#document.base() : undefined);
   }
 

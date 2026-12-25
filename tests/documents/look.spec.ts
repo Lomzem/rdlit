@@ -41,7 +41,6 @@ test("a look does not bring back what a save replaced while it read", async ({ p
     document.insert(0, "mine ");
     const { outcome } = await document.save();
     read.release();
-    document.look();
     await new Promise((resolve) => setTimeout(resolve, 200));
     const { edited, conflict } = document.view();
     return { outcome, edited, conflict, text: document.text() };
@@ -52,6 +51,86 @@ test("a look does not bring back what a save replaced while it read", async ({ p
     conflict: undefined,
     text: "mine disk",
   });
+});
+
+test("a look goes again if another program writes while it reads", async ({ page }) => {
+  const text = await page.evaluate(async () => {
+    const file = await rdlit.fileOnDisk("busy.rdl", "disk");
+    const document = await rdlit.open(file);
+    await rdlit.writeOutside(file, "newer");
+    const read = rdlit.gate.holdFileText();
+    document.look();
+    await read.reached;
+    await rdlit.writeOutside(file, "the newest");
+    read.release();
+    await rdlit.until(document, () => document.text() !== "disk");
+    return document.text();
+  });
+  expect(text).toBe("the newest");
+});
+
+for (const [error, edit] of [
+  ["NotFoundError", "mine "],
+  ["NotFoundError", ""],
+  ["NotAllowedError", "mine "],
+  ["NotReadableError", "mine "],
+] as const) {
+  const what = edit ? "a save" : "a save without an edit";
+  test(`a look with a ${error} from before ${what} says nothing`, async ({ page }) => {
+    const result = await page.evaluate(
+      async ([name, typed]) => {
+        const file = await rdlit.fileOnDisk("late.rdl", "disk");
+        const document = await rdlit.open(file);
+        await document.flush();
+        const read = rdlit.gate.holdFailedRead(name);
+        document.look();
+        await read.reached;
+        if (typed) document.insert(0, typed);
+        const { outcome } = await document.save();
+        const told: unknown[] = [];
+        document.subscribe(({ view: { unread, edited } }) => {
+          if (unread || edited) told.push({ unread, edited });
+        });
+        const count = rdlit.gate.countFileReads();
+        read.release();
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        const looksAgain = count() > 0;
+        const { unread, edited } = document.view();
+        const disk = await rdlit.textOf(file);
+        return { outcome, told, looksAgain, unread, edited, disk };
+      },
+      [error, edit] as const,
+    );
+    expect(result).toEqual({
+      outcome: "written",
+      told: [],
+      looksAgain: true,
+      unread: undefined,
+      edited: false,
+      disk: `${edit}disk`,
+    });
+  });
+}
+
+test("a look that failed while a save replaced the file says nothing", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const file = await rdlit.fileOnDisk("replaced.rdl", "disk");
+    const document = await rdlit.open(file);
+    document.insert(0, "mine ");
+    const write = rdlit.gate.holdFileClose();
+    const saving = document.save();
+    await write.reached;
+    const read = rdlit.gate.holdFailedRead("NotFoundError");
+    document.look();
+    await read.reached;
+    write.release();
+    const { outcome } = await saving;
+    read.release();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const { unread, edited } = document.view();
+    return { outcome, unread, edited };
+  });
+  expect(result).toEqual({ outcome: "written", unread: undefined, edited: false });
 });
 
 test("the browser has to ask the user before it reads a file again", async ({ page }) => {

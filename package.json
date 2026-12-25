@@ -41,7 +41,7 @@
     "verify:close": "bun scripts/verify-formal.ts JournalClose",
     "verify:progress": "bun scripts/verify-formal.ts JournalProgress",
     "verify:disk": "bun scripts/verify-formal.ts Disk",
-    "verify:save": "bun scripts/verify-formal.ts DiskTexts DiskProgress",
+    "verify:save": "bun scripts/verify-formal.ts DiskTexts DiskProgress DiskGone",
     "verify:owner": "bun scripts/verify-formal.ts DiskOwner DiskOwnerCrash",
     "verify:choice": "bun scripts/verify-formal.ts DiskChoice DiskChoiceCrash",
     "verify:flush": "bun scripts/verify-formal.ts Flush",

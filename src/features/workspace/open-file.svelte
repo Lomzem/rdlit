@@ -26,16 +26,12 @@
     if (showsSource) return "Source";
     return session.open ? "Fields" : "Map";
   });
+  /** How many strips cover the end of the page, with the one of the map. */
+  const strips = $derived(session.strips.length || Number(map.showsStrip));
 
   function titleOf(shortcut: Shortcut) {
     return `${shortcut.label} · ${keyNames(shortcut)[0]}`;
   }
-  /** Whether the strip at the bottom of the page is in use. */
-  const isTold = $derived(
-    session.files.fact !== undefined ||
-      session.problem !== undefined ||
-      session.progress === "stopped",
-  );
 
   /** The register, field or Find box keeps the focus, so that closing the source gives it back. */
   function keepFocus(event: PointerEvent) {
@@ -61,10 +57,7 @@
   />
   <div class="actions">
     <button
-      class={[
-        "source",
-        { broken: session.problem !== undefined || session.progress === "stopped" },
-      ]}
+      class={["source", { broken: session.isBroken }]}
       title={titleOf(shortcuts.source)}
       aria-label="Full source"
       aria-pressed={showsSource}
@@ -94,7 +87,7 @@
     </button>
   </div>
 </header>
-<main tabindex="-1">
+<main tabindex="-1" style:--strips={strips}>
   <div class="contents" inert={tools.isShowingKeys}>
     <RegisterMap {map} reading={session.progress === "reading"} />
     {#if showsSource}<SourcePane {session} proportional={workbench.proportional} />{/if}
@@ -115,23 +108,25 @@
         onclose={() => tools.close()}
       />
     {:else}
-      {#if session.files.fact}
-        <FileStrip
-          fact={session.files.fact}
-          flash={session.files.refusals}
-          onact={(act) => session.files.act(act)}
-        />
-      {:else if session.problem || session.progress === "stopped"}
-        <Notice {session} {shortcuts} />
-      {/if}
-      {#if session.files.answer}
-        <FileStrip
-          fact={session.files.answer}
-          isRaised={isTold}
-          onact={(act) => session.files.act(act)}
-          onclose={() => session.files.closeAnswer()}
-        />
-      {/if}
+      {#each session.strips as strip, level (strip)}
+        {#if strip === "problem"}
+          <Notice {session} {shortcuts} {level} />
+        {:else if strip === "file" && session.files.fact}
+          <FileStrip
+            fact={session.files.fact}
+            flash={session.files.refusals}
+            {level}
+            onact={(act) => session.files.act(act)}
+          />
+        {:else if session.files.answer}
+          <FileStrip
+            fact={session.files.answer}
+            {level}
+            onact={(act) => session.files.act(act)}
+            onclose={() => session.files.closeAnswer()}
+          />
+        {/if}
+      {/each}
     {/if}
   </div>
   {#if tools.isShowingKeys}

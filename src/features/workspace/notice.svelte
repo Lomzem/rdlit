@@ -6,16 +6,17 @@
   interface Props {
     session: Session;
     shortcuts: Shortcuts;
+    level: number;
   }
 
-  let { session, shortcuts }: Props = $props();
+  let { session, shortcuts, level }: Props = $props();
 
   const problem = $derived(session.problem);
   const isStopped = $derived(session.progress === "stopped");
   const canGo = $derived(session.source === "closed" || session.problems.length > 1);
 </script>
 
-<BottomStrip isBad>
+<BottomStrip isBad {level}>
   {#snippet fact()}
     {#if isStopped}
       <b>{session.view.name}</b> <span>Compiler stopped</span>

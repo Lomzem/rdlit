@@ -3,11 +3,9 @@
   import type { Session } from "./session.svelte.ts";
 
   let { session, proportional }: { session: Session; proportional: boolean } = $props();
-
-  const isRaised = $derived(session.notice || session.map.showsStrip);
 </script>
 
-<section class={[session.source, { raised: isRaised }]} aria-label="Source">
+<section class={session.source} aria-label="Source">
   <div class="bar">
     <span class="name">{session.view.name}</span>
     <span class="place">{session.caret.line}:{session.caret.column}</span>
@@ -36,12 +34,9 @@
     display: grid;
     position: absolute;
     right: var(--edge);
-    bottom: 0;
+    bottom: calc(var(--strips) * var(--strip));
     z-index: 5;
     background: var(--bg);
-  }
-  .raised {
-    bottom: var(--strip);
   }
   .beside {
     top: 0;

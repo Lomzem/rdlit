@@ -50,6 +50,8 @@ interface Before {
   readonly focus: "find" | "map" | "none";
 }
 
+type Strip = "file" | "problem" | "answer";
+
 /** One open file: its text, its map, and the selection and the errors that both show. */
 export class Session implements MapHost {
   readonly map: MapState;
@@ -238,13 +240,20 @@ export class Session implements MapHost {
   readonly problem = $derived(
     this.problems.find(({ line }) => line === this.caret.line) ?? this.problems[0],
   );
-  readonly notice = $derived.by(
-    () =>
-      this.files.fact !== undefined ||
-      this.files.answer !== undefined ||
-      this.problem !== undefined ||
-      this.progress === "stopped",
-  );
+  readonly isBroken = $derived(this.problem !== undefined || this.progress === "stopped");
+  /**
+   * What the strips tell, from the bottom up. A third one would leave no room for the map, so an
+   * error of the text waits until the user closes the answer.
+   */
+  readonly strips = $derived.by((): readonly Strip[] => {
+    const { fact, answer } = this.files;
+    const showsProblem = this.isBroken && !(fact && answer);
+    return [
+      ...(fact ? (["file"] as const) : []),
+      ...(showsProblem ? (["problem"] as const) : []),
+      ...(answer ? (["answer"] as const) : []),
+    ];
+  });
 
   #registerInText() {
     const { sheet } = this;

@@ -142,9 +142,14 @@ export function isSameStamp(one: Stamp, other: Stamp) {
   return one.size === other.size && one.lastModified === other.lastModified;
 }
 
-/** Whether the file still is what a look found. */
-export function isUnchanged(handle: FileSystemFileHandle, { stamp }: Found) {
-  return Effect.map(readStamp(handle, LOOK_LIMIT), (now) => isSameStamp(now, stamp));
+/** Fails if the file no longer is what a look found. */
+export function requireUnchanged(handle: FileSystemFileHandle, { stamp }: Found) {
+  return readStamp(handle, LOOK_LIMIT).pipe(
+    Effect.filterOrFail(
+      (now) => isSameStamp(now, stamp),
+      () => new FileError({ reason: "changed" }),
+    ),
+  );
 }
 
 /** Compares the places of the files, which needs no answer of the disk. */
