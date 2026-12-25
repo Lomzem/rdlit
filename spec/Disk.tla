@@ -367,7 +367,8 @@ Quiet == Replay => ~CanFlush /\ ~used.looks /\ save.at \notin {"chosen", "readin
 Tells(name) == name \in {"Look", "Read"} \/ (name = "Record" /\ ~save.copies)
 Named(name, f) ==
     /\ step' = IF Replay THEN <<name, f>> ELSE step
-    /\ news' = IF Tells(name) THEN [news EXCEPT !.old = news.waits, !.gone = FALSE, !.last = FALSE]
+    /\ news' = IF WithFailures /\ Tells(name)
+               THEN [news EXCEPT !.old = news.waits, !.gone = FALSE, !.last = FALSE]
                ELSE news
 Next ==
     \/ FlushNow /\ Named("Flush", 0)
@@ -431,12 +432,14 @@ InUse ==
 DecidesLast == InUse
 \* A refused save never leaves the file that the dialog emptied without a text.
 NeverLeftEmpty == save.outcome = "inuse" => files[2].text # Empty
+\* The cheap part of these two rules comes first, because TLC checks them at each step.
 \* A look at the disk never replaces the text of a document with that of an empty file.
-TextKept == [][Look /\ files[memory.file].text = Empty => memory'.text = memory.text]_data
+TextKept == [][memory'.text # memory.text => ~(Look /\ files[memory.file].text = Empty)]_data
 \* The document calls its file gone only if the disk told nothing else since.
 LastNewsCounts == news.gone => news.last
 \* Neither a look nor a save replaces a text that has edits.
-EditsKept == [][(Look \/ Read) /\ memory.text # memory.base => memory'.text = memory.text]_data
+EditsKept ==
+    [][memory.text # memory.base /\ memory'.text # memory.text => ~(Look \/ Read)]_data
 \* The base changes only on open, on a look, on a save that found or wrote it, when the user settles
 \* a conflict, or when the file is empty. A save that fails gives the earlier base back.
 BaseRule ==
