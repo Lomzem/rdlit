@@ -90,7 +90,7 @@ export class Versions {
     const known = new Set(was.flat().map(({ thing, values }) => thing + values));
     const left = is.flat();
     const others = [
-      ...left.filter(({ thing, values }) => !known.has(thing + values)),
+      ...left.filter(({ thing, values }) => thing !== wanted.thing && !known.has(thing + values)),
       ...othersIn(old.side, now.side, new Set(nodes)),
     ].map(({ name }) => name);
     if (others.length > 0) return `Also changes ${namesText([...new Set(others)])}`;

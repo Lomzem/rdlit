@@ -294,7 +294,7 @@ function isIn(event: KeyboardEvent, selector: string) {
 
 /** The places that an event has, with the narrowest one first. */
 function placesOf(event: KeyboardEvent, session: Session): readonly Place[] {
-  const isText = isIn(event, "input, textarea, [aria-label=Source], [aria-label=Declaration]");
+  const isText = isIn(event, "input, [data-text], [aria-label=Source], [aria-label=Declaration]");
   // The strip with a question takes the other keys itself.
   if (isText || session.arranging.hasQuestion) return ["any"];
   if (session.isCovered) return ["page", "any"];

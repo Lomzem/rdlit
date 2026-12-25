@@ -232,7 +232,11 @@ function fieldDrafts(change: FieldChange): readonly Draft[] {
   const { before, after } = change;
   const drafts =
     change.status === "changed"
-      ? joinSoftware(change.differences, change.before, change.after)
+      ? joinSoftware(
+          change.differences.filter((difference) => !isLineBreakOnly(difference)),
+          change.before,
+          change.after,
+        )
       : [loneDraft(change, `[${bitsText(change.before ?? change.after)}]`)];
   return drafts.map((draft) => ({ ...draft, before, after }));
 }
@@ -245,13 +249,25 @@ function placeText(instance: Component) {
   return isAddressable(instance) ? addressText(instance.address) : instance.name;
 }
 
+/** A checkout or a paste can turn CRLF into LF, which changes no text for a reader. */
+function isLineBreakOnly(difference: Difference) {
+  if (difference.kind !== "property") return false;
+  const [old, now] = [difference.before, difference.after].map((property) =>
+    property?.state === "known" && property.value.kind === "string"
+      ? property.value.value.replaceAll("\r\n", "\n")
+      : undefined,
+  );
+  return old !== undefined && old === now;
+}
+
 /** The library groups what only moved. Here, each member is a change of its own. */
 function rowOf(change: Exclude<ComponentChange, { status: "shifted" }>): Row {
   const { before, after } = change;
   if (change.status !== "changed") {
     return { before, after, drafts: [loneDraft(change, placeText(change.before ?? change.after))] };
   }
-  const drafts = [...change.differences.map(draftOf), ...change.fields.flatMap(fieldDrafts)];
+  const own = change.differences.filter((difference) => !isLineBreakOnly(difference));
+  const drafts = [...own.map(draftOf), ...change.fields.flatMap(fieldDrafts)];
   return { before, after, drafts };
 }
 

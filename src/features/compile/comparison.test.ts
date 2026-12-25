@@ -3,10 +3,10 @@ import { Comparison } from "./comparison.ts";
 import { startReader } from "./reader.ts";
 import { Sheet } from "./sheet.ts";
 
-/** Compares two texts as the page does, and lists what each row tells. */
-function compared(before: string, after: string) {
+/** Compares two texts as the page does. A partial map comes from a text with an error. */
+function compared(before: string, after: string, partial = false) {
   const { answer } = startReader();
-  const reading = answer({ text: after, number: 1, partial: false, map: undefined, bases: [] });
+  const reading = answer({ text: after, number: 1, partial, map: undefined, bases: [] });
   const shown = "shown" in reading ? reading.shown : undefined;
   const base = answer({ base: 1, text: before, map: shown?.map, bases: [1] });
   if (!shown || !("base" in base) || !base.columns || !base.compared[0]) return undefined;
@@ -16,6 +16,7 @@ function compared(before: string, after: string) {
 
 const MARKS = { breaking: "!", unknown: "?", ordinary: "" };
 
+/** Lists what each row tells. */
 function rowsOf(before: string, after: string) {
   const comparison = compared(before, after);
   if (!comparison) return undefined;
@@ -39,11 +40,33 @@ addrmap top {\n${body}\n};\n`;
 }
 
 const FIELD = "field { sw = rw; hw = r; }";
+const FIELD_REG = `reg { ${FIELD} A; }`;
+const LINES = (text: string) => `reg { desc = "${text}"; ${FIELD} A; } R;`;
+const INNER = `regfile { ${FIELD_REG} X; } inner[2] += 0x10;`;
 const REG = `reg { ${FIELD} A[7:0] = 1; ${FIELD} B[15:8] = 0; }`;
 
 describe("the differences between two texts", () => {
   test.each([
     ["the same text", `${REG} R;`, `${REG} R;`, []],
+    ["the line breaks of another system", LINES("a\r\nb"), LINES("a\nb"), []],
+    [
+      "another line break and another word",
+      LINES("a\r\nb"),
+      LINES("a\nc"),
+      [["R", "Description a\r\nb → a\nc"]],
+    ],
+    [
+      "the strictest severity of an access and its effect",
+      `reg { field { sw = r; onread = rclr; } A; } R;`,
+      `reg { field { sw = rw; onread = rset; } A; } R;`,
+      [["R", "!SW.A rc → wrs"]],
+    ],
+    [
+      "an address that only the new text leaves to systemrdl-compiler",
+      `regfile { ${INNER} ${FIELD_REG} B @ 0x14; } F;`,
+      `regfile { ${INNER} ${FIELD_REG} B; } F;`,
+      [["F.B", "?≠ 0x0000_0014 → 0x0000_0020", "?≠ rejects 0x14, inner ends 0x20 → —"]],
+    ],
     ["a comment", `${REG} R;`, `// note\n${REG} R;`, []],
     ["a reset", `${REG} R;`, `${REG.replace("= 1", "= 0x2F")} R;`, [["R", "Reset.A 0x1 → 0x2F"]]],
     [
@@ -90,6 +113,15 @@ describe("the differences between two texts", () => {
       `${REG} R; regfile { ${REG} R0; } F @ 0x100;`,
       [["F", "Added — → 0x0000_0100"]],
     ],
+    [
+      "a register that moved inside a container that moved",
+      `regfile { ${REG} R0; ${REG} R1 @ 8; } F @ 0;`,
+      `regfile { ${REG} R0; ${REG} R1 @ 0xC; } F @ 0x100;`,
+      [
+        ["F", "!Address 0x0000_0000 → 0x0000_0100"],
+        ["F.R1", "!Address 0x0000_0008 → 0x0000_010C"],
+      ],
+    ],
     ["a signal", `${REG} R;`, `${REG} R; signal {} reset_n;`, [["reset_n", "Added — → reset_n"]]],
     [
       "a folder that the map does not show as a container",
@@ -103,4 +135,11 @@ describe("the differences between two texts", () => {
   ])("%s", (_name, before, after, rows) => {
     expect(rowsOf(map(before), map(after))).toEqual(rows);
   });
+});
+
+test("a map with an error can differ in more than the rows tell", () => {
+  const text = map(`${REG} R;`);
+  const broken = map(`${REG} R; reg { ${FIELD} A = nothing; } S;`);
+  expect(compared(text, text, true)?.isPartial).toBe(false);
+  expect(compared(text, broken, true)?.isPartial).toBe(true);
 });

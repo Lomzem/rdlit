@@ -81,6 +81,18 @@ describe("the text gets back", () => {
       `${type} r_t P @ 0; r_t Q @ 4; P.A->reset = 0x5;`,
     ],
     [
+      "a register at its place in the container",
+      `regfile { ${reg} R @ 4; } F @ 0x100;`,
+      `regfile { ${reg} R @ 8; } F @ 0x100;`,
+      `regfile { ${reg} R @ 4; } F @ 0x100;`,
+    ],
+    [
+      "a field with its access where the new text has another default",
+      `reg { field { hw = r; } A; field {} B; } R;`,
+      `default sw = w; reg { field { hw = r; sw = rw; } A; } R;`,
+      `default sw = w; reg { field { hw = r; sw = rw; } A; field { sw = rw; hw = rw; } B[1:1]; } R;`,
+    ],
+    [
       "a register beside its old neighbour",
       `${reg} R @ 0; reg { desc = "a"; ${FIELD} B[3]; } S @ 4;`,
       `${reg} R @ 0;`,
@@ -92,6 +104,24 @@ describe("the text gets back", () => {
     const text = typeof result === "object" ? result.text.replaceAll(/\s+/gu, " ") : result;
     expect(text).toBe(`addrmap top { ${wanted} };`);
   });
+});
+
+test("no revert gives a register back without one of its fields", () => {
+  const [plain, interrupt] = ["", "intr;"].map(
+    (more) => `reg { ${FIELD} A; field { ${more} } B; } S;`,
+  );
+  const now = `addrmap top { reg { ${FIELD} A; } R; };`;
+  const before = (register = "") => now.replace("R; }", `R; ${register} }`);
+  expect(revert(before(plain), now, 0, 0)).toHaveProperty("text");
+  expect(revert(before(interrupt), now, 0, 0)).toBeUndefined();
+});
+
+test.each([
+  ["the same text", `reg { desc = "b"; ${FIELD} A; } R; R->desc = "b";`],
+  ["another text", `default desc = "c"; reg { desc = "b"; ${FIELD} A; } R;`],
+])("no revert leaves %s from another place", (_name, body) => {
+  const before = `addrmap top { reg { ${FIELD} A; } R; };`;
+  expect(revert(before, `addrmap top { ${body} };`, 0, 0)).toBe("Set elsewhere");
 });
 
 const top = (body: string) => `addrmap top { ${body} };`;
@@ -178,6 +208,8 @@ test("a revert takes its difference away, brings no other value, and changes wha
       const told = rows.flat();
       const all = placed(rows);
       for (const { key, row, index } of all) {
+        // The page shows no control for it.
+        if (!comparison?.revertOf(row, index)) continue;
         const result = revert(before, now, row, index);
         if (typeof result !== "object") {
           // The page shows this reason, so it is never empty.

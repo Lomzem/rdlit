@@ -203,6 +203,52 @@ test("an older text with an error shows where it is, and compares nothing", asyn
   await expect(page.getByRole("button", { name: "Compare with" })).toContainText("Last save");
 });
 
+test("a paste of a long older text does not stop the page, and its error comes into view", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await openChanged(page);
+  await page.keyboard.press("c");
+  await page.getByRole("button", { name: "Compare with" }).click();
+  await page.getByRole("button", { name: "Paste…" }).click();
+  const older = page.getByRole("textbox", { name: "Previous version" });
+  await expect(older).toBeFocused();
+  await expect(page.getByRole("button", { name: "Compare", exact: true })).toBeDisabled();
+
+  const long = map(
+    `// ${"long ".repeat(200)}`,
+    ...Array.from({ length: 5000 }, (_, i) => register(`R${i}`, i * 4)),
+  );
+  const broken = long.replace("} R2500 @ 0x2710;", "} R2500 @ 0x2710");
+  await page.evaluate((text) => navigator.clipboard.writeText(text), broken);
+  const longest = page.evaluate(async () => {
+    const root = document.activeElement?.shadowRoot;
+    const isEmpty = () => (root?.querySelectorAll(".cm-line").length ?? 0) < 2;
+    let [last, most] = [performance.now(), 0];
+    for (let after = 0; after < 5; after += isEmpty() ? 0 : 1) {
+      const now = await new Promise(requestAnimationFrame);
+      [last, most] = [now, Math.max(most, now - last)];
+    }
+    return most;
+  });
+  await page.keyboard.press("Control+v");
+  expect(await longest).toBeLessThan(500);
+
+  const compare = page.getByRole("button", { name: "Compare", exact: true });
+  await expect(compare).toBeInViewport({ ratio: 1 });
+  await compare.click();
+  await page.getByRole("button", { name: "View source" }).click();
+  await expect(older.getByText("} R2500 @ 0x2710")).toBeInViewport();
+  await expect(older).toHaveAttribute("aria-readonly", "true");
+  const mark = await older
+    .locator(".at-end")
+    .evaluate((line) => getComputedStyle(line, "::after").backgroundColor);
+  expect(mark).not.toBe("rgba(0, 0, 0, 0)");
+  await page.keyboard.press("x");
+  await expect(older).not.toContainText("x} R2500");
+});
+
 onDisk(
   "the file and the changes each have their strip, and Escape closes the newest view",
   async ({ page, disk }) => {
