@@ -26,7 +26,8 @@ jobs:
           - test:tabs
           - replay:journal:1
           - replay:journal:2
-          - replay:disk
+          - replay:disk:1
+          - replay:disk:2
           - replay:flush
           - verify:journal
           - verify:close
