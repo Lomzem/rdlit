@@ -44,6 +44,12 @@ export interface Shared {
   readonly uses: readonly Declaration[];
 }
 
+/** `queue_t × 12`, if a change has more than one effect. */
+export function sharedText(shared: Shared | undefined) {
+  if (!shared || shared.uses.length < 2) return undefined;
+  return `${shared.type} × ${shared.uses.length.toLocaleString("en-US")}`.trim();
+}
+
 /** They belong to an instance. The other values belong to its type. */
 const OF_INSTANCE = new Set(["name", "address", "bits"]);
 

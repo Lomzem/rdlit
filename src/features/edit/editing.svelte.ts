@@ -7,7 +7,7 @@ import type {
   Sheet,
 } from "#features/compile";
 import type { Change } from "#features/documents";
-import { trialOf, type Assignment, type Box, type Register } from "./register.ts";
+import { decodeTrial, trialOf, type Assignment, type Box, type Register } from "./register.ts";
 
 /** What the boxes need from the file around them. */
 export interface EditHost {
@@ -55,8 +55,10 @@ function isSame(one: Box, other: Box) {
 export class Editing {
   readonly #host: EditHost;
   #draft = $state.raw<Draft>();
+  #isKept = false;
   #sent = $state.raw<readonly Sent[]>([]);
   #changes = $state.raw<readonly Change[]>([]);
+  #decoded = $state.raw<{ readonly node: number; readonly word: bigint }>();
 
   constructor(host: EditHost) {
     this.#host = host;
@@ -85,7 +87,19 @@ export class Editing {
     const sheet = this.#host.sheet();
     const draft = this.#draft;
     if (!sheet || !draft || !this.#committed || draft.node !== this.#node) return undefined;
-    return trialOf(sheet, this.#committed, draft.box, draft.text);
+    const { box, text } = draft;
+    if (box.key !== "word" && box.key !== "value") {
+      return trialOf(sheet, this.#committed, box, text);
+    }
+    if (this.#decoded?.node !== draft.node) return undefined;
+    const { word } = this.#decoded;
+    return decodeTrial(this.#committed, { width: sheet.width(draft.node), word }, box, text);
+  });
+
+  /** The value that the user decodes with the open register, also while it is only a draft. */
+  readonly word = $derived.by(() => {
+    if (this.#decoded?.node !== this.#node) return undefined;
+    return this.#trial?.word ?? this.#decoded.word;
   });
 
   /** What the open register shows, with a valid draft. */
@@ -122,8 +136,16 @@ export class Editing {
 
   /** Drops an invalid draft, or sends a valid one. A click on something else goes on in any case. */
   leave() {
+    if (this.#isKept) return;
     if (this.error !== undefined) this.cancel();
     else this.commit();
+  }
+
+  /** Moves the focus to another place of the same box, where the draft goes on. */
+  keepDraft(move: () => void) {
+    this.#isKept = true;
+    move();
+    this.#isKept = false;
   }
 
   /** An invalid draft stays in its box. */
@@ -131,10 +153,21 @@ export class Editing {
     const draft = this.#draft;
     if (!draft) return true;
     if (this.error !== undefined) return false;
-    const assignment = this.#trial?.assignment;
+    const { assignment, word } = this.#trial ?? {};
     this.#draft = undefined;
+    if (word !== undefined) this.decode(word);
     if (assignment) this.#send(draft, assignment);
     return true;
+  }
+
+  /** Shows what a value means in the open register. It changes no text, and undo knows nothing of it. */
+  decode(word: bigint) {
+    this.#decoded = { node: this.#node, word };
+  }
+
+  endDecode() {
+    this.cancel();
+    this.#decoded = undefined;
   }
 
   /** Sets a value that needs no draft, for example from a list. */
@@ -150,6 +183,19 @@ export class Editing {
     this.#host.change([edit], (refusal) => {
       if (refusal !== undefined) this.#host.refuse(refusal);
     });
+  }
+
+  /** A new map can give the selected register and its field other numbers. */
+  follow(before: Declaration, after: Declaration) {
+    const renumber = <T extends { readonly node: number; readonly box: Box }>(one: T): T => {
+      if (one.node !== before.node) return one;
+      const field = one.box.field === before.field ? after.field : one.box.field;
+      return { ...one, node: after.node, box: { ...one.box, field } };
+    };
+    if (before.node === after.node && before.field === after.field) return;
+    if (this.#draft) this.#draft = renumber(this.#draft);
+    this.#sent = this.#sent.map(renumber);
+    if (this.#decoded?.node === before.node) this.decode(this.#decoded.word);
   }
 
   /** Takes back the last value that the text does not have yet. */
@@ -177,7 +223,7 @@ export class Editing {
     const edit = this.#placed(assignment, draft.box.field);
     if (!edit) return;
     const drop = this.#host.change([edit], (refusal) => {
-      this.#sent = this.#sent.filter((sent) => sent !== entry);
+      this.#sent = this.#sent.filter((sent) => sent.drop !== drop);
       this.#changes = [];
       if (refusal !== undefined) this.#refuse(draft, refusal);
       this.#showPreview();

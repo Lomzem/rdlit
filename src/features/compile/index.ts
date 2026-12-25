@@ -12,6 +12,8 @@ export {
   type Declaration,
   type EnumMember,
   type Field,
+  sharedText,
+  type Shared,
   type Sheet,
   type Span,
 } from "./sheet.ts";

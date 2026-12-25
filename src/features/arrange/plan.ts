@@ -189,6 +189,15 @@ export interface Destination {
 
 const MOST_SAMPLES = 7;
 
+/** How far the last element of all arrays around a node is from the first. */
+function reachAround(sheet: Sheet, node: number) {
+  let reach = 0n;
+  for (let around = sheet.parent(node); around >= 0; around = sheet.parent(around)) {
+    reach += sheet.stride(around) * BigInt(sheet.count(around) - 1);
+  }
+  return reach;
+}
+
 /** The folders in the order of the map, without the one that has all chosen registers already. */
 export function destinationsOf(sheet: Sheet, chosen: readonly number[]): readonly Destination[] {
   const folders = new Map<string, number[]>();
@@ -215,7 +224,8 @@ function destinationOf(sheet: Sheet, path: string, members: readonly number[]): 
   for (const range of ranges) {
     if (next === undefined && range.from > free) next = range.from;
     if (next === undefined && range.to > free) free = range.to;
-    if (range.to > to) to = range.to;
+    const last = range.to + reachAround(sheet, range.node);
+    if (last > to) to = last;
   }
   const count = Math.min(MOST_SAMPLES, ranges.length);
   const sample = Array.from(

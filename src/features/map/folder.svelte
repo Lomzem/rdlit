@@ -15,6 +15,12 @@
   let { map, sheet, rows, row }: Props = $props();
 
   const node = $derived(rows.node(row));
+  const { arranging, canEdit, source } = $derived(map.host);
+  const isTarget = $derived(
+    arranging.prompt?.kind === "drag" &&
+      !arranging.isBadTarget &&
+      arranging.prompt.to === sheet.folder(node),
+  );
   /** Only if the register above has another one. */
   const prefix = $derived.by(() => {
     const isAfterRegister = row > 0 && !rows.elements(row - 1);
@@ -23,7 +29,7 @@
   });
 </script>
 
-<h2 class="folder">
+<h2 class={["folder", { target: isTarget }]} draggable={canEdit && source === "closed"}>
   <span class="path"><Marked parts={markText(sheet.folder(node), map.parsed)} /></span>
   {#if prefix}
     <span class="prefix"><Marked parts={prefix} /></span>
@@ -40,6 +46,13 @@
     padding-right: var(--name-gap);
     font-size: 17px;
     font-weight: 600;
+  }
+  .target {
+    width: calc(var(--name) + 8px);
+    margin-left: -8px;
+    padding-left: 8px;
+    outline: 2px dashed var(--focus);
+    outline-offset: -2px;
   }
   .path {
     overflow: hidden;

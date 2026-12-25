@@ -1,11 +1,12 @@
 import { tick } from "svelte";
 import { addressParts, type Declaration, type Sheet } from "#features/compile";
+import type { Arranging } from "#features/arrange";
 import type { Box, Editing } from "#features/edit";
 import { find, queryOf, type Hits } from "./find.ts";
 import { focusControl } from "./cells.ts";
 import { formHeight, frameOf, PANEL_ROWS } from "./frame.ts";
 import { loadFonts, measureIn, wrapLines, type Family } from "./measure.ts";
-import { hex } from "./numbers.ts";
+import { hex, resetValue } from "./numbers.ts";
 import { elementsOf, RowList, Rows } from "./rows.ts";
 import { balancedName, wordsOf } from "./strip.ts";
 
@@ -31,6 +32,10 @@ export interface MapHost {
   readonly notice: boolean;
   /** The values of the open register that the user changes. */
   readonly editing: Editing;
+  readonly arranging: Arranging;
+  /** Whether the document takes edits. */
+  readonly canEdit: boolean;
+  readonly undo: () => void;
 }
 
 /** One element of an array of containers, or several closed ones, with its bytes. */
@@ -68,6 +73,15 @@ export class MapState {
   #viewport: HTMLElement | undefined;
   /** A press of the mouse gives the focus before its click, and nothing may move between them. */
   isPressed = false;
+  /** A long touch chose a register, so the click after it does nothing. */
+  isHeld = false;
+  isTouch = false;
+  /** The heading of the open register shows its folder instead of its name. */
+  editsFolder = $state(false);
+  /** The value of the open register that has the focus. */
+  focusedBox = $state.raw<Box>();
+  /** The button for a new field has the focus, but there is no bit for one. */
+  showsCapacity = $state(false);
 
   constructor(host: MapHost) {
     this.host = host;
@@ -150,7 +164,8 @@ export class MapState {
 
   /** The strip names the parts of the selected register, or the bytes of a container. */
   readonly showsStrip = $derived.by(() => {
-    const { notice, selected, source } = this.host;
+    const { arranging, notice, selected, source } = this.host;
+    if (arranging.isActive) return true;
     if (this.focused && !notice && source === "closed") return true;
     if (notice || !selected || this.searching || (this.rows?.of(selected.node) ?? -1) < 0) {
       return false;
@@ -210,6 +225,60 @@ export class MapState {
   toggleProperties() {
     if (this.properties === undefined) this.showProperties("field");
     else this.#panel = undefined;
+  }
+
+  /** The registers with a row between two others, with those two. */
+  between(one: number, other: number) {
+    const { rows } = this;
+    const ends = [one, other].map((node) => rows?.of(node) ?? -1);
+    const [first, last] = [Math.min(...ends), Math.max(...ends)];
+    if (!rows || first < 0) return [other];
+    const between = Array.from({ length: last - first + 1 }, (_, index) => first + index);
+    return between.filter((row) => !rows.elements(row)).map((row) => rows.node(row));
+  }
+
+  /** Gives `true` if a click on a register chooses it for a command, and does not open it. */
+  takeClick(node: number, { shiftKey, ctrlKey, metaKey }: MouseEvent) {
+    const { arranging, canEdit } = this.host;
+    if (this.isHeld) {
+      this.isHeld = false;
+      return true;
+    }
+    const isMore = ctrlKey || metaKey || arranging.chosen.length > 0;
+    if (!canEdit || !(shiftKey || isMore)) return false;
+    if (shiftKey) arranging.extendTo(node);
+    else arranging.toggle(node);
+    return true;
+  }
+
+  /** Leaves the question of a command, and gives the focus back to its register. */
+  cancelCommand() {
+    const { arranging } = this.host;
+    if (arranging.push) {
+      this.host.editing.cancel();
+      void this.focusBox({ field: -1, key: "address" });
+      return;
+    }
+    const node = arranging.chosen[0];
+    arranging.cancel();
+    if (this.host.open || node === undefined) void this.focusSelected();
+    else void this.focusRegister(node);
+  }
+
+  async editFolder() {
+    this.editsFolder = true;
+    await this.focusBox({ field: -1, key: "folder" });
+  }
+
+  async toggleDecode() {
+    const { editing } = this.host;
+    if (!editing.commit()) return;
+    const isOver = editing.word !== undefined;
+    if (isOver) editing.endDecode();
+    else editing.decode(resetValue(editing.register?.fields ?? []));
+    await tick();
+    const form = document.querySelector(`[data-node="${this.openNode}"]`);
+    focusControl(form?.querySelector<HTMLElement>(isOver ? "[data-decode]" : "[data-key=word]"));
   }
 
   openElement(node: number) {
@@ -349,6 +418,23 @@ export class MapState {
     const control = document.getElementById(id);
     if (control instanceof HTMLInputElement) focusControl(control);
     else control?.focus({ preventScroll: true });
+  }
+
+  /** A new map can move a field to another row, and the focus goes with it. */
+  async followField() {
+    const field = this.host.selected?.field ?? -1;
+    const control = document.activeElement;
+    const row = control?.closest("[data-row]");
+    const key = control instanceof HTMLElement ? control.dataset.key : undefined;
+    if (!row || field < 0 || Number(row.getAttribute("data-row")) === field) return;
+    await tick();
+    const next = document.querySelector<HTMLElement>(
+      `[data-node="${this.openNode}"] [data-row="${field}"] [data-key="${key}"]`,
+    );
+    const isDraft = this.host.editing.box !== undefined;
+    const caret = control instanceof HTMLInputElement ? control.selectionStart : 0;
+    this.host.editing.keepDraft(() => focusControl(next));
+    if (isDraft && next instanceof HTMLInputElement) next.setSelectionRange(caret, caret);
   }
 
   /** Puts the focus into a value of the open register. */

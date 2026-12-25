@@ -60,6 +60,11 @@
       <button onclick={() => map.showProperties(field < 0 ? "field" : "register")}>
         {field < 0 ? "Field properties" : "Register properties"}
       </button>
+      {#if field >= 0 && map.host.canEdit}
+        <button class="remove" onclick={() => map.host.arranging.removeField(field)}>
+          Remove field
+        </button>
+      {/if}
       <button class="close" onclick={() => map.hideProperties()}>Close</button>
     </div>
   </div>
@@ -115,6 +120,9 @@
   }
   .close {
     color: var(--quiet);
+  }
+  .remove {
+    color: var(--bad);
   }
   @media (width <= 1100px) {
     .value {

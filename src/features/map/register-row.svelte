@@ -51,7 +51,10 @@
     if (!isSelected && !map.isPressed) map.host.select({ node, field: -1 }, false);
   }
 
+  const isChosen = $derived(map.host.arranging.chosen.includes(node));
+
   function click(event: MouseEvent) {
+    if (map.takeClick(node, event)) return;
     const bits = event.target instanceof Element ? event.target.closest("[data-field]") : null;
     const field = Number(bits?.getAttribute("data-field") ?? -1);
     if (map.host.source === "below" || isBroken) map.host.select({ node, field }, false);
@@ -86,6 +89,16 @@
           disabled={isBroken}
         />
       </span>
+      {#if map.editsFolder}
+        <span class="path" onfocusout={() => (map.editsFolder = false)}>
+          <ValueBox
+            {editing}
+            box={{ field: -1, key: "folder" }}
+            value={sheet.folder(node)}
+            label="Folder"
+          />
+        </span>
+      {/if}
     </div>
     <button
       class="target"
@@ -106,6 +119,7 @@
         broken: isBroken,
         selected: isSelected && map.host.source !== "closed",
         marked: isTarget,
+        chosen: isChosen,
       },
     ]}
     aria-current={isTarget || undefined}
@@ -113,6 +127,7 @@
     style:--height="{height}px"
     aria-expanded="false"
     aria-label={label}
+    draggable={map.host.canEdit && map.host.source === "closed" && !isBroken}
     onclick={click}
     onfocus={focus}
   >
@@ -153,12 +168,16 @@
   .open,
   .selected,
   .marked,
+  .chosen,
   .target.row:focus-visible,
   .target.row:hover {
     background: var(--hover);
   }
   .marked {
     box-shadow: inset 2px 0 var(--focus);
+  }
+  .chosen {
+    box-shadow: -8px 0 var(--hover);
   }
   .target:focus-visible {
     outline: none;
@@ -185,12 +204,14 @@
     white-space: nowrap;
   }
   .selected .name,
+  .chosen .name,
   .target:focus-visible .name {
     color: var(--focus);
     font-weight: 500;
   }
   .selected .name,
   .marked .name,
+  .chosen .name,
   .target:focus-visible .name {
     text-decoration: underline;
     text-underline-offset: 3px;
@@ -221,6 +242,8 @@
   }
   .heading {
     display: grid;
+    position: relative;
+    align-self: stretch;
     grid-template-columns: var(--gutter) minmax(0, 1fr) var(--whole-address, 100px);
     align-items: center;
     padding-right: var(--name-gap);
@@ -238,6 +261,13 @@
     color: var(--focus);
     font-weight: 500;
     text-overflow: ellipsis;
+  }
+  .path {
+    --box: 0 2px;
+    position: absolute;
+    inset: 0 5px 0 21px;
+    z-index: 2;
+    background: var(--pad);
   }
   .fold {
     height: 36px;

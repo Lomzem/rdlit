@@ -1,4 +1,11 @@
-import type { Declaration, Declared, MapEdit, Settle, Sheet } from "#features/compile";
+import {
+  sharedText,
+  type Declaration,
+  type Declared,
+  type MapEdit,
+  type Settle,
+  type Sheet,
+} from "#features/compile";
 import { addressText, parseNumber, type Editing } from "#features/edit";
 import {
   destinationsOf,
@@ -30,6 +37,8 @@ export interface ArrangeHost {
   readonly open: (node: number, field: number) => Promise<void>;
   /** The registers between two others in the order of the map. */
   readonly between: (one: number, other: number) => readonly number[];
+  /** Gives the focus to the search, which finds folders then. */
+  readonly askFolder: () => void;
   readonly editing: Editing;
 }
 
@@ -84,6 +93,10 @@ export class Arranging {
   }
 
   readonly prompt = $derived(this.#prompt);
+  /** Whether the strip waits for an answer. */
+  readonly isAsking = $derived.by(
+    () => this.chosen.length > 0 || (this.#prompt !== undefined && this.#prompt.kind !== "said"),
+  );
   readonly chosen = $derived.by(() => this.#host.chosen());
 
   /** The chosen register with the lowest address, which the others follow. */
@@ -133,6 +146,13 @@ export class Arranging {
     return this.#isTried && register && "wrong" in register ? register : undefined;
   });
 
+  /** What else a command changes, because the text of a chosen register makes several of them. */
+  readonly shared = $derived.by(() => {
+    const sheet = this.#host.sheet();
+    const all = this.chosen.map((node) => sheet?.sharedBy({ node, field: -1 }, "name"));
+    return sharedText(all.find((one) => (one?.uses.length ?? 0) > 1));
+  });
+
   /** What an address in the open register would push, if it is in use. */
   readonly push = $derived.by(() => {
     const { editing, sheet, selected, addressOf } = this.#host;
@@ -157,14 +177,18 @@ export class Arranging {
     this.#prompt !== undefined || this.chosen.length > 0 || this.push !== undefined,
   );
 
-  readonly destinations = $derived.by(() => {
+  readonly #isMoving = $derived(this.#prompt?.kind === "folder");
+  readonly #folders = $derived.by(() => {
     const sheet = this.#host.sheet();
-    if (!sheet || this.#prompt?.kind !== "folder") return [];
+    return sheet && this.#isMoving ? destinationsOf(sheet, this.chosen) : [];
+  });
+  readonly destinations = $derived.by(() => {
+    if (this.#prompt?.kind !== "folder") return [];
     const words = this.#prompt.query
       .toLowerCase()
       .split(/[\s/]+/u)
       .filter(Boolean);
-    return destinationsOf(sheet, this.chosen).filter(({ path }) =>
+    return this.#folders.filter(({ path }) =>
       words.every((word) => path.toLowerCase().includes(word)),
     );
   });
@@ -176,7 +200,7 @@ export class Arranging {
   });
 
   #pushText({ count, step, pushed }: Plan) {
-    return pushed && `Push ${count} ${stepText(step)}`;
+    return pushed && `Push ${count}\u3000${stepText(step)}`;
   }
 
   // The chosen registers
@@ -201,11 +225,18 @@ export class Arranging {
     }
   }
 
+  /** A range starts at the selected register, unless there is one already. */
+  startRange() {
+    if (this.chosen.length > 0 && this.#anchor >= 0) return;
+    const node = this.#host.selected()?.node;
+    this.#anchor = node ?? -1;
+    if (node !== undefined) this.#host.choose([node]);
+  }
+
   /** Chooses the registers from the first one of the range to this one. */
   extendTo(node: number) {
-    if (this.chosen.length === 0 || this.#anchor < 0) {
-      this.#anchor = this.#host.selected()?.node ?? node;
-    }
+    this.startRange();
+    if (this.#anchor < 0) this.#anchor = node;
     this.#isPicked = true;
     this.#prompt = undefined;
     this.#host.choose(this.#host.between(this.#anchor, node));
@@ -235,8 +266,9 @@ export class Arranging {
   }
 
   askFolder() {
-    if (this.#host.editing.commit() && this.#chooseSelected())
-      this.#ask({ kind: "folder", query: "" });
+    if (!this.#host.editing.commit() || !this.#chooseSelected()) return;
+    this.#ask({ kind: "folder", query: "" });
+    this.#host.askFolder();
   }
 
   askDelete() {
@@ -286,7 +318,7 @@ export class Arranging {
 
   // The edits
 
-  #send(edits: readonly (MapEdit | undefined)[], label: string, done: () => Promise<void>) {
+  #send(edits: readonly (MapEdit | undefined)[], done: () => Promise<void>) {
     const placed = edits.filter((edit) => edit !== undefined);
     if (this.isBusy || placed.length === 0) return;
     if (placed.length < edits.length) {
@@ -318,7 +350,7 @@ export class Arranging {
 
   /** The selection follows its register through the edit. */
   #sendAndShow(edits: readonly (MapEdit | undefined)[], label: string) {
-    this.#send(edits, label, async () => {
+    this.#send(edits, async () => {
       const node = this.#host.selected()?.node;
       if (node !== undefined) await this.#host.show(node);
       this.say(label, { canUndo: true });
@@ -343,6 +375,11 @@ export class Arranging {
     if (!push || node === undefined || address === undefined) return;
     editing.cancel();
     this.#sendPlan(push.plan, [node], address);
+  }
+
+  /** The user left the address in the box, so it goes back. */
+  leavePush() {
+    if (!this.isBusy) this.#host.editing.cancel();
   }
 
   delete() {
@@ -397,7 +434,7 @@ export class Arranging {
     const parent = after < 0 ? -1 : sheet.parent(after);
     const offset = address - sheet.address(parent);
     const edit: MapEdit = { kind: "addRegister", at, name, offset };
-    this.#send([after >= 0 && !at ? undefined : edit], `Add ${name}`, async () => {
+    this.#send([after >= 0 && !at ? undefined : edit], async () => {
       const changed = this.#host.sheet();
       const added = changed?.atAddress(address).find((node) => changed.name(node) === name);
       if (added !== undefined) await this.#host.open(added, -1);
@@ -418,7 +455,7 @@ export class Arranging {
     const names = new Set(map.fields(node).map(({ name }) => name));
     let name = `FIELD_${bit}`;
     while (names.has(name)) name += "_";
-    this.#send([{ kind: "addField", at, name, bit }], `Add ${name}`, () => this.#openField(name));
+    this.#send([{ kind: "addField", at, name, bit }], () => this.#openField(name));
   }
 
   #openField(name: string) {
@@ -442,7 +479,7 @@ export class Arranging {
     }
     const { name } = map.field(node, field);
     const at = declared({ node, field });
-    this.#send([at && { kind: "delete", at }], `Remove ${name}`, async () => {
+    this.#send([at && { kind: "delete", at }], async () => {
       const last = (this.#host.sheet()?.fieldCount(node) ?? 1) - 1;
       await this.#host.open(node, Math.min(field, last));
       this.say(`Removed ${name}`, { canUndo: true });

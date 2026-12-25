@@ -68,6 +68,10 @@ export class Workbench {
     else dataset.theme = theme;
   }
 
+  toggleFont() {
+    this.proportional = !this.proportional;
+  }
+
   followSystem = () => {
     const system = matchMedia("(prefers-color-scheme: dark)");
     const follow = () => {

@@ -3,6 +3,7 @@
   import type { Field, Sheet } from "#features/compile";
   import { DraftLabel } from "#features/edit";
   import { moveInFields } from "./cells.ts";
+  import FormActions from "./form-actions.svelte";
   import FieldRow from "./field-row.svelte";
   import { shownFields } from "./frame.ts";
   import type { MapState } from "./map.svelte.ts";
@@ -96,7 +97,7 @@
       </span>
       <span role="columnheader">SW</span>
       <span role="columnheader">HW</span>
-      <span role="columnheader">Reset</span>
+      <span role="columnheader">{editing.word === undefined ? "Reset" : "Value"}</span>
     </div>
     <div class="entries" role="rowgroup" bind:this={table} onscroll={() => follow(table, source)}>
       {#each fields as field, index (index)}
@@ -119,11 +120,7 @@
         {#if panel === index}<Properties {map} {sheet} {node} field={index} />{/if}
       {/each}
     </div>
-    <div class="actions">
-      <button class={{ on: panel !== undefined }} title="P" onclick={() => map.toggleProperties()}>
-        Properties
-      </button>
-    </div>
+    <FormActions {map} {sheet} {node} {isBroken} />
   </div>
   {#if hasSource}
     <div class="declaration">
@@ -202,25 +199,6 @@
   .entry:hover,
   .entry.selected {
     background: var(--track);
-  }
-  .actions {
-    display: flex;
-    gap: 12px;
-    align-items: center;
-    height: var(--row);
-    padding: 0 4px;
-    font-size: 14px;
-  }
-  .actions button {
-    height: 100%;
-  }
-  .actions button:hover {
-    text-decoration: underline;
-    text-underline-offset: 3px;
-  }
-  .actions .on,
-  .actions button:focus-visible {
-    color: var(--focus);
   }
   .declaration {
     position: relative;
@@ -304,7 +282,7 @@
     }
     .source {
       height: auto;
-      margin: 10px 0 8px;
+      margin: 0 0 8px;
       padding: 4px;
       font-size: 12px;
       line-height: 20px;

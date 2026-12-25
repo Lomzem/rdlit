@@ -1,10 +1,10 @@
 <script lang="ts">
   import { addressParts } from "#features/compile";
-  import BranchRow from "./branch-row.svelte";
-  import Folder from "./folder.svelte";
+  import { CommandStrip } from "#features/arrange";
+  import FolderPicker from "./folder-picker.svelte";
   import type { MapState } from "./map.svelte.ts";
   import Overview from "./overview.svelte";
-  import RegisterRow from "./register-row.svelte";
+  import Row from "./row.svelte";
   import Ruler from "./ruler.svelte";
   import Strip from "./strip.svelte";
   import { numbersOf } from "./strip.ts";
@@ -16,6 +16,9 @@
   const sheet = $derived(map.host.sheet);
   const rows = $derived(map.rows);
   const selected = $derived(map.host.selected?.node ?? -1);
+  const { arranging, canEdit, source } = $derived(map.host);
+  const isMoving = $derived(arranging.prompt?.kind === "folder");
+  const heading = $derived(isMoving ? `Move ${arranging.chosen.length} to folder` : undefined);
   const count = $derived(
     map.hits && sheet
       ? `${map.hits.nodes.length.toLocaleString("en-US")} / ${sheet.registers.toLocaleString("en-US")}`
@@ -24,6 +27,56 @@
 
   function addressText(address: bigint) {
     return addressParts(address).join("");
+  }
+
+  const HOLD = 500;
+  let holding: ReturnType<typeof setTimeout> | undefined;
+
+  function nodeAt({ target }: Event) {
+    const row = target instanceof Element ? target.closest("[data-node]") : null;
+    return row ? Number(row.getAttribute("data-node")) : -1;
+  }
+
+  /** A touch has no key and no hover, so a long one chooses the register. */
+  function press(event: PointerEvent) {
+    clearTimeout(holding);
+    map.isHeld = false;
+    map.isTouch = event.pointerType === "touch";
+    const isRow = event.target instanceof Element && event.target.closest(".row.target") !== null;
+    if (!map.isTouch || !canEdit || source !== "closed" || !isRow) return;
+    const node = nodeAt(event);
+    holding = setTimeout(() => {
+      map.isHeld = true;
+      arranging.pick(node);
+    }, HOLD);
+  }
+
+  function release() {
+    clearTimeout(holding);
+  }
+
+  function drag(event: DragEvent) {
+    const node = nodeAt(event);
+    if (!sheet || node < 0 || map.isTouch || !(event.target instanceof Element)) {
+      event.preventDefault();
+      return;
+    }
+    const isFolder = event.target.closest("h2") !== null;
+    if (isFolder) arranging.dragFolder(sheet.folder(node));
+    else arranging.dragRegister(node);
+    event.dataTransfer?.setData("text/plain", isFolder ? sheet.folder(node) : sheet.name(node));
+    if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+  }
+
+  function dragOver(event: DragEvent) {
+    const node = nodeAt(event);
+    if (sheet && node >= 0 && arranging.dragOver(sheet.folder(node))) event.preventDefault();
+  }
+
+  function drop(event: DragEvent) {
+    if (arranging.prompt?.kind !== "drag") return;
+    event.preventDefault();
+    arranging.drop();
   }
 
   /** Names a field that has no room for its name. */
@@ -49,16 +102,19 @@
   onresize={() => map.resize(innerWidth, innerHeight)}
   onmousedown={() => (map.isPressed = true)}
   onmouseup={() => (map.isPressed = false)}
-  ondragend={() => (map.isPressed = false)}
+  ondragend={() => {
+    map.isPressed = false;
+    arranging.endDrag();
+  }}
 />
 
 <div
-  class={["map", map.host.source]}
+  class={["map", source, { moving: isMoving }]}
   style:--name-size="{map.frame.nameSize}px"
   style:--label-size="{map.frame.labelSize}px"
 >
-  <div class={["axis", { blank: !rows?.length }]}>
-    <span class="count" bind:clientWidth={map.nameWidth}>{count}</span>
+  <div class={["axis", { blank: !rows?.length && !isMoving }]}>
+    <span class="count" bind:clientWidth={map.nameWidth}>{heading ?? count}</span>
     <div bind:clientWidth={map.barWidth}>
       <Ruler width={map.barWidth} numbers={numbersOf(sheet?.msb0 ?? false)} />
     </div>
@@ -67,12 +123,21 @@
     class="viewport"
     id="registers"
     role="presentation"
+    inert={isMoving}
     bind:clientHeight={map.viewHeight}
     onscroll={(event) => {
       map.scrollTop = event.currentTarget.scrollTop;
       pointed = undefined;
     }}
     onpointerover={point}
+    onpointerdown={press}
+    onpointerup={release}
+    onpointercancel={release}
+    onpointermove={release}
+    oncontextmenu={(event) => map.isHeld && event.preventDefault()}
+    ondragstart={drag}
+    ondragover={dragOver}
+    ondrop={drop}
     onpointerleave={() => (pointed = undefined)}
     {@attach map.attach}
   >
@@ -84,27 +149,36 @@
         {#each map.range as row (`${rows.node(row)}:${rows.elements(row)?.first ?? ""}`)}
           {const node = $derived(rows.node(row))}
           <section style:--top="{rows.top(row)}px" data-node={node}>
-            {#if rows.hasFolder(row)}<Folder {map} {sheet} {rows} {row} />{/if}
-            {#if rows.elements(row)}
-              <BranchRow {map} {sheet} {row} />
-            {:else}
-              <RegisterRow {map} {sheet} {row} />
-            {/if}
+            <Row {map} {sheet} {rows} {row} />
           </section>
         {/each}
       </div>
-      {#if map.searching && rows.length === 0}<div class="nothing">∅</div>{/if}
+      {#if map.searching && rows.length === 0}
+        <div class="nothing">∅</div>
+      {:else if rows.length === 0 && canEdit && source === "closed"}
+        <div class="nothing">
+          <button class="first" onclick={() => arranging.askRegister()}>+ Register</button>
+        </div>
+      {/if}
     {/if}
   </div>
   <div class="reading" role="status" aria-label={reading ? "Reading" : undefined}>
     {reading ? "◷" : ""}
   </div>
-  {#if sheet && rows && rows.height > map.viewHeight && map.host.source !== "below"}
+  {#if sheet && rows && rows.height > map.viewHeight && source !== "below" && !isMoving}
     <div class="rail"><Overview {map} {sheet} {rows} /></div>
   {/if}
+  {#if isMoving && sheet}<FolderPicker {map} {sheet} />{/if}
   {#if map.showsStrip && sheet}
-    <div class="foot">
-      {#if map.focused}
+    <div class={["foot", { command: arranging.isActive }]}>
+      {#if arranging.isActive}
+        <CommandStrip
+          {arranging}
+          nameOf={(node) => sheet.name(node)}
+          onundo={() => map.host.undo()}
+          oncancel={() => map.cancelCommand()}
+        />
+      {:else if map.focused}
         {const [from, to] = $derived([map.focused.from, map.focused.to].map(addressText))}
         <div class="bytes">
           <span>{map.focused.name}</span><span class="interval">{from} – {to}</span>
@@ -124,6 +198,7 @@
 
 <style>
   .map {
+    --margin: 24px;
     display: grid;
     position: relative;
     grid-template-rows: var(--ruler) minmax(0, 1fr);
@@ -146,8 +221,8 @@
   .viewport {
     position: relative;
     min-width: 0;
-    margin-left: -8px;
-    padding-left: 8px;
+    margin-left: calc(-1 * var(--margin));
+    padding-left: var(--margin);
     overflow: hidden auto;
     overflow-anchor: none;
     scrollbar-width: none;
@@ -223,6 +298,14 @@
     border-top: 1px solid var(--line);
     background: var(--bg);
   }
+  .command {
+    z-index: 10;
+  }
+  .first {
+    color: var(--focus);
+    font-size: 15px;
+    font-weight: 400;
+  }
   .bytes {
     display: flex;
     flex-wrap: wrap;
@@ -259,6 +342,12 @@
     }
   }
   @media (width < 720px) {
+    .map {
+      --margin: 8px;
+    }
+    .moving .axis > div {
+      display: none;
+    }
     .axis {
       padding: 0 0 4px;
       grid-template-columns: minmax(0, 1fr);
@@ -267,6 +356,10 @@
       height: 0;
       overflow: hidden;
       padding: 0;
+    }
+    .moving .count {
+      height: auto;
+      padding-left: 18px;
     }
     .rail,
     .reading {

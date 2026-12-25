@@ -354,7 +354,7 @@ test.describe("one click opens the register under the pointer", () => {
     await open(page, chip(40));
     const { height } = page.viewportSize() ?? { height: 0 };
     await page.mouse.move(300, height - 12);
-    const name = await page.locator("[data-node]:hover button").getAttribute("id");
+    const name = await page.locator("[data-node]:hover [id^=register-]").getAttribute("id");
     await page.mouse.down();
     await page.waitForTimeout(120);
     await page.mouse.up();

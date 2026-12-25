@@ -18,7 +18,7 @@
 </script>
 
 <svelte:window
-  ondragover={(event) => event.preventDefault()}
+  ondragover={(event) => event.dataTransfer?.types.includes("Files") && event.preventDefault()}
   ondrop={drop}
   onbeforeunload={(event) => workbench.session?.view.edited && event.preventDefault()}
 />

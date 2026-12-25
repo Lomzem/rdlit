@@ -35,6 +35,12 @@
   const text = $derived(editing.textIn(box));
   const isWrong = $derived(editing.isWrong(box));
   const note = $derived(hasNote && text !== undefined && !isWrong ? editing.note : undefined);
+  /** A command for the draft can stand outside of its box. */
+  function leave({ relatedTarget }: FocusEvent) {
+    const isKept = relatedTarget instanceof Element && relatedTarget.closest("[data-keeps-draft]");
+    if (!isKept) editing.leave();
+  }
+
   const hasRoom = $derived((`${text}${note}`.length + 2) * 8 < width);
 </script>
 
@@ -56,7 +62,7 @@
     title={short === value ? undefined : value}
     value={text ?? value}
     oninput={(event) => editing.type(box, event.currentTarget.value)}
-    onblur={() => editing.leave()}
+    onblur={leave}
   />
   {#if note !== undefined && hasRoom}<span class="note" aria-hidden="true">{note}</span>{/if}
 </span>

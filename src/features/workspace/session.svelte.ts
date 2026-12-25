@@ -1,4 +1,5 @@
 import { Effect, Exit, Scope } from "effect";
+import { tick } from "svelte";
 import {
   startCompiler,
   startPreview,
@@ -16,6 +17,7 @@ import {
   type Editable,
   type View,
 } from "#features/documents";
+import { Arranging } from "#features/arrange";
 import { Editing } from "#features/edit";
 import { MapState, type MapHost, type Place } from "#features/map";
 import type { Caret, Editor } from "#features/source";
@@ -62,6 +64,7 @@ export class Session implements MapHost {
   readonly #cursor: Cursor;
   readonly #preview: Preview;
   readonly editing: Editing;
+  readonly arranging: Arranging;
 
   view = $state.raw<View>({
     name: "",
@@ -78,6 +81,7 @@ export class Session implements MapHost {
     revision: -1,
   });
   selected = $state.raw<Declaration>();
+  #chosen = $state.raw<readonly number[]>([]);
   caret = $state.raw<Caret>({ position: 0, line: 1, column: 1 });
   find = $state<HTMLInputElement>();
   #isOpen = $state(false);
@@ -108,7 +112,25 @@ export class Session implements MapHost {
       change: (edits, settle) => this.#compiler.change(edits, settle),
       preview: (edits, show) => this.#showPreview(edits, show),
       focus: (box) => void this.map.focusBox(box),
-      refuse: () => undefined,
+      refuse: (reason) => this.arranging.say(reason, { isWrong: true }),
+    });
+    this.arranging = new Arranging({
+      sheet: () => this.sheet,
+      selected: () => this.selected,
+      chosen: () => this.#chosen,
+      choose: (nodes) => {
+        this.#cursor.choose(nodes);
+        this.#chosen = this.#cursor.chosen;
+      },
+      addressOf: (node) => this.map.addressOf(node),
+      declared: (declaration) => this.#compiler.declared(declaration),
+      change: (edits, settle) => this.#compiler.change(edits, settle),
+      select: (node) => this.select({ node, field: -1 }, false),
+      show: (node) => this.map.focusRegister(node),
+      open: (node, field) => this.map.open(node, field),
+      between: (one, other) => this.map.between(one, other),
+      askFolder: () => this.#askFolder(),
+      editing: this.editing,
     });
     this.document.subscribe(({ view }) => {
       this.view = view;
@@ -126,11 +148,27 @@ export class Session implements MapHost {
   #receive(compiled: Compiled) {
     const isNew = compiled.sheet !== this.#compiled.sheet;
     this.#compiled = compiled;
-    if (isNew) this.#cursor.renew();
+    if (isNew) this.#renew();
     this.#showsIssues = compiled.issues.length > 0 && (this.#showsIssues || this.#isPaused);
     if (isNew && this.#editor) this.#followCaret();
     else this.#update();
     this.#editor?.mark(this.problems);
+  }
+
+  /** The new map can give other numbers to what the user selected and to what a box has. */
+  #renew() {
+    const before = this.selected;
+    this.#cursor.renew();
+    const after = this.#cursor.selected;
+    if (before && after) this.editing.follow(before, after);
+    this.#chosen = this.#cursor.chosen;
+    if (this.open) void this.map.followField();
+  }
+
+  async #askFolder() {
+    this.map.query = "";
+    await tick();
+    this.find?.focus();
   }
 
   #waitForPause() {
@@ -240,11 +278,17 @@ export class Session implements MapHost {
     this.#preview({ declaration: this.document.slice(span.from, span.to), edits: placed }, show);
   }
 
+  get canEdit() {
+    return this.view.access === "write";
+  }
+
   undo() {
+    this.arranging.forget();
     if (!this.editing.cancel() && !this.editing.dropLast()) this.document.undo();
   }
 
   select(declaration: Declaration, open: boolean) {
+    if (declaration.node !== this.selected?.node) this.#leaveRegister();
     this.#cursor.select(declaration);
     this.#isOpen = open;
     this.#update();
@@ -252,7 +296,14 @@ export class Session implements MapHost {
     if (position !== undefined) this.#editor?.moveTo(position);
   }
 
+  #leaveRegister() {
+    this.editing.leave();
+    this.editing.endDecode();
+    this.map.editsFolder = false;
+  }
+
   closeRegister() {
+    this.#leaveRegister();
     this.#isOpen = false;
   }
 
@@ -290,6 +341,12 @@ export class Session implements MapHost {
     await this.map.restore(place);
     if (focus === "find") this.find?.focus();
     else if (focus === "map") await this.map.focusSelected();
+  }
+
+  /** The strip with the question has its place below the map. */
+  async askRegister() {
+    await this.hideSource();
+    this.arranging.askRegister();
   }
 
   /** Shows the source at the selected register, or at the marked hit, or at the first in view. */

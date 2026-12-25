@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { EnumMember, Field } from "#features/compile";
-  import { ValueBox } from "#features/edit";
+  import { bitsIn, ValueBox } from "#features/edit";
+  import CommandMenu from "#lib/ui/command-menu.svelte";
   import AccessSelect from "./access-select.svelte";
   import type { MapState } from "./map.svelte.ts";
   import { hex } from "./numbers.ts";
@@ -25,7 +26,20 @@
   const reset = $derived(field.reset === undefined ? "" : hex(field.reset));
   /** A reset from a signal or another field has no number to edit. */
   const source = $derived(field.resetSource || "—");
-  const member = $derived(members.find(({ value }) => value === field.reset)?.name ?? "—");
+  const decoded = $derived(editing.word === undefined ? undefined : bitsIn(editing.word, field));
+  const shown = $derived(decoded ?? field.reset);
+  const member = $derived(members.find(({ value }) => value === shown)?.name ?? "—");
+  const key = $derived(decoded === undefined ? "reset" : "value");
+  const commands = $derived(
+    members.map(({ name, value }) => ({
+      value: name,
+      label: `${hex(value)}　${name}`,
+      onselect: () => {
+        editing.set({ field: index, key }, hex(value));
+        return map.focusBox({ field: index, key });
+      },
+    })),
+  );
   const short = $derived(balancedName(field.name, nameWidth - 10, map.measureField));
 </script>
 
@@ -52,7 +66,15 @@
       {disabled}
     />
   </span>
-  {#if members.length > 0}<span class="member">{member}</span>{/if}
+  {#if members.length > 0}
+    <span class="member">
+      <CommandMenu {commands} after="none">
+        {#snippet trigger({ props })}
+          <button {...props} tabindex="-1" {disabled}>{member} ⌄</button>
+        {/snippet}
+      </CommandMenu>
+    </span>
+  {/if}
 </span>
 <span class="small" role="cell">
   <AccessSelect
@@ -79,9 +101,9 @@
 <span role="cell">
   <ValueBox
     {editing}
-    box={{ field: index, key: "reset" }}
-    value={reset}
-    label="{field.name} reset"
+    box={{ field: index, key }}
+    value={decoded === undefined ? reset : hex(decoded)}
+    label="{field.name} {key}"
     placeholder={source}
     tabindex={-1}
     {disabled}
@@ -115,10 +137,16 @@
     align-items: center;
     max-width: 48%;
     margin-right: 6px;
-    overflow: hidden;
     color: var(--quiet);
     font-size: 13px;
+  }
+  .member button {
+    overflow: hidden;
+    height: 100%;
     text-overflow: ellipsis;
+  }
+  .member button:hover {
+    color: var(--focus);
   }
   @media (width <= 1100px) {
     span,

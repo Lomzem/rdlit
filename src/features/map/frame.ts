@@ -81,7 +81,7 @@ interface Form {
 /** The height of the open register below its bar. */
 export function formHeight(frame: Frame, { fields, words, lines, hasPanel }: Form) {
   const panel = hasPanel ? PANEL_ROWS * frame.fieldRow : 0;
-  if (frame.phone) return 7 + 30 + frame.fieldRow * fields + panel + 44 + 10 + lines * 20 + 10;
+  if (frame.phone) return 8 + 30 + frame.fieldRow * fields + panel + 44 + lines * 20 + 10;
   const rows = (shownFields(fields) + (words - 1) + 2) * frame.fieldRow;
   return 12 + rows + panel + (frame.stacked ? rows + 4 : 0);
 }

@@ -25,7 +25,12 @@ export type BoxKey =
   | "reset"
   | "software"
   | "hardware"
-  | "desc";
+  | "desc"
+  /** The folder of a register, as a path. */
+  | "folder"
+  /** The value that the user decodes, and the part of it in one field. */
+  | "word"
+  | "value";
 
 /** One value of a register, or of one of its fields. */
 export interface Box {
@@ -45,6 +50,8 @@ export interface Trial {
   readonly takenAddress?: bigint;
   /** Nothing if the text means the value that is there. */
   readonly assignment?: Assignment;
+  /** The decoded value with this one in it. It never reaches the text. */
+  readonly word?: bigint;
   readonly register: Register;
 }
 
@@ -194,10 +201,51 @@ function fieldTrial(
   return withField({ hardware: text }, { kind: "property", property: "hw", value: { word: text } });
 }
 
+/** ` / ` parts a path. A name can have a slash of its own, so a slash without spaces counts only alone. */
+function pathOf(text: string) {
+  const parts = text.split(/\s+\/\s+/u);
+  const names = parts.length > 1 ? parts : text.split("/");
+  return names.map((name) => name.trim()).filter(Boolean);
+}
+
+function folderTrial(sheet: Sheet, register: Register, text: string): Trial {
+  const path = pathOf(text);
+  if (text.trim() === sheet.folder(register.node)) return { register };
+  return { register, assignment: { kind: "folder", path } };
+}
+
+export function bitsIn(word: bigint, { msb, lsb }: Bits) {
+  return (word >> BigInt(lsb)) & largest(msb - lsb + 1);
+}
+
+/** A whole value, or the bits of one field in it. */
+export function decodeTrial(
+  register: Register,
+  { width, word }: { readonly width: number; readonly word: bigint },
+  box: Box,
+  text: string,
+): Trial {
+  const parsed = parseNumber(text, box.key === "word" ? "hex" : "any");
+  if ("error" in parsed) return unset(register, parsed.error);
+  const { value } = parsed;
+  if (box.key === "word") {
+    if (value > largest(width)) return unset(register, `Max ${width} bits`);
+    return { register, word: value, note: `${value} dec` };
+  }
+  const field = register.fields[box.field];
+  if (!field) return { register };
+  const most = largest(field.msb - field.lsb + 1);
+  if (value > most) return unset(register, `Max ${hexOf(most)}`);
+  const place = BigInt(field.lsb);
+  const others = word & ~(most << place);
+  return { register, word: others | (value << place), note: otherNotation(text, value) };
+}
+
 /** What a text in a box means for the register. The library has the last word on it. */
 export function trialOf(sheet: Sheet, register: Register, box: Box, text: string): Trial {
   if (box.key === "name") return nameTrial(sheet, register, text);
   if (box.key === "address") return addressTrial(sheet, register, text);
+  if (box.key === "folder") return folderTrial(sheet, register, text);
   if (box.key === "desc") {
     const { node } = register;
     const before = sheet.settings({ node, field: box.field }).get("desc") ?? "";

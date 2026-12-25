@@ -35,12 +35,13 @@ export function maskOf(field: Pick<Field, "msb" | "lsb">, width: number) {
   return hex(maskValue(field), width / 4);
 }
 
+/** The register after a reset. A field without a reset counts as zero. */
+export function resetValue(fields: readonly Field[]) {
+  return fields.reduce((word, { reset, lsb }) => word | ((reset ?? 0n) << BigInt(lsb)), 0n);
+}
+
 /** The register after a reset, if every field has a reset. */
 export function resetWord(fields: readonly Field[], width: number) {
-  let word = 0n;
-  for (const { reset, lsb } of fields) {
-    if (reset === undefined) return UNSET;
-    word |= reset << BigInt(lsb);
-  }
-  return hex(word, width / 4);
+  const isKnown = fields.every(({ reset }) => reset !== undefined);
+  return isKnown ? hex(resetValue(fields), width / 4) : UNSET;
 }
