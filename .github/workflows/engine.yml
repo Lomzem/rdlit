@@ -4,7 +4,9 @@ on:
   pull_request:
     paths: &sources
       - .github/workflows/engine.yml
+      - bun.lock
       - scripts/build-engine.ts
+      - scripts/worker-packages.ts
       - src/features/format/engine/**
       - static/third-party-notices.txt
   push:
