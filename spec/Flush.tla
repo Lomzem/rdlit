@@ -262,7 +262,8 @@ SaveStarts(kind) ==
 Ends(out) ==
     /\ save' = [NoSave EXCEPT !.out = Told(out)]
     /\ lane' = IF Mutant \in {"FlushReturns", "Closes"} THEN lane ELSE "free"
-\* Only a known document stores what it is going to write.
+\* Only a known document stores what it is going to write. The save prepares the text before, and
+\* storage can lose the document meanwhile. A replay prepares it at once.
 Intends == IF me.knows = "known" THEN "intends" ELSE "writes"
 CanEnter == save.at = "answered" /\ lane = "free"
             /\ ~(Busy /\ works /\ save.kind = "elsewhere" /\ me.mode = "write")
@@ -304,11 +305,19 @@ Decide ==
        ELSE IF me.file = None THEN Ends("inuse") /\ UNCHANGED me
        ELSE LET rev == IF save.doc = me.doc THEN save.rev ELSE SavedRev
             IN IF Replay /\ disk[me.file] = <<me.doc, rev>> THEN Ends("written") /\ UNCHANGED me
-               ELSE /\ save' = [save EXCEPT !.at = Intends, !.doc = me.doc, !.file = me.file,
+               ELSE /\ save' = [save EXCEPT !.at = IF Sure /\ ~Replay THEN "prepares" ELSE Intends, !.doc = me.doc, !.file = me.file,
                                            !.rev = rev, !.blind = ~Sure]
-                    /\ me' = [me EXCEPT !.ver = @ + 1]
+                    /\ me' = [me EXCEPT !.ver = @ + IF Sure /\ ~Replay THEN 0 ELSE 1]
                     /\ UNCHANGED lane
     /\ UNCHANGED <<rows, ack, tx, look, keeps, lock, it, works, hears, flush, used>>
+
+\* saving.ts: replaceOnce, after Disk.encode
+Prepare ==
+    /\ save.at = "prepares"
+    /\ save' = [save EXCEPT !.at = IF me.knows = "known" THEN "intends"
+                                   ELSE IF Mutant = "LooksAgain" THEN "writes" ELSE "asks"]
+    /\ me' = [me EXCEPT !.ver = @ + IF save'.at = "asks" THEN 0 ELSE 1]
+    /\ UNCHANGED <<rows, ack, tx, lane, look, keeps, lock, it, works, hears, flush, used>>
 
 \* disk.ts: replaceFile. An own save ends, and one elsewhere goes on with the move.
 Replace ==
@@ -541,6 +550,7 @@ Alone ==
     \/ Fail /\ Named("Fails")
     \/ Enter /\ Named("Enter")
     \/ Decide /\ Named("Decide")
+    \/ Prepare /\ Named("Prepare")
     \/ Move /\ Named("Move")
     \/ FlushEnds /\ Named("FlushEnds")
     \/ CloseEnters /\ Named("CloseEnters")
@@ -579,7 +589,7 @@ Next ==
     \/ Quiet /\ Replace /\ Named("Replace")
 Fairness ==
     /\ WF_rest(Look) /\ WF_rest(Find) /\ WF_rest(Send) /\ WF_rest(Commit) /\ WF_rest(Ack)
-    /\ WF_rest(Fail) /\ WF_rest(Decide) /\ WF_rest(Replace) /\ WF_rest(Move) /\ WF_rest(FlushEnds)
+    /\ WF_rest(Fail) /\ WF_rest(Decide) /\ WF_rest(Prepare) /\ WF_rest(Replace) /\ WF_rest(Move) /\ WF_rest(FlushEnds)
     /\ SF_rest(Enter) /\ SF_rest(CloseEnters) /\ WF_rest(CloseEnds) /\ WF_rest(Leave)
     /\ WF_rest(StorageReturns) /\ WF_rest(Answer)
 Spec == Init /\ [][Next]_data /\ Fairness
@@ -611,7 +621,7 @@ JoinsInLane ==
 ClaimsInLane == JoinsInLane
 \* The same rule, broken by a save that decides before the user answers.
 DecidesAfterAnswer ==
-    [][save.at \notin {"intends", "writes"} /\ save'.at \in {"intends", "writes"}
+    [][save.at \notin {"prepares", "intends", "writes"} /\ save'.at \in {"prepares", "intends", "writes"}
         /\ save.kind = "own" =>
         save'.blind \/ (Sure /\ ~ItHas(me.file))]_data
 \* In storage a file has one document, also when a save moves mine while a store of it runs.
@@ -625,8 +635,9 @@ LockReturns ==
     \A d \in Docs : lock[d] = "me" <=> d = me.doc /\ (Writes \/ me.take = "granted")
 \* A save that storage answered does not write the file of a document that a tab has open.
 LooksAgain ==
-    [][save.at = "intends" /\ save'.at = "writes" /\ save.kind = "own"
-        /\ tx.at \in {"durable", "missing"} => ~ItHas(save.file)]_data
+    [][save'.at = "writes" /\ save.kind = "own"
+        /\ (save.at = "prepares" \/ (save.at = "intends" /\ tx.at \in {"durable", "missing"}))
+        => ~ItHas(save.file)]_data
 FlushReturns == (flush.at = "waiting") ~> (flush.at # "waiting")
 SaveReturns == (save.at # "none") ~> (save.at = "none")
 Closes == (me.mode = "closing") ~> (me.mode = "closed")

@@ -226,6 +226,41 @@ test("a save looks again after storage lost the document meanwhile", async ({ pa
   expect(await opening).toBe("file");
 });
 
+test("a save looks again after storage lost the document while it prepares the text", async ({
+  page,
+}) => {
+  const other = await ready(await page.context().newPage());
+  await page.evaluate(async () => {
+    globalThis.shared = await rdlit.open(await rdlit.fileOnDisk("taken.rdl", "disk"));
+    shared.insert(0, "mine ");
+    await shared.flush();
+    const encoding = rdlit.gate.holdEncoding();
+    globalThis.saving = shared.save();
+    globalThis.answer = encoding.release;
+    await encoding.reached;
+  });
+  const theirs = await other.evaluate(async () => {
+    await rdlit.gate.deleteStorage();
+    globalThis.shared = await rdlit.open(await rdlit.fileOnDisk("taken.rdl"));
+    await shared.flush();
+    return shared.view().savesTo;
+  });
+  await expect.poll(() => page.evaluate(() => shared.view().storage.state)).not.toBe("saved");
+  const saved = await page.evaluate(async () => {
+    // The document stores again on its own, and learns that storage does not know it.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    answer();
+    const { outcome } = await saving;
+    return {
+      outcome,
+      text: shared.text(),
+      disk: await rdlit.textOf(await rdlit.fileOnDisk("taken.rdl")),
+    };
+  });
+  expect(theirs).toBe("file");
+  expect(saved).toEqual({ outcome: "InUse", text: "mine disk", disk: "disk" });
+});
+
 for (const kind of ["the own file", "another file"]) {
   test(`a document whose save to ${kind} fails still gives way`, async ({ page }) => {
     const result = await page.evaluate(async (isOwn) => {

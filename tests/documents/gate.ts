@@ -577,6 +577,19 @@ export function holdFileText() {
   return point;
 }
 
+/** Holds the hash of the text that the next save is going to write. It reads the file before. */
+export function holdEncoding() {
+  const point = stopPoint();
+  const digest = crypto.subtle.digest.bind(crypto.subtle);
+  let hashes = 0;
+  crypto.subtle.digest = async (...input) => {
+    hashes += 1;
+    if (hashes === 2) await point.stop();
+    return digest(...input);
+  };
+  return point;
+}
+
 /** No read of a file with this name ends any more, as on a network drive that went away. */
 export function stopDisk(name: string) {
   wrap(

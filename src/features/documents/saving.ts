@@ -85,6 +85,7 @@ const replaceOnce = Effect.fnUntraced(function* (
   }: { readonly mine: Captured; readonly disk: Effect.Success<ReturnType<typeof Disk.readHandle>> },
   accepted: Conflict | undefined,
 ) {
+  const wasSure = keeper.isSure;
   const { known, bom } = recognize(keeper, disk);
   const text = contentOf(mine.text);
   if (disk.content === text) {
@@ -100,9 +101,8 @@ const replaceOnce = Effect.fnUntraced(function* (
   }
   const { bytes, hash } = yield* Disk.encode(text, bom);
   const next = { ...mine, hash };
-  const wasLoose = keeper.isLoose;
   const replace = (isAnswered: boolean) =>
-    isAnswered && !wasLoose && !keeper.isSure
+    isAnswered && wasSure && !keeper.isSure
       ? Effect.succeed(false)
       : Disk.replaceFile(handle, bytes, disk.stamp);
   if (!(yield* write(keeper, { bom, base, writing: next }, replace))) return false;
