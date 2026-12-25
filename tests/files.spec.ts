@@ -144,6 +144,60 @@ test("a tab that reads along says so, refuses typing visibly, and can take over"
   await expect(editor(writer)).toContainText("// mine");
 });
 
+test("a tab that reads along opens another file without a question", async ({
+  page: writer,
+  context,
+}) => {
+  await open(writer, chip(3));
+  await type(writer, "// theirs\n");
+  const page = await context.newPage();
+  await openRecent(page);
+  await expect(fileIn(page)).toHaveAccessibleName("chip.rdl, unsaved");
+  const asked: string[] = [];
+  page.on("dialog", (dialog) => {
+    asked.push(dialog.message());
+    void dialog.accept();
+  });
+  await fileIn(page).click();
+  await page.getByRole("menuitem", { name: "New" }).click();
+  await expect(fileIn(page)).toHaveAccessibleName("new.rdl");
+  expect(asked).toEqual([]);
+  await writer.reload();
+  await writer.locator("[data-node]").first().waitFor();
+  await writer.keyboard.press("Control+e");
+  await expect(editor(writer)).toContainText("// theirs");
+  await expect(editor(writer)).toHaveAttribute("aria-readonly", "false");
+});
+
+test("after a reload, a tab goes on with the edits that its file turned out to have", async ({
+  page: first,
+  context,
+}) => {
+  await open(first, chip(3));
+  await type(first, "// mine\n");
+  await first.close();
+  const page = await context.newPage();
+  await page.addInitScript(() => {
+    const works = indexedDB;
+    const refuses = {
+      open: () => {
+        throw new DOMException("", "UnknownError");
+      },
+    };
+    Object.defineProperty(globalThis, "indexedDB", {
+      get: () => (sessionStorage.getItem("storage") === "works" ? works : refuses),
+    });
+  });
+  await open(page, chip(3));
+  await expect(fileIn(page)).toHaveAccessibleName("chip.rdl");
+  await page.evaluate(() => sessionStorage.setItem("storage", "works"));
+  await expect(fileIn(page)).toHaveAccessibleName("chip.rdl, unsaved");
+  await page.reload();
+  await expect(fileIn(page)).toHaveAccessibleName("chip.rdl, unsaved");
+  await page.keyboard.press("Control+e");
+  await expect(editor(page)).toContainText("// mine");
+});
+
 test("the browser storage does not work, and the edits exist only here", async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(globalThis, "indexedDB", {
