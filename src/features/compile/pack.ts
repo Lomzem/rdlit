@@ -1,12 +1,25 @@
 import type {
+  Analysis,
   EnumMemberValue,
   FieldInstance,
   Instance,
+  Project,
   RegisterMap,
   SourceProvenance,
 } from "@lomzem/rdl";
-import { NO_DIFFERENCES, placeOf, type Differences } from "./differences.ts";
-import { ACCESSES, BREAK, digitsOf, KINDS, packed, type Access, type Columns } from "./columns.ts";
+import { assignedNames } from "./deletions.ts";
+import { differencesOf, NO_DIFFERENCES, placeOf, type Differences } from "./differences.ts";
+import {
+  accessOf,
+  ACCESSES,
+  codeOf,
+  EFFECT_PROPERTIES,
+  READ_EFFECTS,
+  WRITE_EFFECTS,
+} from "./access.ts";
+import { hintsOf } from "./hints.ts";
+import { countUpTo } from "./sheet.ts";
+import { BREAK, digitsOf, KINDS, packed, SEPARATOR, type Columns } from "./columns.ts";
 
 type Node = Exclude<Instance, { kind: "field" | "signal" }>;
 type Span = readonly [from: number, to: number];
@@ -54,46 +67,40 @@ function groupOf(instance: Instance) {
   return names.join(" / ");
 }
 
-/** What a write or a read does to a field, in the short names that UVM uses. */
-const WRITE_EFFECTS: Readonly<Record<string, string>> = {
-  woclr: "1c",
-  woset: "1s",
-  wot: "1t",
-  wzc: "0c",
-  wzs: "0s",
-  wzt: "0t",
-  wclr: "c",
-  wset: "s",
-  wuser: "u",
-};
-const READ_EFFECTS: Readonly<Record<string, string>> = { rclr: "rc", rset: "rs", ruser: "ru" };
-
 /** Some effects have a property of their own beside `onread` and `onwrite`. */
 function effectOf(
   field: FieldInstance,
   property: string,
   effects: Readonly<Record<string, string>>,
 ) {
-  const name = memberOf(field, property) ?? Object.keys(effects).find((own) => isSet(field, own));
-  return (name !== undefined && effects[name]) || "";
+  return memberOf(field, property) ?? Object.keys(effects).find((own) => isSet(field, own));
 }
 
-/** `rw`, `w1c`, or `w1crs` for a field that a one clears and a read sets. */
-export function softwareOf(field: FieldInstance): { code: string; access: Access } {
-  const code = memberOf(field, "sw") ?? "rw";
-  if (code === "na") return { code, access: "none" };
-  const reads = code.startsWith("r");
-  const writes = code.includes("w");
-  const write = writes ? effectOf(field, "onwrite", WRITE_EFFECTS) : "";
-  const read = reads ? effectOf(field, "onread", READ_EFFECTS) : "";
-  if (!writes) return { code: read || code, access: "read" };
-  const access = reads ? "readWrite" : "write";
-  if (write === "" && read === "") return { code, access };
-  const once = code.endsWith("1") ? code : "w";
-  return {
-    code: (reads ? once : `${once}o`) + write + read,
-    access: write === "1c" ? "clear" : access,
-  };
+export function softwareCode(field: FieldInstance) {
+  return codeOf({
+    sw: memberOf(field, "sw") ?? "rw",
+    onwrite: effectOf(field, "onwrite", WRITE_EFFECTS),
+    onread: effectOf(field, "onread", READ_EFFECTS),
+  });
+}
+
+/** The folder can also have the name of what is around the register, and then this has none. */
+const NODE_SETTINGS = ["desc", "accesswidth", "shared", "doc_group"];
+const FIELD_SETTINGS = ["desc", "onread", "onwrite", "we", "counter", "intr"];
+
+/** What the form of the properties shows. Most declarations set none of them. */
+function settingsOf(instance: Instance, names: readonly string[]) {
+  const set = names.flatMap((name) => {
+    const property = instance.properties[name];
+    if (property?.state !== "known") return [];
+    if (property.origin === "builtin" || property.origin === "derived") return [];
+    const { value } = property;
+    if (value.kind === "string") return [[name, value.value]];
+    if (value.kind === "boolean") return value.value ? [[name, "true"]] : [];
+    if (value.kind === "enum") return [[name, value.memberName]];
+    return value.kind === "integer" ? [[name, value.value.toString()]] : [[name, "…"]];
+  });
+  return set.flat().join(SEPARATOR);
 }
 
 /** The name of the signal or the field that gives the reset. */
@@ -124,6 +131,27 @@ function declarationOf({ source, definition }: Instance): { own: Span; type: Spa
   const instance = spanOf(source) ?? spanOf(definition) ?? [0, 0];
   const type = spanOf(definition) ?? instance;
   return { own: contains(type, instance) ? type : instance, type };
+}
+
+const EFFECTS = Object.values(EFFECT_PROPERTIES).flat();
+const EDITED = [...new Set(["reset", "sw", "hw", ...EFFECTS, ...FIELD_SETTINGS])];
+
+/** What an instance has beside its type: the reset of a field, or an assignment to it. */
+function ownOf({ source, properties }: Instance, names: readonly string[]) {
+  const instance = spanOf(source);
+  const own = names.flatMap((name) => {
+    const property = properties[name];
+    const span = property?.state === "known" && spanOf(property.provenance);
+    if (!span) return [];
+    if (property.origin === "dynamic") return [`${name}@${span[0]}`];
+    return instance && contains(instance, span) ? [name] : [];
+  });
+  return own.join(SEPARATOR);
+}
+
+/** The library gives a type without a name the name of its instance. */
+function namedType({ name, typeName = "" }: Instance) {
+  return typeName === name ? "" : typeName;
 }
 
 function isNode(instance: Instance): instance is Node {
@@ -169,6 +197,10 @@ class Packer {
     folderId: numbers(),
     flat: numbers(),
     fieldStart: numbers(),
+    nodeSettingsId: numbers(),
+    nodeOwnId: numbers(),
+    nodeAssigned: numbers(),
+    typeNameId: numbers(),
     nodeFrom: numbers(),
     nodeTo: numbers(),
     typeFrom: numbers(),
@@ -182,11 +214,16 @@ class Packer {
     softwareId: numbers(),
     hardwareId: numbers(),
     resetId: numbers(),
+    fieldSettingsId: numbers(),
+    fieldTypeNameId: numbers(),
+    fieldOwnId: numbers(),
+    fieldAssigned: numbers(),
     resetSourceId: numbers(),
     enumeration: numbers(),
     fieldFrom: numbers(),
     fieldTo: numbers(),
     fieldTypeFrom: numbers(),
+    fieldTypeTo: numbers(),
   };
   readonly #addresses: bigint[] = [];
   readonly #strides: bigint[] = [];
@@ -201,8 +238,15 @@ class Packer {
   readonly #declared = new Set<string>();
   readonly #entries: { node: number; address: bigint; parts: readonly string[] }[] = [];
 
-  constructor(map: Pick<RegisterMap, "roots">, differences: Differences) {
+  readonly #assigned: readonly number[];
+
+  constructor(
+    map: Pick<RegisterMap, "roots">,
+    differences: Differences,
+    assigned: readonly number[],
+  ) {
     this.#differences = differences;
+    this.#assigned = assigned;
     for (const root of map.roots) {
       if (!isNode(root)) continue;
       const msb0 = isFromMsb(root, false);
@@ -212,6 +256,13 @@ class Packer {
       } else this.#add(root, around, "");
     }
     this.#nodes.fieldStart.push(this.#fields.msb.length);
+  }
+
+  /** How many assignments refer to the name of an instance. */
+  #assignedTo({ source }: Instance) {
+    if (!source || this.#assigned.length === 0) return 0;
+    const { start, end } = source.range;
+    return countUpTo(this.#assigned, end - 1) - countUpTo(this.#assigned, start - 1);
   }
 
   /** A declaration that moves takes its next siblings with it. */
@@ -249,6 +300,10 @@ class Packer {
     this.#nodes.folderId.push(this.#strings.place(folder));
     this.#nodes.flat.push(Number(flat));
     this.#nodes.fieldStart.push(this.#fields.msb.length);
+    this.#nodes.nodeSettingsId.push(this.#strings.place(settingsOf(node, NODE_SETTINGS)));
+    this.#nodes.nodeOwnId.push(this.#strings.place(ownOf(node, NODE_SETTINGS)));
+    this.#nodes.nodeAssigned.push(this.#assignedTo(node));
+    this.#nodes.typeNameId.push(this.#strings.place(namedType(node)));
     this.#nodes.nodeFrom.push(own[0]);
     this.#nodes.nodeTo.push(own[1]);
     this.#nodes.typeFrom.push(type[0]);
@@ -272,7 +327,7 @@ class Packer {
     }
     const inner = {
       parent: index,
-      path: flat ? around.path : [...around.path, node.name],
+      path: [...around.path, node.name],
       dimensions: flat ? dimensions : "",
       stride: flat ? stride : undefined,
       msb0,
@@ -284,20 +339,25 @@ class Packer {
 
   #addField(field: FieldInstance, node: number, fromLsb: (bit: number) => number) {
     const index = this.#fields.msb.length;
-    const { code, access } = softwareOf(field);
+    const code = softwareCode(field);
     const { own, type } = declarationOf(field);
     this.#fields.fieldNameId.push(this.#strings.place(field.name + dimensionsOf(field)));
     this.#fields.msb.push(fromLsb(field.msb));
     this.#fields.lsb.push(fromLsb(field.lsb));
-    this.#fields.fieldAccess.push(ACCESSES.indexOf(access));
+    this.#fields.fieldAccess.push(ACCESSES.indexOf(accessOf(code)));
     this.#fields.softwareId.push(this.#strings.place(code));
     this.#fields.hardwareId.push(this.#strings.place(memberOf(field, "hw") ?? "rw"));
     this.#fields.resetId.push(this.#strings.place(field.reset?.toString() ?? ""));
+    this.#fields.fieldSettingsId.push(this.#strings.place(settingsOf(field, FIELD_SETTINGS)));
+    this.#fields.fieldTypeNameId.push(this.#strings.place(namedType(field)));
+    this.#fields.fieldOwnId.push(this.#strings.place(ownOf(field, EDITED)));
+    this.#fields.fieldAssigned.push(this.#assignedTo(field));
     this.#fields.resetSourceId.push(this.#strings.place(resetSourceOf(field)));
     this.#fields.enumeration.push(this.#enumOf(field));
     this.#fields.fieldFrom.push(own[0]);
     this.#fields.fieldTo.push(own[1]);
     this.#fields.fieldTypeFrom.push(type[0]);
+    this.#fields.fieldTypeTo.push(type[1]);
     this.#declare(own, node, index);
     this.#declare(type, node, index);
   }
@@ -371,7 +431,7 @@ class Packer {
     };
   }
 
-  finish(): Columns {
+  finish(): Omit<Columns, "hints"> {
     const nodes = this.#nodes;
     const fields = this.#fields;
     return {
@@ -393,6 +453,10 @@ class Packer {
       folderId: Uint32Array.from(nodes.folderId),
       flat: Uint8Array.from(nodes.flat),
       fieldStart: Uint32Array.from(nodes.fieldStart),
+      nodeSettingsId: Uint32Array.from(nodes.nodeSettingsId),
+      nodeOwnId: Uint32Array.from(nodes.nodeOwnId),
+      nodeAssigned: Uint32Array.from(nodes.nodeAssigned),
+      typeNameId: Uint32Array.from(nodes.typeNameId),
       nodeFrom: Uint32Array.from(nodes.nodeFrom),
       nodeTo: Uint32Array.from(nodes.nodeTo),
       typeFrom: Uint32Array.from(nodes.typeFrom),
@@ -404,11 +468,16 @@ class Packer {
       softwareId: Uint32Array.from(fields.softwareId),
       hardwareId: Uint32Array.from(fields.hardwareId),
       resetId: Uint32Array.from(fields.resetId),
+      fieldSettingsId: Uint32Array.from(fields.fieldSettingsId),
+      fieldTypeNameId: Uint32Array.from(fields.fieldTypeNameId),
+      fieldOwnId: Uint32Array.from(fields.fieldOwnId),
+      fieldAssigned: Uint32Array.from(fields.fieldAssigned),
       resetSourceId: Uint32Array.from(fields.resetSourceId),
       enumeration: Uint32Array.from(fields.enumeration),
       fieldFrom: Uint32Array.from(fields.fieldFrom),
       fieldTo: Uint32Array.from(fields.fieldTo),
       fieldTypeFrom: Uint32Array.from(fields.fieldTypeFrom),
+      fieldTypeTo: Uint32Array.from(fields.fieldTypeTo),
       enumStart: Uint32Array.from(this.#enumStart),
       memberNameId: Uint32Array.from(this.#memberNames),
       memberValueId: Uint32Array.from(this.#memberValues),
@@ -426,6 +495,20 @@ function keyOf(name: string, members: readonly EnumMemberValue[]) {
   return JSON.stringify([name, members.map((member) => [member.name, member.value.toString()])]);
 }
 
-export function pack(map: Pick<RegisterMap, "roots">, differences = NO_DIFFERENCES): Columns {
-  return new Packer(map, differences).finish();
+export function pack(
+  map: Pick<RegisterMap, "roots">,
+  differences = NO_DIFFERENCES,
+  assigned: readonly number[] = [],
+): Columns {
+  return { ...new Packer(map, differences, assigned).finish(), hints: [] };
+}
+
+/** Everything that the page shows of a text. */
+export function columnsOf(
+  project: Project,
+  analysis: Exclude<Analysis, { status: "failed" }>,
+): Columns {
+  const { map, diagnostics } = analysis;
+  const assigned = assignedNames(project, analysis);
+  return { ...pack(map, differencesOf(diagnostics), assigned), hints: hintsOf(diagnostics) };
 }

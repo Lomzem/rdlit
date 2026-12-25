@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import {
+  box,
   caretLine,
   chip,
   choose,
@@ -7,10 +8,12 @@ import {
   expectAboveStrips,
   expectNoStrip,
   expectStrip,
+  fieldIn,
   fileIn,
   formatPanel,
   open,
   registerIn,
+  strip,
 } from "./chip.ts";
 
 /** Presses the keys as the page shows them. */
@@ -19,7 +22,10 @@ function press(page: Page, shown: string) {
     Ctrl: "Control",
     "↓": "ArrowDown",
     "↑": "ArrowUp",
+    "→": "ArrowRight",
+    "←": "ArrowLeft",
     Esc: "Escape",
+    Del: "Delete",
   };
   const keys = shown
     .split(" ")
@@ -108,29 +114,85 @@ const effects: Readonly<Record<string, Effect>> = {
     await act(key);
     await expect(editor(page)).toBeFocused();
   },
+  "Map: Select": async (page, [key = ""], act) => {
+    await registerIn(page, "DMA0_MASK").focus();
+    await act(key);
+    await expect(strip(page)).toContainText("1 register");
+  },
+  "Map: Select more": async (page, [next = "", previous = ""], act) => {
+    await registerIn(page, "DMA0_MASK").focus();
+    await act(next);
+    await expect(strip(page)).toContainText("2 registers");
+    await act(previous);
+    await expect(strip(page)).toContainText("1 register");
+  },
+  "Map: + Register": async (page, [key = ""], act) => {
+    await registerIn(page, "DMA0_MASK").focus();
+    await act(key);
+    await expect(box(page, "Register name")).toBeFocused();
+  },
+  "Map: Move to folder": async (page, [key = ""], act) => {
+    await registerIn(page, "DMA0_MASK").focus();
+    await act(key);
+    await expect(page.getByPlaceholder("Find folder")).toBeFocused();
+  },
+  "Map: Move to address": async (page, [key = ""], act) => {
+    await registerIn(page, "DMA0_MASK").focus();
+    await act(key);
+    await expect(box(page, "Destination address")).toBeFocused();
+  },
+  "Map: Delete": async (page, [key = ""], act) => {
+    await registerIn(page, "DMA0_MASK").focus();
+    await act(key);
+    await expect(strip(page)).toContainText("Delete 1 register");
+  },
   "Fields: Next or previous": async (page, [next = "", previous = ""], act) => {
     await registerIn(page, "DMA0_CTRL").press("Enter");
-    await page.locator("#field-0").focus();
-    await act(next);
-    await expect(page.locator("#field-1")).toBeFocused();
+    await fieldIn(page, "start").focus();
     await act(previous);
-    await expect(page.locator("#field-0")).toBeFocused();
+    await expect(fieldIn(page, "mode")).toBeFocused();
+    await act(next);
+    await expect(fieldIn(page, "start")).toBeFocused();
   },
-  "Fields: First or last": async (page, [first = "", last = ""], act) => {
+  "Fields: Next or previous value": async (page, [next = "", previous = ""], act) => {
     await registerIn(page, "DMA0_CTRL").press("Enter");
-    await page.locator("#field-1").focus();
-    await act(last);
-    await expect(page.locator("#field-2")).toBeFocused();
-    await act(first);
-    await expect(page.locator("#field-0")).toBeFocused();
+    await box(page, "start bits").focus();
+    await page.keyboard.press("End");
+    await act(next);
+    await expect(fieldIn(page, "start")).toBeFocused();
+    await page.keyboard.press("Home");
+    await act(previous);
+    await expect(box(page, "start bits")).toBeFocused();
   },
   "Fields: Next field": async (page, [key = ""], act) => {
     await registerIn(page, "DMA0_CTRL").press("Enter");
-    await page.locator("#field-1").focus();
+    await fieldIn(page, "mode").focus();
     await act(key);
-    await expect(page.locator("#field-2")).toBeFocused();
+    await expect(fieldIn(page, "start")).toBeFocused();
     await act(key);
     await expect(registerIn(page, "DMA0_CTRL")).toBeFocused();
+  },
+  "Fields: + Field": async (page, [key = ""], act) => {
+    await registerIn(page, "DMA0_CTRL").press("Enter");
+    await act(key);
+    await expect(fieldIn(page, "FIELD_4")).toBeFocused();
+  },
+  "Fields: Properties": async (page, [key = ""], act) => {
+    await registerIn(page, "DMA0_CTRL").press("Enter");
+    await act(key);
+    await expect(page.getByRole("group", { name: /properties$/u })).toBeVisible();
+  },
+  "Fields: Decode": async (page, [key = ""], act) => {
+    await registerIn(page, "DMA0_CTRL").press("Enter");
+    await act(key);
+    await expect(box(page, "Hex value")).toBeFocused();
+  },
+  "Fields: Push": async (page, [key = ""], act) => {
+    await registerIn(page, "DMA0_CTRL").press("Enter");
+    await box(page, "Address").fill("0x20210004");
+    await act(key);
+    await expect(strip(page)).toContainText("Push 7");
+    await expect(strip(page).getByRole("button", { name: "Undo" })).toBeVisible();
   },
   "Source: Map": async (page, [key = ""], act) => {
     await press(page, "Ctrl E");
@@ -348,8 +410,7 @@ test("fits a phone in one column, and scrolls by key", async ({ page }) => {
   await choose(page, "Keys");
   await expect(keysIn(page)).toBeFocused();
   const { width, top } = await keysIn(page).evaluate((view) => {
-    const [box] = [view.getBoundingClientRect()];
-    return { width: view.scrollWidth - view.clientWidth, top: box.top };
+    return { width: view.scrollWidth - view.clientWidth, top: view.getBoundingClientRect().top };
   });
   expect(width).toBe(0);
   expect(top).toBeGreaterThan(0);

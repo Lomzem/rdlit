@@ -8,7 +8,9 @@ import {
   expectNoStrip,
   fileIn,
   open,
+  registerIn,
   showRecent,
+  strip,
   typeFirst,
 } from "./chip.ts";
 import { look, openOnDisk, test, TEXT } from "./support/disk.ts";
@@ -78,7 +80,8 @@ test("each of many differences has its own choice", async ({ page, disk }) => {
 
 test("the panel of one difference is as high as what it shows", async ({ page, disk }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await compareWith(page, join(disk, "chip.rdl"), TEXT, TEXT);
+  await compareWith(page, join(disk, "chip.rdl"), TEXT, `// theirs\n${TEXT}`);
+  await expect(panelIn(page)).toContainText("1 difference");
   const panel = await panelIn(page).boundingBox();
   const list = await panelIn(page).getByRole("group").last().boundingBox();
   const end = (list?.y ?? 0) + (list?.height ?? 0);
@@ -108,9 +111,28 @@ test("each key works while the user compares", async ({ page, disk }) => {
   await expect(panel).toHaveCount(0);
   await expect(editor(page)).toBeFocused();
   await page.getByRole("button", { name: "Compare" }).click();
-  await expect(panel).toBeVisible();
+  await expect(panel).toContainText("10 differences");
   await page.keyboard.press("Control+z");
-  await expect(panel).toHaveCount(0);
+  // The panel starts again with the text after the undo.
+  await expect(panel).toContainText("Current // mineaddrmap");
+});
+
+test("a question of the map comes back after Compare", async ({ page, disk }) => {
+  await compareWith(page, join(disk, "chip.rdl"), TEXT, `// theirs\n${TEXT}`);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+e");
+  await registerIn(page, "DMA0_MASK").focus();
+  await page.keyboard.press("@");
+  await page.keyboard.type("44");
+  await page.getByRole("button", { name: "Compare" }).click();
+  await expect(panelIn(page)).toBeVisible();
+  await expect(strip(page)).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(panelIn(page)).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Destination address" })).toHaveValue("44");
+  await page.keyboard.press("Escape");
+  await expect(strip(page)).toHaveCount(0);
+  await expect(registerIn(page, "DMA0_MASK")).toBeFocused();
 });
 
 test("several choices of other lengths land where they belong", async ({ page, disk }) => {
@@ -125,6 +147,30 @@ test("several choices of other lengths land where they belong", async ({ page, d
   await page.keyboard.press("Control+s");
   await expect(fileIn(page)).toHaveAccessibleName("chip.rdl");
   expect(await readFile(path, "utf8")).toBe(`// mine\n${theirs}`);
+});
+
+test("a choice does not outlast the text that it was about", async ({ page, disk }) => {
+  const path = join(disk, "chip.rdl");
+  await openOnDisk(page, path);
+  await page.keyboard.press("Control+e");
+  await editor(page).press("Control+End");
+  await page.keyboard.type("// end");
+  await typeFirst(page, "/* mine */ ");
+  await writeFile(path, TEXT.replace("mode[3:1] = 0x2", "mode[3:1] = 0x3"));
+  await look(page);
+  await page.getByRole("button", { name: "Compare" }).click();
+  const mode = panelIn(page).getByRole("group", { name: "DMA0_CTRL mode Reset" });
+  await mode.getByRole("button", { name: /^Disk/u }).click();
+  await page.keyboard.press("Control+z");
+  await expect(panelIn(page)).toContainText("2 differences");
+  await expect(mode.getByRole("button", { name: /^Current/u })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await panelIn(page).getByRole("button", { name: "Apply" }).click();
+  await expectNoStrip(page);
+  await page.keyboard.press("Control+s");
+  await expect.poll(() => readFile(path, "utf8")).toBe(`${TEXT}// end`);
 });
 
 test("other line endings are one difference", async ({ page, disk }) => {

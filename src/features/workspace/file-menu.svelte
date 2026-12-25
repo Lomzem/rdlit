@@ -31,6 +31,13 @@
           },
         ]),
     {
+      value: "register",
+      label: "+ Register",
+      key: keyNames(shortcuts.addRegister)[0],
+      disabled: !session.canEdit || !session.sheet,
+      onselect: () => session.askRegister(),
+    },
+    {
       value: "format",
       label: "Format…",
       disabled: access !== "write" || tools.isBusy,
@@ -68,7 +75,7 @@
     {
       value: "type",
       label: workbench.proportional ? "Monospaced source" : "Proportional source",
-      onselect: () => (workbench.proportional = !workbench.proportional),
+      onselect: () => workbench.toggleFont(),
     },
     {
       value: "redo",

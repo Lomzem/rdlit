@@ -1,5 +1,6 @@
 <script lang="ts">
   import { addressParts, type Sheet } from "#features/compile";
+  import { addressText, ValueBox } from "#features/edit";
   import Bars from "./bars.svelte";
   import { markAddress, markText, matchingField } from "./find.ts";
   import type { MapState } from "./map.svelte.ts";
@@ -12,8 +13,10 @@
 
   const node = $derived(map.rows?.node(row) ?? 0);
   const height = $derived(map.rows?.bodyHeight(row) ?? 0);
-  const fields = $derived(sheet.fields(node));
+  const fields = $derived(map.fieldsOf(node));
   const isOpen = $derived(map.openNode === node);
+  const { editing } = $derived(map.host);
+  const register = $derived(isOpen ? editing.register : undefined);
   const isBroken = $derived(map.host.broken.has(node));
   const isSelected = $derived(map.host.selected?.node === node);
   const isTarget = $derived(map.target === node);
@@ -25,9 +28,8 @@
   const name = $derived(shortName(fullName, nameRoom, map.measureName));
   /** What another compiler does with it. */
   const others = $derived.by(() => {
-    const other = map.otherAddressOf(node);
-    const facts = other === undefined ? [] : [addressParts(other).join("")];
-    return [...facts, ...sheet.notes(node)].map(otherFact);
+    const numbers = map.otherNumbersOf(node, { first: 0, last: sheet.count(node) - 1 });
+    return [...numbers, ...sheet.notes(node)].map(otherFact);
   });
   const label = $derived(
     [
@@ -45,12 +47,22 @@
   const activeField = $derived(isSelected ? (map.host.selected?.field ?? -1) : -1);
 
   /** The page moves with a selection, so a press of the mouse waits for the click. */
-  function focus({ currentTarget }: FocusEvent & { currentTarget: HTMLElement }) {
-    if (isSelected || !currentTarget.matches(":focus-visible")) return;
-    map.host.select({ node, field: -1 }, false);
+  function focus() {
+    if (!isSelected && !map.isPressed) map.host.select({ node, field: -1 }, false);
   }
 
+  function keydown(event: KeyboardEvent) {
+    const { target, key } = event;
+    if (!(target instanceof HTMLInputElement) || (key !== "Enter" && key !== "Escape")) return;
+    event.preventDefault();
+    if (key === "Escape") void map.leaveBox(target);
+    else void map.enterHeading(target.dataset.key);
+  }
+
+  const isChosen = $derived(map.host.arranging.chosen.includes(node));
+
   function click(event: MouseEvent) {
+    if (map.takeClick(node, event)) return;
     const bits = event.target instanceof Element ? event.target.closest("[data-field]") : null;
     const field = Number(bits?.getAttribute("data-field") ?? -1);
     if (map.host.source === "below" || isBroken) map.host.select({ node, field }, false);
@@ -62,12 +74,39 @@
 
 {#if isOpen}
   <div class={["row open", { broken: isBroken }]} style:--height="{height}px">
-    <div class="heading">
+    <div class="heading" role="presentation" onkeydown={keydown}>
       <button class="fold" aria-label="Collapse register" onclick={() => map.close()}>
         {isBroken ? "!" : "⌄"}
       </button>
-      <span class="name" title={sheet.name(node)}>{map.openName(node)}</span>
-      <span class="address">{address.join("")}</span>
+      <span class="name">
+        <ValueBox
+          {editing}
+          box={{ field: -1, key: "name" }}
+          value={register?.name ?? sheet.name(node)}
+          short={map.openName(node)}
+          label="Register name"
+          disabled={isBroken}
+        />
+      </span>
+      <span class="address">
+        <ValueBox
+          {editing}
+          box={{ field: -1, key: "address" }}
+          value={addressText(register?.address ?? map.addressOf(node))}
+          label="Address"
+          disabled={isBroken}
+        />
+      </span>
+      {#if map.editsFolder}
+        <span class="path" onfocusout={() => (map.editsFolder = false)}>
+          <ValueBox
+            {editing}
+            box={{ field: -1, key: "folder" }}
+            value={sheet.folder(node)}
+            label="Folder"
+          />
+        </span>
+      {/if}
     </div>
     <button
       class="target"
@@ -88,6 +127,7 @@
         broken: isBroken,
         selected: isSelected && map.host.source !== "closed",
         marked: isTarget,
+        chosen: isChosen,
       },
     ]}
     aria-current={isTarget || undefined}
@@ -95,6 +135,7 @@
     style:--height="{height}px"
     aria-expanded="false"
     aria-label={label}
+    draggable={map.canArrange && !isBroken}
     onclick={click}
     onfocus={focus}
   >
@@ -132,12 +173,16 @@
   .open,
   .selected,
   .marked,
+  .chosen,
   .target.row:focus-visible,
   .target.row:hover {
     background: var(--hover);
   }
   .marked {
     box-shadow: inset 2px 0 var(--focus);
+  }
+  .chosen {
+    box-shadow: -8px 0 var(--hover);
   }
   .target:focus-visible {
     outline: none;
@@ -164,12 +209,14 @@
     white-space: nowrap;
   }
   .selected .name,
+  .chosen .name,
   .target:focus-visible .name {
     color: var(--focus);
     font-weight: 500;
   }
   .selected .name,
   .marked .name,
+  .chosen .name,
   .target:focus-visible .name {
     text-decoration: underline;
     text-underline-offset: 3px;
@@ -200,21 +247,37 @@
   }
   .heading {
     display: grid;
-    grid-template-columns: var(--gutter) minmax(0, 1fr) var(--whole-address, 100px);
+    position: relative;
+    align-self: stretch;
+    grid-template-columns: var(--open-gutter, 21px) minmax(0, 1fr) var(--whole-address, 100px);
     align-items: center;
-    padding-right: var(--name-gap);
+    padding-right: var(--open-gap, 20px);
+  }
+  .heading > .name,
+  .heading > .address {
+    --box: 0 2px;
+    height: 32px;
   }
   .heading .address {
+    --box: 0 3px 0 2px;
     font-size: var(--address-size, 13px);
   }
   .heading .name {
     color: var(--focus);
+    font-size: var(--open-size);
     font-weight: 500;
     text-overflow: ellipsis;
   }
+  .path {
+    --box: 0 2px;
+    position: absolute;
+    inset: 0 5px 0 21px;
+    z-index: 2;
+    background: var(--pad);
+  }
   .fold {
+    width: 22px;
     height: 36px;
-    margin-left: -2px;
     color: var(--focus);
     text-align: center;
   }
@@ -237,14 +300,18 @@
     .heading {
       grid-template-columns: 24px minmax(0, 1fr) 100px;
       height: 34px;
-      padding-bottom: 8px;
-      padding-right: 27px;
+      padding: 0 24px 8px 0;
     }
     .fold {
-      margin-block: -5px;
+      width: 24px;
+      margin: -5px 0 -5px -2px;
     }
     :global(.below) .address {
       padding-right: 7px;
+    }
+    .heading > .name,
+    .heading > .address {
+      height: 26px;
     }
   }
 </style>

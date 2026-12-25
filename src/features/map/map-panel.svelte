@@ -101,6 +101,8 @@
     max-height: calc(100% - var(--ruler) - var(--panel-top) - var(--panel-end));
     border: 1px solid var(--line);
     background: var(--pad);
+    /* The marks of the rows stand left of the map. */
+    box-shadow: -24px 0 var(--bg);
   }
   .beside {
     --name: clamp(222px, 16.4vw, 330px);

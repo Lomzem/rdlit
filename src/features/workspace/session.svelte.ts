@@ -1,18 +1,31 @@
 import { Effect, Exit, Scope } from "effect";
 import { tick } from "svelte";
-import { startCompiler, type Compiled, type Compiler, type Declaration } from "#features/compile";
+import {
+  startCompiler,
+  startPreview,
+  UNREAD,
+  type Compiled,
+  type Compiler,
+  type Declaration,
+  type MapEdit,
+  type Preview,
+  type Span,
+} from "#features/compile";
 import {
   editableOf,
   open as openDocument,
+  type Change,
   type Document,
   type Editable,
   type Source,
   type View,
 } from "#features/documents";
+import { Arranging } from "#features/arrange";
+import { Editing } from "#features/edit";
 import { FileWork, keepThumbnail, type Owner } from "#features/files";
 import { barsOf, MapState, thumbnailOf, type MapHost, type Place } from "#features/map";
 import type { Caret, Editor } from "#features/source";
-import { Cursor } from "#features/selection";
+import { Cursor, Places } from "#features/selection";
 import { outdented } from "#lib/outdented.ts";
 import { remember } from "./tab.ts";
 import { Tools } from "./tools.svelte.ts";
@@ -53,6 +66,10 @@ interface Before {
 
 type Strip = "file" | "problem" | "answer";
 
+function withChange(text: string, { from, to, insert }: Change) {
+  return text.slice(0, from) + insert + text.slice(to);
+}
+
 /** One open file: its text, its map, and the selection and the errors that both show. */
 export class Session implements MapHost {
   readonly map: MapState;
@@ -64,15 +81,14 @@ export class Session implements MapHost {
   readonly #scope: Scope.Closeable;
   readonly #compiler: Compiler;
   readonly #cursor: Cursor;
+  readonly #preview: Preview;
+  readonly editing: Editing;
+  readonly arranging: Arranging;
 
   view: View;
-  #compiled = $state.raw<Compiled>({
-    progress: "reading",
-    sheet: undefined,
-    issues: [],
-    revision: -1,
-  });
+  #compiled = $state.raw(UNREAD);
   selected = $state.raw<Declaration>();
+  #chosen = $state.raw<readonly number[]>([]);
   caret = $state.raw<Caret>({ position: 0, line: 1, column: 1 });
   find = $state<HTMLInputElement>();
   #isOpen = $state(false);
@@ -104,12 +120,53 @@ export class Session implements MapHost {
     this.flush = document.flush;
     this.view = $state.raw(document.view());
     remember(this.view.id);
+    this.#cursor = new Cursor(this.document, () => this.#compiler);
+    // The compiler tells at once which edits an edit of the text ends, so the boxes follow it first.
+    this.document.subscribe(({ changes }) => this.editing.move(changes));
+    const places = new Places(() => this.#compiler);
     this.#compiler = Effect.runSync(
       startCompiler(this.document, (compiled) => this.#receive(compiled)).pipe(
         Scope.provide(this.#scope),
       ),
     );
-    this.#cursor = new Cursor(this.document, this.#compiler);
+    this.#preview = Effect.runSync(Scope.provide(startPreview, this.#scope));
+    this.editing = new Editing({
+      sheet: () => this.sheet,
+      selected: () => this.selected,
+      addressOf: (node) => this.map.addressOf(node),
+      isOpen: () => this.open,
+      canEdit: () => this.canEdit,
+      declared: (declaration) => this.#compiler.declared(declaration),
+      placeOf: (declaration) => places.of(declaration),
+      find: (place) => places.find(place),
+      change: (edits, settle) => this.#compiler.change(edits, settle),
+      changed: Effect.suspend(() => this.#compiler.changed),
+      preview: (edits, show) => this.#showPreview(edits, show),
+      focus: (box) => void this.map.focusBox(box),
+      refuse: (reason) => this.arranging.say(reason, { isWrong: true }),
+    });
+    this.files.settleDraft = () => this.editing.settleDraft();
+    this.arranging = new Arranging({
+      sheet: () => this.sheet,
+      selected: () => this.selected,
+      chosen: () => this.#chosen,
+      choose: (nodes) => {
+        this.#cursor.choose(nodes);
+        this.#chosen = this.#cursor.chosen;
+      },
+      addressOf: (node) => this.map.addressOf(node),
+      declared: (declaration) => this.#compiler.declared(declaration),
+      change: (edits, settle) => this.#compiler.change(edits, settle),
+      select: (node) => this.select({ node, field: -1 }, false),
+      show: (node) => this.map.showRegister(node),
+      open: (node, field) => {
+        this.map.closeProperties();
+        return this.map.open(node, field);
+      },
+      between: (one, other) => this.map.between(one, other),
+      askFolder: () => this.#askFolder(),
+      editing: this.editing,
+    });
     this.document.subscribe(({ view, changes }) => {
       if (view.id !== this.view.id) remember(view.id);
       this.view = view;
@@ -141,12 +198,33 @@ export class Session implements MapHost {
   #receive(compiled: Compiled) {
     const isNew = compiled.sheet !== this.#compiled.sheet;
     this.#compiled = compiled;
-    if (isNew) this.#cursor.renew();
+    if (isNew) this.#renew();
     this.#showsIssues = compiled.issues.length > 0 && (this.#showsIssues || this.#isPaused);
     if (isNew && this.#editor) this.#followCaret();
     else this.#update();
+    if (isNew && this.open) void this.map.followField();
     this.#editor?.mark(this.problems);
+    if (isNew) this.#editor?.hint(this.#hints());
     if (isNew && this.#isPaused) this.#keepThumbnail();
+  }
+
+  /** Where the text is unusual. */
+  #hints() {
+    const spans = this.sheet?.hints.map((hint) => this.#compiler.spanInText(hint)) ?? [];
+    return spans.filter((span) => span !== undefined);
+  }
+
+  /** The new map can give other numbers to what the user selected and to what a box has. */
+  #renew() {
+    this.#cursor.renew();
+    this.editing.renew();
+    this.#chosen = this.#cursor.chosen;
+  }
+
+  async #askFolder() {
+    this.map.query = "";
+    await tick();
+    this.find?.focus();
   }
 
   #waitForPause() {
@@ -196,6 +274,11 @@ export class Session implements MapHost {
     document: this.document,
   }));
   readonly progress = $derived(this.#compiled.progress);
+  /** Whether the text does not have all edits of the map yet. */
+  readonly hasPending = $derived(this.#compiled.hasPending);
+  /** Whether the user gave a value that is not in the text, which is all that storage keeps. */
+  readonly hasUnsaved = $derived.by(() => this.hasPending || this.editing.hasTyped);
+  readonly canUndo = $derived.by(() => this.hasPending || this.view.canUndo);
   readonly sheet = $derived(this.#compiled.sheet);
   readonly source = $derived.by(() => {
     if (!this.#showsSource || this.files.comparison) return "closed";
@@ -245,13 +328,15 @@ export class Session implements MapHost {
   readonly isBroken = $derived(this.problem !== undefined || this.progress === "stopped");
   /**
    * What the strips tell, from the bottom up. A third one would leave no room for the map, so an
-   * error of the text waits until the user closes the answer.
+   * error of the text waits until the user closes the answer. A command of the map has a strip too,
+   * and then only the newest fact stays.
    */
   readonly strips = $derived.by((): readonly Strip[] => {
     const { fact, answer } = this.files;
-    const showsProblem = this.isBroken && !(fact && answer);
+    const isAsked = this.arranging.isActive;
+    const showsProblem = this.isBroken && !isAsked && !(fact && answer);
     return [
-      ...(fact ? (["file"] as const) : []),
+      ...(fact && !(isAsked && answer) ? (["file"] as const) : []),
       ...(showsProblem ? (["problem"] as const) : []),
       ...(answer ? (["answer"] as const) : []),
     ];
@@ -271,14 +356,49 @@ export class Session implements MapHost {
       : this.#compiler.spanInText(sheet.typeSpan(register));
   }
 
-  declaration(node: number) {
+  /** The declaration with the start of its first line, which gives the indentation. */
+  #spanOf(node: number): Span | undefined {
     const { compiler, document } = this.#live;
     const span = this.sheet && compiler.spanInText(this.sheet.typeSpan(node));
+    if (!span) return undefined;
+    const line = span.from - document.placeOf(span.from).column + 1;
+    const isFirst = document.slice(line, span.from).trim() === "";
+    return { from: isFirst ? line : span.from, to: span.to };
+  }
+
+  /** The declaration of a register. A draft shows in the one of the open register. */
+  declaration(node: number) {
+    const span = this.#spanOf(node);
     if (!span) return "";
-    return outdented(document.slice(span.from, span.to));
+    const changes = node === this.selected?.node ? this.editing.changes : [];
+    const text = this.#live.document.slice(span.from, span.to);
+    return outdented(changes.reduce(withChange, text)).trimStart();
+  }
+
+  #showPreview(edits: readonly MapEdit[], show: (changes: readonly Change[]) => void) {
+    const span = this.#spanOf(this.selected?.node ?? -1);
+    if (!span) return;
+    const local = ({ from, to }: Span) => ({ from: from - span.from, to: to - span.from });
+    const placed = edits.map((edit) =>
+      edit.at
+        ? { ...edit, at: { ...edit.at, own: local(edit.at.own), type: local(edit.at.type) } }
+        : edit,
+    );
+    this.#preview({ declaration: this.document.slice(span.from, span.to), edits: placed }, show);
+  }
+
+  get canEdit() {
+    return this.view.access === "write";
+  }
+
+  /** Takes back the newest of these: the draft, an edit that waits, a step of the text. */
+  undo() {
+    this.arranging.forget();
+    if (!this.editing.cancel() && !this.#compiler.dropLast()) this.document.undo();
   }
 
   select(declaration: Declaration, open: boolean) {
+    if (declaration.node !== this.selected?.node) this.#leaveRegister();
     this.#cursor.select(declaration);
     this.#isOpen = open;
     this.#update();
@@ -286,7 +406,14 @@ export class Session implements MapHost {
     if (position !== undefined) this.#editor?.moveTo(position);
   }
 
+  #leaveRegister() {
+    this.editing.leave();
+    this.editing.endDecode();
+    this.map.editsFolder = false;
+  }
+
   closeRegister() {
+    this.#leaveRegister();
     this.#isOpen = false;
   }
 
@@ -307,6 +434,7 @@ export class Session implements MapHost {
     this.#editor = editor;
     editor?.focus();
     editor?.mark(this.problems);
+    editor?.hint(this.#hints());
   }
 
   get startPosition() {
@@ -324,6 +452,14 @@ export class Session implements MapHost {
     await this.map.restore(place);
     if (focus === "find") this.find?.focus();
     else if (focus === "map") await this.map.focusSelected();
+  }
+
+  /** The strip with the question has its place below the map. */
+  async askRegister() {
+    this.tools.endFormat();
+    this.files.closeComparison();
+    await this.hideSource();
+    this.arranging.askRegister();
   }
 
   /** Shows the source at the selected register, or at the marked hit, or at the first in view. */
@@ -369,13 +505,13 @@ export class Session implements MapHost {
     else await this.map.focusSelected();
   }
 
+  get hasPanel() {
+    return this.tools.formatting !== undefined || this.files.comparison !== undefined;
+  }
+
   /** Whether something stands before the map. */
   get isCovered() {
-    return (
-      this.tools.isShowingKeys ||
-      this.tools.formatting !== undefined ||
-      this.files.comparison !== undefined
-    );
+    return this.tools.isShowingKeys || this.hasPanel;
   }
 
   /** Runs a command. The list of keys goes away first, so that the user sees what comes of it. */
@@ -391,6 +527,7 @@ export class Session implements MapHost {
   goBack() {
     if (this.tools.close()) return undefined;
     if (this.files.comparison) return this.files.closeComparison();
+    if (this.arranging.isAsking || this.arranging.isBusy) return this.map.cancelCommand();
     if (this.source !== "closed") return this.hideSource();
     return this.open ? this.map.close() : this.files.dismiss();
   }

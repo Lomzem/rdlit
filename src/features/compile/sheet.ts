@@ -1,4 +1,5 @@
-import { ACCESSES, digitsOf, KINDS, type Access, type Columns, type Kind } from "./columns.ts";
+import { ACCESSES, EFFECT_PROPERTIES, softwareOf, type Access } from "./access.ts";
+import { digitsOf, KINDS, SEPARATOR, type Columns, type Kind } from "./columns.ts";
 
 export interface EnumMember {
   readonly name: string;
@@ -26,16 +27,71 @@ export interface Span {
   readonly to: number;
 }
 
+export interface Bits {
+  readonly msb: number;
+  readonly lsb: number;
+}
+
 /** A register or a container, and one of the fields of a register, or -1. */
 export interface Declaration {
   readonly node: number;
   readonly field: number;
 }
 
+/** What changes together with a value, and the name of the type that holds it. */
+export interface Shared {
+  readonly type: string;
+  readonly uses: readonly Declaration[];
+}
+
+/** Another value that a change replaces, with the first field that has it, and their number. */
+export interface OtherValue {
+  readonly use: Declaration;
+  readonly count: number;
+}
+
+/** `queue_t × 12`, if a change has more than one effect. */
+export function sharedText(shared: Shared | undefined) {
+  if (!shared || shared.uses.length < 2) return undefined;
+  return timesText(shared.type, shared.uses.length);
+}
+
+export function timesText(name: string, count: number) {
+  // `toLocaleString` needs 20 ms for its first number.
+  return `${name} × ${`${count}`.replaceAll(/\B(?=(?:\d{3})+$)/gu, ",")}`.trim();
+}
+
+/** They belong to an instance. The other values belong to its type. */
+const OF_INSTANCE = new Set(["name", "address", "bits"]);
+
+const EFFECTS = ["onwrite", "onread"] as const;
+
+function isEffect(property: string): property is (typeof EFFECTS)[number] {
+  return property in EFFECT_PROPERTIES;
+}
+
 function placesOf(column: Uint32Array, value: number) {
   const places: number[] = [];
   for (let at = column.indexOf(value); at >= 0; at = column.indexOf(value, at + 1)) places.push(at);
   return places;
+}
+
+/** The columns of the registers, or those of the fields. */
+interface Places {
+  readonly own: Uint32Array;
+  readonly type: Uint32Array;
+  readonly typeName: Uint32Array;
+  readonly name: Uint32Array;
+  readonly owns: Uint32Array;
+}
+
+/** The places with the same value as this one. */
+function sameAs(column: Uint32Array, place: number) {
+  return placesOf(column, column[place] ?? 0);
+}
+
+export function bitsText({ msb, lsb }: Bits) {
+  return msb === lsb ? `${msb}` : `${msb}:${lsb}`;
 }
 
 /** The map of one valid text. A node is a number from 0 to `size`, in the order of the text. */
@@ -88,6 +144,14 @@ export class Sheet {
     return this.#columns.end[node] ?? this.size;
   }
 
+  /** The nodes directly in a container, or at the top for -1. */
+  membersOf(parent: number) {
+    const members: number[] = [];
+    const end = parent < 0 ? this.size : this.end(parent);
+    for (let node = parent + 1; node < end; node = this.end(node)) members.push(node);
+    return members;
+  }
+
   isFlat(node: number) {
     return this.#columns.flat[node] === 1;
   }
@@ -122,6 +186,17 @@ export class Sheet {
     return this.#columns.address[node] ?? 0n;
   }
 
+  /** The nodes that start at an address. */
+  atAddress(address: bigint): readonly number[] {
+    const { address: addresses } = this.#columns;
+    return [...addresses.keys()].filter((node) => addresses[node] === address);
+  }
+
+  /** The address inside the container. */
+  offset(node: number) {
+    return this.address(node) - this.address(this.parent(node));
+  }
+
   /** The digits before the last four. Equal numbers mean equal digits. */
   page(node: number) {
     const [low, high] = [this.#halves[2 * node] ?? 0, this.#halves[2 * node + 1] ?? 0];
@@ -130,6 +205,22 @@ export class Sheet {
 
   stride(node: number) {
     return this.#columns.stride[node] ?? 0n;
+  }
+
+  /** The bytes from its start to the end of its last element. */
+  extent(node: number): bigint {
+    const [count, stride] = [BigInt(this.count(node)), this.stride(node)];
+    if (this.isRegister(node)) return stride * (count - 1n) + BigInt(this.width(node)) / 8n;
+    // In an array without a row, `stride` is the one of that array.
+    if (count > 1n || this.parent(node) < 0 || !this.isFlat(this.parent(node))) {
+      return stride * count;
+    }
+    let extent = 0n;
+    for (let child = node + 1; child < this.end(node); child = this.end(child)) {
+      const end = this.offset(child) + this.extent(child);
+      if (end > extent) extent = end;
+    }
+    return extent;
   }
 
   /** What `systemrdl-compiler` adds to the address. */
@@ -178,6 +269,21 @@ export class Sheet {
     return [...nodes].toSorted((a, b) => a - b);
   }
 
+  /** What is unusual about the text, without an effect on the map. */
+  get hints() {
+    return this.#columns.hints;
+  }
+
+  /** The hints for the fields of a register, each with the name of its field. */
+  hintsOf(node: number) {
+    const { hints } = this.#columns;
+    return this.fields(node).flatMap(({ name }, index) => {
+      const { from, to } = this.fieldSpan(node, index);
+      const inside = hints.filter((hint) => from <= hint.from && hint.from < to);
+      return inside.map(({ fact }) => `${name} ${fact}`);
+    });
+  }
+
   count(node: number) {
     return this.#columns.count[node] ?? 1;
   }
@@ -190,6 +296,12 @@ export class Sheet {
     return this.#columns.msb0[node] === 1;
   }
 
+  /** Bits of a register with the numbers of its text, or the other way round. */
+  numbered(node: number, { msb, lsb }: Bits): Bits {
+    const last = this.width(node) - 1;
+    return this.isMsb0(node) ? { msb: last - msb, lsb: last - lsb } : { msb, lsb };
+  }
+
   fieldCount(node: number) {
     const { fieldStart } = this.#columns;
     return (fieldStart[node + 1] ?? 0) - (fieldStart[node] ?? 0);
@@ -200,12 +312,9 @@ export class Sheet {
     const place = (columns.fieldStart[node] ?? 0) + index;
     const reset = this.#string(columns.resetId[place]);
     const [msb = 0, lsb = 0] = [columns.msb[place], columns.lsb[place]];
-    const [first, last] = [msb, lsb].map((bit) =>
-      this.isMsb0(node) ? this.width(node) - 1 - bit : bit,
-    );
     return {
       name: this.#string(columns.fieldNameId[place]),
-      bits: first === last ? `${first}` : `${first}:${last}`,
+      bits: bitsText(this.numbered(node, { msb, lsb })),
       msb,
       lsb,
       access: ACCESSES[columns.fieldAccess[place] ?? 0] ?? "readWrite",
@@ -218,6 +327,18 @@ export class Sheet {
 
   fields(node: number): readonly Field[] {
     return Array.from({ length: this.fieldCount(node) }, (_, index) => this.field(node, index));
+  }
+
+  /** The properties that the text sets on a register, or on one of its fields. */
+  settings({ node, field }: Declaration): ReadonlyMap<string, string> {
+    const { nodeSettingsId, fieldSettingsId, fieldStart } = this.#columns;
+    const text = this.#string(
+      field < 0 ? nodeSettingsId[node] : fieldSettingsId[(fieldStart[node] ?? 0) + field],
+    );
+    const parts = text === "" ? [] : text.split(SEPARATOR);
+    const settings = new Map<string, string>();
+    for (let at = 0; at < parts.length; at += 2) settings.set(parts[at] ?? "", parts[at + 1] ?? "");
+    return settings;
   }
 
   members(node: number, index: number): readonly EnumMember[] {
@@ -249,10 +370,198 @@ export class Sheet {
     return { from: fieldFrom[place] ?? 0, to: fieldTo[place] ?? 0 };
   }
 
+  fieldTypeSpan(node: number, index: number): Span {
+    const { fieldStart, fieldTypeFrom, fieldTypeTo } = this.#columns;
+    const place = (fieldStart[node] ?? 0) + index;
+    return { from: fieldTypeFrom[place] ?? 0, to: fieldTypeTo[place] ?? 0 };
+  }
+
   /** All nodes that the same part of the text makes, for example in two uses of one container. */
   instancesOf(node: number): readonly number[] {
-    const { nodeFrom } = this.#columns;
-    return placesOf(nodeFrom, nodeFrom[node] ?? 0);
+    return sameAs(this.#columns.nodeFrom, node);
+  }
+
+  #fieldAt(place: number): Declaration {
+    const { fieldStart } = this.#columns;
+    const node = countUpTo(fieldStart, place) - 1;
+    return { node, field: place - (fieldStart[node] ?? 0) };
+  }
+
+  /** The closest type with a name around the text of a node, or around its fields. */
+  #typeAround(node: number) {
+    for (let around = node; around >= 0; around = this.parent(around)) {
+      const name = this.#string(this.#columns.typeNameId[around]);
+      if (name !== "") return name;
+    }
+    return "";
+  }
+
+  /** Where a register or a field has this property if not in its type. */
+  #ownPlace(owns: Uint32Array, place: number, property: string) {
+    const names = this.#string(owns[place]).split(SEPARATOR);
+    const forms = isEffect(property) ? EFFECT_PROPERTIES[property] : [property];
+    return names.find((name) => forms.some((form) => form === name.split("@")[0]));
+  }
+
+  /** `PORT.Q0`, or nothing for the map of the whole file. */
+  path(node: number): string {
+    if (node < 0) return "";
+    const around = this.path(this.parent(node));
+    return around === "" ? this.name(node) : `${around}.${this.name(node)}`;
+  }
+
+  /** The path of what is around a register or a field. */
+  around({ node, field }: Declaration) {
+    return this.path(field < 0 ? this.parent(node) : node);
+  }
+
+  /** The name in the text, so without the dimensions. */
+  nameOf({ node, field }: Declaration) {
+    return field < 0 ? this.name(node) : this.field(node, field).name.replace(/\[.*$/u, "");
+  }
+
+  /** What the declaration at a place of the compiled text makes there. */
+  useAt(position: number, { around, name }: { readonly around: string; readonly name: string }) {
+    const found = this.declarationsAt(position, 1)[0];
+    const uses = found ? this.usesOf(found).filter((use) => this.around(use) === around) : [];
+    return uses.find((use) => this.nameOf(use) === name) ?? uses[0];
+  }
+
+  /** All that the same part of the text makes, for example in two uses of a type. */
+  usesOf({ node, field }: Declaration): readonly Declaration[] {
+    const { fieldStart, fieldFrom } = this.#columns;
+    if (field < 0) return this.instancesOf(node).map((use) => ({ node: use, field }));
+    const place = (fieldStart[node] ?? 0) + field;
+    return sameAs(fieldFrom, place).map((use) => this.#fieldAt(use));
+  }
+
+  #placesOf(field: number): Places {
+    const columns = this.#columns;
+    if (field < 0) {
+      const { nodeFrom, typeFrom, typeNameId, nameId, nodeOwnId } = columns;
+      return { own: nodeFrom, type: typeFrom, typeName: typeNameId, name: nameId, owns: nodeOwnId };
+    }
+    const { fieldFrom, fieldTypeFrom, fieldTypeNameId, fieldNameId, fieldOwnId } = columns;
+    return {
+      own: fieldFrom,
+      type: fieldTypeFrom,
+      typeName: fieldTypeNameId,
+      name: fieldNameId,
+      owns: fieldOwnId,
+    };
+  }
+
+  /** The places that get a value together: those of one instance, or all uses of its type. */
+  #sharing({ node, field }: Declaration, property: string) {
+    const { own, type, typeName, name, owns } = this.#placesOf(field);
+    const place = field < 0 ? node : (this.#columns.fieldStart[node] ?? 0) + field;
+    const from = this.#ownPlace(owns, place, property);
+    /** Most uses have the same text, so each text is read once. */
+    const isSame = new Map<number, boolean>();
+    const hasSame = (use: number) => {
+      const text = owns[use] ?? 0;
+      const known = isSame.get(text) ?? this.#ownPlace(owns, use, property) === from;
+      isSame.set(text, known);
+      return known;
+    };
+    const isOwn = OF_INSTANCE.has(property) || from !== undefined;
+    const column = isOwn ? own : type;
+    return {
+      type: isOwn ? 0 : (typeName[place] ?? 0),
+      /** An assignment from outside has its place behind its name. */
+      isOutside: from?.includes("@") === true,
+      uses: () => sameAs(column, place).filter((use) => has(use)),
+      has,
+    };
+
+    function has(use: number) {
+      // One statement can make more than one instance.
+      if (column[use] !== column[place] || (isOwn && name[use] !== name[place])) return false;
+      return hasSame(use);
+    }
+  }
+
+  /** The access of a field has its effects in properties of their own. */
+  #sharings(from: Declaration, property: string) {
+    const properties = property === "sw" ? ["sw", ...EFFECTS] : [property];
+    return properties.map((name) => ({ name, ...this.#sharing(from, name) }));
+  }
+
+  /** The places where a change of this value can write. */
+  #written(from: Declaration, property: string) {
+    const all = this.#sharings(from, property);
+    if (property !== "sw" || all[0]?.isOutside !== true) return all;
+    // Then a new effect goes outside too, and only an old one has to leave the type.
+    const software = softwareOf(this.field(from.node, from.field).software);
+    return all.filter(({ name, isOutside }) =>
+      isEffect(name) ? isOutside || software[name] !== undefined : true,
+    );
+  }
+
+  /** How many assignments from outside go with some declarations. Two uses can have the same one. */
+  assignmentsTo(declarations: readonly Declaration[]) {
+    const counts = new Map<string, number>();
+    for (const { node, field } of declarations) {
+      const { own, name } = this.#placesOf(field);
+      const place = field < 0 ? node : (this.#columns.fieldStart[node] ?? 0) + field;
+      const { nodeAssigned, fieldAssigned } = this.#columns;
+      const count = (field < 0 ? nodeAssigned : fieldAssigned)[place] ?? 0;
+      counts.set(`${own[place]}:${name[place]}`, count);
+    }
+    return counts.values().reduce((sum, count) => sum + count, 0);
+  }
+
+  /** What else a change of this value changes. */
+  sharedBy(from: Declaration, property: string): Shared {
+    const written = this.#written(from, property);
+    const uses = [...new Set(written.flatMap((one) => one.uses()))].toSorted((a, b) => a - b);
+    const type = written.find((one) => one.type !== 0)?.type ?? 0;
+    const around = from.field < 0 && type === 0 ? this.parent(from.node) : from.node;
+    const isField = from.field >= 0;
+    return {
+      type: type === 0 ? this.#typeAround(around) : this.#string(type),
+      uses: uses.map((use) => (isField ? this.#fieldAt(use) : { node: use, field: -1 })),
+    };
+  }
+
+  /** The numbers that are equal for two fields with the same value. */
+  #valueOf(property: string): readonly ArrayLike<number>[] | undefined {
+    const { resetId, resetSourceId, softwareId, hardwareId, msb, lsb } = this.#columns;
+    if (property === "reset") return [resetId, resetSourceId];
+    if (property === "bits") return [msb, lsb];
+    if (property === "sw") return [softwareId];
+    return property === "hw" ? [hardwareId] : undefined;
+  }
+
+  /**
+   * The values that the uses of one text have beside this one, for example from a parameter. A change
+   * gives all of them the same value. Each has its first use, and tells how many there are.
+   */
+  otherValues(from: Declaration, property: string): readonly OtherValue[] {
+    const parts = this.#valueOf(property);
+    if (from.field < 0 || !parts) return [];
+    const place = (this.#columns.fieldStart[from.node] ?? 0) + from.field;
+    const keyOf = (use: number) => parts.map((column) => column[use]).join();
+    const own = keyOf(place);
+    const found = new Map<string, { place: number; count: number }>();
+    const [first, ...others] = this.#sharings(from, property);
+    for (const use of first?.uses() ?? []) {
+      if (!others.every(({ has }) => has(use))) continue;
+      const key = keyOf(use);
+      const known = found.get(key);
+      if (known) known.count += 1;
+      else if (key !== own) found.set(key, { place: use, count: 1 });
+    }
+    return [...found.values()].map(({ place: use, count }) => ({ use: this.#fieldAt(use), count }));
+  }
+
+  /** The fields of a register that a change of this value changes. */
+  sharedFields(from: Declaration, property: string, node: number): readonly number[] {
+    const all = this.#sharings(from, property);
+    const start = this.#columns.fieldStart[node] ?? 0;
+    return Array.from({ length: this.fieldCount(node) }, (_, field) => field).filter((field) =>
+      all.every(({ has }) => has(start + field)),
+    );
   }
 
   /** All registers that a declaration makes or describes, for example all uses of a type. */

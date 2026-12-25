@@ -5,13 +5,14 @@ export const GROUPS = ["Map", "Fields", "Source", "File"] as const;
 export type Group = (typeof GROUPS)[number];
 
 /**
- * What has the focus. A field and a register are in the map, and what a key does nowhere else in
- * them, it does as in the map.
+ * What has the focus. A register is in the map, and what a key does nowhere else in it, it does as
+ * in the map.
  * - `any`: whatever it is, also a text.
  * - `page`: no text.
  * - `map`: no text, and nothing covers the map.
+ * - `control`: a control that knows itself what the key does there.
  */
-type Place = "field" | "register" | "map" | "page" | "any";
+type Place = "register" | "map" | "page" | "any" | "control";
 
 /** One line in the list of keys. The page has no other table of its keys. */
 export interface Shortcut {
@@ -19,18 +20,21 @@ export interface Shortcut {
   readonly label: string;
   readonly at: Place;
   /** What each key does. `mod` is Ctrl or Command. */
-  readonly keys: Readonly<Record<string, () => unknown>>;
+  readonly keys: Readonly<Record<string, (() => unknown) | undefined>>;
   readonly when?: () => boolean;
 }
 
-/** A button does the same with a click, so the key and the pointer cannot differ. */
-function pressFocused() {
-  if (document.activeElement instanceof HTMLElement) document.activeElement.click();
+/** Goes to the next register, and chooses the ones from the start of the range to it. */
+async function extend(session: Session, to: "next" | "previous") {
+  const { arranging, map } = session;
+  arranging.startRange();
+  await map.step(to);
+  if (session.selected) arranging.extendTo(session.selected.node);
 }
 
-export function shortcutsOf(session: Session) {
-  const { document, files, map, tools } = session;
-  const hasSource = () => session.source !== "closed";
+function mapShortcuts(session: Session) {
+  const { arranging, map } = session;
+  const canArrange = () => map.canArrange;
   return {
     find: {
       group: "Map",
@@ -50,31 +54,117 @@ export function shortcutsOf(session: Session) {
       at: "map",
       keys: { Home: () => map.step("first"), End: () => map.step("last") },
     },
-    open: { group: "Map", label: "Open register", at: "register", keys: { Enter: pressFocused } },
+    open: { group: "Map", label: "Open register", at: "control", keys: { Enter: undefined } },
+    select: {
+      group: "Map",
+      label: "Select",
+      at: "register",
+      when: () => canArrange() && !session.open,
+      keys: { " ": () => session.selected && arranging.toggle(session.selected.node) },
+    },
+    extend: {
+      group: "Map",
+      label: "Select more",
+      at: "map",
+      when: canArrange,
+      keys: {
+        "shift+ArrowDown": () => extend(session, "next"),
+        "shift+ArrowUp": () => extend(session, "previous"),
+      },
+    },
+    addRegister: {
+      group: "Map",
+      label: "+ Register",
+      at: "map",
+      when: canArrange,
+      keys: { n: () => arranging.askRegister() },
+    },
+    moveToFolder: {
+      group: "Map",
+      label: "Move to folder",
+      at: "map",
+      when: canArrange,
+      keys: { m: () => arranging.askFolder() },
+    },
+    moveToAddress: {
+      group: "Map",
+      label: "Move to address",
+      at: "map",
+      when: canArrange,
+      keys: { "@": () => arranging.askAddress() },
+    },
+    delete: {
+      group: "Map",
+      label: "Delete",
+      at: "map",
+      when: canArrange,
+      keys: { Delete: () => arranging.askDelete() },
+    },
+  } satisfies Readonly<Record<string, Shortcut>>;
+}
+
+function fieldShortcuts(session: Session) {
+  const { arranging, map } = session;
+  return {
+    stepField: {
+      group: "Fields",
+      label: "Next or previous",
+      at: "control",
+      keys: { ArrowDown: undefined, ArrowUp: undefined },
+    },
+    stepValue: {
+      group: "Fields",
+      label: "Next or previous value",
+      at: "control",
+      keys: { ArrowRight: undefined, ArrowLeft: undefined },
+    },
+    nextField: {
+      group: "Fields",
+      label: "Next field",
+      at: "control",
+      keys: { Enter: undefined },
+    },
+    addField: {
+      group: "Fields",
+      label: "+ Field",
+      at: "map",
+      when: () => map.canArrange && session.open,
+      keys: { f: () => arranging.addField() },
+    },
+    properties: {
+      group: "Fields",
+      label: "Properties",
+      at: "map",
+      when: () => session.open,
+      keys: { p: () => map.toggleProperties() },
+    },
+    decode: {
+      group: "Fields",
+      label: "Decode",
+      at: "map",
+      when: () => session.open,
+      keys: { d: () => map.toggleDecode() },
+    },
+    push: {
+      group: "Fields",
+      label: "Push",
+      at: "any",
+      when: () => arranging.push !== undefined,
+      keys: { "mod+.": () => arranging.pushAway() },
+    },
+  } satisfies Readonly<Record<string, Shortcut>>;
+}
+
+function pageShortcuts(session: Session) {
+  const { arranging, document, files, tools } = session;
+  const hasSource = () => session.source !== "closed";
+  return {
     source: {
       group: "Map",
       label: "Full source",
       at: "any",
       when: () => !hasSource(),
       keys: { "mod+e": () => session.showSource() },
-    },
-    stepField: {
-      group: "Fields",
-      label: "Next or previous",
-      at: "field",
-      keys: { ArrowDown: () => map.stepField("next"), ArrowUp: () => map.stepField("previous") },
-    },
-    endFields: {
-      group: "Fields",
-      label: "First or last",
-      at: "field",
-      keys: { Home: () => map.stepField("first"), End: () => map.stepField("last") },
-    },
-    nextField: {
-      group: "Fields",
-      label: "Next field",
-      at: "field",
-      keys: { Enter: () => map.leaveField() },
     },
     map: {
       group: "Source",
@@ -93,6 +183,7 @@ export function shortcutsOf(session: Session) {
       group: "Source",
       label: "Repair",
       at: "any",
+      when: () => arranging.push === undefined,
       keys: { "mod+.": () => session.repair() },
     },
     format: {
@@ -101,7 +192,7 @@ export function shortcutsOf(session: Session) {
       at: "any",
       keys: { "mod+shift+f": () => tools.format() },
     },
-    undo: { group: "File", label: "Undo", at: "any", keys: { "mod+z": () => document.undo() } },
+    undo: { group: "File", label: "Undo", at: "any", keys: { "mod+z": () => session.undo() } },
     redo: {
       group: "File",
       label: "Redo",
@@ -114,14 +205,22 @@ export function shortcutsOf(session: Session) {
   } satisfies Readonly<Record<string, Shortcut>>;
 }
 
+export function shortcutsOf(session: Session) {
+  return { ...mapShortcuts(session), ...fieldShortcuts(session), ...pageShortcuts(session) };
+}
+
 export type Shortcuts = ReturnType<typeof shortcutsOf>;
 
 const NAMES: Readonly<Record<string, string>> = {
   mod: "Ctrl",
   shift: "Shift",
   Escape: "Esc",
+  Delete: "Del",
+  " ": "Space",
   ArrowDown: "↓",
   ArrowUp: "↑",
+  ArrowLeft: "←",
+  ArrowRight: "→",
 };
 
 /** The keys of a shortcut as the page shows them, such as `Ctrl Shift F`. */
@@ -136,7 +235,10 @@ export function keyNames({ keys }: Pick<Shortcut, "keys">): readonly string[] {
 
 function nameOf(event: KeyboardEvent) {
   if (event.altKey) return "";
-  if (!event.ctrlKey && !event.metaKey) return event.key;
+  if (!event.ctrlKey && !event.metaKey) {
+    if (event.shiftKey && event.key.startsWith("Arrow")) return `shift+${event.key}`;
+    return event.key.length === 1 ? event.key.toLowerCase() : event.key;
+  }
   return `mod+${event.shiftKey ? "shift+" : ""}${event.key.toLowerCase()}`;
 }
 
@@ -145,23 +247,37 @@ function isIn(event: KeyboardEvent, selector: string) {
 }
 
 /** The places that an event has, with the narrowest one first. */
-function placesOf(event: KeyboardEvent, isCovered: boolean): readonly Place[] {
-  if (isIn(event, "input, [aria-label=Source], [aria-label=Declaration]")) return ["any"];
-  if (isCovered) return ["page", "any"];
-  if (isIn(event, "[id^=field-]")) return ["field", "map", "page", "any"];
+function placesOf(event: KeyboardEvent, session: Session): readonly Place[] {
+  const isText = isIn(event, "input, [aria-label=Source], [aria-label=Declaration]");
+  // The strip with a question takes the other keys itself.
+  if (isText || session.arranging.hasQuestion) return ["any"];
+  if (session.isCovered) return ["page", "any"];
   if (isIn(event, "[id^=register-]")) return ["register", "map", "page", "any"];
   return ["map", "page", "any"];
 }
 
+/** They only lead to another key, or to the button beside the message. */
+const SILENT = new Set(["Tab", "Shift", "Control", "Meta", "Alt"]);
+
 export function handlerOf(shortcuts: Shortcuts, session: Session) {
   const all: readonly Shortcut[] = Object.values(shortcuts);
   /** The two that close the list of keys themselves. */
-  const own: readonly Shortcut[] = [shortcuts.keys, shortcuts.close];
+  const own: readonly (Shortcut | undefined)[] = [shortcuts.keys, shortcuts.close];
   return (event: KeyboardEvent) => {
+    const isMessageGone = !SILENT.has(event.key) && session.arranging.forget();
+    if (isMessageGone && event.key === "Escape") {
+      event.preventDefault();
+      return;
+    }
     if (event.defaultPrevented || isIn(event, "[role=menu]")) return;
     const name = nameOf(event);
-    if (isIn(event, "input") && /^mod\+(?:shift\+)?[zy]$/u.test(name)) return;
-    const found = placesOf(event, session.isCovered).flatMap((place) =>
+    // A box of the strip can still have the focus while its command is on its way.
+    const isNative =
+      isIn(event, "input:not([data-key])") &&
+      !session.arranging.isBusy &&
+      /^mod\+(?:shift\+)?[zy]$/u.test(name);
+    if (isNative) return;
+    const found = placesOf(event, session).flatMap((place) =>
       all.filter(
         ({ at, keys, when }) => at === place && Object.hasOwn(keys, name) && when?.() !== false,
       ),

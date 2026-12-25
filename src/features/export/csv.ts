@@ -1,5 +1,5 @@
 import type { AddressableInstance, FieldInstance, Instance, RegisterMap } from "@lomzem/rdl";
-import { memberOf, resetSourceOf, softwareOf } from "#features/compile";
+import { memberOf, resetSourceOf, softwareCode } from "#features/compile";
 
 /** A spreadsheet takes this many rows below the row with the names. */
 export const MOST_ROWS = 2 ** 20 - 1;
@@ -40,7 +40,7 @@ function cellsOf(field: FieldInstance) {
   return [
     name,
     msb === lsb ? `${msb}` : `${msb}:${lsb}`,
-    softwareOf(field).code,
+    softwareCode(field),
     memberOf(field, "hw") ?? "rw",
     reset === undefined ? resetSourceOf(field) : hex(reset),
   ].join(",");

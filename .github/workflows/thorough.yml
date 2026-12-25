@@ -21,9 +21,15 @@ jobs:
         # `bun run check:thorough` runs this list too.
         check:
           - check:app
-          - test:files
-          - test:disk
-          - test:commands
+          - test:app:1
+          - test:app:2
+          - test:app:3
+          - test:app:4
+          - test:app:5
+          - test:app:6
+          - test:app:firefox:1
+          - test:app:firefox:2
+          - test:app:firefox:3
           - test:format
           - test:documents
           - test:tabs
@@ -51,6 +57,8 @@ jobs:
           - replay:compile
           - verify:compile
           - verify:settles
+          - verify:edits
+          - verify:commits
     env:
       BROWSER: ${{ !startsWith(matrix.check, 'verify:') && matrix.check != 'replay:compile' && matrix.check != 'test:git' }}
     runs-on: ubuntu-24.04

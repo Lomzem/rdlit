@@ -11,6 +11,7 @@ import {
 } from "#features/documents";
 import { unreadFact, waitingFact, type Fact, type Reason } from "#features/files";
 import { SLOW } from "#lib/slow.ts";
+import { prefer, preference } from "./preferences.ts";
 import { openSession, type Opening, type Session } from "./session.svelte.ts";
 import { forget, remembered } from "./tab.ts";
 
@@ -50,21 +51,41 @@ export class Workbench {
   isRestoring = $state(true);
   proportional = $state(false);
   isDark = $state(false);
+  /** Whether the buttons work. The page has its first paint before that. */
+  isReady = $state(false);
 
   /** The file that is on its way. Only the last one opens. */
   #opening: Fiber.Fiber<void> | undefined;
   /** The files that still end, because a save runs. */
   readonly #ending = new Set<DocumentId>();
 
+  /** Gives the text each value that the user typed. An edit of a large map takes some seconds. */
+  #settle({ editing, files, view }: Session) {
+    return Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const fact = waitingFact("Saving", view.name);
+        return { fact, timer: setTimeout(() => files.tell(fact), SLOW) };
+      }),
+      () => Effect.interruptible(Effect.promise(() => editing.settleDraft())),
+      ({ fact, timer }) =>
+        Effect.sync(() => {
+          clearTimeout(timer);
+          if (files.answer === fact) files.closeAnswer();
+        }),
+    );
+  }
+
   /**
-   * Closes the open file, whose edits stay in the list of files. If the browser cannot store them,
-   * the user decides. Returns whether the page can go on.
+   * Closes the open file, whose edits stay in the list of files. If the text cannot have a value
+   * that the user typed, or the browser cannot store the text, the user decides. Returns whether the
+   * page can go on.
    */
   readonly #leave = Effect.gen({ self: this }, function* () {
     const { session } = this;
     if (!session) return true;
-    const isSafe =
-      !session.view.edited || (yield* Effect.isSuccess(Effect.timeout(session.flush, PATIENCE)));
+    const isSettled = yield* this.#settle(session);
+    const isStored = Effect.isSuccess(Effect.timeout(session.flush, PATIENCE));
+    const isSafe = isSettled && (!session.view.edited || (yield* isStored));
     if (!isSafe && !globalThis.confirm("Discard edits?")) return false;
     const { id } = session.view;
     this.#ending.add(id);
@@ -218,16 +239,27 @@ export class Workbench {
     const theme: Theme = this.isDark ? "light" : "dark";
     this.isDark = !this.isDark;
     const { dataset } = document.documentElement;
-    if (matchMedia("(prefers-color-scheme: dark)").matches === this.isDark) delete dataset.theme;
+    const isSystem = matchMedia("(prefers-color-scheme: dark)").matches === this.isDark;
+    if (isSystem) delete dataset.theme;
     else dataset.theme = theme;
+    prefer("theme", isSystem ? undefined : theme);
   }
 
-  followSystem = () => {
+  toggleFont() {
+    this.proportional = !this.proportional;
+    prefer("font", this.proportional ? "proportional" : undefined);
+  }
+
+  /** Takes up the choices from before a reload, and follows the system where there are none. */
+  attach = () => {
     const system = matchMedia("(prefers-color-scheme: dark)");
     const follow = () => {
-      if (!document.documentElement.dataset.theme) this.isDark = system.matches;
+      const { theme } = document.documentElement.dataset;
+      this.isDark = theme ? theme === "dark" : system.matches;
     };
     follow();
+    this.proportional = preference("font") !== null;
+    this.isReady = true;
     system.addEventListener("change", follow);
     return () => system.removeEventListener("change", follow);
   };

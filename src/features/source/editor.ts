@@ -17,7 +17,7 @@ import {
 } from "@codemirror/view";
 import { changeSetOf, changesOf, type Change, type Editable } from "#features/documents";
 import { lineBreaks } from "./line-breaks.ts";
-import { problemMarks, showProblems, type Problem } from "./marks.ts";
+import { hintMarks, problemMarks, showHints, showProblems, type Problem } from "./marks.ts";
 import { theme } from "./theme.ts";
 
 const NEW_STEP_AFTER = 1_000;
@@ -42,6 +42,8 @@ export interface Editor {
   readonly focus: () => void;
   readonly moveTo: (position: number) => void;
   readonly mark: (problems: readonly Problem[]) => void;
+  /** Underlines what is unusual. */
+  readonly hint: (places: readonly Problem[]) => void;
   readonly destroy: () => void;
 }
 
@@ -92,20 +94,20 @@ function showEdit(view: EditorView, edits: readonly Change[], follows: boolean) 
   const last = edits.at(-1);
   if (!last) return;
   const changes = changeSetOf(edits, view.state.doc.length);
-  const annotations = fromDocument.of(true);
+  // A filter would make a transaction without the annotation, which counts as typing.
+  const own = { changes, annotations: fromDocument.of(true), filter: false };
   if (!follows) {
-    view.dispatch({ changes, annotations });
+    view.dispatch(own);
     return;
   }
   // A new layout is all over the text, so the caret stays at its word and at its place in the view.
   if (isOnlyLayout(changes, view.state.doc)) {
-    view.dispatch({ changes, annotations, effects: holdCaret(view, changes) });
+    view.dispatch({ ...own, effects: holdCaret(view, changes) });
     return;
   }
   const end = Math.min(last.from + last.insert.length, changes.newLength);
   view.dispatch({
-    changes,
-    annotations,
+    ...own,
     selection: EditorSelection.cursor(end),
     scrollIntoView: true,
   });
@@ -117,12 +119,22 @@ function caretOf({ doc, selection }: EditorState): Caret {
   return { position, line: line.number, column: position - line.from + 1 };
 }
 
+/** A document that takes no edits would not know what the user typed. */
+function takenChanges({ document, onrefuse }: EditorOptions) {
+  return EditorState.changeFilter.of((change) => {
+    if (!change.docChanged || change.annotation(fromDocument) === true) return true;
+    if (document.view().access === "write") return true;
+    onrefuse();
+    return false;
+  });
+}
+
 /**
  * An editor for a document. The root is a shadow root, because the policy of the page refuses the
  * style elements that the editor makes in a page.
  */
 export function startEditor(host: HTMLElement, options: EditorOptions): Editor {
-  const { document, position, oncaret, onrefuse } = options;
+  const { document, position, oncaret } = options;
   const root = host.shadowRoot ?? host.attachShadow({ mode: "open" });
   const text = document.text();
   const stepOf = startSteps();
@@ -147,14 +159,6 @@ export function startEditor(host: HTMLElement, options: EditorOptions): Editor {
     });
   }
 
-  /** A document that takes no edits would not know what the user typed. */
-  function takes(change: Transaction) {
-    if (!change.docChanged || change.annotation(fromDocument) === true) return true;
-    if (document.view().access === "write") return true;
-    onrefuse();
-    return false;
-  }
-
   function listen(update: ViewUpdate) {
     const isUser = !update.transactions.some((entry) => entry.annotation(fromDocument));
     if (update.docChanged && isUser) {
@@ -172,10 +176,11 @@ export function startEditor(host: HTMLElement, options: EditorOptions): Editor {
       doc: text,
       selection: { anchor: position },
       extensions: [
-        EditorState.changeFilter.of(takes),
-        lineBreaks(text),
+        takenChanges(options),
+        lineBreaks,
         lineNumbers(),
         highlightActiveLineGutter(),
+        hintMarks,
         problemMarks,
         theme,
         EditorView.lineWrapping,
@@ -215,6 +220,7 @@ export function startEditor(host: HTMLElement, options: EditorOptions): Editor {
       if (!isVisible) scrollTo(target);
     },
     mark: (problems) => view.dispatch({ effects: showProblems.of(problems) }),
+    hint: (places) => view.dispatch({ effects: showHints.of(places) }),
     destroy: () => {
       unsubscribe();
       view.destroy();

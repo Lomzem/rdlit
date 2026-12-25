@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { addressParts, type Sheet } from "#features/compile";
+  import { addressParts, sharedText, type Sheet } from "#features/compile";
   import type { MapState } from "./map.svelte.ts";
-  import { hex, maskOf, otherFact, resetWord } from "./numbers.ts";
+  import { hexOf } from "#lib/hex.ts";
+  import { maskOf, otherFact, resetWord } from "./numbers.ts";
 
   let { map, sheet, node }: { map: MapState; sheet: Sheet; node: number } = $props();
 
@@ -9,17 +10,25 @@
   let listHeight = $state(0);
   let scrolled = $state(0);
 
-  const fields = $derived(sheet.fields(node));
+  const fields = $derived(map.fieldsOf(node));
   const isOpen = $derived(map.openNode === node);
-  const isShortened = $derived(map.openName(node) !== sheet.name(node));
+  const { register } = $derived(map.host.editing);
+  const name = $derived(register?.node === node ? register.name : sheet.name(node));
+  const { notation } = $derived(map.host.editing);
+  const isShortened = $derived(map.openName(node) !== name);
   const selected = $derived(map.host.selected?.field ?? -1);
   const field = $derived(fields[selected]);
   const members = $derived(selected < 0 ? [] : sheet.members(node, selected));
   const width = $derived(sheet.width(node));
   const others = $derived.by(() => {
-    const other = map.otherAddressOf(node);
-    return [...(other === undefined ? [] : [addressParts(other).join("")]), ...sheet.notes(node)];
+    const numbers = map.otherNumbersOf(node, { first: 0, last: sheet.count(node) - 1 });
+    return [...numbers, ...sheet.notes(node)];
   });
+  const hints = $derived(isOpen ? sheet.hintsOf(node) : []);
+  /** How many bits have a field if none is free, or what else the value with the focus changes. */
+  const effect = $derived(
+    map.showsCapacity ? `${width} / ${width} bits` : (sharedText(map.shared) ?? ""),
+  );
   const line = $derived(map.frame.phone ? 24 : 22);
   const page = $derived(Math.max(line, Math.floor(listHeight / line) * line));
   const content = $derived(listHeight && list ? list.scrollHeight : 0);
@@ -33,20 +42,23 @@
 
 <div class="strip" aria-live="polite" aria-atomic="true">
   {#if isOpen}
-    <div class="caption">
+    <div class={["caption", { cued: map.hiddenActions > 1 }]}>
       <span>Reset word <span class="number">{resetWord(fields, width)}</span></span>
       {#if field}
         <span>Mask <span class="number">{maskOf(field, width)}</span></span>
       {/if}
-      {#if sheet.dimensions(node)}
+      {#if sheet.dimensions(node) || effect}
         <span class="array">
-          {sheet.dimensions(node)} <span class="number">+= {hex(sheet.stride(node))}</span>
+          {#if sheet.dimensions(node)}
+            {sheet.dimensions(node)} <span class="number">+= {hexOf(sheet.stride(node))}</span>
+          {/if}
+          <span class="effect">{effect}</span>
         </span>
       {/if}
     </div>
   {:else}
     <div class="caption">
-      <b>{sheet.name(node)}</b>
+      <b>{name}</b>
       <span class="number">{addressParts(map.addressOf(node)).join("")}</span>
     </div>
   {/if}
@@ -58,12 +70,17 @@
       onscroll={() => (scrolled = list?.scrollTop ?? 0)}
     >
       {#if isOpen}
-        {#if isShortened}<span class="item whole">{sheet.name(node)}</span>{/if}
-        {#each others as fact (fact)}
+        {#if isShortened}<span class="item whole">{name}</span>{/if}
+        {#if notation && !notation.isInside}<span class="item">{notation.text}</span>{/if}
+        {#each map.otherValues as { value, name: use }, index (index)}
+          <span class="item"><span class="number">{value}</span>{use}</span>
+        {/each}
+        {#each others as fact, index (index)}
           <span class="item">{otherFact(fact)}</span>
         {/each}
-        {#each members as { name, value } (name)}
-          <span class="item"><span class="number">{hex(value)}</span>{name}</span>
+        {#each hints as fact, index (index)}<span class="item">{fact}</span>{/each}
+        {#each members as { name, value }, index (index)}
+          <span class="item"><span class="number">{hexOf(value)}</span>{name}</span>
         {/each}
       {:else}
         {#each fields as shown, index (index)}
@@ -75,6 +92,9 @@
       {/if}
     </div>
   {/key}
+  {#if map.hiddenActions > 1}
+    <button class="cue" aria-label="Show actions" onclick={() => map.showActions()}>↓</button>
+  {/if}
   {#if hasMore}
     <button class="more" aria-label="More fields" onclick={turn}>{isLast ? "↑" : "↓"}</button>
   {/if}
@@ -111,6 +131,9 @@
   .caption:has(.array) {
     gap: 0;
   }
+  .effect {
+    color: var(--fg);
+  }
   .number {
     color: var(--quiet);
     font-family: var(--font-number);
@@ -142,6 +165,16 @@
     height: auto;
     overflow-wrap: anywhere;
     white-space: normal;
+  }
+  .cue {
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 36px;
+    height: 34px;
+    color: var(--focus);
+    font-size: 18px;
+    text-align: center;
   }
   .more {
     position: absolute;
@@ -180,6 +213,15 @@
       gap: 10px;
       justify-content: space-between;
       padding: 0;
+    }
+    .cued {
+      padding-right: 34px;
+    }
+    .effect {
+      position: absolute;
+      right: 0;
+      bottom: 8px;
+      background: var(--bg);
     }
     .caption b {
       font-size: 14px;

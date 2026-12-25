@@ -1,5 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
-import { chip, dropFile, editor, open, registerIn, start } from "./chip.ts";
+import { expect, type Page } from "@playwright/test";
+import { chip, dropFile, editor, open, registerIn, start, test } from "./chip.ts";
 
 const REGISTER = "reg { field { sw = rw; } value[8]; }";
 
@@ -100,9 +100,12 @@ test("a cut across the start of the open register keeps it open, and undo repair
   for (const key of ["ArrowUp", "Home", "ArrowLeft"]) await page.keyboard.press(`Shift+${key}`);
   await page.keyboard.press("Delete");
   await expect(page.locator(".form")).toBeVisible();
-  await expect(page.locator(".row.open.broken")).toContainText("B");
+  const name = page.getByRole("textbox", { name: "Register name" });
+  await expect(page.locator(".row.open.broken")).toBeVisible();
+  await expect(name).toHaveValue("B");
   await page.keyboard.press("Control+z");
-  await expect(page.locator(".row.open:not(.broken)")).toContainText("B");
+  await expect(page.locator(".row.open:not(.broken)")).toBeVisible();
+  await expect(name).toHaveValue("B");
   await expect(page.locator(".form")).toBeVisible();
 });
 
@@ -120,6 +123,33 @@ test("an array with two dimensions names each element, and the arrows reach its 
   await expect(others).toBeFocused();
   await others.press("Enter");
   await expect(page.getByRole("button", { name: "grid [0][1]", exact: false })).toBeFocused();
+});
+
+test("the element that a click opens has the focus and its bytes in the strip", async ({
+  page,
+}) => {
+  await open(page, `addrmap top { regfile { ${REGISTER} A; } CH[6] += 0x10; };`);
+  for (const [run, name] of [
+    ["CH [1…5]", "CH [1]"],
+    ["CH [2…5]", "CH [2]"],
+    ["CH [0…1]", "CH [1]"],
+  ] as const) {
+    await page.getByRole("button", { name: run }).click();
+    await expect(page.getByRole("button", { name, exact: false }).first()).toBeFocused();
+    await expect(page.locator(".foot").getByText(name)).toBeVisible();
+  }
+});
+
+test("a register that gets the focus from a program after a click is selected", async ({
+  page,
+}) => {
+  await open(page, chip(20));
+  await registerIn(page, "DMA0_CTRL").click();
+  await registerIn(page, "DMA0_CTRL").click();
+  await page.keyboard.press("Escape");
+  await registerIn(page, "DMA0_TIMER").evaluate((register) => register.focus());
+  await page.keyboard.press("ArrowDown");
+  await expect(registerIn(page, "DMA0_COUNT")).toBeFocused();
 });
 
 test("a long declaration of a short register turns its pages", async ({ page }) => {
@@ -207,9 +237,14 @@ test("each element of an array has its own other address", async ({ page }) => {
   const other = (element: number) =>
     page.getByRole("button", { name: `outer [${element}]` }).locator(".other");
   await expect(page.getByRole("button", { name: "outer [0]" })).toBeVisible();
-  await expect(other(0)).toHaveCount(0);
+  await expect(other(0)).toHaveAttribute("title", "systemrdl-compiler += 0x28");
   await expect(other(1)).toHaveAttribute("title", "systemrdl-compiler 0x0000_0128");
   await expect(other(2)).toHaveAttribute("title", "systemrdl-compiler 0x0000_0150");
+  await page.getByRole("button", { name: "outer [1]" }).click();
+  await expect(page.locator(".foot")).toContainText("systemrdl-compiler 0x0000_0128");
+  await expect(page.getByRole("button", { name: "outer [1]" })).toHaveAccessibleName(
+    /systemrdl-compiler 0x0000_0128/u,
+  );
 });
 
 test("the selected register stays in view when the window gets narrow", async ({ page }) => {

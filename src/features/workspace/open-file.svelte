@@ -5,6 +5,7 @@
   import FileMenu from "./file-menu.svelte";
   import { handlerOf, keyNames, shortcutsOf, type Shortcut } from "./keys.ts";
   import KeysScreen from "./keys-screen.svelte";
+  import LeaveGuard from "./leave-guard.svelte";
   import Notice from "./notice.svelte";
   import type { Session } from "./session.svelte.ts";
   import SourcePane from "./source-pane.svelte";
@@ -27,11 +28,9 @@
     return session.open ? "Fields" : "Map";
   });
   /** How many strips cover the end of the page, with the one of the map. */
-  const strips = $derived(session.strips.length || Number(map.showsStrip));
+  const strips = $derived(map.stripCount);
 
-  const shownStrips = $derived(
-    session.files.comparison || tools.formatting ? session.panelStrips : session.strips,
-  );
+  const shownStrips = $derived(session.hasPanel ? session.panelStrips : session.strips);
 
   function titleOf(shortcut: Shortcut) {
     return `${shortcut.label} · ${keyNames(shortcut)[0]}`;
@@ -44,6 +43,7 @@
 </script>
 
 <svelte:window onkeydown={keydown} onfocus={() => session.files.look()} />
+{#if session.hasUnsaved}<LeaveGuard />{/if}
 <svelte:document
   onvisibilitychange={() => {
     session.takeFree();
@@ -74,9 +74,9 @@
     <button
       title={titleOf(shortcuts.undo)}
       aria-label="Undo"
-      disabled={!session.view.canUndo}
+      disabled={!session.canUndo}
       onpointerdown={keepFocus}
-      onclick={() => session.run(() => session.document.undo())}
+      onclick={() => session.run(() => session.undo())}
     >
       <svg viewBox="0 0 24 24"><path d="M9 5 3 11l6 6M4 11h10q7 0 7 8" /></svg>
     </button>

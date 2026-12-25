@@ -1,0 +1,621 @@
+import {
+  sharedText,
+  type Declaration,
+  type Declared,
+  type MapEdit,
+  type Settle,
+  type Sheet,
+} from "#features/compile";
+import { addressText, parseNumber, pathOf, type Editing } from "#features/edit";
+import {
+  destinationsOf,
+  distanceText,
+  freeAddress,
+  freeBit,
+  parseRegister,
+  planDeletion,
+  planMove,
+  type Plan,
+} from "./plan.ts";
+
+/** What the commands need from the file and the map around them. */
+export interface ArrangeHost {
+  readonly sheet: () => Sheet | undefined;
+  readonly selected: () => Declaration | undefined;
+  /** The registers that the user chose, in the order of the text. */
+  readonly chosen: () => readonly number[];
+  readonly choose: (nodes: readonly number[]) => void;
+  /** The address of a register with the open elements around it. */
+  readonly addressOf: (node: number) => bigint;
+  readonly declared: (declaration: Declaration) => Declared | undefined;
+  readonly change: (edits: readonly MapEdit[], settle: Settle) => () => boolean;
+  /** Selects a register without a move of the map. */
+  readonly select: (node: number) => void;
+  /** Brings a register into view and gives it the focus. */
+  readonly show: (node: number) => Promise<void>;
+  /** Opens a register at a field, or at its bar for -1. */
+  readonly open: (node: number, field: number) => Promise<void>;
+  /** The registers between two others in the order of the map. */
+  readonly between: (one: number, other: number) => readonly number[];
+  /** Gives the focus to the search, which finds folders then. */
+  readonly askFolder: () => void;
+  readonly editing: Editing;
+}
+
+/** What the lower strip asks. Without one of these it shows the chosen registers, if there are any. */
+export type Prompt =
+  | {
+      readonly kind: "add";
+      readonly after: number;
+      readonly name: string;
+      readonly address: string;
+    }
+  | { readonly kind: "move"; readonly address: string }
+  | { readonly kind: "folder"; readonly query: string }
+  | { readonly kind: "delete" }
+  | {
+      readonly kind: "drag";
+      readonly from: string;
+      readonly isFolder: boolean;
+      readonly to?: string;
+    }
+  /** A result or a refusal. The next key or click removes it. */
+  | {
+      readonly kind: "said";
+      readonly text: string;
+      readonly isWrong: boolean;
+      readonly canUndo: boolean;
+    };
+
+function plural(count: number, thing = "register") {
+  return `${count} ${thing}${count === 1 ? "" : "s"}`;
+}
+
+function isInside(folder: string, around: string) {
+  return folder === around || folder.startsWith(`${around} / `);
+}
+
+/** The commands that add, move and delete registers and fields, and what they ask. */
+export class Arranging {
+  readonly #host: ArrangeHost;
+  #prompt = $state.raw<Prompt>();
+  /** What the library has against the last try, until the next one. */
+  #refusal = $state<string>();
+  /** Takes the last command back while the text does not have it. */
+  #drop = $state.raw<() => boolean>();
+  /** Whether the user chose the registers, so that they stay chosen after Cancel. */
+  #isPicked = false;
+  /** Where a range starts. */
+  #anchor = -1;
+
+  constructor(host: ArrangeHost) {
+    this.#host = host;
+  }
+
+  readonly prompt = $derived(this.#prompt);
+  /** A command is on its way to the text, so a second Enter does nothing. */
+  readonly isBusy = $derived(this.#drop !== undefined);
+  /** Whether the strip has a question. It takes the keys of the map until it goes. */
+  readonly hasQuestion = $derived.by(
+    () => this.push !== undefined || (this.#prompt !== undefined && this.#prompt.kind !== "said"),
+  );
+  /** Whether the strip waits for an answer, or for a command to the chosen registers. */
+  readonly isAsking = $derived.by(() => this.chosen.length > 0 || this.hasQuestion);
+  readonly chosen = $derived.by(() => this.#host.chosen());
+
+  /** The chosen register with the lowest address, which the others follow. */
+  readonly first = $derived.by(() => {
+    const sheet = this.#host.sheet();
+    if (!sheet) return -1;
+    return this.chosen.reduce(
+      (low, node) => (low < 0 || sheet.address(node) < sheet.address(low) ? node : low),
+      -1,
+    );
+  });
+
+  readonly #plan = $derived.by((): Plan | string | undefined => {
+    const sheet = this.#host.sheet();
+    if (!sheet || this.#prompt?.kind !== "move" || this.first < 0) return undefined;
+    const parsed = parseNumber(this.#prompt.address, "hex");
+    if ("error" in parsed) return parsed.error;
+    return planMove(sheet, this.chosen, parsed.value - this.#host.addressOf(this.first));
+  });
+  readonly #newRegister = $derived.by(() => {
+    const sheet = this.#host.sheet();
+    if (!sheet || this.#prompt?.kind !== "add") return undefined;
+    const { after, name, address } = this.#prompt;
+    return parseRegister(sheet, after, { name, address, shift: this.#shiftOf(after) });
+  });
+
+  /** The registers that leave their place for a move, with the text of the button. */
+  readonly pushText = $derived.by(() => {
+    const plan = this.#plan;
+    return typeof plan === "object" ? this.#pushText(plan) : undefined;
+  });
+  /** What is wrong with the question in the strip. */
+  readonly error = $derived.by(() => {
+    if (this.#refusal !== undefined) return this.#refusal;
+    return typeof this.#plan === "string" ? this.#plan : undefined;
+  });
+  readonly owner = $derived.by(() => {
+    const plan = this.#plan;
+    const sheet = this.#host.sheet();
+    if (typeof plan !== "object" || !plan.pushed || !sheet) return undefined;
+    return `In use by ${sheet.name(plan.pushed.node)}`;
+  });
+  /** The box with the error of a new register. It shows only after a try. */
+  #isTried = $state(false);
+  readonly wrong = $derived.by(() => {
+    const register = this.#newRegister;
+    return this.#isTried && register && "wrong" in register ? register : undefined;
+  });
+
+  /** What else a command changes, because the text of a chosen register makes several of them. */
+  readonly shared = $derived.by(() => {
+    const sheet = this.#host.sheet();
+    const all = this.chosen.map((node) => sheet?.sharedBy({ node, field: -1 }, "name"));
+    return sharedText(all.find((one) => (one?.uses.length ?? 0) > 1));
+  });
+
+  readonly #deletion = $derived.by(() => {
+    const sheet = this.#host.sheet();
+    return sheet && this.#prompt?.kind === "delete" ? planDeletion(sheet, this.chosen) : undefined;
+  });
+  /** What a deletion takes with the chosen registers. */
+  readonly losses = $derived.by((): readonly string[] => {
+    const sheet = this.#host.sheet();
+    const deletion = this.#deletion;
+    if (!sheet || !deletion || "last" in deletion) return [];
+    const { containers, assignments } = deletion;
+    const all = containers.map((node) => sheet.name(node));
+    const names = containers.map((node, index) => {
+      const name = all[index] ?? "";
+      const isAlone = all.indexOf(name) === all.lastIndexOf(name);
+      return `${sheet.kind(node)} ${isAlone ? name : sheet.path(node)}`;
+    });
+    return assignments > 0 ? [...names, plural(assignments, "assignment")] : names;
+  });
+
+  /** What an address in the open register would push, if it is in use. */
+  readonly push = $derived.by(() => {
+    const { editing, sheet, selected, addressOf } = this.#host;
+    const node = selected()?.node ?? -1;
+    const map = sheet();
+    if (!map || node < 0 || editing.takenAddress === undefined) return undefined;
+    const plan = planMove(map, [node], editing.takenAddress - addressOf(node));
+    if (typeof plan === "string" || !plan.pushed) return undefined;
+    return {
+      name: map.name(plan.pushed.node),
+      ...this.#placesOf(plan.pushed),
+      text: this.#pushText(plan),
+      plan,
+    };
+  });
+
+  /** Whether the strip has something to show. */
+  readonly isActive = $derived(
+    this.#prompt !== undefined || this.chosen.length > 0 || this.push !== undefined,
+  );
+
+  readonly #isMoving = $derived(this.#prompt?.kind === "folder");
+  readonly #folders = $derived.by(() => {
+    const sheet = this.#host.sheet();
+    return sheet && this.#isMoving ? destinationsOf(sheet, this.chosen) : [];
+  });
+  readonly #typed = $derived.by(() => {
+    const query = this.#prompt?.kind === "folder" ? this.#prompt.query.trim() : "";
+    return { query, path: pathOf(query).join(" / ") };
+  });
+  /** The folders that match what the user typed. The one with exactly that path comes first. */
+  readonly destinations = $derived.by(() => {
+    const { query, path: typed } = this.#typed;
+    const words = query
+      .toLowerCase()
+      .split(/[\s/]+/u)
+      .filter(Boolean);
+    const found = this.#folders.filter(({ path }) =>
+      words.every((word) => path.toLowerCase().includes(word)),
+    );
+    // A folder can have a slash in its name.
+    const isExact = ({ path }: { path: string }) => path === typed || path === query;
+    const exact = found.filter(isExact);
+    return exact.length === 0 ? found : [...exact, ...found.filter((one) => !isExact(one))];
+  });
+
+  /** The typed path if no folder has it yet, so that the user can make one. */
+  readonly newFolder = $derived.by(() => {
+    const { query, path } = this.#typed;
+    const sheet = this.#host.sheet();
+    const all = [
+      ...this.#folders.map((folder) => folder.path),
+      ...this.chosen.map((node) => sheet?.folder(node)),
+    ];
+    return path === "" || all.includes(path) || all.includes(query) ? undefined : path;
+  });
+  /** The folder that Enter in the search takes. The list marks it. */
+  readonly destination = $derived.by(() => {
+    if (this.#typed.path === "") return undefined;
+    return this.destinations[0]?.path ?? this.newFolder;
+  });
+
+  readonly isFull = $derived.by(() => {
+    const node = this.#host.selected()?.node ?? -1;
+    const sheet = this.#host.sheet();
+    return sheet !== undefined && node >= 0 && freeBit(sheet, node) === undefined;
+  });
+
+  /** The old and the new address of a pushed register, without the digits that they share. */
+  #placesOf({ node, from, to }: NonNullable<Plan["pushed"]>) {
+    const shift = this.#shiftOf(node);
+    return { from: addressText(from + shift).slice(-4), to: addressText(to + shift).slice(-4) };
+  }
+
+  #pushText({ count, distance, pushed }: Plan) {
+    if (!pushed) return undefined;
+    if (distance !== undefined) return `Push ${count}\u3000${distanceText(distance)}`;
+    const { from, to } = this.#placesOf(pushed);
+    return `Push ${count}\u3000${from} → ${to}`;
+  }
+
+  // The chosen registers
+
+  pick(node: number) {
+    this.#isPicked = true;
+    this.#anchor = node;
+    this.#prompt = undefined;
+    this.#host.choose([node]);
+  }
+
+  toggle(node: number) {
+    const { chosen } = this;
+    if (chosen.length === 0) this.pick(node);
+    else {
+      this.#anchor = node;
+      this.#prompt = undefined;
+      this.#isPicked = true;
+      this.#host.choose(
+        chosen.includes(node) ? chosen.filter((one) => one !== node) : [...chosen, node],
+      );
+    }
+  }
+
+  /** A range starts at the selected register, unless there is one already. */
+  startRange() {
+    if (this.chosen.length > 0 && this.#anchor >= 0) return;
+    const node = this.#host.selected()?.node;
+    this.#anchor = node ?? -1;
+    if (node !== undefined) this.#host.choose([node]);
+  }
+
+  /** Chooses the registers from the first one of the range to this one. */
+  extendTo(node: number) {
+    this.startRange();
+    if (this.#anchor < 0) this.#anchor = node;
+    this.#isPicked = true;
+    this.#prompt = undefined;
+    this.#host.choose(this.#host.between(this.#anchor, node));
+  }
+
+  /** A command without a choice is for the selected register. */
+  #chooseSelected() {
+    if (this.chosen.length > 0) return true;
+    const node = this.#host.selected()?.node;
+    if (node === undefined) return false;
+    this.#isPicked = false;
+    this.#host.choose([node]);
+    return true;
+  }
+
+  // The questions
+
+  #ask(prompt: Prompt | undefined) {
+    this.#refusal = undefined;
+    this.#isTried = false;
+    this.#prompt = prompt;
+  }
+
+  askAddress() {
+    if (!this.#host.editing.commit() || !this.#chooseSelected()) return;
+    this.#ask({ kind: "move", address: addressText(this.#host.addressOf(this.first)) });
+  }
+
+  askFolder() {
+    if (!this.#host.editing.commit() || !this.#chooseSelected()) return;
+    this.#ask({ kind: "folder", query: "" });
+    this.#host.askFolder();
+  }
+
+  askDelete() {
+    if (!this.#host.editing.commit() || !this.#chooseSelected()) return;
+    this.#ask({ kind: "delete" });
+    const deletion = this.#deletion;
+    if (!deletion || !("last" in deletion)) return;
+    const { last = "" } = deletion;
+    this.#leave();
+    this.say(last ? `Last register · ${last}` : "Last register", { isWrong: true });
+  }
+
+  /** Asks for a register after another one, or after the selected one. */
+  askRegister(after = this.#host.selected()?.node ?? -1) {
+    const sheet = this.#host.sheet();
+    if (!sheet || !this.#host.editing.commit()) return;
+    this.#host.choose([]);
+    const place = after < 0 ? (sheet.membersOf(-1).at(-1) ?? -1) : after;
+    const names = new Set(sheet.membersOf(sheet.parent(place)).map((node) => sheet.name(node)));
+    let number = sheet.registers;
+    while (names.has(`REG_${number}`)) number += 1;
+    const address = freeAddress(sheet, place) + this.#shiftOf(place);
+    this.#ask({ kind: "add", after: place, name: `REG_${number}`, address: addressText(address) });
+  }
+
+  /** What the open elements around a register add to its address. */
+  #shiftOf(node: number) {
+    return node < 0 ? 0n : this.#host.addressOf(node) - (this.#host.sheet()?.address(node) ?? 0n);
+  }
+
+  /** A new value for one of the boxes of the question. */
+  answer(value: { readonly name?: string; readonly address?: string; readonly query?: string }) {
+    if (this.#prompt) this.#ask({ ...this.#prompt, ...value });
+  }
+
+  say(text: string, { isWrong = false, canUndo = false } = {}) {
+    this.#ask({ kind: "said", text, isWrong, canUndo });
+  }
+
+  /** A message goes with the next thing that the user does. Gives `true` if there was one. */
+  forget() {
+    const isThere = this.#prompt?.kind === "said";
+    if (isThere) this.#ask(undefined);
+    return isThere;
+  }
+
+  /**
+   * Takes back a command that the text does not have yet. Else it leaves the question, and then the
+   * choice. Gives `false` if there is none of them.
+   */
+  cancel() {
+    if (this.#drop?.()) return true;
+    const { isActive } = this;
+    this.#leave();
+    return isActive;
+  }
+
+  #leave() {
+    const isAsking = this.#prompt !== undefined && this.#prompt.kind !== "said";
+    if (!isAsking || !this.#isPicked) this.#host.choose([]);
+    this.#ask(undefined);
+  }
+
+  /** The command selected another register, but the choice is still there. A draft keeps its box. */
+  #return() {
+    const first = this.#host.editing.box === undefined ? this.first : -1;
+    if (first >= 0) this.#host.select(first);
+    this.#leave();
+    if (first >= 0) void this.#host.show(first);
+  }
+
+  // The edits
+
+  #send(edits: readonly (MapEdit | undefined)[], done: () => Promise<void>) {
+    const placed = edits.filter((edit) => edit !== undefined);
+    if (this.isBusy || placed.length === 0) return;
+    if (placed.length < edits.length) {
+      this.say("Source changed", { isWrong: true });
+      return;
+    }
+    this.#refusal = undefined;
+    this.#drop = this.#host.change(placed, (ending) => {
+      this.#drop = undefined;
+      if (ending.how === "refused") this.#refuse(ending.reason);
+      else if (ending.how === "dropped") this.#return();
+      else {
+        this.#host.choose([]);
+        this.#ask(undefined);
+        void done();
+      }
+    });
+  }
+
+  /** A question with a value stays, so that the user can give another one. */
+  #refuse(reason: string) {
+    const kind = this.#prompt?.kind;
+    if (kind === "move" || kind === "add") this.#refusal = reason;
+    else this.say(reason, { isWrong: true });
+  }
+
+  #sendPlan({ offsets, count }: Plan, nodes: readonly number[], address: bigint) {
+    const edits = [...offsets].map(([node, offset]): MapEdit | undefined => {
+      const at = this.#host.declared({ node, field: -1 });
+      return at && { kind: "offset", at, offset };
+    });
+    const label = `Move ${nodes.length} → ${addressText(address)}${count > 0 ? ` · Push ${count}` : ""}`;
+    this.#sendAndShow(edits, label);
+  }
+
+  /** The selection follows its register through the edit. */
+  #sendAndShow(edits: readonly (MapEdit | undefined)[], label: string) {
+    this.#send(edits, async () => {
+      const node = this.#host.selected()?.node;
+      if (node !== undefined) await this.#host.show(node);
+      this.say(label, { canUndo: true });
+    });
+  }
+
+  move() {
+    const plan = this.#plan;
+    if (typeof plan !== "object" || this.#prompt?.kind !== "move") return;
+    const parsed = parseNumber(this.#prompt.address, "hex");
+    if ("error" in parsed) return;
+    this.#host.select(this.first);
+    this.#sendPlan(plan, this.chosen, parsed.value);
+  }
+
+  /** Moves the open register to the address in its box, and the ones there out of the way. */
+  pushAway() {
+    const { editing, selected } = this.#host;
+    const node = selected()?.node;
+    const { push } = this;
+    const address = editing.takenAddress;
+    if (!push || node === undefined || address === undefined) return;
+    editing.cancel();
+    this.#sendPlan(push.plan, [node], address);
+  }
+
+  /** The user left the address in the box, so it goes back. */
+  leavePush() {
+    if (!this.isBusy) this.#host.editing.cancel();
+  }
+
+  delete() {
+    const { chosen, first } = this;
+    const deletion = this.#deletion;
+    const sheet = this.#host.sheet();
+    if (!sheet || !deletion || "last" in deletion || this.isBusy) return;
+    const last = chosen.at(-1) ?? first;
+    const [next, previous] = [last + 1, chosen[0] ?? first];
+    const isFree = (node: number) => sheet.isRegister(node) && !chosen.includes(node);
+    let neighbour = next;
+    while (neighbour < sheet.size && !isFree(neighbour)) neighbour += 1;
+    if (neighbour >= sheet.size) {
+      neighbour = previous - 1;
+      while (neighbour >= 0 && !isFree(neighbour)) neighbour -= 1;
+    }
+    if (neighbour >= 0) this.#host.select(neighbour);
+    const edits = deletion.nodes.map((node): MapEdit | undefined => {
+      const at = this.#host.declared({ node, field: -1 });
+      return at && { kind: "delete", at };
+    });
+    this.#sendAndShow(edits, [`Delete ${plural(chosen.length)}`, ...this.losses].join(" · "));
+  }
+
+  moveTo(folder: string) {
+    const { chosen, first } = this;
+    const sheet = this.#host.sheet();
+    if (!sheet || first < 0) return;
+    const path = folder.split(" / ").filter(Boolean);
+    const prompt = this.#prompt;
+    const name =
+      prompt?.kind === "drag" && prompt.isFolder ? `Merge ${prompt.from}` : `Move ${chosen.length}`;
+    this.#host.select(first);
+    const edits = chosen
+      .filter((node) => sheet.folder(node) !== folder)
+      .map((node): MapEdit | undefined => {
+        const at = this.#host.declared({ node, field: -1 });
+        return at && { kind: "folder", at, path };
+      });
+    this.#sendAndShow(edits, `${name} → ${folder}`);
+  }
+
+  addRegister() {
+    const sheet = this.#host.sheet();
+    const register = this.#newRegister;
+    if (!sheet || this.#prompt?.kind !== "add" || !register) return;
+    this.#isTried = true;
+    if ("wrong" in register) return;
+    const { after } = this.#prompt;
+    const { name } = register;
+    const address = register.address - this.#shiftOf(after);
+    const at = after < 0 ? undefined : this.#host.declared({ node: after, field: -1 });
+    const parent = after < 0 ? -1 : sheet.parent(after);
+    const offset = address - sheet.address(parent);
+    const edit: MapEdit = { kind: "addRegister", at, name, offset };
+    this.#send([after >= 0 && !at ? undefined : edit], async () => {
+      const changed = this.#host.sheet();
+      const added = changed?.atAddress(address).find((node) => changed.name(node) === name);
+      if (added !== undefined) await this.#host.open(added, -1);
+    });
+  }
+
+  // The fields
+
+  addField() {
+    const { sheet, selected, declared, editing } = this.#host;
+    const map = sheet();
+    const node = selected()?.node;
+    if (!map || node === undefined || !editing.commit()) return;
+    const free = freeBit(map, node);
+    const at = declared({ node, field: -1 });
+    if (free === undefined || !at) return;
+    const { msb: bit } = map.numbered(node, { msb: free, lsb: free });
+    const names = new Set(map.fields(node).map(({ name }) => name));
+    let name = `FIELD_${bit}`;
+    while (names.has(name)) name += "_";
+    this.#send([{ kind: "addField", at, name, bit }], () => this.#openField(name));
+  }
+
+  #openField(name: string) {
+    const node = this.#host.selected()?.node ?? -1;
+    const field =
+      this.#host
+        .sheet()
+        ?.fields(node)
+        .findIndex((one) => one.name === name) ?? -1;
+    return this.#host.open(node, field);
+  }
+
+  removeField(field: number) {
+    const { sheet, selected, declared } = this.#host;
+    const map = sheet();
+    const node = selected()?.node;
+    if (!map || node === undefined) return;
+    if (map.fieldCount(node) === 1) {
+      this.say(`Last field · ${map.name(node)}`, { isWrong: true });
+      return;
+    }
+    const { name } = map.field(node, field);
+    const at = declared({ node, field });
+    const assignments = map.assignmentsTo([{ node, field }]);
+    const lost = assignments > 0 ? ` · ${plural(assignments, "assignment")}` : "";
+    this.#send([at && { kind: "delete", at }], async () => {
+      const last = (this.#host.sheet()?.fieldCount(node) ?? 1) - 1;
+      await this.#host.open(node, Math.min(field, last));
+      this.say(`Removed ${name}${lost}`, { canUndo: true });
+    });
+  }
+
+  // Drag and drop
+
+  dragRegister(node: number) {
+    const sheet = this.#host.sheet();
+    if (!sheet) return;
+    if (!this.chosen.includes(node)) this.#host.choose([node]);
+    this.#isPicked = false;
+    this.#ask({ kind: "drag", from: sheet.name(node), isFolder: false });
+  }
+
+  dragFolder(folder: string) {
+    const sheet = this.#host.sheet();
+    if (!sheet) return;
+    const nodes = Array.from({ length: sheet.size }, (_, node) => node);
+    this.#host.choose(
+      nodes.filter((node) => sheet.isRegister(node) && sheet.folder(node) === folder),
+    );
+    this.#isPicked = false;
+    this.#ask({ kind: "drag", from: folder, isFolder: true });
+  }
+
+  /** Gives `false` if the folder cannot take what the user drags. */
+  dragOver(folder: string) {
+    if (this.#prompt?.kind !== "drag") return false;
+    this.#prompt = { ...this.#prompt, to: folder };
+    return !this.isBadTarget;
+  }
+
+  readonly isBadTarget = $derived.by(() => {
+    const prompt = this.#prompt;
+    if (prompt?.kind !== "drag" || prompt.to === undefined) return true;
+    return prompt.isFolder && isInside(prompt.to, prompt.from);
+  });
+
+  drop() {
+    if (this.#prompt?.kind !== "drag" || this.#prompt.to === undefined || this.isBadTarget) return;
+    const sheet = this.#host.sheet();
+    const { to } = this.#prompt;
+    if (this.chosen.every((node) => sheet?.folder(node) === to)) this.cancel();
+    else this.moveTo(to);
+  }
+
+  endDrag() {
+    if (this.#prompt?.kind === "drag" && !this.isBusy) this.cancel();
+  }
+}

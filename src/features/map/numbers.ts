@@ -1,8 +1,5 @@
 import type { Field } from "#features/compile";
-
-export function hex(value: bigint, digits = 0) {
-  return `0x${value.toString(16).toUpperCase().padStart(digits, "0")}`;
-}
+import { hexOf } from "#lib/hex.ts";
 
 /** `[1][2]` for element 5 of `[2][3]`. The last index changes first. */
 export function elementOf(dimensions: string, element: number) {
@@ -24,7 +21,14 @@ export function otherFact(fact: string) {
 const UNSET = "—";
 
 export function resetOf({ reset, resetSource }: Pick<Field, "reset" | "resetSource">) {
-  return reset === undefined ? resetSource || UNSET : hex(reset);
+  return reset === undefined ? resetSource || UNSET : hexOf(reset);
+}
+
+/** A value of a field as its box shows it. */
+export function valueText(field: Field, property: string) {
+  if (property === "reset") return resetOf(field);
+  if (property === "bits") return field.bits;
+  return property === "sw" ? field.software : field.hardware;
 }
 
 function maskValue({ msb, lsb }: Pick<Field, "msb" | "lsb">) {
@@ -32,15 +36,16 @@ function maskValue({ msb, lsb }: Pick<Field, "msb" | "lsb">) {
 }
 
 export function maskOf(field: Pick<Field, "msb" | "lsb">, width: number) {
-  return hex(maskValue(field), width / 4);
+  return hexOf(maskValue(field), width / 4);
+}
+
+/** The register after a reset. A field without a reset counts as zero. */
+export function resetValue(fields: readonly Field[]) {
+  return fields.reduce((word, { reset, lsb }) => word | ((reset ?? 0n) << BigInt(lsb)), 0n);
 }
 
 /** The register after a reset, if every field has a reset. */
 export function resetWord(fields: readonly Field[], width: number) {
-  let word = 0n;
-  for (const { reset, lsb } of fields) {
-    if (reset === undefined) return UNSET;
-    word |= reset << BigInt(lsb);
-  }
-  return hex(word, width / 4);
+  const isKnown = fields.every(({ reset }) => reset !== undefined);
+  return isKnown ? hexOf(resetValue(fields), width / 4) : UNSET;
 }
