@@ -1,6 +1,6 @@
 import { Data, Deferred, Effect } from "effect";
 import type { Change } from "#features/documents";
-import type { MapEdit } from "./edits.ts";
+import type { MapEdit, Revert } from "./edits.ts";
 import { moved } from "./drift.ts";
 
 /** How the edits left the queue. Only `done` changed the text. A refusal has a short reason. */
@@ -14,11 +14,11 @@ export type Settle = (ending: Ending) => void;
 export class EditRefused extends Data.TaggedError("EditRefused")<{ readonly reason: string }> {}
 
 export interface Pending {
-  readonly edits: readonly MapEdit[];
+  readonly edits: readonly (MapEdit | Revert)[];
   readonly settle: Settle;
 }
 
-function follow(edit: MapEdit, changes: readonly Change[]): MapEdit | undefined {
+function follow<Edit extends MapEdit | Revert>(edit: Edit, changes: readonly Change[]) {
   if (!edit.at) return edit;
   const own = moved(edit.at.own, changes);
   const type = moved(edit.at.type, changes);

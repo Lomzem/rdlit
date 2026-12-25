@@ -21,6 +21,7 @@ import {
   type View,
 } from "#features/documents";
 import { Arranging } from "#features/arrange";
+import { Changes } from "#features/changes";
 import { Editing } from "#features/edit";
 import { FileWork, keepThumbnail, type Owner } from "#features/files";
 import { barsOf, MapState, thumbnailOf, type MapHost, type Place } from "#features/map";
@@ -84,6 +85,7 @@ export class Session implements MapHost {
   readonly #preview: Preview;
   readonly editing: Editing;
   readonly arranging: Arranging;
+  readonly changes: Changes;
 
   view: View;
   #compiled = $state.raw(UNREAD);
@@ -97,6 +99,7 @@ export class Session implements MapHost {
   #editor: Editor | undefined;
   #beforeSource: Before | undefined;
   #beforeSearch: Before | undefined;
+  #beforeChanges: Before | undefined;
   #pause: ReturnType<typeof setTimeout> | undefined;
   #isPaused = true;
 
@@ -116,6 +119,7 @@ export class Session implements MapHost {
       files: this.files,
       download: document.download,
       registerInText: () => this.#registerInText(),
+      showMap: () => this.changes.close(),
     });
     this.flush = document.flush;
     this.view = $state.raw(document.view());
@@ -167,9 +171,28 @@ export class Session implements MapHost {
       askFolder: () => this.#askFolder(),
       editing: this.editing,
     });
+    this.changes = new Changes({
+      name: () => this.view.name,
+      saved: document.base,
+      file: document.handle,
+      compareWith: (bases) => this.#compiler.compareWith(bases),
+      reviewed: () => this.#compiled.reviewed,
+      canRevert: () => this.canEdit && this.#compiled.issues.length === 0,
+      revert: ({ declaration, edit }, settle) => {
+        const at = this.#compiler.declared(declaration);
+        if (at) this.#compiler.change([{ ...edit, at }], settle);
+        return at !== undefined;
+      },
+      openRegister: (node) => void this.#openChanged(node),
+      leave: () => (this.#beforeChanges = this.#before()),
+      comeBack: () => void this.#leaveChanges(),
+      scope: this.#scope,
+    });
+    this.changes.follow();
     this.document.subscribe(({ view, changes }) => {
       if (view.id !== this.view.id) remember(view.id);
       this.view = view;
+      this.changes.follow();
       this.takeFree();
       if (changes.length === 0) return;
       this.#update();
@@ -199,6 +222,7 @@ export class Session implements MapHost {
     const isNew = compiled.sheet !== this.#compiled.sheet;
     this.#compiled = compiled;
     if (isNew) this.#renew();
+    this.changes.choice.update();
     this.#showsIssues = compiled.issues.length > 0 && (this.#showsIssues || this.#isPaused);
     if (isNew && this.#editor) this.#followCaret();
     else this.#update();
@@ -280,6 +304,7 @@ export class Session implements MapHost {
   readonly hasUnsaved = $derived.by(() => this.hasPending || this.editing.hasTyped);
   readonly canUndo = $derived.by(() => this.hasPending || this.view.canUndo);
   readonly sheet = $derived(this.#compiled.sheet);
+  readonly comparison = $derived.by(() => this.changes.comparison);
   readonly source = $derived.by(() => {
     if (!this.#showsSource || this.files.comparison) return "closed";
     return this.map.width >= SOURCE_BESIDE_MAP ? "beside" : "below";
@@ -329,11 +354,11 @@ export class Session implements MapHost {
   /**
    * What the strips tell, from the bottom up. A third one would leave no room for the map, so an
    * error of the text waits until the user closes the answer. A command of the map has a strip too,
-   * and then only the newest fact stays.
+   * as the changes can have, and then only the newest fact stays.
    */
   readonly strips = $derived.by((): readonly Strip[] => {
     const { fact, answer } = this.files;
-    const isAsked = this.arranging.isActive;
+    const isAsked = this.arranging.isActive || this.changes.hasStrip;
     const showsProblem = this.isBroken && !isAsked && !(fact && answer);
     return [
       ...(fact && !(isAsked && answer) ? (["file"] as const) : []),
@@ -397,6 +422,11 @@ export class Session implements MapHost {
     if (!this.editing.cancel() && !this.#compiler.dropLast()) this.document.undo();
   }
 
+  /** A draft has no later step, and a step of the text would change what is behind it. */
+  redo() {
+    if (!this.editing.hasDraft) this.document.redo();
+  }
+
   select(declaration: Declaration, open: boolean) {
     if (declaration.node !== this.selected?.node) this.#leaveRegister();
     this.#cursor.select(declaration);
@@ -454,10 +484,57 @@ export class Session implements MapHost {
     else if (focus === "map") await this.map.focusSelected();
   }
 
+  async #leaveChanges() {
+    const before = this.#beforeChanges;
+    this.#beforeChanges = undefined;
+    if (before) await this.#restore(before);
+  }
+
+  async #openChanged(node: number) {
+    this.#beforeChanges = undefined;
+    await tick();
+    await this.map.goTo({ node, field: -1 });
+  }
+
+  /** Another view takes the place of the changes. Gives the place where the user was before them. */
+  #hideChanges() {
+    if (!this.changes.isOpen) return undefined;
+    const before = this.#beforeChanges;
+    this.#beforeChanges = undefined;
+    this.changes.hide();
+    return before;
+  }
+
+  #makeRoomForChanges() {
+    if (this.changes.isOpen) return;
+    this.tools.endFormat();
+    this.editing.leave();
+    this.arranging.forget();
+    this.map.query = "";
+    this.#showsSource = false;
+  }
+
+  toggleChanges() {
+    // The version on disk stands on the changes.
+    if (this.files.comparison) {
+      this.files.closeComparison();
+      if (this.changes.isOpen) return;
+    }
+    this.#makeRoomForChanges();
+    this.changes.toggle();
+  }
+
+  compareWith() {
+    if (this.files.comparison) this.files.closeComparison();
+    this.#makeRoomForChanges();
+    this.changes.open("versions");
+  }
+
   /** The strip with the question has its place below the map. */
   async askRegister() {
     this.tools.endFormat();
     this.files.closeComparison();
+    this.changes.close();
     await this.hideSource();
     this.arranging.askRegister();
   }
@@ -466,9 +543,10 @@ export class Session implements MapHost {
   async showSource() {
     this.files.closeComparison();
     if (this.#showsSource) return;
-    this.#beforeSource = this.#before();
+    const changed = this.changes.isOpen ? this.changes.node : -1;
+    this.#beforeSource = this.#hideChanges() ?? this.#before();
     this.#cursor.keep();
-    const { target } = this.map;
+    const target = changed >= 0 ? changed : this.map.target;
     const node = target >= 0 ? target : (this.selected?.node ?? this.map.firstVisibleNode);
     if (node !== undefined && node !== this.selected?.node) {
       this.#cursor.select({ node, field: -1 });
@@ -494,7 +572,7 @@ export class Session implements MapHost {
   }
 
   beginSearch() {
-    if (!this.map.searching) this.#beforeSearch = this.#before();
+    if (!this.map.searching) this.#beforeSearch = this.#hideChanges() ?? this.#before();
   }
 
   async endSearch() {
@@ -527,7 +605,10 @@ export class Session implements MapHost {
   goBack() {
     if (this.tools.close()) return undefined;
     if (this.files.comparison) return this.files.closeComparison();
-    if (this.arranging.isAsking || this.arranging.isBusy) return this.map.cancelCommand();
+    if (this.arranging.isBusy) return this.map.cancelCommand();
+    // They cover the map, and what it asks comes back after them.
+    if (this.changes.isOpen) return this.changes.escape();
+    if (this.arranging.isAsking) return this.map.cancelCommand();
     if (this.source !== "closed") return this.hideSource();
     return this.open ? this.map.close() : this.files.dismiss();
   }

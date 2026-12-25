@@ -15,6 +15,7 @@
   const { register } = $derived(map.host.editing);
   const name = $derived(register?.node === node ? register.name : sheet.name(node));
   const { notation } = $derived(map.host.editing);
+  const change = $derived(map.marks?.of(node));
   const isShortened = $derived(map.openName(node) !== name);
   const selected = $derived(map.host.selected?.field ?? -1);
   const field = $derived(fields[selected]);
@@ -60,6 +61,9 @@
     <div class="caption">
       <b>{name}</b>
       <span class="number">{addressParts(map.addressOf(node)).join("")}</span>
+      {#if change}
+        <span class={["change", change.severity]}>{change.sign} {change.text}</span>
+      {/if}
     </div>
   {/if}
   {#key node}
@@ -131,8 +135,23 @@
   .caption:has(.array) {
     gap: 0;
   }
+  .caption:has(.change) {
+    gap: 3px;
+  }
+  .caption:has(.change) > span {
+    height: 15px;
+    line-height: 15px;
+    white-space: nowrap;
+  }
   .effect {
     color: var(--fg);
+  }
+  .change {
+    font-family: var(--font-label);
+  }
+  .breaking,
+  .unknown {
+    color: var(--bad);
   }
   .number {
     color: var(--quiet);
@@ -203,6 +222,13 @@
     }
   }
   @media (width < 720px) {
+    .caption > .change {
+      display: none;
+    }
+    .caption:has(.change) > span {
+      height: 23px;
+      line-height: 29px;
+    }
     .strip {
       grid-template-columns: minmax(0, 1fr);
       grid-template-rows: 26px minmax(0, 1fr);

@@ -1,5 +1,6 @@
 import { ACCESSES, EFFECT_PROPERTIES, softwareOf, type Access } from "./access.ts";
 import { digitsOf, KINDS, SEPARATOR, type Columns, type Kind } from "./columns.ts";
+import { textAt } from "./strings.ts";
 
 export interface EnumMember {
   readonly name: string;
@@ -50,6 +51,12 @@ export interface OtherValue {
   readonly count: number;
 }
 
+/** Two access codes, such as `w1c` and `rw`. */
+export interface AccessChange {
+  readonly from: string;
+  readonly to: string;
+}
+
 /** `queue_t × 12`, if a change has more than one effect. */
 export function sharedText(shared: Shared | undefined) {
   if (!shared || shared.uses.length < 2) return undefined;
@@ -63,8 +70,11 @@ export function timesText(name: string, count: number) {
 
 /** They belong to an instance. The other values belong to its type. */
 const OF_INSTANCE = new Set(["name", "address", "bits"]);
+/** The property `name` is a title, and not the name of the instance. */
+export const TITLE = "title";
 
 const EFFECTS = ["onwrite", "onread"] as const;
+const SOFTWARE_PARTS = ["sw", ...EFFECTS] as const;
 
 function isEffect(property: string): property is (typeof EFFECTS)[number] {
   return property in EFFECT_PROPERTIES;
@@ -118,8 +128,7 @@ export class Sheet {
   }
 
   #string(place = 0) {
-    const { strings, stringEnds } = this.#columns;
-    return strings.slice(place === 0 ? 0 : stringEnds[place - 1], stringEnds[place]);
+    return textAt(this.#columns, place);
   }
 
   /** The columns of the search, which `find` reads as a whole. */
@@ -186,6 +195,29 @@ export class Sheet {
     return this.#columns.address[node] ?? 0n;
   }
 
+  /** The nodes after this one whose addresses follow from it, because the text gives them none. */
+  followersOf(node: number): readonly number[] {
+    const { isPlaced } = this.#columns;
+    const after: number[] = [];
+    const end = this.parent(node) < 0 ? this.size : this.end(this.parent(node));
+    for (let next = this.end(node); next < end && isPlaced[next] === 0; next = this.end(next)) {
+      after.push(next);
+    }
+    return after;
+  }
+
+  /** The fields whose bits follow from this one, because the text gives them none. */
+  fieldsBehind({ node, field }: Declaration): readonly number[] {
+    const { fieldStart, isRanged } = this.#columns;
+    const start = fieldStart[node] ?? 0;
+    const inText = Array.from({ length: this.fieldCount(node) }, (_, index) => index).toSorted(
+      (a, b) => this.fieldSpan(node, a).from - this.fieldSpan(node, b).from,
+    );
+    const after = inText.slice(inText.indexOf(field) + 1);
+    const end = after.findIndex((index) => isRanged[start + index] === 1);
+    return end < 0 ? after : after.slice(0, end);
+  }
+
   /** The nodes that start at an address. */
   atAddress(address: bigint): readonly number[] {
     const { address: addresses } = this.#columns;
@@ -232,7 +264,7 @@ export class Sheet {
     return this.#columns.strideShift[node] ?? 0n;
   }
 
-  /** What else `systemrdl-compiler` does with the fields of this register. */
+  /** What else `systemrdl-compiler` does with a register or with its fields. */
   notes(node: number) {
     return this.#notes.get(node) ?? [];
   }
@@ -243,13 +275,12 @@ export class Sheet {
       const [found] = this.declarationsAt(at, 1);
       if (!found) continue;
       const { node, field, span } = found;
-      const fieldName = field < 0 ? name : this.field(node, field).name;
-      const text = rejects ? `rejects ${fieldName}: ${fact}` : `${fieldName} ${fact}`;
-      const registers = this.isRegister(node)
-        ? this.registersOf(span)
-        : this.#firstWith(node, name);
-      for (const register of registers) {
-        notes.set(register, [...(notes.get(register) ?? []), text]);
+      const own = field < 0 ? name : this.field(node, field).name;
+      const text = rejects ? `rejects ${own && `${own}: `}${fact}` : `${own} ${fact}`;
+      const isDefault = !this.isRegister(node) && name !== "";
+      const nodes = isDefault ? this.#firstWith(node, name) : this.#madeBy(span);
+      for (const one of nodes) {
+        notes.set(one, [...(notes.get(one) ?? []), text]);
       }
     }
     return notes;
@@ -276,10 +307,14 @@ export class Sheet {
 
   /** The hints for the fields of a register, each with the name of its field. */
   hintsOf(node: number) {
-    const { hints } = this.#columns;
+    const { hints, fieldStart } = this.#columns;
+    const start = fieldStart[node] ?? 0;
     return this.fields(node).flatMap(({ name }, index) => {
       const { from, to } = this.fieldSpan(node, index);
-      const inside = hints.filter((hint) => from <= hint.from && hint.from < to);
+      const inside = hints.filter(
+        (hint) =>
+          from <= hint.from && hint.from < to && (hint.fields?.includes(start + index) ?? true),
+      );
       return inside.map(({ fact }) => `${name} ${fact}`);
     });
   }
@@ -399,7 +434,9 @@ export class Sheet {
   /** Where a register or a field has this property if not in its type. */
   #ownPlace(owns: Uint32Array, place: number, property: string) {
     const names = this.#string(owns[place]).split(SEPARATOR);
-    const forms = isEffect(property) ? EFFECT_PROPERTIES[property] : [property];
+    if (OF_INSTANCE.has(property)) return undefined;
+    const own = property === TITLE ? "name" : property;
+    const forms = isEffect(own) ? EFFECT_PROPERTIES[own] : [own];
     return names.find((name) => forms.some((form) => form === name.split("@")[0]));
   }
 
@@ -483,8 +520,23 @@ export class Sheet {
 
   /** The access of a field has its effects in properties of their own. */
   #sharings(from: Declaration, property: string) {
-    const properties = property === "sw" ? ["sw", ...EFFECTS] : [property];
+    const properties = property === "sw" ? SOFTWARE_PARTS : [property];
     return properties.map((name) => ({ name, ...this.#sharing(from, name) }));
+  }
+
+  /** The places where a change from one access to another one writes. */
+  #writtenBy(from: Declaration, change: AccessChange) {
+    const all = SOFTWARE_PARTS.map((name) => ({ name, ...this.#sharing(from, name) }));
+    const [now, next] = [softwareOf(change.from), softwareOf(change.to)];
+    const outside = all.filter(({ isOutside }) => isOutside);
+    return all
+      .filter(({ name }) => now[name] !== next[name])
+      .flatMap((one) => {
+        if (one.name === "sw" || next[one.name] === undefined) return [one];
+        // A new effect goes where the text sets the access.
+        const places = outside.filter(({ name }) => name === "sw" || name === one.name);
+        return places.length > 0 ? places : [one];
+      });
   }
 
   /** The places where a change of this value can write. */
@@ -511,9 +563,9 @@ export class Sheet {
     return counts.values().reduce((sum, count) => sum + count, 0);
   }
 
-  /** What else a change of this value changes. */
-  sharedBy(from: Declaration, property: string): Shared {
-    const written = this.#written(from, property);
+  /** What else a change of this value changes. An access can have only some of its parts changed. */
+  sharedBy(from: Declaration, property: string, access?: AccessChange): Shared {
+    const written = access ? this.#writtenBy(from, access) : this.#written(from, property);
     const uses = [...new Set(written.flatMap((one) => one.uses()))].toSorted((a, b) => a - b);
     const type = written.find((one) => one.type !== 0)?.type ?? 0;
     const around = from.field < 0 && type === 0 ? this.parent(from.node) : from.node;
@@ -565,12 +617,17 @@ export class Sheet {
   }
 
   /** All registers that a declaration makes or describes, for example all uses of a type. */
-  registersOf({ from }: Span): readonly number[] {
+  registersOf(span: Span): readonly number[] {
+    return this.#madeBy(span).filter((node) => this.isRegister(node));
+  }
+
+  /** The same with the containers. */
+  #madeBy({ from }: Span): readonly number[] {
     const { nodeFrom, typeFrom, fieldFrom, fieldTypeFrom, fieldStart } = this.#columns;
     const nodes = [nodeFrom, typeFrom].flatMap((column) => placesOf(column, from));
     const fields = [fieldFrom, fieldTypeFrom].flatMap((column) => placesOf(column, from));
     const around = fields.map((field) => countUpTo(fieldStart, field) - 1);
-    return [...new Set([...nodes, ...around])].filter((node) => this.isRegister(node));
+    return [...new Set([...nodes, ...around])];
   }
 
   /**

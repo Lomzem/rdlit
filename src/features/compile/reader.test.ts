@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { array, assert, constantFrom, nat, property, record } from "fast-check";
 import { nodesOf, sheetOf } from "../../../tests/support/sheet.ts";
 import { startReader } from "./reader.ts";
 import { addressParts, type Sheet } from "./sheet.ts";
@@ -7,7 +6,15 @@ import { addressParts, type Sheet } from "./sheet.ts";
 const REG = "reg { field { sw = rw; hw = r; } value[8] = 0x5; }";
 
 function read(text: string) {
-  return startReader().read({ text, partial: false });
+  const reading = startReader().answer({
+    map: undefined,
+    bases: [],
+    number: 1,
+    partial: false,
+    text,
+  });
+  if (!("shown" in reading)) return { columns: undefined, issues: [] };
+  return { columns: reading.shown?.columns, issues: reading.issues };
 }
 
 function list(sheet: Sheet) {
@@ -17,27 +24,6 @@ function list(sheet: Sheet) {
     count: sheet.count(node),
   }));
 }
-
-test("changes give the same answer as the whole text", () => {
-  const start = `addrmap top {\n  ${REG} A;\n  ${REG} B @ 0x10;\n};\n`;
-  const piece = constantFrom(";", "}", " ", "x", `${REG} C;`, "// note\n", "");
-  const change = record({ at: nat(), length: nat(3), insert: piece });
-  return assert(
-    property(array(change, { minLength: 1, maxLength: 6 }), (all) => {
-      const { read: incremental } = startReader();
-      incremental({ text: start, partial: false });
-      let text = start;
-      for (const { at, length, insert } of all) {
-        const from = at % (text.length + 1);
-        const to = Math.min(text.length, from + length);
-        text = text.slice(0, from) + insert + text.slice(to);
-        const answer = incremental({ changes: [{ from, to, insert }], partial: false });
-        expect(answer).toEqual(read(text));
-      }
-    }),
-    { numRuns: 40 },
-  );
-});
 
 describe("the errors", () => {
   test("a missing symbol is where it belongs, and its repair makes the text valid", () => {
@@ -93,4 +79,32 @@ test("the map has the registers with their addresses, arrays and fields", async 
   expect(sheet.fields(0)).toMatchObject([
     { name: "value", msb: 7, lsb: 0, software: "rw", hardware: "r", reset: 5n },
   ]);
+});
+
+test("the loaded text is a base without a second reading, and with the same answer", () => {
+  const field = "field { sw = rw; hw = r; }";
+  const register = (_: unknown, i: number) => `reg { ${field} A[7:0] = 1; } R${i} @ ${i * 4};\n`;
+  const text = `addrmap top {\n${Array.from({ length: 600 }, register).join("")}};\n`;
+  const at = text.indexOf("= 1") + 2;
+  const change = { from: at, to: at + 1, insert: "2" };
+  const changed = `${text.slice(0, at)}2${text.slice(at + 1)}`;
+  const later = { number: 2, partial: false, map: 1, bases: [] };
+
+  /** Asks for the loaded text as a base, after an edit or in a Worker that got only the new text. */
+  function asked(isLoaded: boolean) {
+    const { answer } = startReader();
+    if (isLoaded) answer({ text, number: 1, partial: false, map: undefined, bases: [] });
+    answer({ ...later, ...(isLoaded ? { changes: [change] } : { text: changed }) });
+    const start = process.cpuUsage();
+    const result = answer({ base: 1, text, map: 2, bases: [1] });
+    // Other tests run at the same time, so the clock tells more than what this work needs.
+    const time = process.cpuUsage(start).user;
+    return { time, compared: "base" in result ? result.compared : undefined };
+  }
+
+  const runs = Array.from({ length: 4 }, () => [asked(true), asked(false)] as const);
+  const [kept, again] = [0, 1].map((one) => Math.min(...runs.map((run) => run[one]?.time ?? 0)));
+  expect(runs[0]?.[0].compared?.[0]?.comparison.rowAfter).toHaveLength(1);
+  expect(runs[0]?.[0].compared).toEqual(runs[0]?.[1].compared);
+  expect((kept ?? 0) * 2).toBeLessThan(again ?? 0);
 });

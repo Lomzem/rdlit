@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ChangesScreen } from "#features/changes";
   import { FindBox, RegisterMap } from "#features/map";
   import { ComparisonPanel, FileStrip } from "#features/files";
   import { FormatPanel } from "#features/format";
@@ -19,11 +20,13 @@
   let { workbench, session }: Props = $props();
 
   const map = $derived(session.map);
+  const changes = $derived(session.changes);
   const showsSource = $derived(session.source !== "closed");
   const tools = $derived(session.tools);
   const shortcuts = $derived(shortcutsOf(session));
   const keydown = $derived(handlerOf(shortcuts, session));
   const place = $derived.by(() => {
+    if (changes.isOpen) return "Changes";
     if (showsSource) return "Source";
     return session.open ? "Fields" : "Map";
   });
@@ -42,7 +45,13 @@
   }
 </script>
 
-<svelte:window onkeydown={keydown} onfocus={() => session.files.look()} />
+<svelte:window
+  onkeydown={keydown}
+  onfocus={() => {
+    session.files.look();
+    changes.refresh();
+  }}
+/>
 {#if session.hasUnsaved}<LeaveGuard />{/if}
 <svelte:document
   onvisibilitychange={() => {
@@ -61,6 +70,17 @@
     onleave={() => session.endSearch()}
   />
   <div class="actions">
+    <button
+      class="next"
+      title={titleOf(shortcuts.nextBreak)}
+      aria-label="Next break"
+      hidden={!changes.isOpen || changes.screen === "versions"}
+      disabled={!changes.canGoToBreak}
+      onpointerdown={keepFocus}
+      onclick={() => session.run(() => changes.nextBreak())}
+    >
+      Next<span class="more">&nbsp;break</span>
+    </button>
     <button
       class={["source", { broken: session.isBroken }]}
       title={titleOf(shortcuts.source)}
@@ -81,6 +101,15 @@
       <svg viewBox="0 0 24 24"><path d="M9 5 3 11l6 6M4 11h10q7 0 7 8" /></svg>
     </button>
     <button
+      class="changes"
+      id="changes"
+      title={titleOf(shortcuts.changes)}
+      aria-pressed={changes.isOpen}
+      onclick={() => session.run(() => session.toggleChanges())}
+    >
+      Changes
+    </button>
+    <button
       class="save"
       title={titleOf(shortcuts.save)}
       aria-keyshortcuts="Control+S"
@@ -94,7 +123,11 @@
 </header>
 <main tabindex="-1" style:--strips={strips}>
   <div class="contents" inert={tools.isShowingKeys}>
-    <RegisterMap {map} reading={session.progress === "reading"} />
+    {#if changes.isOpen}
+      <ChangesScreen {changes} level={session.strips.length} />
+    {:else}
+      <RegisterMap {map} reading={session.progress === "reading"} />
+    {/if}
     {#if showsSource}<SourcePane {session} proportional={workbench.proportional} />{/if}
     {#if session.files.comparison}
       <ComparisonPanel
@@ -162,6 +195,23 @@
     height: 42px;
     place-items: center;
   }
+  .actions .next {
+    display: flex;
+    justify-content: center;
+    width: 86px;
+    color: var(--bad);
+    font-size: 14px;
+  }
+  .actions .next[hidden] {
+    visibility: hidden;
+  }
+  .actions .next:disabled {
+    color: inherit;
+  }
+  .actions .changes {
+    width: 76px;
+    font-size: 15px;
+  }
   .actions .save {
     display: block;
     width: auto;
@@ -177,6 +227,7 @@
     stroke-linejoin: round;
     stroke-width: 1.7;
   }
+  .changes[aria-pressed="true"],
   .source[aria-pressed="true"] {
     box-shadow: inset 0 -2px var(--focus);
     color: var(--focus);
@@ -205,12 +256,22 @@
       grid-column: 1 / -1;
     }
     .actions button {
-      width: 40px;
+      width: 38px;
       height: 44px;
+    }
+    .actions .next {
+      width: 40px;
+    }
+    .actions .changes {
+      width: 67px;
+      font-size: 14px;
     }
     .actions .save {
       margin-left: 6px;
       font-size: 14px;
+    }
+    .more {
+      display: none;
     }
   }
 </style>

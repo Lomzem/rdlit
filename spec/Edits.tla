@@ -23,12 +23,14 @@ VARIABLES
     map,      \* the revision and the values of the shown map, and its registers that the text still has
     progress, \* what the page shows: "reading", "ready" or "stopped"
     work,     \* whether the Worker has something to do
+    told,     \* whether the Worker in use told about a text
     failures, \* how often a Worker failed since the last answer or edit
     ended,    \* how each edit ended: in the text, refused, dropped, or left with the page
     question, \* whether the browser asked before the last reload
     used,     \* counts what the user and the Worker do, to bound the model
     step      \* the last action, only for a replay
-vars == <<text, rev, undo, draft, sel, queue, asked, map, progress, work, failures, ended, question, used, step>>
+vars == <<text, rev, undo, draft, sel, queue, asked, map, progress, work, told, failures, ended, question,
+          used, step>>
 
 None == -100
 NoField == 0
@@ -50,6 +52,7 @@ Init ==
     /\ map = [rev |-> 0, text |-> text, live |-> In(text)]
     /\ progress = "ready"
     /\ work = FALSE
+    /\ told = TRUE
     /\ failures = 0
     /\ ended = <<>>
     /\ question = FALSE
@@ -221,13 +224,15 @@ Send ==
                  kind |-> IF isEdit THEN entry.kind ELSE "",
                  value |-> IF isEdit THEN entry.value ELSE 0]
     /\ Did("Send", None)
-    /\ UNCHANGED <<text, rev, undo, draft, sel, queue, map, progress, work, failures, ended, question,
-                   used>>
+    /\ UNCHANGED <<text, rev, undo, draft, sel, queue, map, progress, work, told, failures, ended,
+                   question, used>>
 
-Rest(isReady, waiting) == work' = (~(isReady /\ waiting = <<>>) \/ Mutant = "Settles")
+\* findings.ts: isRead. A new Worker that only refused an edit still has to read the text.
+Rest(isReady, waiting) == work' = (~(isReady /\ told' /\ waiting = <<>>) \/ Mutant = "Settles")
 
 \* compiler.ts: receive
 Read ==
+    /\ told' = TRUE
     /\ map' = [rev |-> asked.rev, text |-> asked.text, live |-> asked.live]
     /\ progress' = IF asked.rev = rev THEN "ready" ELSE "reading"
     /\ Rest(asked.rev = rev, queue)
@@ -240,6 +245,7 @@ Take(entry) ==
         next == [from EXCEPT ![entry.reg] = IF IsCommand(entry) THEN None ELSE entry.value]
         waiting == SelectSeq(queue, LAMBDA one : one.value # entry.value /\ next[one.reg] # None)
         gone == SelectSeq(queue, LAMBDA one : one.value # entry.value /\ next[one.reg] = None) IN
+    /\ told' = TRUE
     /\ text' = next
     /\ rev' = rev + 1
     /\ undo' = IF Mutant = "OneStep" THEN undo ELSE <<text>> \o undo
@@ -262,7 +268,8 @@ Answer ==
            isWaiting == \E index \in 1..Len(queue) : queue[index].value = asked.value IN
        IF asked.reg = None THEN Read
        ELSE IF isCurrent /\ (isWaiting \/ Mutant = "EndsOnce") THEN Take(entry)
-       ELSE /\ Rest(progress = "ready", queue)
+       ELSE /\ UNCHANGED told
+            /\ Rest(progress = "ready", queue)
             /\ UNCHANGED <<text, rev, undo, draft, sel, queue, map, progress, ended>>
     /\ Did("Answer", None)
     /\ UNCHANGED <<question, used>>
@@ -277,7 +284,7 @@ Crash ==
     /\ failures' = failures + 1
     /\ IF failures + 1 < MostFailures THEN UNCHANGED <<draft, sel, queue, progress, work, ended>> ELSE
        /\ work' = FALSE
-       /\ progress' = IF progress = "reading" THEN "stopped" ELSE progress
+       /\ progress' = IF progress = "reading" \/ queue = <<>> THEN "stopped" ELSE progress
        /\ queue' = <<>>
        /\ ended' = IF Mutant = "NothingLost" THEN ended ELSE ended \o End(queue, "refused")
        /\ draft' = Returned(queue)
@@ -286,10 +293,11 @@ Crash ==
     /\ UNCHANGED <<text, rev, undo, map, question>>
 
 Next ==
-    \/ \E reg \in Registers : Type(reg)
-    \/ Commit \/ Delete \/ Cancel \/ Undo \/ Reload
-    \/ Write \/ Remove \/ Add
-    \/ Send \/ Answer \/ Crash
+    \/ (\E reg \in Registers : Type(reg)) /\ UNCHANGED told
+    \/ (Commit \/ Delete \/ Cancel \/ Undo) /\ UNCHANGED told
+    \/ (Write \/ Remove \/ Add) /\ UNCHANGED told
+    \/ Send \/ Answer
+    \/ (Crash \/ Reload) /\ told' = FALSE
 Fairness == WF_vars(Send) /\ WF_vars(Answer)
 Spec == Init /\ [][Next]_vars /\ Fairness
 

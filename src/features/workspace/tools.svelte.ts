@@ -23,6 +23,8 @@ interface Host {
   readonly download: Document["download"];
   /** The declaration of the selected register, or of the first one, in the current text. */
   readonly registerInText: () => { readonly from: number; readonly to: number } | undefined;
+  /** Closes what has the place of the map, because the new layout stands on the map. */
+  readonly showMap: () => void;
 }
 
 interface Running {
@@ -108,6 +110,7 @@ export class Tools {
     else {
       this.isShowingKeys = false;
       files.closeComparison();
+      this.#host.showMap();
       this.formatting = started.success;
     }
   }

@@ -99,6 +99,8 @@ export interface Document {
   readonly text: () => string;
   /** The text of the last known version on disk. */
   readonly base: () => string | undefined;
+  /** The file on disk. It has none before the first save, or if the browser cannot keep one. */
+  readonly handle: () => FileSystemFileHandle | undefined;
   /**
    * Calls `listener` before the call that caused the update returns. Updates come in the order of
    * their revisions, so an edit inside a listener comes after the current update.
@@ -268,6 +270,8 @@ export class LiveDocument implements Document {
     const { base } = this.#mode.shown.loaded.file;
     return base && contentOf(base.text);
   };
+
+  readonly handle = () => this.#mode.shown.loaded.file.handle;
 
   readonly subscribe = (listener: (update: Update) => void) => this.#updates.subscribe(listener);
 

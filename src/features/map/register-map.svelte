@@ -308,6 +308,13 @@
     /* The marks of the rows stand left of the map. */
     box-shadow: calc(-1 * var(--margin)) 0 var(--bg);
   }
+  /* The rows reach further to the left than the strip. */
+  .foot::before {
+    position: absolute;
+    inset: -1px 100% 0 calc(-1 * var(--margin));
+    background: var(--bg);
+    content: "";
+  }
   .command {
     bottom: calc((var(--strips) - 1) * var(--strip));
     z-index: 10;

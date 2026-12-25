@@ -2,6 +2,7 @@
   import "./access.css";
   import type { Field, Sheet } from "#features/compile";
   import { markText, matchesField } from "./find.ts";
+  import type { Underline } from "./change-marks.ts";
   import type { MapState } from "./map.svelte.ts";
   import Marked from "./marked.svelte";
   import Ruler from "./ruler.svelte";
@@ -14,9 +15,10 @@
     fields: readonly Field[];
     active?: number;
     broken?: boolean;
+    changed?: readonly Underline[];
   }
 
-  let { map, sheet, node, fields, active = -1, broken = false }: Props = $props();
+  let { map, sheet, node, fields, active = -1, broken = false, changed = [] }: Props = $props();
 
   const words = $derived(wordsOf(sheet.width(node), sheet.isMsb0(node)));
   const pixelsPerBit = $derived(map.barWidth / 32);
@@ -53,6 +55,13 @@
           {/if}
         </span>
       {/each}
+      {#each blocksOf(changed, word) as { field, column, bits } (field)}
+        <span
+          class={["changed", changed[field]?.severity]}
+          style:--column={column}
+          style:--bits={bits}
+        ></span>
+      {/each}
     </div>
   {/each}
 </div>
@@ -76,6 +85,7 @@
     isolation: isolate;
   }
   .track,
+  .changed,
   .block {
     grid-row: 1;
     grid-column: var(--column) / span var(--bits);
@@ -91,6 +101,19 @@
     line-height: 26px;
     text-align: center;
     white-space: nowrap;
+  }
+  .changed {
+    z-index: 1;
+    height: 3px;
+    margin: 0 2px;
+    align-self: end;
+    background: var(--change);
+    pointer-events: none;
+    transform: translateY(4px);
+  }
+  .breaking,
+  .unknown {
+    background: var(--bad);
   }
   [data-access="read"] {
     line-height: 28px;

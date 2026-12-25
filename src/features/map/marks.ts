@@ -1,4 +1,5 @@
 import type { Access } from "#features/compile";
+import { SIGNS } from "./change-marks.ts";
 
 interface Mark {
   readonly label: string;
@@ -8,6 +9,8 @@ interface Mark {
 
 /** What the map tells without words. */
 export const MARKS: readonly Mark[] = [
+  { label: "Changed", shows: { sign: SIGNS.ordinary } },
+  { label: "Breaking", shows: { sign: SIGNS.breaking, isBad: true } },
   { label: "Last good version", shows: { sign: "!", isBad: true } },
   { label: "Differs in systemrdl-compiler", shows: { sign: "≠" } },
   { label: "Read only", shows: { access: "read" } },

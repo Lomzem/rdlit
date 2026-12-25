@@ -1,6 +1,7 @@
 import {
   literal,
   type Analysis,
+  type RegisterMap,
   type AssignmentNode,
   type ComponentNode,
   type ComponentSpec,
@@ -11,6 +12,7 @@ import {
   type SyntaxNode,
 } from "@lomzem/rdl";
 import { hexOf } from "#lib/hex.ts";
+import { lineBreakAt } from "#lib/line-break.ts";
 import { EFFECT_PROPERTIES, softwareOf } from "./access.ts";
 import type { Bits, Span } from "./sheet.ts";
 
@@ -72,7 +74,38 @@ export type MapEdit =
       readonly at: Declared | undefined;
       readonly name: string;
       readonly offset: bigint;
-    };
+    }
+  /** Sets properties of this instance alone, and not of its type. */
+  | {
+      readonly kind: "assign";
+      readonly at: Declared;
+      readonly values: Readonly<Record<string, string>>;
+    }
+  /** Brings back a field in this register, or a register beside this one. */
+  | { readonly kind: "restore"; readonly at: Declared; readonly component: ComponentSpec };
+
+/** Takes back one difference to an older text. The Worker knows what that needs. */
+export interface Revert {
+  readonly kind: "revert";
+  readonly at: Declared;
+  /** The numbers of the two maps that differ. */
+  readonly map: number;
+  readonly base: number;
+  readonly row: number;
+  readonly difference: number;
+  /** Whether only this instance gets the value back, and not the others with the same type. */
+  readonly isAlone: boolean;
+  /** The nodes of the current map that change, as the page told the user. */
+  readonly nodes: readonly number[];
+  /** The fields that change in them. */
+  readonly fields: readonly NamedField[];
+}
+
+/** A field of a node. One that comes back is not in the map yet, so it has only its name. */
+export interface NamedField {
+  readonly node: number;
+  readonly name: string;
+}
 
 /** The commands for an edit, or a short reason against it. */
 type Translated = readonly EditCommand[] | string;
@@ -166,8 +199,10 @@ function property(target: ComponentNode, name: string, value: PropertyValue | un
   return { kind: "setProperty", target, property: name, expression } as const;
 }
 
-function bitCommands(target: InstanceNode, from: Bits, to: Bits): Translated {
+/** Keeps the part of the range that stays, because it can be an expression. */
+function bitCommands(target: InstanceNode, from: Bits, to: Bits): readonly EditCommand[] {
   const { bitRange, bitWidth } = target;
+  const [msb, lsb] = [String(to.msb), String(to.lsb)];
   if (bitRange) {
     return (["msb", "lsb"] as const).flatMap((slot) =>
       from[slot] === to[slot]
@@ -176,9 +211,8 @@ function bitCommands(target: InstanceNode, from: Bits, to: Bits): Translated {
     );
   }
   // The language counts such a field from the bit with the smallest number.
-  if (!bitWidth || Math.min(from.msb, from.lsb) !== Math.min(to.msb, to.lsb)) {
-    return "Range not in source";
-  }
+  const isSameStart = Math.min(from.msb, from.lsb) === Math.min(to.msb, to.lsb);
+  if (!bitWidth || !isSameStart) return [{ kind: "setBitRange", target, msb, lsb }];
   const width = String(Math.abs(to.msb - to.lsb) + 1);
   return [{ kind: "replaceExpression", target, slot: { dimension: 0 }, expression: width }];
 }
@@ -188,16 +222,18 @@ interface Target extends Found {
   readonly nodes: readonly SyntaxNode[];
   /** Missing in a preview, which has no other declarations. */
   readonly shown: Instance | undefined;
+  readonly map: RegisterMap | undefined;
   /** All instances that the declaration makes. */
   readonly same: readonly Instance[];
 }
 
 function propertyCommands(
-  { nodes, component, shown }: Target,
+  target: Target,
   name: string,
   value: PropertyValue | undefined,
 ): Translated {
-  const override = overrideOf(nodes, shown, name);
+  const { component } = target;
+  const override = overrideOf(target, name);
   if (!override) return component ? [property(component, name, value)] : NOT_WRITTEN;
   if (value === undefined) return [{ kind: "delete", target: override }];
   const expression = expressionOf(value, override.expression?.text) ?? "true";
@@ -206,13 +242,12 @@ function propertyCommands(
 
 function resetCommands(target: Target, value: bigint | undefined): Translated {
   const { reset } = target.instance;
-  if (!reset || overrideOf(target.nodes, target.shown, "reset")) {
+  if (!reset || overrideOf(target, "reset")) {
     return propertyCommands(target, "reset", value);
   }
-  // The library has no command for that.
-  if (value === undefined) return "Cannot be removed";
-  const expression = numberLike(reset.text, value);
-  return [{ kind: "replaceExpression", target: target.instance, expression }];
+  const place = { target: target.instance, slot: "reset" } as const;
+  if (value === undefined) return [{ kind: "removeExpression", ...place }];
+  return [{ kind: "replaceExpression", ...place, expression: numberLike(reset.text, value) }];
 }
 
 type Effect = keyof typeof EFFECT_PROPERTIES;
@@ -222,7 +257,7 @@ type Effect = keyof typeof EFFECT_PROPERTIES;
  * type, the other uses of the type keep their access.
  */
 function outsideEffect(
-  { nodes, same }: Target,
+  target: Target,
   assignments: readonly AssignmentNode[],
   name: Effect,
   expression: string,
@@ -231,24 +266,24 @@ function outsideEffect(
   const there = effects.find(({ property: own }) => own === name);
   const deletions = effects
     .filter((one) => one !== there)
-    .map((target) => ({ kind: "delete", target }) as const);
+    .map((one) => ({ kind: "delete", target: one }) as const);
   if (there) return [...deletions, { kind: "replaceExpression", target: there, expression }];
   // An assignment inside a type is for each use of that type.
-  const uses = same.filter((instance) =>
-    assignments.some((one) => overrideOf(nodes, instance, one.property) === one),
+  const uses = target.same.filter((shown) =>
+    assignments.some((one) => overrideOf({ ...target, shown }, one.property) === one),
   );
   return [
     ...deletions,
     ...uses.map(
-      (target) => ({ kind: "setInstanceProperty", target, property: name, expression }) as const,
+      (use) => ({ kind: "setInstanceProperty", target: use, property: name, expression }) as const,
     ),
   ];
 }
 
 function effectCommands(target: Target, name: Effect, word: string | undefined): Translated {
-  const { component, nodes, shown } = target;
+  const { component } = target;
   const properties = EFFECT_PROPERTIES[name];
-  const outside = ["sw", ...properties].flatMap((own) => overrideOf(nodes, shown, own) ?? []);
+  const outside = ["sw", ...properties].flatMap((own) => overrideOf(target, own) ?? []);
   if (word !== undefined && outside.length > 0) return outsideEffect(target, outside, name, word);
   const old = properties.filter(
     (own) =>
@@ -302,9 +337,9 @@ function folderOf(register: Instance | undefined) {
  * from outside wins over all others.
  */
 function folderCommands(target: Target, path: readonly string[]): Translated {
-  const { nodes, component, shown } = target;
+  const { component, shown } = target;
   const isInline = component?.anonymous === true && component.instances.length === 1;
-  const override = overrideOf(nodes, shown, FOLDER);
+  const override = overrideOf(target, FOLDER);
   if (path.length === 0) {
     const own = isInline && ownOf(component, FOLDER);
     return [
@@ -320,11 +355,11 @@ function folderCommands(target: Target, path: readonly string[]): Translated {
 }
 
 /** The instances that some parts of the text make, by the start of the part. */
-function instancesAt(analysis: Analysis | undefined, starts: ReadonlySet<number>) {
+function instancesAt(map: RegisterMap | undefined, starts: ReadonlySet<number>) {
   const found = new Map<number, Instance[]>();
-  if (!analysis || analysis.status === "failed" || starts.size === 0) return found;
-  for (const instance of analysis.map.walk()) {
-    const start = instance.source?.range.start ?? -1;
+  if (!map || starts.size === 0) return found;
+  for (const instance of map.walk()) {
+    const start = map.source(instance)?.range.start ?? -1;
     if (!starts.has(start)) continue;
     const same = found.get(start);
     if (same) same.push(instance);
@@ -345,24 +380,18 @@ function instanceOf(instances: readonly Instance[], at: Declared | undefined) {
 }
 
 /** An assignment from outside the type wins over it, so the edit changes that one. */
-function overrideOf(
-  nodes: readonly SyntaxNode[],
-  instance: Instance | undefined,
-  name: string,
-): AssignmentNode | undefined {
-  const value = instance?.properties[name];
-  if (value?.state !== "known" || value.origin !== "dynamic" || !value.provenance) return undefined;
-  const { start, end } = value.provenance.range;
+function overrideOf({ nodes, shown, map }: Target, name: string): AssignmentNode | undefined {
+  const value = shown?.properties[name];
+  if (!shown || value?.state !== "known" || value.origin !== "dynamic") return undefined;
+  const source = map?.propertySource(shown, name);
+  if (!source) return undefined;
+  const { start, end } = source.range;
   const node = pathTo(nodes, { from: start, to: end }).at(-1);
   return node?.kind === "assignment" ? node : undefined;
 }
 
-/**
- * The library can only insert before a statement. That would part the statement from a comment
- * above it, so then the new register goes to the end of its container.
- */
 function insertRegister(
-  { nodes, comments, id, text }: Project["documents"][number],
+  { nodes, id }: Project["documents"][number],
   { at, name, offset }: Extract<MapEdit, { kind: "addRegister" }>,
   neighbour: Instance | undefined,
 ): Translated {
@@ -395,21 +424,39 @@ function insertRegister(
     const component: ComponentSpec = { kind: "addrmap", name: "top", children: [register] };
     return [...declarations, { kind: "insertComponent", documentId: id, component }];
   }
+  return joined([declarations, besideCommands({ nodes, id }, at, register)]);
+}
+
+function besideCommands(
+  { nodes, id }: Pick<Project["documents"][number], "nodes" | "id">,
+  at: Declared,
+  component: ComponentSpec,
+): Translated {
   const parent = pathTo(nodes, at.own).findLast(
     (node): node is ComponentNode => isComponent(node) && !isAt(node, at.own),
   );
-  if (!parent) return STALE;
-  const next = parent.body.find(({ range }) => range.start >= at.own.to);
-  const hasComment = comments.some(
-    ({ range }) => next && at.own.to <= range.start && range.end <= next.range.start,
-  );
-  // One of several instances in a statement is no place for another statement.
-  const isPart = next?.kind === "instance" && text[next.range.end - 1] !== ";";
-  const before = hasComment || isPart ? undefined : next;
-  return [
-    ...declarations,
-    { kind: "insertComponent", documentId: id, parent, before, component: register },
-  ];
+  const after = pathTo(parent?.body ?? [], at.own)[0];
+  if (!after) return STALE;
+  return [{ kind: "insertComponent", documentId: id, parent, after, component }];
+}
+
+function restoreCommands(
+  source: Project["documents"][number],
+  { at, component }: Extract<MapEdit, { kind: "restore" }>,
+  parent: ComponentNode | undefined,
+): Translated {
+  const hasFolder = component.properties?.[FOLDER] !== undefined;
+  const declarations = hasFolder ? folderDeclaration(source.nodes, source.id) : [];
+  if (component.kind !== "field") {
+    return joined([declarations, besideCommands(source, at, component)]);
+  }
+  return parent ? [{ kind: "insertComponent", documentId: source.id, parent, component }] : STALE;
+}
+
+/** A text of more than one line gets the line breaks of the file. */
+function withBreaks(value: PropertyValue | undefined, lineBreak: string) {
+  if (typeof value !== "object" || !("text" in value)) return value;
+  return { text: value.text.replaceAll(/\r?\n/gu, lineBreak) };
 }
 
 function commandsFor(
@@ -422,8 +469,7 @@ function commandsFor(
   if (edit.kind === "bits") return bitCommands(instance, edit.from, edit.to);
   if (edit.kind === "reset") return resetCommands(target, edit.value);
   if (edit.kind === "offset") {
-    if (!instance.address) return "Address not in source";
-    const expression = numberLike(instance.address.text, edit.offset);
+    const expression = numberLike(instance.address?.text ?? "", edit.offset);
     return [{ kind: "replaceExpression", target: instance, slot: "address", expression }];
   }
   if (edit.kind === "folder") {
@@ -431,8 +477,20 @@ function commandsFor(
     if (typeof commands === "string" || edit.path.length === 0) return commands;
     return [...folderDeclaration(source.nodes, source.id), ...commands];
   }
-  if (edit.kind === "property") return propertyCommands(target, edit.property, edit.value);
+  if (edit.kind === "property") {
+    const lineBreak = lineBreakAt(source.text, edit.at.own.from);
+    return propertyCommands(target, edit.property, withBreaks(edit.value, lineBreak));
+  }
   if (edit.kind === "software") return softwareCommands(target, edit.from, edit.to);
+  if (edit.kind === "restore") return restoreCommands(source, edit, component);
+  if (edit.kind === "assign") {
+    const { shown } = target;
+    if (!shown) return STALE;
+    return Object.entries(edit.values).map(
+      ([name, expression]) =>
+        ({ kind: "setInstanceProperty", target: shown, property: name, expression }) as const,
+    );
+  }
   if (!component) return STALE;
   return [
     {
@@ -475,9 +533,10 @@ export function commandsOf(
   const [source] = project.documents;
   if (!source) return STALE;
   const { nodes } = source;
+  const map = analysis?.status === "failed" ? undefined : analysis?.map;
   const found = edits.map(({ at }) => at && findIn(nodes, at));
   const starts = found.flatMap((one) => (one ? [one.instance.range.start] : []));
-  const instances = instancesAt(analysis, new Set(starts));
+  const instances = instancesAt(map, new Set(starts));
   const commands = joined(
     edits.map((edit, index) => {
       const one = found[index];
@@ -486,7 +545,7 @@ export function commandsOf(
       if (edit.at && !one) return STALE;
       if (edit.kind === "addRegister") return insertRegister(source, edit, shown);
       if (!one) return STALE;
-      return commandsFor(source, edit, { ...one, nodes, shown, same });
+      return commandsFor(source, edit, { ...one, nodes, shown, same, map });
     }),
   );
   if (typeof commands === "string") return commands;

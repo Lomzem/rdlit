@@ -82,6 +82,24 @@ async function looks(page: Page, selector: string) {
   );
 }
 
+/** `DMA0_MASK` gets another address, which breaks software. */
+async function moveMask(page: Page) {
+  await registerIn(page, "DMA0_MASK").press("Enter");
+  await box(page, "Address").fill("0x20211000");
+  await page.keyboard.press("Enter");
+  await expect(fileIn(page)).toHaveAccessibleName("chip.rdl, unsaved");
+  await registerIn(page, "DMA0_CTRL").focus();
+}
+
+/** The row of `DMA0_MASK` in the list of changes. */
+async function openChanges(page: Page) {
+  await moveMask(page);
+  await page.keyboard.press("c");
+  const row = page.locator("[id^=change-]").filter({ hasText: "DMA0_MASK" });
+  await row.focus();
+  return row;
+}
+
 type Press = (key: string) => Promise<void>;
 type Effect = (page: Page, keys: readonly string[], act: Press) => Promise<void>;
 
@@ -113,6 +131,41 @@ const effects: Readonly<Record<string, Effect>> = {
   "Map: Full source": async (page, [key = ""], act) => {
     await act(key);
     await expect(editor(page)).toBeFocused();
+  },
+  "Map: Changes": async (page, [key = ""], act) => {
+    await act(key);
+    await expect(page.getByRole("button", { name: "Changes" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await act(key);
+    await expect(registerIn(page, "DMA0_CTRL")).toBeVisible();
+  },
+  "Changes: Next break": async (page, [key = ""], act) => {
+    await moveMask(page);
+    await act(key);
+    await expect(box(page, "Register name")).toHaveValue("DMA0_MASK");
+    await registerIn(page, "DMA0_MASK").focus();
+    await page.keyboard.press("c");
+    await act(key);
+    const row = page.locator("[id^=change-]").filter({ hasText: "DMA0_MASK" });
+    await expect(row).toHaveAttribute("aria-expanded", "true");
+  },
+  "Changes: Open register": async (page, [key = ""], act) => {
+    await openChanges(page);
+    await act(key);
+    await expect(box(page, "Register name")).toHaveValue("DMA0_MASK");
+  },
+  "Changes: Show details": async (page, [key = ""], act) => {
+    const row = await openChanges(page);
+    await act(key);
+    await expect(row).toHaveAttribute("aria-expanded", "true");
+  },
+  "Changes: Revert": async (page, [key = ""], act) => {
+    const row = await openChanges(page);
+    await page.keyboard.press("Space");
+    await act(key);
+    await expect(row).toHaveCount(0);
   },
   "Map: Select": async (page, [key = ""], act) => {
     await registerIn(page, "DMA0_MASK").focus();
@@ -258,7 +311,7 @@ test("shows the group of the place first, and gives the focus back", async ({ pa
   const register = registerIn(page, "DMA0_STATUS");
   await register.focus();
   await page.keyboard.press("?");
-  await expect(groups).toHaveCount(5);
+  await expect(groups).toHaveCount(6);
   await expect(groups.first()).toHaveText("Map");
   await expect(keysIn(page).locator(".current")).toHaveText(/^Map/u);
   await page.keyboard.press("Escape");
@@ -285,6 +338,7 @@ test("shows the group of the place first, and gives the focus back", async ({ pa
 const ANYWHERE = [
   "Map: Find",
   "Map: Full source",
+  "Map: Changes",
   "Source: Map",
   "Source: Next error",
   "Source: Repair",

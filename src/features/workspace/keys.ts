@@ -1,18 +1,19 @@
 import type { Session } from "./session.svelte.ts";
 
 /** In the order of the list of keys. */
-export const GROUPS = ["Map", "Fields", "Source", "File"] as const;
+export const GROUPS = ["Map", "Fields", "Changes", "Source", "File"] as const;
 export type Group = (typeof GROUPS)[number];
 
 /**
  * What has the focus. A register is in the map, and what a key does nowhere else in it, it does as
- * in the map.
+ * in the map. The same is true of a changed register in the list of changes.
  * - `any`: whatever it is, also a text.
  * - `page`: no text.
- * - `map`: no text, and nothing covers the map.
+ * - `list`: no text, and nothing covers the map or the changes, whichever of them is there.
+ * - `map`: the same, but only for the map.
  * - `control`: a control that knows itself what the key does there.
  */
-type Place = "register" | "map" | "page" | "any" | "control";
+type Place = "register" | "map" | "change" | "list" | "page" | "any" | "control";
 
 /** One line in the list of keys. The page has no other table of its keys. */
 export interface Shortcut {
@@ -33,8 +34,9 @@ async function extend(session: Session, to: "next" | "previous") {
 }
 
 function mapShortcuts(session: Session) {
-  const { arranging, map } = session;
+  const { arranging, changes, map } = session;
   const canArrange = () => map.canArrange;
+  const list = () => (changes.isOpen ? changes.review : map);
   return {
     find: {
       group: "Map",
@@ -45,14 +47,14 @@ function mapShortcuts(session: Session) {
     step: {
       group: "Map",
       label: "Next or previous",
-      at: "map",
-      keys: { ArrowDown: () => map.step("next"), ArrowUp: () => map.step("previous") },
+      at: "list",
+      keys: { ArrowDown: () => list().step("next"), ArrowUp: () => list().step("previous") },
     },
     ends: {
       group: "Map",
       label: "First or last",
-      at: "map",
-      keys: { Home: () => map.step("first"), End: () => map.step("last") },
+      at: "list",
+      keys: { Home: () => list().step("first"), End: () => list().step("last") },
     },
     open: { group: "Map", label: "Open register", at: "control", keys: { Enter: undefined } },
     select: {
@@ -155,8 +157,39 @@ function fieldShortcuts(session: Session) {
   } satisfies Readonly<Record<string, Shortcut>>;
 }
 
+function changesShortcuts({ changes, map }: Session) {
+  const { undoing } = changes;
+  return {
+    nextBreak: {
+      group: "Changes",
+      label: "Next break",
+      at: "list",
+      keys: { b: () => (changes.isOpen ? changes.nextBreak() : map.nextBreak()) },
+    },
+    openChanged: {
+      group: "Changes",
+      label: "Open register",
+      at: "change",
+      keys: { Enter: () => changes.openFocused() },
+    },
+    showDetails: {
+      group: "Changes",
+      label: "Show details",
+      at: "control",
+      keys: { " ": undefined },
+    },
+    revert: {
+      group: "Changes",
+      label: "Revert",
+      at: "list",
+      when: () => changes.isOpen,
+      keys: { "alt+r": () => undoing.revertFirst() },
+    },
+  } satisfies Readonly<Record<string, Shortcut>>;
+}
+
 function pageShortcuts(session: Session) {
-  const { arranging, document, files, tools } = session;
+  const { arranging, files, tools } = session;
   const hasSource = () => session.source !== "closed";
   return {
     source: {
@@ -165,6 +198,12 @@ function pageShortcuts(session: Session) {
       at: "any",
       when: () => !hasSource(),
       keys: { "mod+e": () => session.showSource() },
+    },
+    changes: {
+      group: "Map",
+      label: "Changes",
+      at: "page",
+      keys: { c: () => session.toggleChanges() },
     },
     map: {
       group: "Source",
@@ -197,7 +236,7 @@ function pageShortcuts(session: Session) {
       group: "File",
       label: "Redo",
       at: "any",
-      keys: { "mod+y": () => document.redo(), "mod+shift+z": () => document.redo() },
+      keys: { "mod+y": () => session.redo(), "mod+shift+z": () => session.redo() },
     },
     save: { group: "File", label: files.verb, at: "any", keys: { "mod+s": () => files.save() } },
     close: { group: "File", label: "Close", at: "any", keys: { Escape: () => session.goBack() } },
@@ -206,7 +245,12 @@ function pageShortcuts(session: Session) {
 }
 
 export function shortcutsOf(session: Session) {
-  return { ...mapShortcuts(session), ...fieldShortcuts(session), ...pageShortcuts(session) };
+  return {
+    ...mapShortcuts(session),
+    ...fieldShortcuts(session),
+    ...changesShortcuts(session),
+    ...pageShortcuts(session),
+  };
 }
 
 export type Shortcuts = ReturnType<typeof shortcutsOf>;
@@ -214,6 +258,7 @@ export type Shortcuts = ReturnType<typeof shortcutsOf>;
 const NAMES: Readonly<Record<string, string>> = {
   mod: "Ctrl",
   shift: "Shift",
+  alt: "Alt",
   Escape: "Esc",
   Delete: "Del",
   " ": "Space",
@@ -234,7 +279,8 @@ export function keyNames({ keys }: Pick<Shortcut, "keys">): readonly string[] {
 }
 
 function nameOf(event: KeyboardEvent) {
-  if (event.altKey) return "";
+  // With Alt, a Mac gives another letter.
+  if (event.altKey) return event.code === "KeyR" ? "alt+r" : "";
   if (!event.ctrlKey && !event.metaKey) {
     if (event.shiftKey && event.key.startsWith("Arrow")) return `shift+${event.key}`;
     return event.key.length === 1 ? event.key.toLowerCase() : event.key;
@@ -248,12 +294,19 @@ function isIn(event: KeyboardEvent, selector: string) {
 
 /** The places that an event has, with the narrowest one first. */
 function placesOf(event: KeyboardEvent, session: Session): readonly Place[] {
-  const isText = isIn(event, "input, [aria-label=Source], [aria-label=Declaration]");
-  // The strip with a question takes the other keys itself.
-  if (isText || session.arranging.hasQuestion) return ["any"];
+  const isText = isIn(event, "input, [data-text], [aria-label=Source], [aria-label=Declaration]");
+  // The strip with a question takes the other keys itself, unless the changes cover it.
+  const isAsked = session.arranging.hasQuestion && !session.changes.isOpen;
+  if (isText || isAsked) return ["any"];
   if (session.isCovered) return ["page", "any"];
-  if (isIn(event, "[id^=register-]")) return ["register", "map", "page", "any"];
-  return ["map", "page", "any"];
+  if (session.changes.isOpen) {
+    if (session.changes.screen !== "changes") return ["page", "any"];
+    return isIn(event, "[id^=change-]")
+      ? ["change", "list", "page", "any"]
+      : ["list", "page", "any"];
+  }
+  if (isIn(event, "[id^=register-]")) return ["register", "map", "list", "page", "any"];
+  return ["map", "list", "page", "any"];
 }
 
 /** They only lead to another key, or to the button beside the message. */
@@ -272,11 +325,10 @@ export function handlerOf(shortcuts: Shortcuts, session: Session) {
     if (event.defaultPrevented || isIn(event, "[role=menu]")) return;
     const name = nameOf(event);
     // A box of the strip can still have the focus while its command is on its way.
-    const isNative =
-      isIn(event, "input:not([data-key])") &&
-      !session.arranging.isBusy &&
-      /^mod\+(?:shift\+)?[zy]$/u.test(name);
-    if (isNative) return;
+    const isOwnText =
+      isIn(event, "[data-text]") ||
+      (isIn(event, "input:not([data-key])") && !session.arranging.isBusy);
+    if (isOwnText && /^mod\+(?:shift\+)?[zy]$/u.test(name)) return;
     const found = placesOf(event, session).flatMap((place) =>
       all.filter(
         ({ at, keys, when }) => at === place && Object.hasOwn(keys, name) && when?.() !== false,

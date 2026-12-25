@@ -83,9 +83,9 @@
   @media (width < 720px) {
     .strip {
       flex-wrap: wrap;
-      gap: 0 22px;
+      gap: 6px;
       align-content: center;
-      padding: 0;
+      padding: 0 0 6px;
       font-size: 14px;
     }
     .fact {
@@ -93,13 +93,17 @@
     }
     .text {
       flex-wrap: wrap;
-      gap: 0 12px;
+      gap: 0 15px;
+    }
+    .actions {
+      gap: 8px;
     }
     .text > :global([aria-hidden]:not(:first-child)) {
       display: none;
     }
     .actions :global(button) {
-      min-height: 40px;
+      min-height: 44px;
+      padding: 0 2px 0 5px;
     }
     .actions .close:first-child {
       text-align: start;

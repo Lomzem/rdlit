@@ -5,7 +5,9 @@ const STORE = "folders";
 const MAX_FOLDERS = 16;
 const TIME_LIMIT = "2 seconds";
 
-const Rows = Schema.Array(Schema.instanceOf(FileSystemDirectoryHandle));
+/** The class exists only in a browser, and the build renders the page without one. */
+const rowsIn = (value: unknown) =>
+  Schema.decodeUnknownSync(Schema.Array(Schema.instanceOf(FileSystemDirectoryHandle)))(value);
 
 /** Where the granted folders stay between visits. Without storage, nothing is remembered. */
 interface Folders {
@@ -42,7 +44,7 @@ const rows = Effect.tryPromise(async () => {
   const [keys, folders] = await transact((store) =>
     Promise.all([answer(store.getAllKeys()), answer(store.getAll())]),
   );
-  return Schema.decodeUnknownSync(Rows)(folders).flatMap((folder, index) => {
+  return rowsIn(folders).flatMap((folder, index) => {
     const key = keys[index];
     return key === undefined ? [] : [{ key, folder }];
   });

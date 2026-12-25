@@ -17,7 +17,7 @@ import {
   type DecorationSet,
   type ViewUpdate,
 } from "@codemirror/view";
-import { CRLF, lineBreakOf } from "#lib/line-break.ts";
+import { CRLF, lineBreakAt } from "#lib/line-break.ts";
 
 function isInside(text: Text, position: number) {
   if (position <= 0 || position >= text.length) return false;
@@ -28,11 +28,16 @@ function before(text: Text, position: number) {
   return isInside(text, position) ? position - 1 : position;
 }
 
-/** An edit inside a line break takes the whole break, and a new break is like the first one. */
+function lineBreakIn(text: Text, position: number) {
+  const { from, to, number } = text.lineAt(position);
+  const start = number > 1 ? text.line(number - 1).from : from;
+  return lineBreakAt(text.sliceString(start, to + 1, "\n"), position - start);
+}
+
+/** An edit inside a line break takes the whole break, and a new break is like the one beside it. */
 const wholeChanges = EditorState.transactionFilter.of((transaction) => {
   if (!transaction.docChanged) return transaction;
   const { doc } = transaction.startState;
-  const lineBreak = lineBreakOf(doc.sliceString(0, doc.line(1).to + 1, "\n"));
   const changes: ChangeSpec[] = [];
   let isWhole = true;
   transaction.changes.iterChanges((from, to, _fromB, _toB, inserted) => {
@@ -40,7 +45,7 @@ const wholeChanges = EditorState.transactionFilter.of((transaction) => {
     const change = {
       from: before(doc, from),
       to: to > from && isInside(doc, to) ? to + 1 : before(doc, to),
-      insert: text.replaceAll(/\r?\n/gu, lineBreak),
+      insert: text.replaceAll(/\r?\n/gu, () => lineBreakIn(doc, from)),
     };
     isWhole &&= change.from === from && change.to === to && change.insert === text;
     changes.push(change);

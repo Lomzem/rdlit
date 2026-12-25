@@ -1,12 +1,22 @@
 import { describe, expect, test } from "bun:test";
 import type { MapEdit } from "./edits.ts";
-import { startReader } from "./reader.ts";
+import { startReader, type Answer } from "./reader.ts";
 import { Sheet, type Declaration } from "./sheet.ts";
 
 const FIELD = "field { sw = rw; hw = r; }";
 
 type Distribute<T> = T extends unknown ? Omit<T, "at"> : never;
 type Wanted = Distribute<Exclude<MapEdit, { kind: "addRegister" }>>;
+
+const NOTHING = { map: undefined, bases: [], number: 1, partial: false };
+
+function sheetIn(answer: Answer) {
+  return "shown" in answer && answer.shown ? new Sheet(answer.shown.columns) : undefined;
+}
+
+function read(text: string) {
+  return sheetIn(startReader().answer({ ...NOTHING, text }));
+}
 
 /** Changes the thing with a path such as `Q1.A` as the page does it. */
 function edit(text: string, path: string, wanted: Wanted) {
@@ -20,11 +30,12 @@ function deleteAll(text: string, ...paths: readonly string[]) {
 }
 
 function editAll(text: string, wanted: (sheet: Sheet) => readonly MapEdit[]) {
-  const { read, answer } = startReader();
-  const { columns } = read({ text, partial: false });
-  if (!columns) return "invalid";
-  const result = answer({ changes: [], partial: false, edits: wanted(new Sheet(columns)) });
+  const { answer } = startReader();
+  const sheet = sheetIn(answer({ ...NOTHING, text }));
+  if (!sheet) return "invalid";
+  const result = answer({ ...NOTHING, changes: [], edits: wanted(sheet) });
   if ("refused" in result) return result.refused;
+  if ("base" in result) return "invalid";
   return (result.changes ?? []).reduce(
     (before, { from, to, insert }) => before.slice(0, from) + insert + before.slice(to),
     text,
@@ -91,12 +102,7 @@ describe("an edit changes only the smallest part of the text", () => {
 });
 
 test("the reset of a type stays below an override", () => {
-  const { read } = startReader();
-  const { columns } = read({
-    text: edit(SHARED, "Q0.A", { kind: "reset", value: 9n }),
-    partial: false,
-  });
-  const sheet = columns && new Sheet(columns);
+  const sheet = read(edit(SHARED, "Q0.A", { kind: "reset", value: 9n }));
   const resets = ["Q0.A", "Q1.A", "PORT.Q2.A"].map((path) => {
     const { node, field } = sheet ? find(sheet, path) : { node: -1, field: -1 };
     return sheet?.field(node, field).reset;
@@ -113,13 +119,13 @@ test("a new name reaches each use, or the text stays", () => {
   expect(edit(map, "R.reset", wanted)).toBe(map.replace("} reset;", "} g;"));
   const type = `reg f_t { ${FIELD} f; };\naddrmap other { f_t R; R.f->reset = 0; };\n`;
   const shown = "addrmap top { f_t R; };\n";
-  expect(edit(type + shown, "R.f", wanted)).toBe("Used elsewhere");
+  const all = type.replace("} f;", "} g;").replace("R.f", "R.g");
+  expect(edit(type + shown, "R.f", wanted)).toBe(all + shown);
 });
 
 test("one statement can make several fields, and each has its own values", () => {
   const text = `addrmap top { reg { ${FIELD} A[4] = 1, B[4] = 2; } R; };`;
-  const { columns } = startReader().read({ text, partial: false });
-  const sheet = columns && new Sheet(columns);
+  const sheet = read(text);
   const uses = (property: string) =>
     sheet?.sharedBy(find(sheet, "R.A"), property).uses.map((use) => sheet.nameOf(use));
   expect(uses("name")).toEqual(["A"]);
@@ -130,15 +136,13 @@ test("one statement can make several fields, and each has its own values", () =>
 test("a register keeps its place in the map while another one gets a folder", () => {
   const text = `addrmap top { regfile { reg { ${FIELD} F; } A; reg { ${FIELD} F; } B; } BLOCK; };`;
   const changed = edit(text, "BLOCK.A", { kind: "folder", path: ["Clock"] });
-  const { columns } = startReader().read({ text: changed, partial: false });
-  const sheet = columns && new Sheet(columns);
+  const sheet = read(changed);
   const folders = ["BLOCK.A", "BLOCK.B"].map((path) => sheet?.folder(find(sheet, path).node));
   expect(folders).toEqual(["Clock", "BLOCK"]);
 });
 
 test("a value knows what else changes with it", () => {
-  const { columns } = startReader().read({ text: SHARED, partial: false });
-  const sheet = columns && new Sheet(columns);
+  const sheet = read(SHARED);
   const sharedBy = (path: string, property: string) => {
     const shared = sheet?.sharedBy(find(sheet, path), property);
     return `${shared?.type} × ${shared?.uses.length}`;
@@ -154,8 +158,7 @@ test("uses with values from a parameter tell each value that an edit replaces", 
   const text = `reg p_reg #(longint RST = 1) { ${FIELD} F[8] = RST; ${FIELD} G[8] = 0; };
 addrmap top { ${uses.map(([name, value]) => `p_reg #(.RST(${value})) ${name};`).join(" ")} };
 `;
-  const { columns } = startReader().read({ text, partial: false });
-  const sheet = columns && new Sheet(columns);
+  const sheet = read(text);
   const others = (path: string, property: string) =>
     sheet
       ?.otherValues(find(sheet, path), property)
@@ -191,13 +194,6 @@ describe("the map refuses", () => {
       "Also moves B",
     ],
     ["to delete a lower field", implicit, "A.a", { kind: "delete" }, "Also moves b"],
-    [
-      "an address that is not there",
-      implicit,
-      "B",
-      { kind: "offset", offset: 0x10n },
-      "Address not in source",
-    ],
   ])("%s", (_name, text, path, wanted, reason) => {
     expect(edit(text, path, wanted)).toBe(reason);
   });
@@ -255,8 +251,7 @@ describe("a deletion", () => {
   });
 
   test("knows how many assignments go with it", () => {
-    const { columns } = startReader().read({ text: LINES, partial: false });
-    const sheet = columns && new Sheet(columns);
+    const sheet = read(LINES);
     const count = (...paths: readonly string[]) =>
       sheet?.assignmentsTo(paths.map((path) => find(sheet, path)));
     expect([count("Q0"), count("Q1"), count("Q1", "P0"), count("P1")]).toEqual([1, 2, 3, 0]);
@@ -310,26 +305,25 @@ describe("the text that an edit leaves", () => {
   test("keeps a comment with the statement below it, and parts no list of registers", () => {
     const S = `reg { ${FIELD} A; } S @ 0x4;`;
     const commented = mapWith(`  reg { ${FIELD} A; } R @ 0x0;\n  // about S\n  ${S}\n`);
-    expect(addBehindR(commented)).toContain(`  // about S\n  ${S}\n  reg {`);
+    expect(addBehindR(commented)).toContain(`R @ 0x0;\n  reg {`);
+    expect(addBehindR(commented)).toEndWith(`} NEW @ 0x20;\n  // about S\n  ${S}\n};\n`);
     const type = `  reg queue_t { ${FIELD} A; };\n`;
-    const list = mapWith(`${type}  queue_t R @ 0x0;\n  queue_t P0 @ 0x4, P1 @ 0x8;\n`);
-    expect(addBehindR(list)).toContain("queue_t P0 @ 0x4, P1 @ 0x8;\n  reg {");
+    const list = mapWith(`${type}  queue_t R @ 0x0, P0 @ 0x4, P1 @ 0x8;\n`);
+    expect(addBehindR(list)).toContain("queue_t R @ 0x0, P0 @ 0x4, P1 @ 0x8;\n  reg {");
   });
 });
 
 test("a folder of a register with a named type stays at that use", () => {
   const text = `addrmap top {\n  reg queue_t { ${FIELD} A; } Q0 @ 0x0;\n  queue_t Q1 @ 0x4;\n};\n`;
   const changed = edit(text, "Q0", { kind: "folder", path: ["Clock"] });
-  const { columns } = startReader().read({ text: changed, partial: false });
-  const sheet = columns && new Sheet(columns);
+  const sheet = read(changed);
   const folders = ["Q0", "Q1"].map((path) => sheet?.folder(find(sheet, path).node));
   expect(folders).toEqual(["Clock", "top"]);
 });
 
 /** Without a group of its own, a register is in the folder of what is around it. */
 function folderAfter(changed: string, path: string) {
-  const { columns } = startReader().read({ text: changed, partial: false });
-  const sheet = columns && new Sheet(columns);
+  const sheet = read(changed);
   return sheet ? sheet.folder(find(sheet, path).node) : changed;
 }
 
@@ -386,25 +380,25 @@ test("two properties in an empty body leave no line with only blanks", () => {
   const text = "addrmap top {\n  reg {\n    field {} A[0:0] = 0;\n  } R;\n};\n";
   const wanted: Wanted = { kind: "software", from: "rw", to: "w1crc" };
   const changed = edit(text, "R.A", wanted);
-  expect(changed).toContain("onwrite = woclr;\n");
-  expect(changed).toContain("onread = rclr;\n");
+  expect(changed).toContain("field { onwrite = woclr; onread = rclr; }");
   expect(changed).not.toMatch(/[ \t]\r?\n/u);
   // A text of the user keeps all of its lines.
   const note: Wanted = { kind: "property", property: "desc", value: { text: "a\n  \nb" } };
   expect(edit(text, "R", note)).toContain('"a\n  \nb"');
 });
 
-test("a reset beside the bits cannot go, and the reason does not deny that it is there", () => {
+test("a reset beside the bits goes, and an address comes where the text has none", () => {
   const text = `addrmap top { reg { ${FIELD} A[8] = 0x5; } R; };`;
-  expect(edit(text, "R.A", { kind: "reset", value: undefined })).toBe("Cannot be removed");
+  expect(edit(text, "R.A", { kind: "reset", value: undefined })).toBe(text.replace(" = 0x5", ""));
+  expect(edit(text, "R", { kind: "offset", offset: 0x10n })).toBe(text.replace("R;", "R @ 0x10;"));
 });
 
-test("a width without a range changes only from its lowest bit", () => {
+test("a width without a range stays one if the lowest bit stays", () => {
   const text = `addrmap top { reg { ${FIELD} A[8]; } R; };`;
   const to = (msb: number, lsb: number) =>
     edit(text, "R.A", { kind: "bits", from: { msb: 7, lsb: 0 }, to: { msb, lsb } });
   expect(to(3, 0)).toBe(text.replace("A[8]", "A[4]"));
-  expect(to(8, 1)).toBe("Range not in source");
+  expect(to(8, 1)).toBe(text.replace("A[8]", "A[8:1]"));
 });
 
 test("an edit that another part of the text undoes is refused", () => {
@@ -423,7 +417,7 @@ test("what the library has against an edit comes in the words of the page", () =
   expect(refused("R.A", { kind: "name", name: "B" })).toBe("Name in use");
   expect(refused("S", { kind: "name", name: "R" })).toBe("Name in use");
   expect(refused("R.B", { kind: "bits", from: { msb: 7, lsb: 4 }, to: { msb: 4, lsb: 1 } })).toBe(
-    "Range not in source",
+    "Overlaps A",
   );
   const ranges = text.replace("A[4]", "A[3:0]").replace("B[4]", "B[7:4]");
   const bits = { kind: "bits", from: { msb: 7, lsb: 4 }, to: { msb: 6, lsb: 3 } } as const;
@@ -432,6 +426,40 @@ test("what the library has against an edit comes in the words of the page", () =
   expect(edit(ranges.replace("reset = 0; }", "reset = 0; intr; }"), "R.A", counted)).toBe(
     "counter excludes intr",
   );
+});
+
+const word = (value: string) => ({ word: value });
+test.each<[string, string, Wanted, string]>([
+  ["software access", "", { kind: "property", property: "sw", value: word("na") }, "Never read"],
+  ["access", "", { kind: "software", from: "rw", to: "w" }, "Never read"],
+  ["once", "", { kind: "property", property: "hw", value: word("w1") }, "Not for hw"],
+  [
+    "pulse",
+    "singlepulse;",
+    { kind: "bits", from: { msb: 0, lsb: 0 }, to: { msb: 1, lsb: 0 } },
+    "singlepulse needs 1 bit, reset 0",
+  ],
+  [
+    "narrower field",
+    "fieldwidth = 1;",
+    { kind: "bits", from: { msb: 0, lsb: 0 }, to: { msb: 1, lsb: 0 } },
+    "Width set elsewhere",
+  ],
+  [
+    "effect that only an external register can have",
+    "",
+    { kind: "property", property: "onread", value: word("ruser") },
+    "Needs external",
+  ],
+])("an edit of the %s tells what is against it", (_name, more, wanted, refusal) => {
+  const text = `addrmap top { reg { field { sw = rw; hw = w; we; ${more} } A[0:0] = 0; } R; };`;
+  expect(edit(text, "R.A", wanted)).toBe(refusal);
+});
+
+test("a width of the access is refused also if it is too small", () => {
+  const text = `addrmap top { reg { ${FIELD} A; } R; };`;
+  const wanted: Wanted = { kind: "property", property: "accesswidth", value: 4n };
+  expect(edit(text, "R", wanted)).toBe("accesswidth not possible");
 });
 
 /** Two registers of one type, with assignments to the second one. */
@@ -480,11 +508,7 @@ test("an effect inside a type reaches the same field in each use of the type", (
 regfile pair_t { r_t A; r_t B; B.EN->sw = rw; };
 addrmap top { pair_t X; pair_t Y; };
 `;
-  const { columns } = startReader().read({
-    text: edit(text, "Y.B.EN", { kind: "software", from: "rw", to: "w1c" }),
-    partial: false,
-  });
-  const sheet = columns && new Sheet(columns);
+  const sheet = read(edit(text, "Y.B.EN", { kind: "software", from: "rw", to: "w1c" }));
   const codes = ["X.A", "X.B", "Y.A", "Y.B"].map(
     (path) => sheet?.field(find(sheet, path).node, 0).software,
   );
@@ -493,8 +517,7 @@ addrmap top { pair_t X; pair_t Y; };
 
 /** The registers that a new access of a field changes. */
 function sharingAccess(text: string, path: string) {
-  const { columns } = startReader().read({ text, partial: false });
-  const sheet = columns && new Sheet(columns);
+  const sheet = read(text);
   const shared = sheet?.sharedBy(find(sheet, path), "sw");
   return shared?.uses.map(({ node }) => sheet?.name(node)).join(" ");
 }

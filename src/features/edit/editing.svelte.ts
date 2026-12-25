@@ -202,6 +202,10 @@ export class Editing {
     this.#showPreview();
   }
 
+  get hasDraft() {
+    return this.#draft !== undefined;
+  }
+
   cancel() {
     const isThere = this.#draft !== undefined;
     this.#draft = undefined;

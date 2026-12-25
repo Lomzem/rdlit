@@ -38,6 +38,12 @@
       onselect: () => session.askRegister(),
     },
     {
+      value: "compare",
+      label: "Compare with…",
+      disabled: !session.sheet,
+      onselect: () => session.compareWith(),
+    },
+    {
       value: "format",
       label: "Format…",
       disabled: access !== "write" || tools.isBusy,

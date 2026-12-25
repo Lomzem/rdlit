@@ -39,26 +39,26 @@ const ERRORS: Readonly<Record<string, string>> = {
   "alias.target": USED,
   "alias.width": "Differs from alias",
   "array.stride": "Elements overlap",
-  "bridge.shared": "Needs a bridge",
+  "bridge.invalid": "Bridge needs two maps",
   "component.empty": "Last one here",
-  "component.width": "Too wide",
-  "counter.width": "Counter too narrow",
+  "component.bits": "Too wide",
+  "component.width": "Width set elsewhere",
+  "counter.width": "Outside field width",
   "dynamic.order": "Used above",
   "enum.width": "Enum too wide",
   "expression.name": USED,
   "expression.nonconstant": "Not a constant",
-  "field.accesswidth": "Crosses accesswidth",
   "field.bit-order": "Other bit order",
   "field.bounds": "Outside register",
   "field.hw-access": "Needs hw = w",
   "field.maskwidth": "Mask has other width",
   "field.read-access": "Needs sw = r",
   "field.reset": "Reset too wide",
-  "field.singlepulse": "singlepulse needs reset 0",
+  "field.singlepulse": "singlepulse needs 1 bit, reset 0",
+  "field.unread": "Never read",
   "field.write-access": "Needs sw = w",
   "interrupt.modifier": "Needs intr",
   "layout.alignment": NOT_ALIGNED,
-  "memory.access": "sw differs from mem",
   "memory.bounds": "Outside memory",
   "memory.fieldwidth": "Wider than mem",
   "memory.regwidth": "Wider than mem",
@@ -71,14 +71,28 @@ const ERRORS: Readonly<Record<string, string>> = {
   "property.duplicate": TWICE,
   "property.dynamic": "Only in its type",
   "property.exclusive": "Excludes another property",
+  "property.external": "Needs external",
+  "property.type": "Not a value for this",
+  "reference.absent": USED,
+  "reference.index": USED,
   "reference.missing": USED,
   "reference.property": USED,
   "reference.type": USED,
   "reference.width": "Reference has other width",
-  "register.accesswidth": "accesswidth too wide",
+  "register.accesswidth": "accesswidth not possible",
   "register.width": "Width not possible",
   "resource.instances": "File too large",
+  "syntax.reserved-word": "Reserved word",
+  "top.absent": "Last one here",
+  "top.missing": "Last one here",
+  "udp.componentwidth": "Too wide",
 };
+
+/** What an edit is for, or what it brings. */
+function nameIn(edit: MapEdit) {
+  if (edit.kind === "restore") return edit.component.instance?.replace(/^\\/u, "");
+  return edit.kind === "addField" || edit.kind === "addRegister" ? edit.name : edit.at.name;
+}
 
 function namesIn(message: string) {
   return [...message.matchAll(/'([^']+)'/gu)].map(([, name = ""]) => name);
@@ -94,10 +108,20 @@ export function commandRefusal({ code }: EditError, edits: readonly MapEdit[]): 
 export function errorRefusal({ code, message }: Diagnostic, edits: readonly MapEdit[]): string {
   const names = namesIn(message);
   if (code.endsWith(".overlap")) {
-    const own = new Set(edits.map(({ at }) => at?.name));
+    const own = new Set(edits.map(nameIn));
     const other = names.find((name) => !own.has(name));
     return other === undefined ? "In use" : `Overlaps ${other}`;
   }
+  // One code, and two reasons: a write-once access of the hardware is never possible.
+  const isOnce = edits.some(
+    (edit) =>
+      edit.kind === "property" &&
+      edit.property === "hw" &&
+      typeof edit.value === "object" &&
+      "word" in edit.value &&
+      edit.value.word.endsWith("w1"),
+  );
+  if (code === "field.hw-access" && isOnce) return "Not for hw";
   if (code === "property.exclusive" && names.length === 2) return names.join(" excludes ");
   return ERRORS[code] ?? NOT_VALID;
 }
