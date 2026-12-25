@@ -120,12 +120,20 @@ for (const edited of [false, true]) {
     const release = await blockStorage(context);
     expect(await openBlocked(page)).toEqual(BLOCKED);
     if (edited) await page.evaluate(() => shared.insert(0, "newer "));
-    // The page tries at most every five seconds, so the other tab can come first.
+    // The page cannot identify its file before the other tab has the document open.
+    const opening = other.evaluate(
+      (known) =>
+        navigator.locks.request("rdlit:identify", async () => {
+          document.title = "waiting";
+          while ((await rdlit.openOutcome(known)) !== "ok");
+          globalThis.shared = await rdlit.open(known);
+        }),
+      older,
+    );
+    await expect(other).toHaveTitle("waiting");
     await release();
-    await other.evaluate(async (known) => {
-      globalThis.shared = await rdlit.open(known);
-      if (shared.view().access !== "write") await shared.takeOver();
-    }, older);
+    await opening;
+    expect(await other.evaluate(() => shared.view().access)).toBe("write");
     await untilStored(page);
     const view = await page.evaluate(() => {
       const { access, savesTo } = shared.view();

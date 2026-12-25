@@ -260,6 +260,15 @@ test("a reading tab reads once for all news that waits", async ({ page }) => {
   expect(reads).toBeLessThanOrEqual(2);
 });
 
+test("a reading tab follows edits that a new snapshot already contains", async ({ page }) => {
+  const { reader } = await openTwice(page);
+  await page.evaluate(() => {
+    for (let edit = 0; edit < 600; edit += 1) shared.insert(0, "x");
+    return shared.flush();
+  });
+  await expect.poll(() => reader.evaluate(() => shared.text())).toBe(`${"x".repeat(600)}text`);
+});
+
 test("a reading tab shows that it cannot follow any more", async ({ page }) => {
   const { reader } = await openTwice(page);
   const newer = await ready(await page.context().newPage());
