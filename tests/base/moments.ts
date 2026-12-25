@@ -1,0 +1,195 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+/** The files by path. A directory has no content. */
+export type Snapshot = ReadonlyMap<string, Uint8Array<ArrayBuffer> | undefined>;
+
+export function snapshotOf(directory: string): Snapshot {
+  const entries = readdirSync(directory, { recursive: true, withFileTypes: true });
+  return new Map(
+    entries.map((entry) => {
+      const path = join(entry.parentPath, entry.name);
+      const content = entry.isFile() ? new Uint8Array(readFileSync(path)) : undefined;
+      return [path.slice(directory.length + 1), content];
+    }),
+  );
+}
+
+/** Git writes an object before its ref, and a pack before its index. It deletes the index first. */
+const ORDER = [
+  /\.pack$|\.rev$|objects\/..(?:\/|$)/u,
+  /\.idx$/u,
+  /objects\/info/u,
+  /packed-refs$/u,
+  /./u,
+];
+const DELETION = [/\.idx$/u, /\/pack\//u, /objects\/../u, /./u];
+
+function rankIn(order: readonly RegExp[], path: string) {
+  return order.findIndex((kind) => kind.test(path));
+}
+
+/** What another program can see while git goes from one snapshot to the next. */
+export function* stepsBetween(before: Snapshot, after: Snapshot): Generator<Snapshot> {
+  const now = new Map(before);
+  for (const rank of ORDER.keys()) {
+    const written = [...after].filter(
+      ([path, content]) =>
+        rankIn(ORDER, path) === rank &&
+        (!now.has(path) || Buffer.compare(now.get(path) ?? Buffer.of(), content ?? Buffer.of())),
+    );
+    for (const [path, content] of written) now.set(path, content);
+    if (written.length > 0) yield new Map(now);
+  }
+  for (const rank of DELETION.keys()) {
+    const deleted = [...now.keys()].filter(
+      (path) => !after.has(path) && rankIn(DELETION, path) === rank,
+    );
+    for (const path of deleted) now.delete(path);
+    if (deleted.length > 0) yield new Map(now);
+  }
+}
+
+/** A disk that changes, or that the browser closes, right before a chosen file operation. */
+export class Disk {
+  operations = 0;
+  now = 0;
+  /** The operations at which the disk goes to its next state. */
+  changes: number[] = [];
+  closesAt = Infinity;
+
+  constructor(readonly states: readonly Snapshot[]) {}
+
+  at(path: string) {
+    return this.states[this.now]?.get(path);
+  }
+
+  has(path: string) {
+    return path === "" || this.states[this.now]?.has(path) === true;
+  }
+
+  childrenOf(path: string) {
+    const prefix = path === "" ? "" : `${path}/`;
+    return [...(this.states[this.now]?.keys() ?? [])].filter(
+      (child) => child.startsWith(prefix) && !child.slice(prefix.length).includes("/"),
+    );
+  }
+
+  async operate() {
+    await Promise.resolve();
+    this.operations += 1;
+    while ((this.changes[0] ?? Infinity) <= this.operations) {
+      this.changes.shift();
+      this.now = Math.min(this.now + 1, this.states.length - 1);
+    }
+    if (this.operations >= this.closesAt) throw new DOMException("closed", "NotAllowedError");
+  }
+}
+
+class DiskFile extends File {
+  readonly #read: () => Promise<Uint8Array<ArrayBuffer>>;
+
+  constructor(content: Uint8Array<ArrayBuffer>, read: () => Promise<Uint8Array<ArrayBuffer>>) {
+    super([content], "file");
+    this.#read = read;
+  }
+
+  override async arrayBuffer() {
+    return (await this.#read()).slice().buffer;
+  }
+
+  override async text() {
+    return new TextDecoder().decode(await this.#read());
+  }
+}
+
+class Entry {
+  constructor(
+    protected readonly disk: Disk,
+    readonly path: string,
+  ) {}
+
+  get name() {
+    return this.path.slice(this.path.lastIndexOf("/") + 1);
+  }
+
+  isSameEntry(other: FileSystemHandle) {
+    return Promise.resolve(other instanceof Entry && other.path === this.path);
+  }
+}
+
+function unused(): never {
+  throw new Error("The feature must only read");
+}
+
+export class DiskFileHandle extends Entry implements FileSystemFileHandle {
+  readonly kind = "file";
+  readonly createWritable = unused;
+  readonly createSyncAccessHandle = unused;
+  readonly move = unused;
+
+  async getFile() {
+    await this.disk.operate();
+    const opened = this.disk.at(this.path);
+    if (!opened) throw new DOMException(this.path, "NotFoundError");
+    // Chromium refuses to read a file that changed since `getFile`.
+    return new DiskFile(opened, async () => {
+      await this.disk.operate();
+      const content = this.disk.at(this.path);
+      if (!content) throw new DOMException(this.path, "NotFoundError");
+      if (content !== opened) throw new DOMException(this.path, "NotReadableError");
+      return content;
+    });
+  }
+}
+
+export class DiskDirectoryHandle extends Entry implements FileSystemDirectoryHandle {
+  readonly kind = "directory";
+  readonly removeEntry = unused;
+
+  getDirectoryHandle(name: string) {
+    return this.#child(name, false, (path) => new DiskDirectoryHandle(this.disk, path));
+  }
+
+  getFileHandle(name: string) {
+    return this.#child(name, true, (path) => new DiskFileHandle(this.disk, path));
+  }
+
+  resolve(other: FileSystemHandle) {
+    return Promise.resolve(other instanceof Entry ? other.path.split("/") : null);
+  }
+
+  async *entries(): FileSystemDirectoryHandleAsyncIterator<
+    [string, DiskDirectoryHandle | DiskFileHandle]
+  > {
+    await this.disk.operate();
+    if (!this.disk.has(this.path)) throw new DOMException(this.path, "NotFoundError");
+    for (const path of this.disk.childrenOf(this.path)) {
+      const kind = this.disk.at(path) ? DiskFileHandle : DiskDirectoryHandle;
+      const handle = new kind(this.disk, path);
+      yield [handle.name, handle];
+    }
+  }
+
+  async *keys(): FileSystemDirectoryHandleAsyncIterator<string> {
+    for await (const [name] of this.entries()) yield name;
+  }
+
+  async *values(): FileSystemDirectoryHandleAsyncIterator<DiskDirectoryHandle | DiskFileHandle> {
+    for await (const [, handle] of this.entries()) yield handle;
+  }
+
+  [Symbol.asyncIterator]() {
+    return this.entries();
+  }
+
+  async #child<A>(name: string, file: boolean, open: (path: string) => A) {
+    await this.disk.operate();
+    const path = this.path === "" ? name : `${this.path}/${name}`;
+    if (!this.disk.has(path)) throw new DOMException(path, "NotFoundError");
+    if ((this.disk.at(path) !== undefined) !== file) {
+      throw new DOMException(path, "TypeMismatchError");
+    }
+    return open(path);
+  }
+}

@@ -1,0 +1,214 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { rmSync } from "node:fs";
+import { Effect, Result } from "effect";
+import { Git, randomFrom, scratch } from "../../../../tests/base/git.ts";
+import {
+  Disk,
+  DiskDirectoryHandle,
+  DiskFileHandle,
+  snapshotOf,
+  stepsBetween,
+  type Snapshot,
+} from "../../../../tests/base/moments.ts";
+import type { NoBase } from "../errors.ts";
+import type { Commit } from "../protocol.ts";
+import { Repository } from "./repository.ts";
+
+const FILE = "regs.rdl";
+const HEAD = { ref: "HEAD" };
+/** File operations between two repacks. A slower one lets each look at the packs end. */
+const SLOWEST_PACE = 16;
+const LOOSE = /objects\/[0-9a-f]{2}\//u;
+const seed = Number(process.env.SEED ?? 1);
+const rounds = Number(process.env.ROUNDS ?? 400);
+
+interface Head {
+  readonly id: string;
+  readonly text: string;
+  readonly subjects: string;
+}
+
+/** The steps that `spec/Base.tla` allows, taken from the real git. */
+const states: Snapshot[] = [];
+/** What `HEAD` names in each state. */
+const heads: Head[] = [];
+/** The state before git deletes a commit. */
+let undone = 0;
+let git: Git;
+
+beforeAll(() => {
+  git = Git.init(scratch("moments"));
+  let text = "";
+  const commit = () => {
+    text = `text ${text.length}`.padEnd(text.length + 7, "\n");
+    git.commit({ [FILE]: text }, String(git.time));
+  };
+  // The commit before this one goes away.
+  const undo = () => {
+    git.run("reset", "-q", "--soft", "HEAD~1");
+    commit();
+    git.run("reflog", "expire", "--expire=now", "--all");
+    git.run("prune", "--expire=now");
+  };
+  const repack = () => git.run("repack", "-adq");
+  const prune = () => git.run("prune-packed", "-q");
+  const packRefs = () => git.run("pack-refs", "--all", "--prune");
+  commit();
+  let before = snapshotOf(git.directory);
+  let head = headNow(text);
+  states.push(before);
+  heads.push(head);
+  const acts = [commit, packRefs, repack, prune, commit, repack, prune, repack, commit, repack];
+  for (const act of [...acts, prune, packRefs, commit, undo]) {
+    if (act === undo) undone = states.length - 1;
+    act();
+    const after = snapshotOf(git.directory);
+    const steps = [...stepsBetween(before, after)];
+    const next = headNow(text);
+    const branch = ".git/refs/heads/main";
+    for (const step of steps) {
+      states.push(step);
+      const moved = act === commit || act === undo ? step.get(branch) === after.get(branch) : true;
+      heads.push(moved ? next : head);
+    }
+    before = after;
+    head = next;
+  }
+});
+afterAll(() => rmSync(git.directory, { recursive: true }));
+
+function headNow(text: string) {
+  return { id: git.run("rev-parse", "HEAD"), text, subjects: git.run("log", "--format=%s") };
+}
+
+function openOn(disk: Disk) {
+  return new Repository(new DiskDirectoryHandle(disk, ""), new DiskFileHandle(disk, FILE));
+}
+
+function textFrom(repository: Repository) {
+  return Effect.map(repository.read(HEAD), ({ text }) => text);
+}
+
+const wholeHistory = Effect.fnUntraced(function* (repository: Repository) {
+  const commits: Commit[] = [];
+  let part = yield* repository.history(HEAD, 0);
+  commits.push(...part.commits);
+  while (!part.ended) {
+    part = yield* repository.history({ commit: part.start }, commits.length);
+    commits.push(...part.commits);
+  }
+  return commits;
+});
+
+function questionsTo(repository: Repository): Effect.Effect<string, NoBase>[] {
+  return [
+    textFrom(repository),
+    Effect.map(wholeHistory(repository), (commits) =>
+      commits.map(({ message }) => message.trim()).join("\n"),
+    ),
+    repository.resolve(HEAD),
+    Effect.map(repository.versions, ({ branches }) => branches.join()),
+  ];
+}
+
+async function answerTo(question: Effect.Effect<string, NoBase>) {
+  const result = await Effect.runPromise(Effect.result(question));
+  return Result.isSuccess(result) ? result.success : result.failure.reason;
+}
+
+function answersIn(from: number, to: number) {
+  const during = heads.slice(from, to + 1);
+  return [
+    during.map(({ text }) => text),
+    during.map(({ subjects }) => subjects),
+    during.map(({ id }) => id),
+    ["refs/heads/main"],
+  ];
+}
+
+/** Whether git deleted a commit that `HEAD` named. */
+function isGone(from: number, to: number) {
+  return heads[from]?.id !== heads[to]?.id && to > undone;
+}
+
+test("answers with a version of that moment, whenever git takes its steps", async () => {
+  const { below } = randomFrom(seed);
+  for (let round = 0; round < rounds; round += 1) {
+    const disk = new Disk(states);
+    disk.now = below(states.length);
+    const repository = openOn(disk);
+    if (below(4) === 0) await Promise.all(questionsTo(repository).map(answerTo));
+    // Git takes some steps at once, because a read can last longer than they do.
+    const burst = 1 + below(8);
+    let operation = disk.operations + below(80);
+    disk.changes = states.map((_, step) => {
+      if (step % burst === 0) operation += 1 + below(20);
+      return operation;
+    });
+    const from = disk.now;
+    const given = await Promise.all(questionsTo(repository).map(answerTo));
+    const versions = answersIn(from, disk.now);
+    if (isGone(from, disk.now)) {
+      versions[0]?.push("changed");
+      versions[1]?.push("changed", "missing-object");
+    }
+    versions.forEach((right, index) => {
+      expect(right, `round ${round}, states ${from} to ${disk.now}`).toContain(given[index] ?? "");
+    });
+  }
+});
+
+test("tells a lost permission from a missing object, and works again after it", async () => {
+  for (const now of [0, states.length - 1]) {
+    for (const [index, versions] of answersIn(now, now).entries()) {
+      const ask = (disk: Disk, repository = openOn(disk)) => {
+        disk.now = now;
+        const question = questionsTo(repository)[index] ?? Effect.succeed("");
+        return answerTo(question);
+      };
+      const whole = new Disk(states);
+      expect(versions).toEqual([await ask(whole)]);
+      for (let closesAt = 1; closesAt <= whole.operations; closesAt += 1) {
+        const disk = new Disk(states);
+        disk.closesAt = closesAt;
+        const repository = openOn(disk);
+        expect(await ask(disk, repository), `operation ${closesAt}`).toBe("permission-denied");
+        disk.closesAt = Infinity;
+        expect(versions, `operation ${closesAt}`).toEqual([await ask(disk, repository)]);
+      }
+    }
+  }
+});
+
+/** The last state with all objects in one pack, under the name that another repack gives it. */
+function repackedAs(name: string, change = (content: Uint8Array<ArrayBuffer>) => content) {
+  const packed = states.findLast((state) => ![...state.keys()].some((path) => LOOSE.test(path)));
+  return new Map(
+    [...(packed ?? [])].map(([path, content]) => [
+      path.replace(/pack-[0-9a-f]+/u, `pack-${name}`),
+      path.endsWith(".pack") && content ? change(content) : content,
+    ]),
+  );
+}
+
+test("finds the text when git repacks again and again, at any pace", async () => {
+  const packed = ["a", "b", "c", "d", "e", "f"].map((name) => repackedAs(name));
+  const whole = new Disk(packed);
+  const text = await answerTo(textFrom(openOn(whole)));
+  expect(heads.map((head) => head.text)).toContain(text);
+  for (let first = 1; first <= whole.operations; first += 1) {
+    for (let pace = 0; pace <= SLOWEST_PACE; pace += 1) {
+      const disk = new Disk(packed);
+      disk.changes = packed.slice(1).map((_, index) => first + index * pace);
+      expect(await answerTo(textFrom(openOn(disk))), `at ${first}, then ${pace}`).toBe(text);
+    }
+  }
+});
+
+test("forgets a damaged pack when the user repairs it", async () => {
+  const disk = new Disk([repackedAs("a", (content) => content.map(() => 0)), repackedAs("a")]);
+  const repository = openOn(disk);
+  expect(await answerTo(textFrom(repository))).toBe("damaged");
+  disk.now = 1;
+  expect(heads.map((head) => head.text)).toContain(await answerTo(textFrom(repository)));
+});

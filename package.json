@@ -27,6 +27,9 @@
     "build:format": "vite build -c tests/format/vite.config.ts",
     "build:engine": "bun scripts/build-engine.ts",
     "measure:format": "bun run build:format && bun tests/format/measure.ts",
+    "test:base": "bun run build:base && playwright test -c tests/base/playwright.config.ts",
+    "build:base": "vite build -c tests/base/vite.config.ts && bun scripts/check-workers.ts .svelte-kit/base/build",
+    "measure:base": "bun run build:base && bun tests/base/measure.ts",
     "browser": "playwright install chromium firefox --no-shell",
     "deploy:check": "wrangler deploy --dry-run && bun scripts/check-workers.ts build"
   },
