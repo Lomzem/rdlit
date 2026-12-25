@@ -77,9 +77,11 @@ export async function expectSource(page: Page) {
 /** Each test that ends with an open source also checks that the source shows the document. */
 export const test = base.extend<{ readonly source: void }>({
   source: [
-    async ({ page }, use) => {
+    async ({ context }, use) => {
       await use();
-      if ((await editor(page).count()) === 1) await expectSource(page);
+      for (const page of context.pages()) {
+        if ((await editor(page).count()) === 1) await expectSource(page);
+      }
     },
     { auto: true },
   ],
