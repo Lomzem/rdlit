@@ -83,5 +83,6 @@ await Bun.write(
   NOTICES,
   notices
     .map(({ title, license }) => `${title.trim()}\n\n${license.trim()}\n`)
-    .join(`\n${"-".repeat(80)}\n\n`),
+    .join(`\n${"-".repeat(80)}\n\n`)
+    .replaceAll("\r\n", "\n"),
 );
