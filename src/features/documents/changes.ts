@@ -1,16 +1,7 @@
 import { ChangeSet } from "@codemirror/state";
+import type { Change } from "./text.ts";
 
 export const LINE_BREAK = "\n";
-
-/**
- * Offsets count UTF-16 units of the exact text, so a CRLF line break is two units. A list of
- * changes applies in order, each change to the result of the one before.
- */
-export interface Change {
-  readonly from: number;
-  readonly to: number;
-  readonly insert: string;
-}
 
 export function changeSetOf(changes: readonly Change[], length: number) {
   return changes.reduce(

@@ -126,9 +126,14 @@ const startWorker = Effect.gen(function* () {
   });
 });
 
-function follow(document: Editable, listener: (update: Update) => void) {
+/** Other updates tell only what storage or another tab did. */
+function followText(document: Editable, listener: (update: Update) => void) {
   return Effect.acquireRelease(
-    Effect.sync(() => document.subscribe(listener)),
+    Effect.sync(() =>
+      document.subscribe((update) => {
+        if (update.changes.length > 0) listener(update);
+      }),
+    ),
     (unsubscribe) => Effect.sync(unsubscribe),
   );
 }
@@ -236,7 +241,7 @@ export const startCompiler = Effect.fnUntraced(function* (
     }
   });
 
-  yield* follow(document, (update) => {
+  yield* followText(document, (update) => {
     sheetDrift.add(update);
     issueDrift.add(update);
     unsent?.push(...update.changes);

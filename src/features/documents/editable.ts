@@ -1,7 +1,9 @@
 import { Text } from "@codemirror/state";
 import { Effect, Exit } from "effect";
-import { changeSetOf, LINE_BREAK, type Change } from "./changes.ts";
-import type { Document, OutOfRange, ReadOnly, Update, View } from "./document.ts";
+import { changeSetOf, LINE_BREAK } from "./changes.ts";
+import type { Document, Update, View } from "./document.ts";
+import type { OutOfRange, ReadOnly } from "./errors.ts";
+import type { Change } from "./text.ts";
 
 /** Both count from 1. */
 export interface Place {

@@ -26,6 +26,7 @@
 </script>
 
 <svelte:window onkeydown={keydown} />
+<svelte:document onvisibilitychange={() => session.takeFree()} />
 
 <header>
   <FileMenu {workbench} {session} {onpick} />

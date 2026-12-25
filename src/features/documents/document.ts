@@ -1,19 +1,80 @@
-import { Text, type ChangeSet } from "@codemirror/state";
-import { Data, Effect } from "effect";
-import { changeSetOf, changesOf, LINE_BREAK, type Change } from "./changes.ts";
+import {
+  Deferred,
+  Duration,
+  Effect,
+  Exit,
+  Latch,
+  Option,
+  Queue,
+  Schedule,
+  Scope,
+  Semaphore,
+} from "effect";
+import type { Connection } from "./database.ts";
+import * as Disk from "./disk.ts";
+import {
+  OutOfRange,
+  ReadOnly,
+  StorageError,
+  TakeOverRefused,
+  type Cancelled,
+  type Conflict,
+  type FileError,
+  type InUse,
+  type StorageReason,
+} from "./errors.ts";
+import { edit, positionOf, redoLast, undoLast, type Move } from "./history.ts";
+import { attachKnown, claimFile, findKnown, type Attached } from "./identity.ts";
+import type { DocumentId, Loaded, Version } from "./journal.ts";
+import { Keeper, type StorageState } from "./keeper.ts";
+import { Reader } from "./reader.ts";
+import { adopt, capture, choose, replaceChosen, replaceOwn } from "./saving.ts";
+import {
+  identifying,
+  isAwaited,
+  isWritten,
+  queueForLock,
+  tellEveryone,
+  writerLock,
+  type Channel,
+  type Lock,
+  type Message,
+} from "./tabs.ts";
+import { contentOf, difference, type Change } from "./text.ts";
+import { Updates } from "./updates.ts";
 
-/** Another tab writes this document. */
-export class ReadOnly extends Data.TaggedError("ReadOnly") {}
-
-export class OutOfRange extends Data.TaggedError("OutOfRange") {}
+const ASK_AGAIN = "250 millis";
+const LOOK_AGAIN = "1 second";
+const ANSWER_LIMIT = "5 seconds";
+const REFUSE_CLOSED = Effect.fail(new TakeOverRefused({ reason: "closed" }));
+const RETRY = Schedule.exponential("100 millis").pipe(
+  Schedule.modifyDelay(({ duration }) =>
+    Effect.succeed(Duration.min(duration, Duration.seconds(5))),
+  ),
+);
 
 export interface View {
+  /**
+   * Changes once if the file opened without storage, has no edits, and turns out to have a stored
+   * document. This document then continues as the stored one.
+   */
+  readonly id: DocumentId;
   readonly name: string;
   readonly revision: number;
+  /** Browser storage holds the edits up to this revision. A crash cannot lose them. */
+  readonly storedRevision: number;
   /** Another tab writes while it is `read`. No tab writes while it is `free`. */
   readonly access: "write" | "read" | "free";
-  /** Whether the text has steps that `undo` can take back to the opened text. */
+  readonly storage: StorageState;
+  /** Whether the text differs from the last known version on disk. */
   readonly edited: boolean;
+  /**
+   * The last look at the file found a text that this document does not know, so a save gives a
+   * `Conflict`. A document without edits takes such a text instead.
+   */
+  readonly diskChanged: boolean;
+  /** What `save` does: write the file of this document, ask for a file, or download. */
+  readonly savesTo: "file" | "dialog" | "download";
   readonly canUndo: boolean;
   readonly canRedo: boolean;
 }
@@ -23,94 +84,579 @@ export interface Update {
   readonly changes: readonly Change[];
 }
 
-/** The part of a stored document that the app uses now. This one lives only as long as its page. */
 export interface Document {
   readonly view: () => View;
   readonly text: () => string;
-  /** Calls `listener` before the call that caused the update returns, in the order of revisions. */
+  /** The text of the last known version on disk. */
+  readonly base: () => string | undefined;
+  /**
+   * Calls `listener` before the call that caused the update returns. Updates come in the order of
+   * their revisions, so an edit inside a listener comes after the current update.
+   */
   readonly subscribe: (listener: (update: Update) => void) => () => void;
-  /** Consecutive edits with the same group are one undo step. */
+  /**
+   * Consecutive edits with the same group are one undo step.
+   */
   readonly edit: (
     changes: readonly Change[],
     group?: string,
   ) => Effect.Effect<void, ReadOnly | OutOfRange>;
   readonly undo: Effect.Effect<void, ReadOnly>;
   readonly redo: Effect.Effect<void, ReadOnly>;
+  /**
+   * Tries now to store every edit, and succeeds when storage holds them. Closing the scope stores
+   * them too, but cannot fail. Call this first, and let the user decide if it fails. The last view
+   * tells which edits storage does not hold.
+   */
+  readonly flush: Effect.Effect<void, StorageError>;
+  /** Makes this tab the writer after the current writer stored its edits. */
+  readonly takeOver: Effect.Effect<void, TakeOverRefused | StorageError>;
+  /**
+   * Writes the text to the file on disk. Pass a conflict to replace the version that it holds.
+   * Pass "elsewhere" to let the user choose another file, which becomes the file of this document.
+   * If a closed document had that file, it keeps its text and history without a file. If that
+   * document is open, or this one closed in the meantime, the empty file that the dialog leaves
+   * gets a copy of the text. The save fails with `InUse` or `ReadOnly` only if the file has a text
+   * then. Call it from a click or a key press.
+   */
+  readonly save: (
+    choice?: Conflict | "elsewhere",
+  ) => Effect.Effect<
+    "written" | "copied" | "downloaded",
+    ReadOnly | Conflict | FileError | InUse | Cancelled
+  >;
 }
 
-interface Step {
-  readonly group: string | undefined;
-  readonly inverse: ChangeSet;
+let askedToPersist = false;
+
+/** Firefox leaves the promise pending until the user answers. */
+const askToPersist = Effect.suspend(() => {
+  if (askedToPersist) return Effect.void;
+  askedToPersist = true;
+  return Effect.tryPromise(() => navigator.storage.persist()).pipe(
+    Effect.ignore,
+    Effect.forkDetach,
+    Effect.asVoid,
+  );
+});
+
+export interface Links {
+  readonly connection: Connection;
+  readonly inbox: Queue.Queue<Message>;
+  /** Closes after the document. */
+  readonly scope: Scope.Scope;
 }
 
-/** Whether each change lies in the text that the changes before it leave. */
-function areInside(changes: readonly Change[], length: number) {
-  let end = length;
-  return changes.every(({ from, to, insert }) => {
-    const isInside = 0 <= from && from <= to && to <= end;
-    end += insert.length - (to - from);
-    return isInside;
-  });
+interface Last extends Pick<Keeper, "loaded" | "storage" | "storedRevision" | "diskChanged"> {}
+
+/** What this tab does with the document, and who knows its text. */
+type Mode =
+  | { readonly is: "writing" | "handing" | "closing"; readonly shown: Keeper }
+  | { readonly is: "reading"; readonly shown: Reader }
+  | { readonly is: "closed"; readonly shown: Last };
+
+function closed(shown: Last, storage: StorageState = shown.storage): Mode {
+  const { loaded, storedRevision, diskChanged } = shown;
+  return { is: "closed", shown: { loaded, storage, storedRevision, diskChanged } };
 }
 
-export function openDocument(name: string, content: string): Document {
-  let text = Text.of(content.split(LINE_BREAK));
-  let known: string | undefined = content;
-  let revision = 0;
-  const undoSteps: Step[] = [];
-  const redoSteps: Step[] = [];
-  const listeners = new Set<(update: Update) => void>();
+export class LiveDocument implements Document {
+  readonly #sender = crypto.randomUUID();
+  readonly #connection: Connection;
+  readonly #inbox: Queue.Queue<Message>;
+  readonly #links: Scope.Scope;
+  /**
+   * Who writes the document, which file it has and what that file holds change only in this lane.
+   * An edit, its store, and the end of the document do not wait for it, so an operation looks at
+   * them again after each wait. A question to the user never runs in the lane.
+   */
+  readonly #lane = Semaphore.makeUnsafe(1);
+  readonly #taking = Semaphore.makeUnsafe(1);
+  readonly #unstored = Latch.makeUnsafe();
+  readonly #news = Latch.makeUnsafe();
+  readonly #diskNews = Latch.makeUnsafe();
+  readonly #closed = Latch.makeUnsafe();
+  /** Closed while this tab hands over. */
+  readonly #settled = Latch.makeUnsafe(true);
+  readonly #updates = new Updates<Update>();
+  /** The attempts of other tabs to take over that this tab has not answered. */
+  readonly #asked = new Set<string>();
+  #attempt: { id: string; refusal: Deferred.Deferred<never, TakeOverRefused> } | undefined;
+  #id: DocumentId;
+  #channel: Channel;
+  #mode: Mode;
 
-  const view = (): View => ({
-    name,
-    revision,
-    access: "write",
-    edited: undoSteps.length > 0,
-    canUndo: undoSteps.length > 0,
-    canRedo: redoSteps.length > 0,
-  });
-
-  function apply(set: ChangeSet, changes: readonly Change[]) {
-    text = set.apply(text);
-    known = undefined;
-    revision += 1;
-    const update = { view: view(), changes };
-    for (const listener of listeners) listener(update);
+  constructor(attached: Attached, isKnown: boolean, links: Links) {
+    this.#connection = links.connection;
+    this.#inbox = links.inbox;
+    this.#links = links.scope;
+    this.#id = attached.id;
+    this.#channel = attached.channel;
+    this.#mode = this.#start(attached, isKnown);
+    links.connection.onLost = () => this.#lose();
+    this.#publish();
   }
 
-  function step(from: Step[], to: Step[]) {
-    const last = from.pop();
-    if (!last) return;
-    to.push({ group: undefined, inverse: last.inverse.invert(text) });
-    apply(last.inverse, changesOf(last.inverse));
-  }
-
-  function edit(changes: readonly Change[], group: string | undefined) {
-    const set = changeSetOf(changes, text.length);
-    if (set.empty) return;
-    const inverse = set.invert(text);
-    const last = undoSteps.at(-1);
-    if (last && group !== undefined && last.group === group && redoSteps.length === 0) {
-      undoSteps[undoSteps.length - 1] = { group, inverse: inverse.compose(last.inverse) };
-    } else undoSteps.push({ group, inverse });
-    redoSteps.length = 0;
-    apply(set, changes);
-  }
-
-  return {
-    view,
-    text: () => (known ??= text.sliceString(0, text.length, LINE_BREAK)),
-    subscribe: (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    edit: (changes, group) =>
-      Effect.suspend(() =>
-        areInside(changes, text.length)
-          ? Effect.sync(() => edit(changes, group))
-          : Effect.fail(new OutOfRange()),
-      ),
-    undo: Effect.sync(() => step(undoSteps, redoSteps)),
-    redo: Effect.sync(() => step(redoSteps, undoSteps)),
+  readonly view = (): View => {
+    const { loaded, storage, storedRevision, diskChanged } = this.#mode.shown;
+    const { history, file } = loaded;
+    const { access } = this;
+    return {
+      id: this.#id,
+      name: file.name,
+      revision: history.revision,
+      storedRevision,
+      access,
+      storage,
+      edited: positionOf(history) !== (file.base?.position ?? 0),
+      diskChanged,
+      savesTo: file.handle ? "file" : Disk.saveTarget(),
+      canUndo: access === "write" && history.undo !== undefined,
+      canRedo: access === "write" && history.redo !== undefined,
+    };
   };
+
+  readonly text = () => contentOf(this.#mode.shown.loaded.history.text);
+
+  readonly base = () => {
+    const { base } = this.#mode.shown.loaded.file;
+    return base && contentOf(base.text);
+  };
+
+  readonly subscribe = (listener: (update: Update) => void) => this.#updates.subscribe(listener);
+
+  readonly edit = Effect.fnUntraced(
+    { self: this },
+    function* (changes: readonly Change[], group?: string) {
+      const keeper = yield* this.#writer;
+      const move = edit(keeper.loaded.history, changes, group);
+      if (!move) yield* new OutOfRange();
+      else this.#change(keeper, move);
+      yield* askToPersist;
+    },
+  );
+
+  readonly undo = this.#travel(undoLast);
+  readonly redo = this.#travel(redoLast);
+
+  readonly flush = Effect.suspend(() => this.#store(this.#lane.withPermit(this.#identify)));
+
+  readonly takeOver = this.#taking.withPermit(Effect.suspend(() => this.#becomeWriter)).pipe(
+    Effect.timeoutOrElse({
+      duration: ANSWER_LIMIT,
+      orElse: () => Effect.fail(new TakeOverRefused({ reason: "no-answer" })),
+    }),
+    Effect.raceFirst(Effect.andThen(this.#closed.await, REFUSE_CLOSED)),
+  );
+
+  readonly save = (choice?: Conflict | "elsewhere") =>
+    Effect.suspend((): ReturnType<Document["save"]> => {
+      const { handle } = this.#mode.shown.loaded.file;
+      return handle && choice !== "elsewhere" ? this.#saveOwn(handle, choice) : this.#saveElsewhere;
+    });
+
+  /** The first attempt to store. `flush` would wait for the lock that the opening tab has. */
+  begin(displaced?: readonly DocumentId[]) {
+    const keeper = this.#keeper;
+    return keeper ? Effect.ignore(keeper.store(displaced)) : Effect.void;
+  }
+
+  readonly keepStoring = Effect.forever(
+    Effect.andThen(
+      this.#unstored.await,
+      Effect.retry(
+        Effect.suspend(() => this.flush),
+        RETRY,
+      ),
+    ),
+  );
+
+  readonly answerTabs = Effect.suspend(() => Queue.take(this.#inbox)).pipe(
+    Effect.flatMap((message) => this.#receive(message)),
+    Effect.forever,
+  );
+
+  readonly followWriter = Effect.suspend(() => this.#hearInLane(this.#news, this.#follow));
+  readonly followDisk = Effect.suspend(() => this.#hearInLane(this.#diskNews, this.#look));
+
+  /** The browser sends no event when a writer goes away. */
+  readonly watchWriter = Effect.sleep(LOOK_AGAIN).pipe(
+    Effect.andThen(Effect.suspend(() => isWritten(this.#id))),
+    Effect.tap((written) =>
+      Effect.sync(() => {
+        if (this.#mode.is === "reading") this.#mode.shown.isFree = !written;
+      }),
+    ),
+    Effect.ignore,
+    Effect.forever,
+  );
+
+  /** No edit comes in any more, while the last ones are still on their way to storage. */
+  stop() {
+    const mode = this.#mode;
+    if (mode.is === "closing" || mode.is === "closed") return;
+    this.#mode = mode.is === "reading" ? closed(mode.shown) : { ...mode, is: "closing" };
+    this.#closed.openUnsafe();
+    this.#publish();
+  }
+
+  /** The end waits for a file that changes. The last edits do not. */
+  readonly close = Effect.gen({ self: this }, function* () {
+    this.stop();
+    const ended = yield* this.#lane.withPermitsIfAvailable(1)(this.#end);
+    if (Option.isSome(ended)) return;
+    yield* this.begin();
+    yield* this.#lane.withPermit(this.#end);
+  });
+
+  readonly #end = Effect.gen({ self: this }, function* () {
+    yield* Effect.ignore(this.#store(this.#identify));
+    const { shown } = this.#mode;
+    const isUnmissed = this.#keeper?.isFresh;
+    yield* this.#leave(this.#mode, () =>
+      closed(shown, isUnmissed ? { state: "saved" } : shown.storage),
+    );
+  });
+
+  /** Shows that storage does not work before the first attempt to store. */
+  fail(reason: StorageReason) {
+    this.#keeper?.fail(reason);
+  }
+
+  get access() {
+    if (this.#mode.is === "writing") return "write";
+    return this.#mode.is === "reading" && this.#mode.shown.isFree ? "free" : "read";
+  }
+
+  get #keeper() {
+    return this.#mode.shown instanceof Keeper ? this.#mode.shown : undefined;
+  }
+
+  #lose() {
+    this.#news.openUnsafe();
+    this.#publish();
+  }
+
+  /** Reads once for all the news that came in the meantime. */
+  #hearInLane(news: Latch.Latch, read: Effect.Effect<void, StorageError>) {
+    const next = Effect.suspend(() => {
+      news.closeUnsafe();
+      return this.#lane.withPermit(read);
+    });
+    return Effect.forever(Effect.andThen(news.await, Effect.retry(next, RETRY)));
+  }
+
+  readonly #writer = Effect.suspend(() =>
+    this.#mode.is === "writing" ? Effect.succeed(this.#mode.shown) : Effect.fail(new ReadOnly()),
+  );
+
+  /** Reads a known document along if another tab has the lock. A new one has no lock yet. */
+  #start(attached: Omit<Attached, "channel">, isKnown: boolean): Mode {
+    const { id, loaded, lock, losses } = attached;
+    if (losses !== this.#connection.losses) this.#news.openUnsafe();
+    if (isKnown && !lock) return this.#readAlong(id, loaded);
+    // The tab just read the file of a new document.
+    if (lock) this.#diskNews.openUnsafe();
+    const stored = (revision: number) => this.#channel.send({ type: "stored", revision });
+    const listener = { changed: this.#changed, stored };
+    return { is: "writing", shown: new Keeper(attached, isKnown, this.#connection, listener) };
+  }
+
+  #readAlong(id: DocumentId, loaded: Loaded): Mode {
+    return { is: "reading", shown: new Reader(id, loaded, this.#connection, this.#changed) };
+  }
+
+  readonly #changed = (changes: readonly Change[]) => this.#publish(changes);
+
+  /**
+   * Stores what memory holds at the call, and again if storage loses it in the meantime. If an
+   * older document takes over, the text of that one counts.
+   */
+  #store(
+    identify: Effect.Effect<void, StorageError>,
+    asked?: { readonly keeper: Keeper; readonly loaded: Loaded },
+  ): Effect.Effect<void, StorageError> {
+    return Effect.suspend(() => {
+      const keeper = this.#keeper;
+      if (!keeper) {
+        const { storage } = this.#mode.shown;
+        return storage.state === "unsaved" ? Effect.fail(new StorageError(storage)) : Effect.void;
+      }
+      const goal = asked?.keeper === keeper ? asked : { keeper, loaded: keeper.loaded };
+      // Without a change, nobody misses a document that closes.
+      const isUnmissed = keeper.isFresh && this.#mode.is === "closing";
+      if (keeper.holds(goal.loaded) || isUnmissed) return Effect.void;
+      return Effect.andThen(
+        keeper.isLoose ? identify : keeper.store(undefined, goal.loaded),
+        this.#store(identify, goal),
+      );
+    });
+  }
+
+  /** Makes storage know who has the file: an older document that takes over, or this one. */
+  readonly #identify = Effect.gen({ self: this }, function* () {
+    const keeper = this.#keeper;
+    if (!keeper?.isLoose) return;
+    const displaced = yield* Effect.gen({ self: this }, function* () {
+      yield* identifying;
+      if (keeper.isFresh) yield* this.#join(keeper);
+      if (this.#keeper !== keeper || (keeper.isFresh && this.#mode.is === "closing"))
+        return undefined;
+      return yield* claimFile(this.#connection, this.#id, keeper.loaded.file);
+    }).pipe(
+      Effect.catchTag("InUse", () => {
+        keeper.loseFile();
+        return Effect.succeed([]);
+      }),
+      Effect.tapError(({ reason }) => Effect.sync(() => keeper.fail(reason))),
+    );
+    yield* keeper.store(displaced);
+  }).pipe(Effect.scoped);
+
+  /** Only while no store runs, because a store needs the lock of the writer. */
+  #leave(from: Mode, next: () => Mode | undefined) {
+    const keeper = from.shown;
+    if (!(keeper instanceof Keeper)) return Effect.void;
+    const leave = Effect.suspend(() => {
+      const mode = this.#mode === from && next();
+      if (!mode) return Effect.void;
+      this.#mode = mode;
+      this.#publish();
+      return keeper.release;
+    });
+    return keeper.whileIdle(leave);
+  }
+
+  /** Each document has its own listener, so that one cannot remove the question of another. */
+  readonly #askBeforeClosing = (event: BeforeUnloadEvent) => event.preventDefault();
+
+  #publish(changes: readonly Change[] = []) {
+    const view = this.view();
+    const keeper = view.storage.state === "saved" ? undefined : this.#keeper;
+    if (keeper) this.#unstored.openUnsafe();
+    else this.#unstored.closeUnsafe();
+    if (keeper?.isFresh === false) addEventListener("beforeunload", this.#askBeforeClosing);
+    else removeEventListener("beforeunload", this.#askBeforeClosing);
+    this.#updates.publish({ view, changes });
+  }
+
+  #travel(move: typeof undoLast) {
+    return Effect.suspend(() =>
+      Effect.flatMap(this.#writer, (keeper) => {
+        const moved = move(keeper.loaded.history);
+        if (moved) this.#change(keeper, moved);
+        return Effect.void;
+      }),
+    );
+  }
+
+  #change(keeper: Keeper, move: Move) {
+    if (move.changes.length > 0) keeper.touch();
+    keeper.record(move);
+  }
+
+  /** A document without a change gives way to an older one of the same file. */
+  readonly #join = Effect.fnUntraced({ self: this }, function* (keeper: Keeper) {
+    const [older] = yield* findKnown(this.#connection, keeper.loaded.file);
+    if (older === undefined) return;
+    const links = yield* Scope.fork(this.#links);
+    const attached = yield* attachKnown(this.#connection, older, this.#inbox).pipe(
+      Scope.provide(links),
+      Effect.catchTags({
+        NotFound: () => Effect.succeed(undefined),
+        StorageError: (error) =>
+          error.reason === "damaged" ? Effect.succeed(undefined) : Effect.fail(error),
+      }),
+    );
+    if (!attached || !keeper.isFresh || this.#mode.is !== "writing") {
+      yield* Scope.close(links, Exit.void);
+      return;
+    }
+    const changes = difference(this.text(), contentOf(attached.loaded.history.text));
+    this.#id = attached.id;
+    this.#channel = attached.channel;
+    this.#mode = this.#start(attached, true);
+    this.#news.openUnsafe();
+    this.#publish(changes);
+    yield* keeper.release;
+  });
+
+  /** Takes the text of the disk, if this document has no edits. */
+  readonly #look = Effect.gen({ self: this }, function* () {
+    const mode = this.#mode;
+    if (mode.is !== "writing") return;
+    const { handle } = mode.shown.loaded.file;
+    const disk = handle && (yield* Disk.readGranted(handle));
+    if (disk && this.#mode === mode) adopt(mode.shown, disk);
+  });
+
+  readonly #tellAboutDisk = tellEveryone({ type: "disk", from: this.#sender });
+
+  readonly #saveOwn = Effect.fnUntraced(
+    { self: this },
+    function* (handle: FileSystemFileHandle, accepted: Conflict | undefined) {
+      yield* this.#writer;
+      yield* Disk.requireWrite(handle);
+      return yield* this.#lane.withPermit(replaceOwn(this.#writer, this.#identify, accepted));
+    },
+    // Without storage, nobody knows whether another tab has the file.
+    Effect.tap(() => (this.#keeper?.isSure === false ? this.#tellAboutDisk : Effect.void)),
+  );
+
+  readonly #saveElsewhere = Effect.gen({ self: this }, function* () {
+    const keeper = yield* this.#writer;
+    const { name, bom } = keeper.loaded.file;
+    const mine = capture(keeper);
+    // The save dialog empties the file that the user chooses, so the text must be ready before.
+    const { bytes, hash } = yield* Disk.encode(contentOf(mine.text), bom);
+    const next = { ...mine, hash };
+    return yield* Effect.uninterruptible(
+      Effect.gen({ self: this }, function* () {
+        const handle = yield* Disk.pickTarget(name);
+        if (handle) return yield* this.#saveChosen(keeper, handle, next, bytes);
+        const leave = Effect.sync(() => {
+          keeper.touch();
+          keeper.changeFile({ handle: undefined, base: next, writing: undefined });
+          return "downloaded" as const;
+        });
+        const download = Effect.andThen(Disk.download(bytes, name), leave);
+        return yield* this.#changeFileOf(keeper, download);
+      }),
+    );
+  });
+
+  /** After a dialog, another document or another tab can have the text that the user saves. */
+  #changeFileOf<A, E>(keeper: Keeper, change: Effect.Effect<A, E>) {
+    return this.#lane.withPermit(
+      Effect.flatMap(this.#writer, (now): Effect.Effect<A, E | ReadOnly> =>
+        now === keeper ? change : Effect.fail(new ReadOnly()),
+      ),
+    );
+  }
+
+  /** The dialog emptied the file, so a refusal would leave it without a text. */
+  readonly #saveChosen = Effect.fnUntraced(
+    { self: this },
+    function* (
+      keeper: Keeper,
+      handle: FileSystemFileHandle,
+      next: Version,
+      bytes: Uint8Array<ArrayBuffer>,
+    ) {
+      const chosen = yield* choose(handle, next, bytes);
+      const copy = <E>(refusal: E) =>
+        chosen.isEmpty ? Effect.as(chosen.replace, "copied" as const) : Effect.fail(refusal);
+      const file = { name: handle.name, handle };
+      const claim = Effect.andThen(
+        identifying,
+        Effect.suspend(() => claimFile(this.#connection, this.#id, file)),
+      );
+      return yield* this.#changeFileOf(keeper, replaceChosen(keeper, chosen, claim)).pipe(
+        Effect.catchTags({
+          InUse: (refusal) => copy(refusal),
+          ReadOnly: (refusal) => copy(refusal),
+        }),
+      );
+    },
+    Effect.ensuring(this.#tellAboutDisk),
+  );
+
+  readonly #receive = Effect.fnUntraced({ self: this }, function* (message: Message) {
+    if (message.type === "stored") {
+      if (this.#mode.is === "reading") this.#mode.shown.hear(message.revision);
+      this.#news.openUnsafe();
+    } else if (message.type === "disk") {
+      if (message.from !== this.#sender) this.#diskNews.openUnsafe();
+    } else if (message.type === "ask") {
+      const isAnswering = this.#asked.size > 0;
+      this.#asked.add(message.attempt);
+      if (!isAnswering) yield* Effect.forkScoped(this.#handOver);
+    } else if (message.attempt === this.#attempt?.id) {
+      yield* Deferred.fail(this.#attempt.refusal, new TakeOverRefused({ reason: message.reason }));
+    }
+  });
+
+  readonly #follow = Effect.suspend(() =>
+    this.#mode.is === "reading" ? this.#mode.shown.follow : Effect.void,
+  );
+
+  /** Lets go only while a tab still waits, so an attempt that ended changes nothing. */
+  readonly #handOver = this.#lane.withPermit(
+    Effect.gen({ self: this }, function* () {
+      const mode = this.#mode;
+      if (mode.is !== "writing" || !(yield* isAwaited(this.#id)) || this.#mode !== mode) return;
+      const { shown: keeper } = mode;
+      const handing: Mode = { is: "handing", shown: keeper };
+      this.#mode = handing;
+      this.#settled.closeUnsafe();
+      this.#publish();
+      yield* Effect.gen({ self: this }, function* () {
+        yield* this.#store(this.#identify);
+        if (!(yield* isAwaited(this.#id))) return;
+        const { loaded } = keeper;
+        const next = () => this.#readAlong(this.#id, loaded);
+        // Storage can go away after the store. The other tab then asks again.
+        yield* this.#leave(handing, () => (keeper.holds(loaded) ? next() : undefined));
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            this.#settled.openUnsafe();
+            if (this.#mode !== handing) return;
+            this.#mode = mode;
+            this.#publish();
+          }),
+        ),
+      );
+    }).pipe(
+      Effect.catch(({ reason }) =>
+        Effect.sync(() => {
+          for (const attempt of this.#asked)
+            this.#channel.send({ type: "refuse", attempt, reason });
+        }),
+      ),
+      Effect.ensuring(Effect.sync(() => this.#asked.clear())),
+    ),
+  );
+
+  /** A tab that hands over asks only if it lost the lock then. */
+  readonly #becomeWriter: Effect.Effect<void, TakeOverRefused | StorageError> = Effect.suspend(
+    () => {
+      const { is } = this.#mode;
+      if (is === "writing") return Effect.void;
+      if (is === "reading") return this.#askForLock;
+      if (is !== "handing") return REFUSE_CLOSED;
+      return Effect.andThen(this.#settled.await, this.#becomeWriter);
+    },
+  );
+
+  readonly #askForLock = Effect.gen({ self: this }, function* () {
+    const attempt = crypto.randomUUID();
+    const refusal = yield* Deferred.make<never, TakeOverRefused>();
+    this.#attempt = { id: attempt, refusal };
+    const lock = queueForLock(writerLock(this.#id));
+    const ask = Effect.sync(() => this.#channel.send({ type: "ask", attempt }));
+    yield* lock.granted.pipe(
+      Effect.raceFirst(Deferred.await(refusal)),
+      Effect.raceFirst(Effect.andThen(ask, Effect.sleep(ASK_AGAIN)).pipe(Effect.forever)),
+      Effect.andThen(this.#lane.withPermit(this.#writeWith(lock))),
+      // The time limit can end this attempt just after it succeeded.
+      Effect.onError(() =>
+        Effect.suspend(() => (this.#keeper?.has(lock) ? Effect.void : lock.release)),
+      ),
+    );
+  });
+
+  /**
+   * If storage lost the document, this tab has a copy, and another one can have the file. If the
+   * tab before had a newer text, it still shows that text and can take over itself.
+   */
+  readonly #writeWith = Effect.fnUntraced({ self: this }, function* (lock: Lock) {
+    const mode = this.#mode;
+    const { losses } = this.#connection;
+    const isStored = mode.is === "reading" && (yield* mode.shown.reload);
+    if (mode.is !== "reading" || this.#mode !== mode) yield* REFUSE_CLOSED;
+    const attached = { id: this.#id, loaded: mode.shown.loaded, lock, losses };
+    this.#mode = this.#start(attached, isStored);
+    this.#publish();
+  });
 }

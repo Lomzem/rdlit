@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { chip, editor, fieldIn, open, registerIn, start } from "./chip.ts";
+import { chip, editor, fieldIn, open, pickFile, registerIn, start } from "./chip.ts";
 
 const status = "[role=status]";
 
@@ -202,19 +202,22 @@ test("a new file starts in the source, and its first register makes the map", as
   await expect(registerIn(page, "FIRST")).toBeVisible();
 });
 
-test("text pasted on the start screen opens", async ({ page, context }) => {
-  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  for (const paste of [
-    () => page.keyboard.press("Control+v"),
-    () => page.getByRole("button", { name: "Paste…" }).click(),
-  ]) {
+for (const { way, paste } of [
+  { way: "a key", paste: (page: Page) => page.keyboard.press("Control+v") },
+  {
+    way: "the button",
+    paste: (page: Page) => page.getByRole("button", { name: "Paste…" }).click(),
+  },
+]) {
+  test(`text pasted on the start screen with ${way} opens`, async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     await start(page);
     await page.evaluate((text) => navigator.clipboard.writeText(text), chip(3));
-    await paste();
+    await paste(page);
     await expect(registerIn(page, "DMA0_STATUS")).toBeVisible();
     await expect(editor(page)).toBeFocused();
-  }
-});
+  });
+}
 
 test("a map that is late moves nothing, and the selection and the edit are right", async ({
   page,
@@ -245,19 +248,21 @@ test("a map that is late moves nothing, and the selection and the edit are right
   await expect(fieldIn(page, "dma1_ctrl_value")).toBeVisible();
 });
 
-test("a document that another tab writes takes no typing", async ({ page }) => {
-  // No page can open such a document yet, so the test gives the app one.
-  let documents = 0;
-  await page.route("**/_app/immutable/nodes/*.js", async (route) => {
-    const response = await route.fetch();
-    const body = (await response.text()).replaceAll(/access:(["'`])write\1/gu, () => {
-      documents += 1;
-      return 'access:"read"';
-    });
-    await route.fulfill({ response, body });
-  });
-  await open(page, chip(3));
-  expect(documents).toBe(1);
+/** Playwright shows all pages at once. */
+function setHidden(page: Page, hidden: boolean) {
+  return page.evaluate((isHidden) => {
+    Object.defineProperty(document, "hidden", { value: isHidden, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, hidden);
+}
+
+test("a tab that reads along takes no typing until the other one closes", async ({
+  page: writer,
+  context,
+}) => {
+  await open(writer, chip(3));
+  const page = await context.newPage();
+  await start(page);
   await registerIn(page, "DMA0_CTRL").focus();
   await page.keyboard.press("Control+e");
   await expect(editor(page)).toBeFocused();
@@ -273,7 +278,29 @@ test("a document that another tab writes takes no typing", async ({ page }) => {
   await page.keyboard.press("ArrowDown");
   await expect(place).toHaveText("3:1");
 
-  await page.keyboard.press("Control+e");
+  await writer.keyboard.press("Control+e");
+  await writer.keyboard.type("// theirs\n");
+  await expect(editor(page)).toContainText("// theirs");
+  await expect(place).toHaveText("4:1");
+
+  await setHidden(page, true);
+  await writer.close();
+  await page.waitForTimeout(1500);
+  const undo = page.getByRole("button", { name: "Undo" });
+  await expect(undo).toBeDisabled();
+  await setHidden(page, false);
+  await expect(undo).toBeEnabled();
+  await page.keyboard.type("// mine\n");
+  await expect(editor(page)).toContainText("// mine");
+});
+
+test("a tab that reads along shows the values of a register, but changes none", async ({
+  page: writer,
+  context,
+}) => {
+  await open(writer, chip(3));
+  const page = await context.newPage();
+  await start(page);
   await registerIn(page, "DMA0_CTRL").click();
   const values = page.locator("[data-node] :is(input, select)");
   await expect(values.first()).toBeVisible();
@@ -282,6 +309,87 @@ test("a document that another tab writes takes no typing", async ({ page }) => {
   await page.keyboard.press("Delete");
   await page.keyboard.press("n");
   await expect(page.getByRole("group", { name: "Command" })).toHaveCount(0);
+});
+
+test("a tab in view writes as soon as the other one closes", async ({ page: writer, context }) => {
+  await open(writer, chip(3));
+  await writer.keyboard.press("Control+e");
+  await writer.keyboard.type("// theirs\n");
+  const page = await context.newPage();
+  await start(page);
+  const undo = page.getByRole("button", { name: "Undo" });
+  await expect(undo).toBeDisabled();
+  await writer.close();
+  await expect(undo).toBeEnabled();
+});
+
+test("each tab has its own document again after a reload, with its edits and its undo steps", async ({
+  page,
+  context,
+}) => {
+  const other = await context.newPage();
+  await start(other);
+  await start(page);
+  for (const [tab, name] of [
+    [page, "FIRST"],
+    [other, "SECOND"],
+  ] as const) {
+    await tab.bringToFront();
+    await tab.getByRole("button", { name: "New" }).click();
+    await expect(editor(tab)).toBeFocused();
+    await tab.keyboard.type(`addrmap top { reg { field { sw = rw; } on[1]; } ${name}; };`);
+    await expect(registerIn(tab, name)).toBeVisible();
+  }
+  const asked: string[] = [];
+  page.on("dialog", (dialog) => {
+    asked.push(dialog.type());
+    void dialog.accept();
+  });
+  await page.reload();
+  await expect(registerIn(page, "FIRST")).toBeVisible();
+  expect(asked).toEqual([]);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(registerIn(page, "FIRST")).toHaveCount(0);
+  await other.reload();
+  await expect(registerIn(other, "SECOND")).toBeVisible();
+});
+
+test("a new tab goes on with the last document, also when that one is empty", async ({
+  page,
+  context,
+}) => {
+  await start(page);
+  await page.getByRole("button", { name: "New" }).click();
+  await expect(editor(page)).toBeFocused();
+  await page.close();
+  const again = await context.newPage();
+  await start(again);
+  await expect(editor(again)).toBeFocused();
+});
+
+test("edits that the user gives up do not come back with the same file", async ({ page }) => {
+  await open(page, chip(3));
+  await page.keyboard.press("Control+e");
+  await page.keyboard.type("// typed ");
+  const file = page.getByRole("button", { name: "chip.rdl" });
+  await expect(file).toHaveAccessibleName("chip.rdl, unsaved");
+  const answers = ["dismiss", "accept"] as const;
+  for (const answer of answers) {
+    page.once("dialog", (dialog) => dialog[answer]());
+    const asked = page.waitForEvent("dialog");
+    await pickFile(page, chip(3));
+    await asked;
+    await expect(file).toHaveAccessibleName(answer === "accept" ? "chip.rdl" : "chip.rdl, unsaved");
+  }
+  await page.keyboard.press("Control+e");
+  await expect(editor(page)).not.toContainText("typed");
+});
+
+test("a file that is not UTF-8 leaves the open one alone", async ({ page }) => {
+  await open(page, chip(3));
+  await pickFile(page, Buffer.from([0xff, 0xfe, 0x00]));
+  await registerIn(page, "DMA0_CTRL").press("Enter");
+  await expect(registerIn(page, "DMA0_CTRL")).toHaveAttribute("aria-expanded", "true");
 });
 
 test("a crash of the Worker costs the user nothing", async ({ page }) => {
@@ -300,14 +408,23 @@ test("a crash of the Worker costs the user nothing", async ({ page }) => {
 
 test("a Worker that breaks at each text stops, and Retry starts it again", async ({ page }) => {
   let isBroken = true;
-  await page.route("**/_app/immutable/workers/*", (route) =>
-    isBroken ? route.fulfill({ contentType: "text/javascript", body: "null.x" }) : route.continue(),
-  );
+  let broken = 0;
+  await page.route("**/_app/immutable/workers/*", (route) => {
+    if (!isBroken) return route.continue();
+    broken += 1;
+    return route.fulfill({ contentType: "text/javascript", body: "null.x" });
+  });
   await start(page);
   await page.getByRole("button", { name: "New" }).click();
+  await expect(editor(page)).toBeFocused();
   await page.keyboard.type("addrmap top { reg { field { sw = rw; } on[1]; } FIRST; };");
   const retry = page.getByRole("button", { name: "Retry" });
   await expect(retry).toBeVisible();
+  const before = broken;
+  // The document stores itself again, which changes nothing in its text.
+  await page.evaluate(() => indexedDB.deleteDatabase("rdlit"));
+  await page.waitForTimeout(500);
+  expect(broken).toBe(before);
   isBroken = false;
   await retry.click();
   await expect(registerIn(page, "FIRST")).toBeVisible();

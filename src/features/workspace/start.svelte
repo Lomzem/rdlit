@@ -1,11 +1,12 @@
 <script lang="ts">
+  import { Effect } from "effect";
   import type { Workbench } from "./workbench.svelte.ts";
 
   let { workbench, onpick }: { workbench: Workbench; onpick: () => void } = $props();
 
   function paste(event: ClipboardEvent) {
     const text = event.clipboardData?.getData("text/plain");
-    if (text) workbench.openSource("untitled.rdl", text);
+    if (text) workbench.paste(Effect.succeed(text));
   }
 </script>
 
@@ -16,7 +17,7 @@
   <div class={["actions", { ready: workbench.isReady }]}>
     <button onclick={onpick}>Open…</button>
     <button onclick={() => workbench.paste()}>Paste…</button>
-    <button onclick={() => workbench.openSource("new.rdl")}>New</button>
+    <button onclick={() => workbench.create()}>New</button>
   </div>
 </header>
 <main>

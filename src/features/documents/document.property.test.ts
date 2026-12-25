@@ -1,16 +1,25 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import {
   assert,
   array,
   constantFrom,
   nat,
   oneof,
-  property,
+  asyncProperty,
   record,
   string,
   constant,
 } from "fast-check";
-import { editableOf, openDocument, type Change } from "./index.ts";
+import { Effect, Exit, Scope } from "effect";
+import { documentOf } from "../../../tests/support/document.ts";
+import type { Change } from "./index.ts";
+
+const scope = Effect.runSync(Scope.make());
+afterAll(() => Effect.runPromise(Scope.close(scope, Exit.void)));
+
+function opened(content: string) {
+  return Effect.runPromise(documentOf(content).pipe(Scope.provide(scope)));
+}
 
 const text = string({ unit: constantFrom("a", "b", "\n", "\r\n", "é", "😀"), maxLength: 12 });
 const edit = record({
@@ -30,8 +39,8 @@ function applied(before: string, changes: readonly Change[]) {
 
 test("undo and redo go through the texts that the steps made, and each update tells its change", () => {
   return assert(
-    property(text, array(action, { maxLength: 20 }), (start, actions) => {
-      const document = editableOf(openDocument("a.rdl", start));
+    asyncProperty(text, array(action, { maxLength: 20 }), async (start, actions) => {
+      const document = await opened(start);
       let followed = start;
       document.subscribe(({ changes, view }) => {
         followed = applied(followed, changes);
@@ -61,8 +70,8 @@ test("undo and redo go through the texts that the steps made, and each update te
             insert: next.insert,
           };
           document.edit([change], next.group);
-          if (change.from === change.to && change.insert === "") continue;
           const after = applied(now, [change]);
+          if (after === now) continue;
           past = isTyping && next.group ? [...past.slice(0, -1), after] : [...past, after];
           isTyping = next.group !== undefined;
           future = [];
@@ -80,8 +89,8 @@ test("undo and redo go through the texts that the steps made, and each update te
   );
 });
 
-test("a document that refuses an edit says so, and nobody hears of a change", () => {
-  const document = editableOf(openDocument("a.rdl", "reg"));
+test("a document that refuses an edit says so, and nobody hears of a change", async () => {
+  const document = await opened("reg");
   const heard: string[] = [];
   document.subscribe(() => heard.push(document.text()));
   expect(document.edit([{ from: 2, to: 9, insert: "f" }])).toBe(false);

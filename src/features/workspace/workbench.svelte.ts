@@ -1,10 +1,10 @@
-import { Data, Effect, Fiber } from "effect";
+import { Effect, Fiber } from "effect";
+import { recent, remove } from "#features/documents";
 import { prefer, preference } from "./preferences.ts";
-import { Session, type OpenFile } from "./session.svelte.ts";
+import { openSession, type Opening, type Session } from "./session.svelte.ts";
+import { remembered } from "./tab.ts";
 
 type Theme = "light" | "dark";
-
-class FileNotRead extends Data.TaggedError("FileNotRead")<{ readonly name: string }> {}
 
 /** The page: at most one open file, and what the user chose for all files. */
 export class Workbench {
@@ -16,50 +16,91 @@ export class Workbench {
   /** Whether the buttons work. The page has its first paint before that. */
   isReady = $state(false);
 
-  /** The text that is on its way. Only the last one opens. */
-  #reading: Fiber.Fiber<void> | undefined;
+  /** The file that is on its way. Only the last one opens. */
+  #opening: Fiber.Fiber<void> | undefined;
 
-  #read(reading: Effect.Effect<void>) {
-    if (this.#reading) Effect.runFork(Fiber.interrupt(this.#reading));
-    this.#reading = Effect.runFork(reading);
+  /**
+   * Edits that the user gives up do not come back when the same file opens again. The page shows
+   * the closed file until the next one is ready.
+   */
+  readonly #replace = Effect.fnUntraced(
+    { self: this },
+    function* (opening: Opening) {
+      if (this.session) {
+        const { id, edited, access } = this.session.view;
+        const discards = edited && access === "write";
+        if (discards && !globalThis.confirm("Discard edits?")) return;
+        yield* this.session.close;
+        if (discards) yield* Effect.ignore(remove(id));
+      }
+      this.session = yield* Effect.interruptible(openSession(opening)).pipe(
+        Effect.onError(() => Effect.sync(() => (this.session = undefined))),
+        Effect.tapError(() => this.#refuse(opening.name)),
+      );
+      this.unread = undefined;
+    },
+    Effect.uninterruptible,
+  );
+
+  #refuse(name: string) {
+    return Effect.sync(() => {
+      this.unread = name;
+    });
   }
 
-  open(file: OpenFile) {
-    const { session } = this;
-    if (session?.view.edited && !globalThis.confirm("Discard edits?")) return;
-    session?.close();
-    this.unread = undefined;
-    this.session = new Session(file);
-  }
-
-  openSource(name: string, text = "") {
-    this.open({ name, text, showSource: true });
-  }
-
-  /** Without a permission for the clipboard, the user can paste in the empty source. */
-  paste() {
-    const reading = Effect.tryPromise(() => navigator.clipboard.readText());
-    this.#read(
-      Effect.map(
-        Effect.orElseSucceed(reading, () => ""),
-        (text) => this.openSource("untitled.rdl", text),
+  #open<E>(reading: Effect.Effect<Opening, E>) {
+    const before = this.#opening;
+    this.#opening = Effect.runFork(
+      Effect.andThen(
+        before ? Fiber.interrupt(before) : Effect.void,
+        Effect.ignore(Effect.flatMap(reading, this.#replace)),
       ),
     );
   }
 
-  read(file: File | null | undefined) {
-    if (!file) return;
-    const { name } = file;
-    const reading = Effect.tryPromise({
-      try: () => file.text(),
-      catch: () => new FileNotRead({ name }),
-    });
-    this.#read(
-      Effect.match(reading, {
-        onSuccess: (text) => this.open({ name, text, showSource: false }),
-        onFailure: (failure) => (this.unread = failure.name),
-      }),
+  /** Goes on with the document that this tab had before a reload, or else with the last one. */
+  restore = () => {
+    const mine = remembered();
+    const last = Effect.map(recent, (all) => all.find(({ id }) => id === mine) ?? all[0]);
+    this.#open(
+      Effect.map(Effect.flatMap(last, Effect.fromNullishOr), ({ id, name }) => ({
+        name,
+        source: id,
+      })),
     );
+  };
+
+  create() {
+    const name = "new.rdl";
+    this.#open(Effect.succeed({ name, source: { newFile: name } }));
+  }
+
+  /** Without a permission for the clipboard, the user can paste in the empty source. */
+  paste(
+    reading = Effect.orElseSucceed(
+      Effect.tryPromise(() => navigator.clipboard.readText()),
+      () => "",
+    ),
+  ) {
+    const name = "untitled.rdl";
+    this.#open(
+      Effect.map(reading, (pasted) => ({
+        name,
+        source: { newFile: name },
+        pasted,
+        showSource: true,
+      })),
+    );
+  }
+
+  /** Reads the file first, because one that cannot open must not close another one. */
+  read(source: File | null | undefined) {
+    if (!source) return;
+    const { name } = source;
+    const readable = Effect.tryPromise(async () =>
+      new TextDecoder("utf-8", { fatal: true }).decode(await source.arrayBuffer()),
+    ).pipe(Effect.tapError(() => this.#refuse(name)));
+    this.#open(Effect.as(readable, { name, source }));
   }
 
   /** A choice that equals the system follows it again. */

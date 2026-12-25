@@ -15,7 +15,7 @@
   const commands = $derived.by((): readonly Command[] => [
     { value: "open", label: "Open…", onselect: onpick },
     { value: "paste", label: "Paste…", onselect: () => workbench.paste() },
-    { value: "new", label: "New", onselect: () => workbench.openSource("new.rdl") },
+    { value: "new", label: "New", onselect: () => workbench.create() },
     {
       value: "register",
       label: "+ Register",

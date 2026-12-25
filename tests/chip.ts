@@ -19,19 +19,23 @@ export function chip(count: number) {
   return `addrmap chip {\n${registers.join("")}};\n`;
 }
 
-/** The page shows its buttons when they work. */
+/** The page shows its buttons when they work, or the last document. */
 export async function start(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "New" }).waitFor();
+  await page.getByRole("button").first().waitFor();
+}
+
+export async function pickFile(page: Page, content: string | Buffer) {
+  await page.locator("input[type=file]").setInputFiles({
+    name: "chip.rdl",
+    mimeType: "text/plain",
+    buffer: Buffer.from(content),
+  });
 }
 
 export async function open(page: Page, text: string) {
   await start(page);
-  await page.locator("input[type=file]").setInputFiles({
-    name: "chip.rdl",
-    mimeType: "text/plain",
-    buffer: Buffer.from(text),
-  });
+  await pickFile(page, text);
   await page.locator("[data-node]").first().waitFor();
 }
 

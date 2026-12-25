@@ -12,9 +12,11 @@ import {
 } from "#features/compile";
 import {
   editableOf,
-  openDocument,
+  open as openDocument,
   type Change,
+  type Document,
   type Editable,
+  type Source,
   type View,
 } from "#features/documents";
 import { Arranging } from "#features/arrange";
@@ -22,6 +24,7 @@ import { Editing } from "#features/edit";
 import { MapState, type MapHost, type Place } from "#features/map";
 import type { Caret, Editor } from "#features/source";
 import { Cursor } from "#features/selection";
+import { remember } from "./tab.ts";
 
 /** An error can last for a moment while the user types, so it shows only after a pause. */
 const PAUSE = 950;
@@ -38,10 +41,12 @@ export interface Problem {
   readonly repair: { readonly insert: string; readonly run: () => void } | undefined;
 }
 
-export interface OpenFile {
+export interface Opening {
   readonly name: string;
-  readonly text: string;
-  readonly showSource: boolean;
+  readonly source: Source;
+  /** The first edit of the document. */
+  readonly pasted?: string;
+  readonly showSource?: boolean;
 }
 
 /** Where the user was before a search or the source took the focus. */
@@ -59,21 +64,15 @@ function withChange(text: string, { from, to, insert }: Change) {
 export class Session implements MapHost {
   readonly map: MapState;
   readonly document: Editable;
-  readonly #scope = Effect.runSync(Scope.make());
+  readonly #takeOver: Document["takeOver"];
+  readonly #scope: Scope.Closeable;
   readonly #compiler: Compiler;
   readonly #cursor: Cursor;
   readonly #preview: Preview;
   readonly editing: Editing;
   readonly arranging: Arranging;
 
-  view = $state.raw<View>({
-    name: "",
-    revision: 0,
-    access: "read",
-    edited: false,
-    canUndo: false,
-    canRedo: false,
-  });
+  view: View;
   #compiled = $state.raw<Compiled>({
     progress: "reading",
     sheet: undefined,
@@ -93,10 +92,14 @@ export class Session implements MapHost {
   #pause: ReturnType<typeof setTimeout> | undefined;
   #isPaused = true;
 
-  constructor({ name, text, showSource }: OpenFile) {
+  /** Closes the document with the scope. */
+  constructor(document: Document, scope: Scope.Closeable, showSource: boolean) {
+    this.#scope = scope;
+    this.#takeOver = document.takeOver;
     this.map = new MapState(this);
-    this.document = editableOf(openDocument(name, text));
-    this.view = this.document.view();
+    this.document = editableOf(document);
+    this.view = $state.raw(document.view());
+    remember(this.view.id);
     this.#compiler = Effect.runSync(
       startCompiler(this.document, (compiled) => this.#receive(compiled)).pipe(
         Scope.provide(this.#scope),
@@ -133,17 +136,30 @@ export class Session implements MapHost {
       askFolder: () => this.#askFolder(),
       editing: this.editing,
     });
-    this.document.subscribe(({ view }) => {
+    this.document.subscribe(({ view, changes }) => {
+      if (view.id !== this.view.id) remember(view.id);
       this.view = view;
+      this.takeFree();
+      if (changes.length === 0) return;
       this.#update();
       this.#waitForPause();
     });
     this.#showsSource = showSource;
   }
 
-  close() {
+  /** Ends when storage has the last edits, or refused them. */
+  readonly close = Effect.suspend(() => {
     clearTimeout(this.#pause);
-    Effect.runFork(Scope.close(this.#scope, Exit.void));
+    return Scope.close(this.#scope, Exit.void);
+  });
+
+  /**
+   * Writes the document if no tab does. A hidden tab leaves it alone, because the tab that wrote it
+   * can be on its way back from a reload.
+   */
+  takeFree() {
+    if (this.view.access !== "free" || globalThis.document.hidden) return;
+    Effect.runFork(Effect.ignore(this.#takeOver));
   }
 
   #receive(compiled: Compiled) {
@@ -200,6 +216,7 @@ export class Session implements MapHost {
   /** Neither of them is reactive, but both follow each edit, as the view does. */
   readonly #live = $derived.by(() => ({
     name: this.view.name,
+    isWriter: this.view.access === "write",
     compiler: this.#compiler,
     document: this.document,
   }));
@@ -224,7 +241,7 @@ export class Session implements MapHost {
   readonly problems = $derived.by((): readonly Problem[] => {
     const { sheet, issues } = this.#compiled;
     if (!this.#showsIssues) return [];
-    const { compiler, document, name } = this.#live;
+    const { compiler, document, name, isWriter } = this.#live;
     return issues.map(({ from, to, message, repair }, index) => {
       const start = compiler.toCurrent(from);
       const node = this.#broken[index]?.[0];
@@ -234,13 +251,15 @@ export class Session implements MapHost {
         ...document.placeOf(start),
         message,
         owner: node === undefined || !sheet ? name : sheet.name(node),
-        repair: repair && {
-          insert: repair.insert,
-          run: () => {
-            const at = compiler.toCurrent(repair.at);
-            document.edit([{ from: at, to: at, insert: repair.insert }]);
-          },
-        },
+        repair: isWriter
+          ? repair && {
+              insert: repair.insert,
+              run: () => {
+                const at = compiler.toCurrent(repair.at);
+                document.edit([{ from: at, to: at, insert: repair.insert }]);
+              },
+            }
+          : undefined,
       };
     });
   });
@@ -420,3 +439,16 @@ export class Session implements MapHost {
     this.#compiler.retry();
   }
 }
+
+export const openSession = Effect.fnUntraced(function* ({ source, pasted, showSource }: Opening) {
+  const scope = yield* Scope.make();
+  return yield* Effect.gen(function* () {
+    const document = yield* openDocument(source);
+    if (pasted) yield* document.edit([{ from: 0, to: 0, insert: pasted }]);
+    // Without a text there is no map to show.
+    return new Session(document, scope, showSource ?? document.text() === "");
+  }).pipe(
+    Scope.provide(scope),
+    Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
+  );
+});

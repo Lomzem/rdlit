@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Effect, Exit, Scope } from "effect";
 import { array, asyncProperty, assert, boolean, constantFrom, nat, record } from "fast-check";
-import { editableOf, openDocument, type Change } from "#features/documents";
+import type { Change } from "#features/documents";
+import { documentOf } from "../../../tests/support/document.ts";
 import { HeldWorker } from "../../../tests/support/held-worker.ts";
 import { startCompiler } from "./compiler.ts";
 
@@ -12,8 +13,8 @@ afterAll(async () => {
   await Effect.runPromise(Scope.close(scope, Exit.void));
 });
 
-function compilerOf(text: string) {
-  const document = editableOf(openDocument("top.rdl", text));
+async function compilerOf(text: string) {
+  const document = await Effect.runPromise(documentOf(text).pipe(Scope.provide(scope)));
   const start = startCompiler(document, () => undefined);
   return { document, compiler: Effect.runSync(start.pipe(Scope.provide(scope))) };
 }
@@ -51,7 +52,7 @@ test("an error belongs to a register only if it lies in what is left of its text
     async (isClose, changes) => {
       const parts = ["addrmap top {", `${BODY} A;`, `${BODY} B;`, `${BODY} C;`, "};"];
       const gap = isClose ? "" : "\n  ";
-      const { document, compiler } = compilerOf(parts.join(gap));
+      const { document, compiler } = await compilerOf(parts.join(gap));
       await HeldWorker.current?.answer();
       await Bun.sleep(0);
       let owners = ownersIn(parts, gap);
@@ -82,7 +83,7 @@ test("an error in a type belongs to all registers that use it", async () => {
   const text = `field bit_t { sw = rw; };
 reg shared_t { bit_t one; field {} two; };
 addrmap top { shared_t A; shared_t B[2]; reg { bit_t three; } C; reg { field {} x; } D; };`;
-  const { compiler } = compilerOf(text);
+  const { compiler } = await compilerOf(text);
   await HeldWorker.current?.answer();
   await Bun.sleep(0);
   const { sheet } = compiler.compiled();
