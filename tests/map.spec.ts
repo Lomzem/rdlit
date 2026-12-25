@@ -1,0 +1,201 @@
+import { expect, test, type Page } from "@playwright/test";
+import { chip, editor, open, registerIn, start } from "./chip.ts";
+
+const status = "[role=status]";
+
+/** Goes to a register near the end, so that the map is scrolled. */
+async function goToEnable(page: Page) {
+  await registerIn(page, "DMA0_CTRL").focus();
+  await page.keyboard.press("End");
+  await expect(registerIn(page, "DMA49_LIMIT")).toBeFocused();
+  for (let row = 0; row < 3; row += 1) await page.keyboard.press("ArrowUp");
+  const register = registerIn(page, "DMA49_ENABLE");
+  await expect(register).toBeFocused();
+  return register;
+}
+
+test("a file opens as a map, and nothing of it leaves the page", async ({ page, baseURL }) => {
+  const sent: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() !== "GET" || !request.url().startsWith(String(baseURL))) {
+      sent.push(request.url());
+    }
+  });
+  await open(page, chip(40));
+
+  const control = registerIn(page, "DMA0_CTRL");
+  await expect(control).toHaveAccessibleName(/0x2021_0000, .*mode \[3:1\]/u);
+  await control.press("Enter");
+  await expect(page.getByRole("row", { name: "3:1 mode rw r 0x2" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("table")).toHaveCount(0);
+  await expect(control).toBeFocused();
+  expect(sent).toEqual([]);
+});
+
+test("the arrows go from register to register, also in a map with many rows", async ({ page }) => {
+  await open(page, chip(5000));
+  await registerIn(page, "DMA0_CTRL").focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(registerIn(page, "DMA0_STATUS")).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(registerIn(page, "DMA624_LIMIT")).toBeFocused();
+  await expect(registerIn(page, "DMA624_LIMIT")).toBeInViewport();
+  expect(await page.locator("[data-node]").count()).toBeLessThan(60);
+});
+
+test("Find opens the best hit at its field, and Escape goes back to the place before", async ({
+  page,
+}) => {
+  await open(page, chip(400));
+  const first = await goToEnable(page);
+  const place = await first.boundingBox();
+
+  await page.keyboard.press("/");
+  await page.keyboard.type("dma40 timer value");
+  await expect(page.getByRole("button", { name: /^DMA/u })).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(first).toBeFocused();
+  expect(await first.boundingBox()).toEqual(place);
+
+  await page.keyboard.press("/");
+  await page.keyboard.type("timer_value");
+  await page.keyboard.press("Enter");
+  const row = page.getByRole("row", { name: /timer_value/u });
+  await expect(row).toHaveAttribute("aria-selected", "true");
+});
+
+test("the source and the map show the same register, and closing the source gives the place back", async ({
+  page,
+}) => {
+  await open(page, chip(400));
+  const first = await goToEnable(page);
+  const place = await first.boundingBox();
+
+  await page.keyboard.press("Control+e");
+  await expect(editor(page)).toBeFocused();
+  await expect(editor(page)).toContainText("DMA49_ENABLE");
+  await editor(page).getByText("dma49_timer_value").click();
+  await expect(registerIn(page, "DMA49_TIMER")).toHaveClass(/selected/u);
+
+  await registerIn(page, "DMA49_COUNT").click();
+  await expect(editor(page)).toContainText("DMA49_COUNT");
+  await page.keyboard.press("Escape");
+  await expect(editor(page)).toHaveCount(0);
+  await expect(first).toBeFocused();
+  expect(await first.boundingBox()).toEqual(place);
+});
+
+test("an error keeps the last good map, and its repair, undo and redo work by key", async ({
+  page,
+}) => {
+  await open(page, chip(40));
+  await registerIn(page, "DMA0_STATUS").focus();
+  await page.keyboard.press("Control+e");
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("field { sw = rw; } extra[4:4] = 0x0");
+
+  const notice = page.locator(status).filter({ hasText: "Missing ;" });
+  await expect(notice).toContainText("DMA0_STATUS");
+  await expect(registerIn(page, "DMA0_STATUS")).not.toHaveAccessibleName(/extra/u);
+  await expect(registerIn(page, "DMA0_LIMIT")).toHaveCount(1);
+
+  await page.keyboard.press("Control+.");
+  await expect(registerIn(page, "DMA0_STATUS")).toHaveAccessibleName(/extra \[4\]/u);
+  await expect(notice).toHaveCount(0);
+  await page.keyboard.press("Control+z");
+  await expect(notice).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("F8");
+  await expect(editor(page)).toBeFocused();
+  await page.keyboard.press("Control+Shift+z");
+  await expect(registerIn(page, "DMA0_STATUS")).toHaveAccessibleName(/extra \[4\]/u);
+});
+
+test("a new file starts in the source, and its first register makes the map", async ({ page }) => {
+  await start(page);
+  await page.getByRole("button", { name: "New" }).click();
+  await expect(editor(page)).toBeFocused();
+  await page.keyboard.type("addrmap top { reg { field { sw = rw; } on[1]; } FIRST; };");
+  await expect(registerIn(page, "FIRST")).toBeVisible();
+});
+
+test("text pasted on the start screen opens", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await start(page);
+  await page.evaluate((text) => navigator.clipboard.writeText(text), chip(3));
+  await page.keyboard.press("Control+v");
+  await expect(registerIn(page, "DMA0_STATUS")).toBeVisible();
+});
+
+test("a map that is late moves nothing, and the selection and the edit are right", async ({
+  page,
+}) => {
+  await open(page, chip(40));
+  await registerIn(page, "DMA0_STATUS").focus();
+  await page.keyboard.press("Control+e");
+  const [worker] = page.workers();
+  void worker?.evaluate(() => {
+    const end = Date.now() + 3000;
+    while (Date.now() < end);
+  });
+  const below = registerIn(page, "DMA1_CTRL");
+  const place = await below.boundingBox();
+  await page.keyboard.type("// one\n// two\n");
+
+  await expect(page.getByRole("status", { name: "Reading" })).toBeVisible();
+  expect(await below.boundingBox()).toEqual(place);
+  await below.click();
+  await expect(below).toHaveAttribute("aria-expanded", "true");
+  await expect(editor(page)).toContainText("DMA1_CTRL");
+  await editor(page).getByText("dma1_ctrl_value").click();
+  await page.keyboard.press("Home");
+  await page.keyboard.type("// three\n");
+
+  await expect(page.getByRole("status", { name: "Reading" })).toHaveCount(0);
+  await expect(below).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByRole("table")).toContainText("dma1_ctrl_value");
+});
+
+test("a crash of the Worker costs the user nothing", async ({ page }) => {
+  await open(page, chip(40));
+  await registerIn(page, "DMA0_STATUS").focus();
+  await page.keyboard.press("Control+e");
+  await page.workers()[0]?.evaluate(() => {
+    setTimeout(() => {
+      throw new Error("test");
+    });
+  });
+  await expect.poll(() => page.workers().length).toBe(1);
+  await page.keyboard.type("reg { field { sw = rw; } on[1]; } ADDED @ 0x20200000;\n");
+  await expect(registerIn(page, "ADDED")).toBeVisible();
+});
+
+test("a Worker that breaks at each text stops, and Retry starts it again", async ({ page }) => {
+  let isBroken = true;
+  await page.route("**/_app/immutable/workers/*", (route) =>
+    isBroken ? route.fulfill({ contentType: "text/javascript", body: "null.x" }) : route.continue(),
+  );
+  await start(page);
+  await page.getByRole("button", { name: "New" }).click();
+  await page.keyboard.type("addrmap top { reg { field { sw = rw; } on[1]; } FIRST; };");
+  const retry = page.getByRole("button", { name: "Retry" });
+  await expect(retry).toBeVisible();
+  isBroken = false;
+  await retry.click();
+  await expect(registerIn(page, "FIRST")).toBeVisible();
+});
+
+test("on a phone, the source opens below the selected register", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, chip(40));
+  await registerIn(page, "DMA0_MASK").click();
+  await expect(page.getByRole("table")).toBeVisible();
+  await page.getByRole("button", { name: "Full source" }).click();
+  await expect(editor(page)).toContainText("DMA0_MASK");
+  await expect(registerIn(page, "DMA0_MASK")).toBeInViewport();
+  await page.getByRole("button", { name: "Map", exact: true }).click();
+  await expect(page.getByRole("table")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+});

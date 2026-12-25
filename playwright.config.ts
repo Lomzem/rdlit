@@ -4,6 +4,7 @@ const url = "http://127.0.0.1:4173";
 
 export default defineConfig({
   testDir: "tests",
+  testMatch: "*.spec.ts",
   testIgnore: "format/**",
   fullyParallel: true,
   forbidOnly: true,

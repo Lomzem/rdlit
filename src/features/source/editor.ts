@@ -95,10 +95,11 @@ export function startEditor(host: HTMLElement, options: EditorOptions): Editor {
 
   /**
    * Shows the target below four other lines. The editor knows the real heights only of the lines it
-   * has drawn, so each step can need a correction.
+   * has drawn, so each step can need a correction. The key makes a new target replace an older one.
    */
   function scrollTo(target: number, corrections = 3) {
     view.requestMeasure({
+      key: "scroll",
       read: () => view.lineBlockAt(target).top - view.scrollDOM.scrollTop,
       write: (distance) => {
         const missing = distance - LINES_ABOVE * lineHeight;
