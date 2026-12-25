@@ -41,7 +41,8 @@
     if (!isKept) editing.leave();
   }
 
-  const hasRoom = $derived((`${text}${note}`.length + 2) * 8 < width);
+  /** The note is smaller than the text, and 14 px are for the margins. */
+  const hasRoom = $derived((text ?? "").length * 8 + (note ?? "").length * 7 + 14 < width);
 </script>
 
 <span

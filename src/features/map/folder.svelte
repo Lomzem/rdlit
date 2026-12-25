@@ -15,7 +15,7 @@
   let { map, sheet, rows, row }: Props = $props();
 
   const node = $derived(rows.node(row));
-  const { arranging, canEdit, source } = $derived(map.host);
+  const { arranging } = $derived(map.host);
   const isTarget = $derived(
     arranging.prompt?.kind === "drag" &&
       !arranging.isBadTarget &&
@@ -29,7 +29,7 @@
   });
 </script>
 
-<h2 class={["folder", { target: isTarget }]} draggable={canEdit && source === "closed"}>
+<h2 class={["folder", { target: isTarget }]} draggable={map.canArrange}>
   <span class="path"><Marked parts={markText(sheet.folder(node), map.parsed)} /></span>
   {#if prefix}
     <span class="prefix"><Marked parts={prefix} /></span>

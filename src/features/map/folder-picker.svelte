@@ -97,7 +97,7 @@
 <style>
   .picker {
     position: absolute;
-    inset: var(--ruler) var(--edge) var(--strip) calc(var(--inset) - var(--margin));
+    inset: var(--ruler) var(--list-end, var(--edge)) var(--strip) calc(var(--inset) - var(--margin));
     z-index: 3;
     overflow: hidden auto;
     padding-left: var(--margin);

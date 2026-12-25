@@ -411,6 +411,24 @@ test("a value that the text does not have yet goes with undo", async ({ page }) 
   expect(await textOf(page)).toBe(TEXT.replace("= 0x5", "= 0x9"));
 });
 
+test("the commands also work with the source beside the map", async ({ page }) => {
+  await open(page, TEXT);
+  await page.keyboard.press("Control+e");
+  await registerIn(page, "DIV").click();
+  await page.getByRole("button", { name: "Move / Delete" }).click();
+  await page.getByRole("menuitem", { name: /^Move to address/u }).click();
+  await strip(page).getByRole("textbox").fill("24");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Move", exact: true })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(editor(page)).toContainText("DIV @ 0x24;");
+  await registerIn(page, "Q0").focus();
+  await page.keyboard.press("m");
+  await page.getByRole("button", { name: /^Clock/u }).click();
+  await expect(strip(page)).toContainText("Move 1 → Clock");
+  await expect(editor(page)).toContainText(`doc_group = '{"Clock"}`);
+});
+
 test("on a phone, the strip leads to the actions that are below the view", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 460 });
   await open(page, TEXT);

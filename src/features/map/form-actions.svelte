@@ -14,7 +14,7 @@
 
   let { map, sheet, node, isBroken }: Props = $props();
 
-  const { arranging, canEdit, editing, source } = $derived(map.host);
+  const { arranging, canEdit, editing } = $derived(map.host);
   const width = $derived(sheet.width(node));
   const isDecoding = $derived(editing.word !== undefined);
   const commands: readonly Command[] = [
@@ -74,7 +74,7 @@
     >
       Properties
     </ToolbarButton>
-    {#if canEdit && source === "closed"}
+    {#if map.canArrange}
       <span class="commands">
         <ToolbarButton title="Space" disabled={isBroken} onclick={select}>Select</ToolbarButton>
         <CommandMenu {commands} after="none">

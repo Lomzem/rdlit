@@ -31,7 +31,7 @@ async function extend(session: Session, to: "next" | "previous") {
 /** What a key does to registers and fields while no text has the focus. */
 function editKeys(session: Session): Readonly<Record<string, () => unknown>> {
   const { arranging } = session;
-  if (!session.canEdit || session.source !== "closed") return {};
+  if (!session.map.canArrange) return {};
   return {
     n: () => arranging.askRegister(),
     m: () => arranging.askFolder(),

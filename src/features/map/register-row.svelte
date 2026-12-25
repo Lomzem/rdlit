@@ -135,7 +135,7 @@
     style:--height="{height}px"
     aria-expanded="false"
     aria-label={label}
-    draggable={map.host.canEdit && map.host.source === "closed" && !isBroken}
+    draggable={map.canArrange && !isBroken}
     onclick={click}
     onfocus={focus}
   >

@@ -43,7 +43,7 @@
     map.isHeld = false;
     map.isTouch = event.pointerType === "touch";
     const isRow = event.target instanceof Element && event.target.closest(".row.target") !== null;
-    if (!map.isTouch || !canEdit || source !== "closed" || !isRow) return;
+    if (!map.isTouch || !map.canArrange || !isRow) return;
     const node = nodeAt(event);
     holding = setTimeout(() => {
       map.isHeld = true;
@@ -287,7 +287,8 @@
     --open-gap: 17px;
     --whole-address: 91px;
     --address-size: 12px;
-    padding-right: calc(var(--edge) + var(--source) + 64px);
+    --list-end: calc(var(--edge) + var(--source) + 64px);
+    padding-right: var(--list-end);
   }
   .beside .rail,
   .beside .reading {

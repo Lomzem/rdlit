@@ -16,7 +16,7 @@
 
   let { map, sheet, rows, row }: Props = $props();
 
-  const hasTools = $derived(map.host.canEdit && map.host.source === "closed");
+  const hasTools = $derived(map.canArrange);
 </script>
 
 {#if rows.hasFolder(row)}<Folder {map} {sheet} {rows} {row} />{/if}

@@ -174,6 +174,9 @@ export class MapState {
     return kept < first ? [kept, ...shown] : [...shown, kept];
   });
 
+  /** The short view above the source has no room for commands. */
+  readonly canArrange = $derived.by(() => this.host.canEdit && this.host.source !== "below");
+
   /** The strip names the parts of the selected register, or the bytes of a container. */
   readonly showsStrip = $derived.by(() => {
     const { arranging, notice, selected, source } = this.host;
