@@ -7,6 +7,7 @@ import {
   answerTo,
   Disk,
   handlesOn,
+  SLOWEST_PACE,
   snapshotOf,
   stepsBetween,
   type Snapshot,
@@ -20,9 +21,6 @@ setDefaultTimeout(60_000);
 
 const FILE = "regs.rdl";
 const HEAD = { ref: "HEAD" };
-/** File operations between two repacks. A slower one lets each look at the packs end. */
-const SLOWEST_PACE = thorough ? 16 : 6;
-const LOOSE = /objects\/[0-9a-f]{2}\//u;
 const seed = Number(process.env.SEED ?? 1);
 const rounds = roundsOf(100, 3000);
 
@@ -237,124 +235,6 @@ test("tells a lost permission from a missing object, and works again after it", 
       }
     }
   }
-});
-
-function isPacked(state: Snapshot) {
-  return ![...state.keys()].some((path) => LOOSE.test(path));
-}
-
-function packedState() {
-  return states.findLast(isPacked) ?? new Map<string, Uint8Array<ArrayBuffer>>();
-}
-
-/** The last state with all objects in one pack. Another repack can give another name to it. */
-function repackedAs(
-  name: string,
-  change = (content: Uint8Array<ArrayBuffer>) => content,
-  packed = packedState(),
-) {
-  return new Map(
-    [...packed].map(([path, content]) => [
-      path.replace(/pack-[0-9a-f]+/u, `pack-${name}`),
-      // Git writes each file of a pack again.
-      content && path.includes("/pack/") ? change(content.slice()) : content,
-    ]),
-  );
-}
-
-test.each([
-  { names: "new", packs: ["a", "b", "c", "d", "e", "f"] },
-  { names: "the same", packs: ["a", "a", "a", "a", "a", "a"] },
-])("finds the text when git repacks again and again under $names names", async ({ packs }) => {
-  const packed = packs.map((name) => repackedAs(name));
-  const whole = new Disk(packed);
-  const text = await answerTo(textFrom(openOn(whole)));
-  expect(heads.map((head) => head.text)).toContain(text);
-  for (let first = 1; first <= whole.operations; first += 1) {
-    for (let pace = 0; pace <= SLOWEST_PACE; pace += 1) {
-      const disk = new Disk(packed);
-      disk.changes = packed.slice(1).map((_, index) => first + index * pace);
-      const given = await answerTo(textFrom(openOn(disk)));
-      expect(given, `at ${first}, then ${pace}`).toBe(text);
-    }
-  }
-});
-
-test("finds the text while git deletes the directory of a loose object with the same first digits", async () => {
-  const id = heads[states.indexOf(packedState())]?.id ?? "";
-  const empty = [`.git/objects/${id.slice(0, 2)}`, undefined] as const;
-  const [old, ...packed] = ["a", "b", "c"].map((name) => new Map([...repackedAs(name), empty]));
-  const disks = [old ?? new Map(), ...packed, repackedAs("c")];
-  const whole = new Disk(disks);
-  const text = await answerTo(textFrom(openOn(whole)));
-  for (let first = 1; first <= whole.operations; first += 1) {
-    for (let last = 0; last <= 8; last += 1) {
-      const disk = new Disk(disks);
-      disk.changes = [first, first + 5, first + 5 + last];
-      const given = await answerTo(textFrom(openOn(disk)));
-      expect(given, `at ${first}, then ${last}`).toBe(text);
-    }
-  }
-});
-
-test("finds the text when another pack takes the place of one with the same name", async () => {
-  const copy = Git.init(scratch("repacked"));
-  for (const [path, content] of packedState()) if (content) copy.write(path, content);
-  copy.run("-c", "pack.compression=0", "repack", "-adqF");
-  const packed = [packedState(), snapshotOf(copy.directory)];
-  rmSync(copy.directory, { recursive: true });
-  // Git writes the pack before its index, so for less than two looks they do not belong together.
-  const [old = new Map(), ...later] = [...packed, ...packed].map((state) =>
-    repackedAs("a", undefined, state),
-  );
-  const steps = [old, ...later].flatMap((next, index, all) => [
-    ...stepsBetween(all[index - 1] ?? next, next),
-  ]);
-  const text = await answerTo(textFrom(openOn(new Disk([old]))));
-  expect(steps.length).toBeGreaterThan(5);
-  for (let first = 1; first <= 40; first += 1) {
-    for (const pace of [2, 5, 9]) {
-      const disk = new Disk([old, ...steps]);
-      disk.changes = steps.map((_, index) => first + index * pace);
-      const repository = openOn(disk);
-      const given = await answerTo(textFrom(repository));
-      expect([text, "changed"], `at ${first}, then ${pace}`).toContain(given);
-      disk.changes = [];
-      disk.now = steps.length;
-      expect(await answerTo(textFrom(repository)), `after ${first} and ${pace}`).toBe(text);
-    }
-  }
-});
-
-test("does not take another order of the same packs for a repack", async () => {
-  const packs = ["a", "b", "c"].flatMap((name) => [...repackedAs(name)]);
-  const repository = openOn(new Disk([new Map(packs)]));
-  const unknown = repository.read({ commit: "1".repeat(40) });
-  expect(await answerTo(unknown)).toBe("unknown-version");
-});
-
-test("asks for another try when a repack never ends", async () => {
-  const disk = new Disk(Array.from({ length: 400 }, (_, index) => repackedAs(`${index % 2}`)));
-  disk.changes = disk.states.map((_, index) => index);
-  expect(await answerTo(textFrom(openOn(disk)))).toBe("changed");
-});
-
-test("forgets a damaged pack when the user repairs it", async () => {
-  const disk = new Disk([repackedAs("a", (content) => content.map(() => 0)), repackedAs("a")]);
-  const repository = openOn(disk);
-  expect(await answerTo(textFrom(repository))).toBe("damaged");
-  disk.now = 1;
-  expect(heads.map((head) => head.text)).toContain(await answerTo(textFrom(repository)));
-});
-
-test("reads a pack again that got another size at the same time", async () => {
-  const cut = repackedAs("a", (content) => content.slice(0, -30));
-  const disk = new Disk([cut, repackedAs("a")]);
-  disk.isTimeless = true;
-  const repository = openOn(disk);
-  expect(await answerTo(textFrom(repository))).toBe("damaged");
-  disk.now = 1;
-  expect(heads.map((head) => head.text)).toContain(await answerTo(textFrom(repository)));
 });
 
 test("finds a folder again that the user deleted and made anew", async () => {

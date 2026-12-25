@@ -1,6 +1,10 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Effect, Result } from "effect";
+import { thorough } from "./git.ts";
+
+/** File operations between two steps of git. A slower one lets each look at the packs end. */
+export const SLOWEST_PACE = thorough ? 16 : 6;
 
 /** The files by path. A directory has no content. */
 export type Snapshot = ReadonlyMap<string, Uint8Array<ArrayBuffer> | undefined>;
