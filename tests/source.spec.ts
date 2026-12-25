@@ -18,6 +18,11 @@ async function moveToFolder(page: Page, name: string, folder: string) {
   await registerIn(page, name).focus();
   await page.keyboard.press("m");
   await page.keyboard.type(folder);
+  // The folder that the register has already is no destination.
+  if ((await page.locator("[data-destination][aria-current=true]").count()) === 0) {
+    await page.keyboard.press("Escape");
+    return;
+  }
   await page.keyboard.press("Enter");
   await expect(strip(page)).toContainText("Move 1");
 }
