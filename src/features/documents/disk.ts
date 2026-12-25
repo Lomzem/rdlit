@@ -31,12 +31,23 @@ function attempt<A>(run: () => Promise<A>) {
   return Effect.tryPromise({ try: run, catch: fileError });
 }
 
-/** A network drive that went away never answers, and a save waits for it uninterruptibly. */
-function answered<A>(run: () => Promise<A>, limit = READ_LIMIT) {
+/**
+ * A network drive that went away never answers, and a save waits for it uninterruptibly. The
+ * browser cannot cancel the call, so `whenLate` gets an answer that comes after the limit.
+ */
+function answered<A>(
+  run: () => Promise<A>,
+  limit = READ_LIMIT,
+  whenLate: (answer: A) => unknown = () => undefined,
+) {
   return attempt(() => {
     const late = Promise.withResolvers<never>();
-    const timer = setTimeout(() => late.reject(new DOMException("", "TimeoutError")), limit);
-    return Promise.race([run(), late.promise]).finally(() => clearTimeout(timer));
+    const answer = run();
+    const timer = setTimeout(() => {
+      late.reject(new DOMException("", "TimeoutError"));
+      answer.then(whenLate).catch(() => undefined);
+    }, limit);
+    return Promise.race([answer, late.promise]).finally(() => clearTimeout(timer));
   });
 }
 
@@ -120,7 +131,11 @@ export const replaceFile = Effect.fnUntraced(function* (
   bytes: Uint8Array<ArrayBuffer>,
   expected: Stamp,
 ) {
-  const stream = yield* answered(() => handle.createWritable());
+  const stream = yield* answered(
+    () => handle.createWritable(),
+    READ_LIMIT,
+    (late) => late.abort(),
+  );
   const abort = Effect.ignore(answered(() => stream.abort()));
   return yield* Effect.gen(function* () {
     yield* answered(() => stream.write(bytes), WRITE_LIMIT);

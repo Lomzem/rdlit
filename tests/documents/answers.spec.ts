@@ -194,6 +194,27 @@ test("a save without an answer is known when the disk answers again", async ({ p
   });
 });
 
+test("a file that opens for a write after the time limit is let go", async ({ page }) => {
+  await page.clock.install();
+  await page.evaluate(async () => {
+    globalThis.shared = await rdlit.open(await rdlit.fileOnDisk("late.rdl", "disk"));
+    shared.insert(0, "my ");
+    rdlit.gate.holdFileWrites();
+    globalThis.saving = shared.save();
+    await rdlit.gate.fileStepAt("opening");
+  });
+  await page.clock.fastForward(6000);
+  expect(await page.evaluate(async () => (await saving).outcome)).toBe("FileError:no-answer");
+  await page.evaluate(async () => (await rdlit.gate.fileStepAt("opening")).go());
+  // The browser removes no file that a page has open for a write.
+  const removal = () =>
+    page.evaluate(async () => {
+      const directory = await navigator.storage.getDirectory();
+      return directory.removeEntry("late.rdl").then(() => "removed", String);
+    });
+  await expect.poll(removal).toBe("removed");
+});
+
 test("a save looks again after storage lost the document meanwhile", async ({ page }) => {
   const other = await ready(await page.context().newPage());
   await page.evaluate(async () => {
