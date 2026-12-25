@@ -272,6 +272,16 @@ test("a document that another tab writes takes no typing", async ({ page }) => {
   expect(await editor(page).innerText()).toBe(text);
   await page.keyboard.press("ArrowDown");
   await expect(place).toHaveText("3:1");
+
+  await page.keyboard.press("Control+e");
+  await registerIn(page, "DMA0_CTRL").click();
+  const values = page.locator("[data-node] :is(input, select)");
+  await expect(values.first()).toBeVisible();
+  for (const value of await values.all()) await expect(value).not.toBeEditable();
+  await expect(page.getByRole("button", { name: /Field|Move|Register/u })).toHaveCount(0);
+  await page.keyboard.press("Delete");
+  await page.keyboard.press("n");
+  await expect(page.getByRole("group", { name: "Command" })).toHaveCount(0);
 });
 
 test("a crash of the Worker costs the user nothing", async ({ page }) => {

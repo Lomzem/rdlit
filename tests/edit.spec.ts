@@ -313,3 +313,118 @@ test("a chosen theme and font outlast a reload", async ({ page }) => {
   await start(page);
   await expect(page.locator("html")).not.toHaveAttribute("data-theme");
 });
+
+test("the focus stays with a field that its new bits move to another row", async ({ page }) => {
+  await open(page, TEXT);
+  await registerIn(page, "Q0").click();
+  await expect(page.locator("[data-row] [data-key=field]").first()).toHaveValue("FLAG");
+  await box(page, "LEVEL bits").fill("27:20");
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator("[data-row] [data-key=field]").first()).toHaveValue("LEVEL");
+  await expect(box(page, "LEVEL name")).toBeFocused();
+});
+
+test("a folder gets another path in the heading, and the register goes there", async ({ page }) => {
+  await open(page, TEXT);
+  await registerIn(page, "DIV").click();
+  await page.getByRole("button", { name: "Move / Delete" }).click();
+  await page.getByRole("menuitem", { name: "Edit folder" }).click();
+  await expect(box(page, "Folder")).toBeFocused();
+  await box(page, "Folder").fill("Clock / PLL");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("h2").last()).toHaveText(/^Clock \/ PLL/u);
+  await expect(box(page, "Register name")).toBeFocused();
+  expect(await textOf(page)).toBe(TEXT.replace('{"Clock"}', '{"Clock", "PLL"}'));
+});
+
+test("the menu of an enum writes the reset, and the decoded value with Decode", async ({
+  page,
+}) => {
+  const text = `enum speed_e { slow = 0; fast = 3; };
+addrmap top {
+  reg { field { sw = rw; hw = r; encode = speed_e; } SPEED[1:0] = 0x0; } R @ 0x0;
+};
+`;
+  await open(page, text);
+  await registerIn(page, "R").click();
+  await page.getByRole("button", { name: "slow" }).click();
+  await page.getByRole("menuitem", { name: "fast" }).click();
+  await expect(box(page, "SPEED reset")).toBeFocused();
+  await expect(box(page, "SPEED reset")).toHaveValue("0x3");
+  expect(await textOf(page)).toBe(text.replace("= 0x0; }", "= 0x3; }"));
+  await registerIn(page, "R").focus();
+  await page.keyboard.press("d");
+  await page.getByRole("button", { name: "fast" }).click();
+  await page.getByRole("menuitem", { name: "slow" }).click();
+  await expect(box(page, "Hex value")).toHaveValue("0x00000000");
+  await expect(box(page, "SPEED value")).toBeFocused();
+});
+
+test("an address of a register that another compiler puts elsewhere changes in the text", async ({
+  page,
+}) => {
+  const register = "reg { field { sw = rw; hw = r; } a[8]; }";
+  const text = `addrmap top {
+  regfile { ${register} A; regfile { ${register} X; } inner[2] += 0x10; ${register} B; } F;
+  regfile { ${register} C @ 0x0; ${register} D @ 0xC; } G;
+};
+`;
+  await open(page, text);
+  await expect(registerIn(page, "C")).toContainText("≠");
+  await registerIn(page, "C").click();
+  const address = Number((await box(page, "Address").inputValue()).replace("_", ""));
+  await box(page, "Address").fill(`0x${(address + 4).toString(16)}`);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Undo" })).toBeEnabled();
+  expect(await textOf(page)).toBe(text.replace("C @ 0x0", "C @ 0x4"));
+});
+
+test("a message goes with the next key, and Escape takes only the message", async ({ page }) => {
+  await open(page, TEXT);
+  await registerIn(page, "DIV").click();
+  await page.getByRole("button", { name: "Properties", exact: true }).click();
+  await page.getByRole("button", { name: "Remove field" }).click();
+  await expect(strip(page)).toContainText("Last field · DIV");
+  await page.keyboard.press("Escape");
+  await expect(strip(page)).not.toContainText("Last field");
+  await expect(box(page, "Address")).toBeVisible();
+});
+
+test("a value that the text does not have yet goes with undo", async ({ page }) => {
+  await open(page, TEXT);
+  await registerIn(page, "Q0").click();
+  const [worker] = page.workers();
+  void worker?.evaluate(() => {
+    const end = Date.now() + 2000;
+    while (Date.now() < end);
+  });
+  await box(page, "FLAG bits").fill("15:12");
+  await page.keyboard.press("Enter");
+  await expect(box(page, "FLAG bits")).toHaveValue("15:12");
+  await page.keyboard.press("Control+z");
+  await expect(box(page, "FLAG bits")).toHaveValue("12");
+  await box(page, "LEVEL reset").fill("9");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Undo" })).toBeEnabled();
+  expect(await textOf(page)).toBe(TEXT.replace("= 0x5", "= 0x9"));
+});
+
+test("a long touch chooses a register", async ({ browser, baseURL }) => {
+  const context = await browser.newContext({
+    baseURL,
+    hasTouch: true,
+    viewport: { width: 390, height: 844 },
+  });
+  const page = await context.newPage();
+  await open(page, TEXT);
+  const place = await registerIn(page, "LOAD").boundingBox();
+  const touch = { x: (place?.x ?? 0) + 40, y: (place?.y ?? 0) + 20 };
+  const client = await context.newCDPSession(page);
+  await client.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [touch] });
+  await expect(strip(page)).toContainText("1 register");
+  await client.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await expect(strip(page)).toContainText("LOAD");
+  await registerIn(page, "CTRL").tap();
+  await expect(strip(page)).toContainText("2 registers");
+  await context.close();
+});

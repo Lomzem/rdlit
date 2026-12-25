@@ -153,6 +153,7 @@ export class Session implements MapHost {
     this.#showsIssues = compiled.issues.length > 0 && (this.#showsIssues || this.#isPaused);
     if (isNew && this.#editor) this.#followCaret();
     else this.#update();
+    if (isNew && this.open) void this.map.followField();
     this.#editor?.mark(this.problems);
     if (isNew) this.#editor?.hint(this.#hints());
   }
@@ -170,7 +171,6 @@ export class Session implements MapHost {
     const after = this.#cursor.selected;
     if (before && after) this.editing.follow(before, after);
     this.#chosen = this.#cursor.chosen;
-    if (this.open) void this.map.followField();
   }
 
   async #askFolder() {
