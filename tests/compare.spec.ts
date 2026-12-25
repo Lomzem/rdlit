@@ -123,3 +123,33 @@ test("Undo to the text of the disk ends the recovery and its Compare", async ({ 
   await expectNoStrip(page);
   await expect(panelIn(page)).toHaveCount(0);
 });
+
+test("the open source keeps the text of the document after Apply, Undo, Redo and typing", async ({
+  page,
+  disk,
+}) => {
+  const path = join(disk, "chip.rdl");
+  const theirs = TEXT.replaceAll("mode[3:1] = 0x2", "mode[3:1] = 0b101");
+  await compareWith(page, path, TEXT, theirs);
+  const lines = editor(page).locator(".cm-line");
+  const expectSource = (text: string) =>
+    expect(async () =>
+      expect((await lines.allTextContents()).join("\n")).toBe(`// mine\n${text}`),
+    ).toPass({ timeout: 3000 });
+  for (const choice of await panelIn(page).getByRole("button", { name: "Disk 0b101" }).all())
+    await choice.click();
+  await page.getByRole("button", { name: "Apply" }).click();
+  await expectSource(theirs);
+  await page.keyboard.press("Control+z");
+  await expectSource(TEXT);
+  await page.keyboard.press("Control+Shift+z");
+  await expectSource(theirs);
+  // The last change is the first one in the text.
+  const typed = theirs.replace("0b101", "0b101 /* x */");
+  await editor(page).focus();
+  await page.keyboard.type(" /* x */");
+  await expectSource(typed);
+  await page.keyboard.press("Control+s");
+  await expect(fileIn(page)).toHaveAccessibleName("chip.rdl");
+  expect(await readFile(path, "utf8")).toBe(`// mine\n${typed}`);
+});
