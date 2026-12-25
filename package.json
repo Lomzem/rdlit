@@ -23,6 +23,8 @@
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "test:unit": "bun test --parallel=4 src scripts tools",
+    "test:unit:1": "bun run test:unit --shard=1/2",
+    "test:unit:2": "bun run test:unit --shard=2/2",
     "test:browser": "playwright test --project=chromium explore map marks shell",
     "test:files": "bun run build && playwright test files",
     "test:disk": "bun run build && playwright test --project=chromium disk compare",
