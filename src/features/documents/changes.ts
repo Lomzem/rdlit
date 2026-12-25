@@ -10,7 +10,7 @@ interface Run {
   readonly isDown: boolean;
 }
 
-/** The next changes that go all up or all down in the text. None if one starts before the text. */
+/** The next changes that go all up or all down in the text, at least one. Places can be wrong. */
 export function nextRun(changes: readonly Change[], start: number): Run {
   const isBelow = (at: number) => (changes[at]?.to ?? Infinity) <= (changes[at - 1]?.from ?? 0);
   let end = start + 1;
@@ -20,7 +20,7 @@ export function nextRun(changes: readonly Change[], start: number): Run {
   let grown = 0;
   let last = 0;
   for (const { from, to, insert } of changes.slice(start)) {
-    if (from < last) break;
+    if (run.length > 0 && from < last) break;
     run.push({ from: from - grown, to: to - grown, insert });
     grown += insert.length - (to - from);
     last = from + insert.length;

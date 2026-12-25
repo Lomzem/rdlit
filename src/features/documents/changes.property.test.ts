@@ -33,3 +33,17 @@ test("a new layout of a large text takes no minutes", () => {
   const up = down.map((_, index) => ({ from: index * 10, to: index * 10 + 4, insert: "  " }));
   expect(changeSetOf(up, lines * 12).newLength).toBe(lines * 10);
 }, 2000);
+
+test("a change outside the text is an error", () => {
+  for (const [from, to] of [
+    [-1, 0],
+    [-3, -2],
+    [4, 6],
+    [6, 6],
+    [3, 2],
+  ] as const) {
+    const wrong = { from, to, insert: "a" };
+    expect(() => changeSetOf([wrong], 5)).toThrow(RangeError);
+    expect(() => changeSetOf([{ from: 1, to: 1, insert: "" }, wrong], 5)).toThrow(RangeError);
+  }
+});

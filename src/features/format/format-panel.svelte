@@ -15,7 +15,15 @@
   let bodyHeight = $state(0);
 </script>
 
-<MapPanel {map} label="Format" {bodyHeight} isWaiting={formatting.isWaiting} {onapply} {onclose}>
+<MapPanel
+  {map}
+  label="Format"
+  {bodyHeight}
+  isWaiting={formatting.isWaiting}
+  isTaken={formatting.isTaken}
+  {onapply}
+  {onclose}
+>
   {#snippet title()}<h2>Format</h2>{/snippet}
   <div class="tools" bind:offsetHeight={bodyHeight}>
     <div class="indent" role="group" aria-label="Indent">

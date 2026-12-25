@@ -122,7 +122,7 @@ export class Tools {
 
   async applyFormat() {
     const { formatting } = this;
-    const changes = await formatting?.changes;
+    const changes = await formatting?.take();
     // The user closed it, or went on with the text.
     if (!changes || this.formatting !== formatting) return;
     this.#closeFormatting();

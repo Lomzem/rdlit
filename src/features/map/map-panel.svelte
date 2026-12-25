@@ -14,6 +14,8 @@
     isReady?: boolean;
     /** Whether the body is about an earlier choice. */
     isWaiting?: boolean;
+    /** Whether the user applied it, and it has not happened yet. */
+    isTaken?: boolean;
     children: Snippet;
     onapply: () => void;
     onclose: () => void;
@@ -26,6 +28,7 @@
     bodyHeight,
     isReady = true,
     isWaiting = false,
+    isTaken = false,
     children,
     onapply,
     onclose,
@@ -80,7 +83,7 @@
 >
   <header>
     {@render title()}
-    <button class="apply" disabled={!isReady || isWaiting} onclick={onapply}>Apply</button>
+    <button class="apply" disabled={!isReady || isTaken} onclick={onapply}>Apply</button>
     <button class="close" aria-label="Close" onclick={onclose}>×</button>
   </header>
   {#if isReady}<div class="body" {@attach focusLater}>{@render children()}</div>{/if}
