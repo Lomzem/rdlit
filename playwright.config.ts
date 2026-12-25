@@ -18,7 +18,7 @@ export default defineConfig({
     {
       name: "firefox",
       use: { browserName: "firefox" },
-      testMatch: ["files.spec.ts", "keys.spec.ts", "tools.spec.ts"],
+      testMatch: ["files.spec.ts", "keys.spec.ts", "menu.spec.ts"],
     },
   ],
   webServer: {
