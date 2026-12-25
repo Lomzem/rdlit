@@ -61,6 +61,8 @@ const fixtures: [file: string, source: string, ...rules: string[]][] = [
   ["src/features/c/query.ts", 'import A from "./a.ts?worker&inline";', worker],
   ["src/features/c/shared-query.ts", 'export { default } from "./a.ts?sharedworker";', worker],
   ["src/features/c/late-query.ts", 'export const a = import("./a.ts?url&worker");', worker],
+  ["src/features/c/all-query.ts", 'export * from "./a.ts?worker";', worker],
+  ["src/features/c/longer-query.ts", 'export * from "./a.ts?workerId=1";'],
   ["src/features/c/other-query.ts", 'export { default } from "./worker.wasm?url";'],
   ["src/features/c/line.ts", "f(); // oxlint-disable-line", "rdlit(no-disable-comment)"],
   ["src/features/c/file.ts", "/* eslint-disable */\nf();", "rdlit(no-disable-comment)"],
