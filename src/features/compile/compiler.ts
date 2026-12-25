@@ -1,7 +1,7 @@
 import { Data, Deferred, Duration, Effect, Latch, Queue } from "effect";
 import type { Change, Editable, Update } from "#features/documents";
 import { Drift } from "./drift.ts";
-import { EditQueue, type Settle } from "./edit-queue.ts";
+import { EditQueue, type EditRefused, type Settle } from "./edit-queue.ts";
 import type { Declared, MapEdit } from "./edits.ts";
 import type { Issue } from "./issues.ts";
 import { declarationAt, registersAt } from "./ownership.ts";
@@ -72,6 +72,8 @@ export interface Compiler {
    * that it gives back drops the edits, and says whether the text did not have them yet.
    */
   readonly change: (edits: readonly MapEdit[], settle: Settle) => () => boolean;
+  /** Ends when the text has all edits that `change` got until now, but for the dropped ones. */
+  readonly changed: Effect.Effect<void, EditRefused>;
 }
 
 function limitFor(length: number) {
@@ -257,10 +259,11 @@ export const startCompiler = Effect.fnUntraced(function* (
     retry: resume,
     ...placesOf({ compiled: () => compiled, sheetDrift, issueDrift }),
     change: (edits, settle) => {
-      const id = queue.add({ edits, settle });
+      const drop = queue.add({ edits, settle });
       failures = 0;
       work.openUnsafe();
-      return () => queue.remove(id) !== undefined;
+      return drop;
     },
+    changed: queue.ended,
   } satisfies Compiler;
 });

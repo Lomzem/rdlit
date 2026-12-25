@@ -1,9 +1,13 @@
+import { Data, Deferred, Effect } from "effect";
 import type { Change } from "#features/documents";
 import type { MapEdit } from "./edits.ts";
 import { moved } from "./drift.ts";
 
 /** Tells whether the text has the edits now. A refusal has a short reason, and changes nothing. */
 export type Settle = (refusal: string | undefined) => void;
+
+/** The text cannot have an edit that the user made. The reason is short. */
+export class EditRefused extends Data.TaggedError("EditRefused")<{ readonly reason: string }> {}
 
 export interface Pending {
   readonly edits: readonly MapEdit[];
@@ -22,6 +26,12 @@ function follow(edit: MapEdit, changes: readonly Change[]): MapEdit | undefined 
 export class EditQueue {
   #entries: { readonly id: number; pending: Pending }[] = [];
   #nextId = 0;
+  readonly #open = new Set<Deferred.Deferred<void, EditRefused>>();
+
+  /** Ends when each of the edits that wait now has ended. Fails if one of them was refused. */
+  readonly ended = Effect.suspend(() =>
+    Effect.forEach([...this.#open], (end) => Deferred.await(end), { discard: true }),
+  );
 
   get isEmpty() {
     return this.#entries.length === 0;
@@ -32,10 +42,25 @@ export class EditQueue {
     return this.#entries[0];
   }
 
-  add(pending: Pending) {
+  /** The function that it gives back drops the edits, and says whether they still waited. */
+  add({ edits, settle }: Pending) {
     const id = this.#nextId++;
-    this.#entries.push({ id, pending });
-    return id;
+    const end = Deferred.makeUnsafe<void, EditRefused>();
+    const finish = (how: Effect.Effect<void, EditRefused>) => {
+      this.#open.delete(end);
+      Deferred.doneUnsafe(end, how);
+    };
+    const settleAndEnd: Settle = (refusal) => {
+      settle(refusal);
+      finish(refusal === undefined ? Effect.void : new EditRefused({ reason: refusal }));
+    };
+    this.#open.add(end);
+    this.#entries.push({ id, pending: { edits, settle: settleAndEnd } });
+    return () => {
+      const isDropped = this.remove(id) !== undefined;
+      if (isDropped) finish(Effect.void);
+      return isDropped;
+    };
   }
 
   /** Gives `undefined` if the edits were dropped already. */

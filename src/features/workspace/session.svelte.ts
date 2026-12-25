@@ -114,6 +114,7 @@ export class Session implements MapHost {
       canEdit: () => this.canEdit,
       declared: (declaration) => this.#compiler.declared(declaration),
       change: (edits, settle) => this.#compiler.change(edits, settle),
+      changed: Effect.suspend(() => this.#compiler.changed),
       preview: (edits, show) => this.#showPreview(edits, show),
       focus: (box) => void this.map.focusBox(box),
       refuse: (reason) => this.arranging.say(reason, { isWrong: true }),

@@ -1,11 +1,13 @@
-import type {
-  Declaration,
-  Declared,
-  Field,
-  MapEdit,
-  PropertyValue,
-  Settle,
-  Sheet,
+import { Effect } from "effect";
+import {
+  EditRefused,
+  type Declaration,
+  type Declared,
+  type Field,
+  type MapEdit,
+  type PropertyValue,
+  type Settle,
+  type Sheet,
 } from "#features/compile";
 import type { Change } from "#features/documents";
 import {
@@ -28,6 +30,8 @@ export interface EditHost {
   readonly canEdit: () => boolean;
   readonly declared: (declaration: Declaration) => Declared | undefined;
   readonly change: (edits: readonly MapEdit[], settle: Settle) => () => boolean;
+  /** Ends when the text has all that `change` got until now. */
+  readonly changed: Effect.Effect<void, EditRefused>;
   /** Shows what the edits do to the declaration of the selected register. */
   readonly preview: (edits: readonly MapEdit[], show: (changes: readonly Change[]) => void) => void;
   /** Puts the focus into a box and selects its value. */
@@ -206,6 +210,19 @@ export class Editing {
     return true;
   }
 
+  /**
+   * For what needs the whole text, such as a save. It commits the draft and ends when the text has
+   * each value that the user gave. If it cannot have one, that value stands in its box with the
+   * focus, and the effect fails with the reason. A value to decode is not for the text.
+   */
+  readonly finish = Effect.suspend(() => {
+    const { box } = this;
+    const isForText = box !== undefined && box.key !== "word" && box.key !== "value";
+    if (!isForText || this.commit()) return this.#host.changed;
+    this.#host.focus(box);
+    return Effect.fail(new EditRefused({ reason: this.error ?? "" }));
+  });
+
   /** Shows what a value means in the open register. It changes no text, and undo knows nothing of it. */
   decode(word: bigint) {
     this.#decoded = { node: this.#node, word };
@@ -285,9 +302,15 @@ export class Editing {
     this.#sent = [...this.#sent, entry];
   }
 
-  /** The value goes back into its box with the reason, unless the user types in another one. */
+  /**
+   * The value goes back into its box with the reason. If the user types in another one or left the
+   * register, only the reason shows.
+   */
   #refuse(draft: Draft, refusal: string) {
-    if (this.#draft || draft.node !== this.#node) return;
+    if (this.#draft || draft.node !== this.#node) {
+      this.#host.refuse(refusal);
+      return;
+    }
     this.#draft = { ...draft, refusal };
     this.#host.focus(draft.box);
   }

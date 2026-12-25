@@ -17,5 +17,5 @@ export {
   type Sheet,
   type Span,
 } from "./sheet.ts";
-export type { Settle } from "./edit-queue.ts";
+export { EditRefused, type Settle } from "./edit-queue.ts";
 export { startPreview, type Preview } from "./preview.ts";

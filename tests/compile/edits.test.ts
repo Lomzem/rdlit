@@ -1,13 +1,10 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Effect, Schema } from "effect";
 import { TestClock } from "effect/testing";
-import { startCompiler, type Compiler, type Settle, type Sheet } from "#features/compile";
-import { Editing } from "#features/edit";
-import { Cursor } from "#features/selection";
-import { documentOf } from "../support/document.ts";
+import type { Sheet } from "#features/compile";
+import { startBoxes } from "../support/boxes.ts";
 import { HeldWorker } from "../support/held-worker.ts";
 import { nodeNamed } from "../support/sheet.ts";
-import { Shown } from "../support/shown.svelte.ts";
 import { tracesOf } from "./traces.ts";
 
 const None = -100;
@@ -63,54 +60,12 @@ function valueOn(sheet: Sheet | undefined, name: string) {
 const NAMES = ["r1", "r2"];
 const FIELD = 0;
 
-/** The real document, loop, selection and boxes, joined as `session.svelte.ts` does it. */
 const startReplay = Effect.gen(function* () {
   const text = TYPE + START + registerText(1, 0) + registerText(2, 0) + END;
-  const document = yield* documentOf(text);
   const ended: Step["ended"][number][] = [];
-  const shown = new Shown();
-  const update = () => {
-    if (shown.selected && !cursor.selected) editing.follow(shown.selected, undefined);
-    shown.selected = cursor.selected;
-  };
-  const cursor = new Cursor(document, () => compiler);
-  const compiler: Compiler = yield* startCompiler(document, ({ sheet }) => {
-    if (sheet !== shown.sheet) {
-      const before = shown.selected;
-      shown.sheet = sheet;
-      cursor.renew();
-      if (before) editing.follow(before, cursor.selected);
-    }
-    update();
-  });
-  document.subscribe(update);
-
-  /** Notes how each value ends. */
-  function change(...[edits, settle]: Parameters<typeof compiler.change>) {
-    const [edit] = edits;
-    const value = edit?.kind === "reset" ? Number(edit.value) : None;
-    const noted: Settle = (refusal) => {
-      ended.push({ value, how: refusal === undefined ? "done" : "refused" });
-      settle(refusal);
-    };
-    const drop = compiler.change(edits, noted);
-    return () => {
-      const isDropped = drop();
-      if (isDropped) ended.push({ value, how: "dropped" });
-      return isDropped;
-    };
-  }
-
-  const editing: Editing = new Editing({
-    sheet: () => shown.sheet,
-    selected: () => shown.selected,
-    addressOf: (node) => shown.sheet?.address(node) ?? 0n,
-    canEdit: () => true,
-    declared: (declaration) => compiler.declared(declaration),
-    change,
-    preview: () => undefined,
-    focus: () => undefined,
-    refuse: () => undefined,
+  const { document, compiler, editing, shown, select } = yield* startBoxes(text, {
+    onEnd: (edit, how) =>
+      ended.push({ value: edit?.kind === "reset" ? Number(edit.value) : None, how }),
   });
 
   const box = { field: FIELD, key: "reset" } as const;
@@ -125,9 +80,7 @@ const startReplay = Effect.gen(function* () {
     const value = valueIn(document.text(), `r${register}`) ?? 0;
     const worker = HeldWorker.current;
     if (name === "Type") {
-      const { sheet } = shown;
-      if (sheet) cursor.select({ node: nodeNamed(sheet, `r${register}`), field: FIELD });
-      shown.selected = cursor.selected;
+      select(`r${register}`, FIELD);
       editing.type(box, String(step.draft.value));
     } else if (name === "Commit") editing.commit();
     else if (name === "Undo") {
