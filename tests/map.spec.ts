@@ -362,6 +362,68 @@ test("edits that the user gives up do not come back with the same file", async (
   await expect(editor(page)).not.toContainText("typed");
 });
 
+test("a tab that reads along opens another file without a question", async ({
+  page: writer,
+  context,
+}) => {
+  await open(writer, chip(3));
+  await writer.keyboard.press("Control+e");
+  await writer.keyboard.type("// theirs\n");
+  const page = await context.newPage();
+  await start(page);
+  await expect(page.getByRole("button", { name: "chip.rdl, unsaved" })).toBeVisible();
+  const asked: string[] = [];
+  page.on("dialog", (dialog) => {
+    asked.push(dialog.message());
+    void dialog.accept();
+  });
+  await page.keyboard.press("Control+e");
+  await page.getByRole("button", { name: "chip.rdl, unsaved" }).click();
+  await page.getByRole("menuitem", { name: "New" }).click();
+  await expect(page.getByRole("button", { name: "new.rdl" })).toBeVisible();
+  expect(asked).toEqual([]);
+  await writer.reload();
+  await writer.locator("[data-node]").first().waitFor();
+  await writer.keyboard.press("Control+e");
+  await expect(editor(writer)).toContainText("// theirs");
+});
+
+test("a tab goes on with the stored document that its file turned out to have", async ({
+  page: first,
+  context,
+}) => {
+  await open(first, chip(3));
+  await first.keyboard.press("Control+e");
+  await first.keyboard.type("// mine\n");
+  await expect(first.getByRole("button", { name: "chip.rdl, unsaved" })).toBeVisible();
+  await first.close();
+  const page = await context.newPage();
+  await page.addInitScript(() => {
+    const works = indexedDB;
+    const refuses = {
+      open: () => {
+        throw new DOMException("", "UnknownError");
+      },
+    };
+    Object.defineProperty(globalThis, "indexedDB", {
+      get: () => (sessionStorage.getItem("storage") === "works" ? works : refuses),
+    });
+  });
+  await open(page, chip(3));
+  const file = page.getByRole("button", { name: "chip.rdl" });
+  await expect(file).toHaveAccessibleName("chip.rdl");
+  await page.evaluate(() => sessionStorage.setItem("storage", "works"));
+  await expect(file).toHaveAccessibleName("chip.rdl, unsaved");
+  const other = await context.newPage();
+  await start(other);
+  await other.locator("[data-node]").first().waitFor();
+  await other.getByRole("button", { name: "chip.rdl, unsaved" }).click();
+  await other.getByRole("menuitem", { name: "New" }).click();
+  await expect(other.getByRole("button", { name: "new.rdl" })).toBeVisible();
+  await page.reload();
+  await expect(file).toHaveAccessibleName("chip.rdl, unsaved");
+});
+
 test("a file that is not UTF-8 leaves the open one alone", async ({ page }) => {
   await open(page, chip(3));
   await pickFile(page, Buffer.from([0xff, 0xfe, 0x00]));
