@@ -1,5 +1,6 @@
 import { Effect } from "effect";
 import { Cancelled, FileError, nameOf, type FileReason } from "./errors.ts";
+import { tellEveryone } from "./tabs.ts";
 
 const BOM = "\uFEFF";
 const READ_LIMIT = 5000;
@@ -17,6 +18,9 @@ export interface DiskText {
   readonly bom: boolean;
   readonly hash: string;
 }
+
+/** No document, so the one that saved looks at the file too. */
+const LATE = "late";
 
 interface Stamp {
   readonly size: number;
@@ -124,12 +128,14 @@ export const requireWrite = Effect.fnUntraced(function* (handle: FileSystemFileH
 
 /**
  * Replaces the file unless its stamp differs from `expected`. Returns whether it did. The browser
- * has no atomic compare and replace, so a write by another program during `close` is lost.
+ * has no atomic compare and replace, so a write by another program during `close` is lost. A
+ * `close` that ends after its limit still replaces the file, also over a later save.
  */
 export const replaceFile = Effect.fnUntraced(function* (
   handle: FileSystemFileHandle,
   bytes: Uint8Array<ArrayBuffer>,
   expected: Stamp,
+  whenLate: () => void = () => undefined,
 ) {
   const stream = yield* answered(
     () => handle.createWritable(),
@@ -144,7 +150,14 @@ export const replaceFile = Effect.fnUntraced(function* (
       yield* abort;
       return false;
     }
-    yield* answered(() => stream.close(), WRITE_LIMIT);
+    yield* answered(
+      () => stream.close(),
+      WRITE_LIMIT,
+      () => {
+        whenLate();
+        Effect.runFork(tellEveryone({ type: "disk", from: LATE }));
+      },
+    );
     return true;
   }).pipe(Effect.tapError(() => abort));
 });

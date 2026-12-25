@@ -215,6 +215,38 @@ test("a file that opens for a write after the time limit is let go", async ({ pa
   await expect.poll(removal).toBe("removed");
 });
 
+test("a write that ends after a later save shows that the file has the older text", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await page.evaluate(async () => {
+    globalThis.shared = await rdlit.open(await rdlit.fileOnDisk("slow.rdl", "disk"));
+    shared.insert(0, "my ");
+    const closing = rdlit.gate.holdFileClose();
+    globalThis.saving = shared.save();
+    globalThis.answer = closing.release;
+    await closing.reached;
+  });
+  await page.clock.fastForward(31_000);
+  await page.clock.fastForward(6000);
+  const before = await page.evaluate(async () => {
+    const { outcome } = await saving;
+    shared.insert(0, "more ");
+    const later = (await shared.save()).outcome;
+    const { edited } = shared.view();
+    answer();
+    return { outcome, later, edited };
+  });
+  expect(before).toEqual({ outcome: "FileError:no-answer", later: "written", edited: false });
+  const textOnDisk = () =>
+    page.evaluate(async () => rdlit.textOf(await rdlit.fileOnDisk("slow.rdl")));
+  await expect.poll(textOnDisk).toBe("my disk");
+  await expect.poll(() => page.evaluate(() => shared.view().edited)).toBe(true);
+  expect(await page.evaluate(() => shared.text())).toBe("more my disk");
+  expect(await page.evaluate(async () => (await shared.save()).outcome)).toBe("written");
+  expect(await textOnDisk()).toBe("more my disk");
+});
+
 test("a save looks again after storage lost the document meanwhile", async ({ page }) => {
   const other = await ready(await page.context().newPage());
   await page.evaluate(async () => {

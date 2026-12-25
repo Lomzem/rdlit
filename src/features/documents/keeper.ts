@@ -3,7 +3,14 @@ import type { Connection } from "./database.ts";
 import type { Attached } from "./identity.ts";
 import { StorageError, type StorageReason } from "./errors.ts";
 import { trim, type Entry, type Move } from "./history.ts";
-import { store, versionAfter, type DocumentId, type FileState, type Loaded } from "./journal.ts";
+import {
+  store,
+  versionAfter,
+  type DocumentId,
+  type FileState,
+  type Loaded,
+  type Version,
+} from "./journal.ts";
 import { lockNow, writerLock, type Lock } from "./tabs.ts";
 import type { Change } from "./text.ts";
 
@@ -63,6 +70,8 @@ export class Keeper {
   #units = 0;
   #failure: StorageReason | undefined;
   #diskChanged = false;
+  /** What a save without an answer wrote after all. The file can hold it until the next look. */
+  late: Version | undefined;
 
   constructor(
     { id, loaded, lock, losses }: Omit<Attached, "channel">,

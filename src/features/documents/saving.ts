@@ -31,8 +31,13 @@ function matching(version: Version | undefined, { content, hash }: Disk.DiskText
  * document only counts as unsaved then.
  */
 function recognize(keeper: Keeper, disk: Disk.DiskText) {
+  const { late } = keeper;
   const { base, writing } = keeper.loaded.file;
-  if (writing) keeper.changeFile({ base: matching(writing, disk) ?? base, writing: undefined });
+  if (writing || late) {
+    const written = matching(writing, disk) ?? matching(late, disk);
+    keeper.late = undefined;
+    keeper.changeFile({ base: written ?? base, writing: undefined });
+  }
   const { history, file } = keeper.loaded;
   const isEmpty = disk.content === "";
   const known = matching(file.base, disk) ?? (isEmpty ? versionOnDisk(disk) : undefined);
@@ -104,7 +109,9 @@ const replaceOnce = Effect.fnUntraced(function* (
   const replace = (isAnswered: boolean) =>
     isAnswered && wasSure && !keeper.isSure
       ? Effect.succeed(false)
-      : Disk.replaceFile(handle, bytes, disk.stamp);
+      : Disk.replaceFile(handle, bytes, disk.stamp, () => {
+          keeper.late = next;
+        });
   if (!(yield* write(keeper, { bom, base, writing: next }, replace))) return false;
   keeper.touch();
   keeper.changeFile({ bom, base: next, writing: undefined });

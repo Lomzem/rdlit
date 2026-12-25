@@ -345,6 +345,28 @@ export function holdFileWrites() {
   );
 }
 
+/** The next file write replaces the file only when the test goes on. No abort stops it then. */
+export function holdFileClose() {
+  const point = stopPoint();
+  wrap(
+    FileSystemFileHandle.prototype,
+    "createWritable",
+    (create) =>
+      async function (this: FileSystemFileHandle, options) {
+        wrap(FileSystemFileHandle.prototype, "createWritable", () => create);
+        const stream = await create.call(this, options);
+        const close = stream.close.bind(stream);
+        stream.close = () => {
+          const closing = point.stop().then(close);
+          stream.abort = () => closing;
+          return closing;
+        };
+        return stream;
+      },
+  );
+  return point;
+}
+
 export function heldFileStep() {
   return fileStep;
 }
