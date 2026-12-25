@@ -3,7 +3,7 @@ import type { Change } from "#features/documents";
 import { change, preview } from "./change.ts";
 import type { Columns } from "./columns.ts";
 import { withChanges } from "./drift.ts";
-import type { MapEdit } from "./edits.ts";
+import type { MapEdit, Revert } from "./edits.ts";
 import { issuesOf, refusalOf, type Issue } from "./issues.ts";
 import { packedBlank, packedOf, type Packed } from "./pack.ts";
 import { Versions, type Compared, type Shown } from "./versions.ts";
@@ -22,7 +22,7 @@ export type TextRequest = Known &
     /** The page has no map yet, so an incomplete one is better than none. */
     readonly partial: boolean;
     /** What to change in this text. The answer then belongs to the changed text. */
-    readonly edits?: readonly MapEdit[];
+    readonly edits?: readonly (MapEdit | Revert)[];
   };
 
 /** An older text to compare with, which gets this number. */
@@ -103,10 +103,15 @@ export function startReader() {
   }
 
   /** Prepares the edits for the text of the last request. */
-  function changeText(edits: readonly MapEdit[], partial: boolean): Answer {
+  function changeText(asked: readonly (MapEdit | Revert)[], partial: boolean): Answer {
     const project = open();
     if (typeof project === "string") return { refused: "Not valid here" };
-    const prepared = change(project, edits, last);
+    const revert = asked.find((edit) => edit.kind === "revert");
+    const edits = asked.flatMap((edit) =>
+      edit.kind === "revert" ? (versions.undo(edit) ?? []) : [edit],
+    );
+    if (edits.length < asked.length) return { refused: "Source changed" };
+    const prepared = change(project, edits, { previous: last, isRevert: revert !== undefined });
     if (typeof prepared === "string") return { refused: prepared };
     const { changes, analysis, packed } = prepared;
     // The page can drop this answer, so `text` stays. The next request brings the changes if not.
@@ -115,7 +120,10 @@ export function startReader() {
     const issues = source ? issuesOf(source, analysis.diagnostics) : [];
     if (packed && issues.length === 0) last = packed;
     const shows = packed && (issues.length === 0 || partial);
-    return { changes, shown: shows ? versions.show(packed) : undefined, issues };
+    const shown = shows ? versions.show(packed) : undefined;
+    if (!revert) return { changes, shown, issues };
+    const refused = shown ? versions.refusalOf(revert, shown) : "Errors in source";
+    return refused === undefined ? { changes, shown, issues } : { refused };
   }
 
   function read(request: TextRequest): Reading {

@@ -2,7 +2,7 @@ import { Data, Deferred, Duration, Effect, Latch, Queue } from "effect";
 import type { Change, Editable, Update } from "#features/documents";
 import type { Base } from "./bases.ts";
 import { EditQueue, type EditRefused, type Settle } from "./edit-queue.ts";
-import type { Declared, MapEdit } from "./edits.ts";
+import type { Declared, MapEdit, Revert } from "./edits.ts";
 import { Findings, type Compiled, type Edition } from "./findings.ts";
 import type { Answer, Reading, Request } from "./reader.ts";
 import type { Declaration, Span } from "./sheet.ts";
@@ -32,7 +32,7 @@ export interface Compiler {
    * the text of that moment. If the text changes meanwhile, it prepares them again. The function
    * that it gives back drops the edits, or gives `false` if they have ended already.
    */
-  readonly change: (edits: readonly MapEdit[], settle: Settle) => () => boolean;
+  readonly change: (edits: readonly (MapEdit | Revert)[], settle: Settle) => () => boolean;
   /** Drops the newest edits that the text does not have yet. Gives `false` if there are none. */
   readonly dropLast: () => boolean;
   /** Ends when the text has all edits that `change` got until now, but for the dropped ones. */

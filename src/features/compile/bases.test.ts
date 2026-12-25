@@ -27,14 +27,14 @@ function open(reset: number) {
     if (!isReading(found) || !found.shown) return;
     sheet = new Sheet(found.shown.columns);
     map = found.shown.map;
-    bases.compare(found.shown.compared, sheet);
+    bases.compare(found.shown, sheet);
   }
 
   function compareWith(...wanted: readonly Base[]) {
     bases.set(wanted);
     for (let next = bases.ask(); next; next = bases.ask()) {
       const found = ask({ ...next, map, bases: bases.ids });
-      if (isBase(found)) bases.receive(found, sheet);
+      if (isBase(found)) bases.receive(found, sheet && map ? { map, sheet } : undefined);
     }
   }
 

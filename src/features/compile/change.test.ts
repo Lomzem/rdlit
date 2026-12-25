@@ -194,13 +194,6 @@ describe("the map refuses", () => {
       "Also moves B",
     ],
     ["to delete a lower field", implicit, "A.a", { kind: "delete" }, "Also moves b"],
-    [
-      "an address that is not there",
-      implicit,
-      "B",
-      { kind: "offset", offset: 0x10n },
-      "Address not in source",
-    ],
   ])("%s", (_name, text, path, wanted, reason) => {
     expect(edit(text, path, wanted)).toBe(reason);
   });
@@ -394,17 +387,18 @@ test("two properties in an empty body leave no line with only blanks", () => {
   expect(edit(text, "R", note)).toContain('"a\n  \nb"');
 });
 
-test("a reset beside the bits cannot go, and the reason does not deny that it is there", () => {
+test("a reset beside the bits goes, and an address comes where the text has none", () => {
   const text = `addrmap top { reg { ${FIELD} A[8] = 0x5; } R; };`;
-  expect(edit(text, "R.A", { kind: "reset", value: undefined })).toBe("Cannot be removed");
+  expect(edit(text, "R.A", { kind: "reset", value: undefined })).toBe(text.replace(" = 0x5", ""));
+  expect(edit(text, "R", { kind: "offset", offset: 0x10n })).toBe(text.replace("R;", "R @ 0x10;"));
 });
 
-test("a width without a range changes only from its lowest bit", () => {
+test("a width without a range stays one if the lowest bit stays", () => {
   const text = `addrmap top { reg { ${FIELD} A[8]; } R; };`;
   const to = (msb: number, lsb: number) =>
     edit(text, "R.A", { kind: "bits", from: { msb: 7, lsb: 0 }, to: { msb, lsb } });
   expect(to(3, 0)).toBe(text.replace("A[8]", "A[4]"));
-  expect(to(8, 1)).toBe("Range not in source");
+  expect(to(8, 1)).toBe(text.replace("A[8]", "A[8:1]"));
 });
 
 test("an edit that another part of the text undoes is refused", () => {
@@ -423,7 +417,7 @@ test("what the library has against an edit comes in the words of the page", () =
   expect(refused("R.A", { kind: "name", name: "B" })).toBe("Name in use");
   expect(refused("S", { kind: "name", name: "R" })).toBe("Name in use");
   expect(refused("R.B", { kind: "bits", from: { msb: 7, lsb: 4 }, to: { msb: 4, lsb: 1 } })).toBe(
-    "Range not in source",
+    "Overlaps A",
   );
   const ranges = text.replace("A[4]", "A[3:0]").replace("B[4]", "B[7:4]");
   const bits = { kind: "bits", from: { msb: 7, lsb: 4 }, to: { msb: 6, lsb: 3 } } as const;

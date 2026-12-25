@@ -98,7 +98,7 @@
 </div>
 {#if isOpen}
   <div class="details" bind:clientHeight={review.detailsHeight}>
-    <Details {changes} {comparison} {changed} />
+    <Details {changes} {comparison} {changed} {row} />
   </div>
 {/if}
 

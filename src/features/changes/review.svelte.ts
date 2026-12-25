@@ -153,6 +153,19 @@ export class Review {
     await this.show(this.list.placeOf(row));
   }
 
+  /** Keeps the open row in view after an edit, or goes to the row that has its place now. */
+  async settle(place: number) {
+    const { comparison, openRow } = this;
+    if (openRow >= 0) {
+      if (openRow >= (comparison?.breaking ?? 0)) this.showsOthers = true;
+      await this.show(this.list.placeOf(openRow));
+      return;
+    }
+    this.close();
+    if (this.list.length > 0) await this.show(Math.min(place, this.list.length - 1));
+    else document.getElementById("changes")?.focus();
+  }
+
   close() {
     this.#open = undefined;
   }

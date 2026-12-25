@@ -6,9 +6,12 @@
     changes: Changes;
     comparison: Comparison;
     changed: ChangedRow;
+    row: number;
   }
 
-  let { changes, comparison, changed }: Props = $props();
+  let { changes, comparison, changed, row }: Props = $props();
+
+  const { undoing } = $derived(changes);
 
   function fieldOf({ before, after }: Difference) {
     if (after >= 0) return comparison.after.field(changed.after, after).name;
@@ -18,6 +21,7 @@
 
 {#each changed.differences as difference, index (index)}
   {const field = $derived(fieldOf(difference))}
+  {const name = $derived(`${field ?? changed.name} ${difference.label}`)}
   <div class="difference">
     <span class="what">
       {#if field !== undefined}<span class="field">{field}</span>{/if}
@@ -28,6 +32,16 @@
       <span aria-hidden="true">→</span>
       <strong>{difference.now}</strong>
     </span>
+    {#if undoing.has(row, index)}
+      <button
+        class="revert"
+        aria-label="Revert {name}"
+        aria-disabled={undoing.isBusy}
+        onclick={() => undoing.revert(row, index, name)}
+      >
+        Revert
+      </button>
+    {/if}
   </div>
 {/each}
 
@@ -64,6 +78,15 @@
     color: var(--fg);
     font-weight: 500;
   }
+  .revert {
+    min-height: 40px;
+    padding: 0 15px;
+    color: var(--focus);
+    font-size: 14px;
+  }
+  .revert[aria-disabled="true"] {
+    color: var(--quiet);
+  }
   @media (width < 720px) {
     :global(.details) {
       padding-bottom: 4px;
@@ -84,6 +107,10 @@
       gap: 4px 8px;
       padding-left: 8px;
       font-size: 14px;
+    }
+    .revert {
+      min-height: 44px;
+      padding: 0 8px;
     }
   }
 </style>

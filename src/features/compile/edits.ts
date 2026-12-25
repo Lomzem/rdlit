@@ -74,7 +74,26 @@ export type MapEdit =
       readonly at: Declared | undefined;
       readonly name: string;
       readonly offset: bigint;
-    };
+    }
+  /** Sets properties of this instance alone, and not of its type. */
+  | {
+      readonly kind: "assign";
+      readonly at: Declared;
+      readonly values: Readonly<Record<string, string>>;
+    }
+  /** Brings back a field in this register, or a register beside this one. */
+  | { readonly kind: "restore"; readonly at: Declared; readonly component: ComponentSpec };
+
+/** Takes back one difference to an older text. The Worker knows what that needs. */
+export interface Revert {
+  readonly kind: "revert";
+  readonly at: Declared;
+  /** The numbers of the two maps that differ. */
+  readonly map: number;
+  readonly base: number;
+  readonly row: number;
+  readonly difference: number;
+}
 
 /** The commands for an edit, or a short reason against it. */
 type Translated = readonly EditCommand[] | string;
@@ -168,8 +187,10 @@ function property(target: ComponentNode, name: string, value: PropertyValue | un
   return { kind: "setProperty", target, property: name, expression } as const;
 }
 
-function bitCommands(target: InstanceNode, from: Bits, to: Bits): Translated {
+/** Keeps the part of the range that stays, because it can be an expression. */
+function bitCommands(target: InstanceNode, from: Bits, to: Bits): readonly EditCommand[] {
   const { bitRange, bitWidth } = target;
+  const [msb, lsb] = [String(to.msb), String(to.lsb)];
   if (bitRange) {
     return (["msb", "lsb"] as const).flatMap((slot) =>
       from[slot] === to[slot]
@@ -178,9 +199,8 @@ function bitCommands(target: InstanceNode, from: Bits, to: Bits): Translated {
     );
   }
   // The language counts such a field from the bit with the smallest number.
-  if (!bitWidth || Math.min(from.msb, from.lsb) !== Math.min(to.msb, to.lsb)) {
-    return "Range not in source";
-  }
+  const isSameStart = Math.min(from.msb, from.lsb) === Math.min(to.msb, to.lsb);
+  if (!bitWidth || !isSameStart) return [{ kind: "setBitRange", target, msb, lsb }];
   const width = String(Math.abs(to.msb - to.lsb) + 1);
   return [{ kind: "replaceExpression", target, slot: { dimension: 0 }, expression: width }];
 }
@@ -213,10 +233,9 @@ function resetCommands(target: Target, value: bigint | undefined): Translated {
   if (!reset || overrideOf(target, "reset")) {
     return propertyCommands(target, "reset", value);
   }
-  // The library has no command for that.
-  if (value === undefined) return "Cannot be removed";
-  const expression = numberLike(reset.text, value);
-  return [{ kind: "replaceExpression", target: target.instance, slot: "reset", expression }];
+  const place = { target: target.instance, slot: "reset" } as const;
+  if (value === undefined) return [{ kind: "removeExpression", ...place }];
+  return [{ kind: "replaceExpression", ...place, expression: numberLike(reset.text, value) }];
 }
 
 type Effect = keyof typeof EFFECT_PROPERTIES;
@@ -393,15 +412,33 @@ function insertRegister(
     const component: ComponentSpec = { kind: "addrmap", name: "top", children: [register] };
     return [...declarations, { kind: "insertComponent", documentId: id, component }];
   }
+  return joined([declarations, besideCommands({ nodes, id }, at, register)]);
+}
+
+function besideCommands(
+  { nodes, id }: Pick<Project["documents"][number], "nodes" | "id">,
+  at: Declared,
+  component: ComponentSpec,
+): Translated {
   const parent = pathTo(nodes, at.own).findLast(
     (node): node is ComponentNode => isComponent(node) && !isAt(node, at.own),
   );
   const after = pathTo(parent?.body ?? [], at.own)[0];
   if (!after) return STALE;
-  return [
-    ...declarations,
-    { kind: "insertComponent", documentId: id, parent, after, component: register },
-  ];
+  return [{ kind: "insertComponent", documentId: id, parent, after, component }];
+}
+
+function restoreCommands(
+  source: Project["documents"][number],
+  { at, component }: Extract<MapEdit, { kind: "restore" }>,
+  parent: ComponentNode | undefined,
+): Translated {
+  const hasFolder = component.properties?.[FOLDER] !== undefined;
+  const declarations = hasFolder ? folderDeclaration(source.nodes, source.id) : [];
+  if (component.kind !== "field") {
+    return joined([declarations, besideCommands(source, at, component)]);
+  }
+  return parent ? [{ kind: "insertComponent", documentId: source.id, parent, component }] : STALE;
 }
 
 /** A text of more than one line gets the line breaks of the file. */
@@ -420,8 +457,7 @@ function commandsFor(
   if (edit.kind === "bits") return bitCommands(instance, edit.from, edit.to);
   if (edit.kind === "reset") return resetCommands(target, edit.value);
   if (edit.kind === "offset") {
-    if (!instance.address) return "Address not in source";
-    const expression = numberLike(instance.address.text, edit.offset);
+    const expression = numberLike(instance.address?.text ?? "", edit.offset);
     return [{ kind: "replaceExpression", target: instance, slot: "address", expression }];
   }
   if (edit.kind === "folder") {
@@ -434,6 +470,15 @@ function commandsFor(
     return propertyCommands(target, edit.property, withBreaks(edit.value, lineBreak));
   }
   if (edit.kind === "software") return softwareCommands(target, edit.from, edit.to);
+  if (edit.kind === "restore") return restoreCommands(source, edit, component);
+  if (edit.kind === "assign") {
+    const { shown } = target;
+    if (!shown) return STALE;
+    return Object.entries(edit.values).map(
+      ([name, expression]) =>
+        ({ kind: "setInstanceProperty", target: shown, property: name, expression }) as const,
+    );
+  }
   if (!component) return STALE;
   return [
     {

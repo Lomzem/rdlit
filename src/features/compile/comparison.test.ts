@@ -11,7 +11,7 @@ function compared(before: string, after: string) {
   const base = answer({ base: 1, text: before, map: shown?.map, bases: [1] });
   if (!shown || !("base" in base) || !base.columns || !base.compared[0]) return undefined;
   const [older, current] = [new Sheet(base.columns), new Sheet(shown.columns)];
-  return new Comparison(older, current, base.compared[0].comparison);
+  return new Comparison(older, current, base.compared[0].comparison, { map: shown.map, base: 1 });
 }
 
 const MARKS = { breaking: "!", unknown: "?", ordinary: "" };

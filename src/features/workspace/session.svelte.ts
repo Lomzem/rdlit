@@ -151,6 +151,12 @@ export class Session implements MapHost {
       file: document.handle,
       compareWith: (bases) => this.#compiler.compareWith(bases),
       reviewed: () => this.#compiled.reviewed,
+      canRevert: () => this.canEdit && this.#compiled.issues.length === 0,
+      revert: ({ declaration, edit }, settle) => {
+        const at = this.#compiler.declared(declaration);
+        if (at) this.#compiler.change([{ ...edit, at }], settle);
+        return at !== undefined;
+      },
       openRegister: (node) => void this.#openChanged(node),
       leave: () => (this.#beforeChanges = this.#before()),
       comeBack: () => void this.#leaveChanges(),

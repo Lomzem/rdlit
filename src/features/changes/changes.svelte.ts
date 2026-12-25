@@ -1,10 +1,11 @@
 import type { Scope } from "effect";
-import type { Base, Reviewed } from "#features/compile";
+import type { Base, Reviewed, Reverting, Settle } from "#features/compile";
 import { canChooseRepository } from "#features/base";
 import { Choice } from "./choice.svelte.ts";
 import type { Many, Named } from "./offers.svelte.ts";
 import type { Kind, Older } from "./older.ts";
 import { Review } from "./review.svelte.ts";
+import { Undoing } from "./undoing.svelte.ts";
 
 export interface ChangesHost {
   /** The name of the open file. */
@@ -13,6 +14,8 @@ export interface ChangesHost {
   readonly file: () => FileSystemFileHandle | undefined;
   readonly compareWith: (bases: readonly Base[]) => void;
   readonly reviewed: () => ReadonlyMap<Base, Reviewed>;
+  readonly canRevert: () => boolean;
+  readonly revert: (reverting: Reverting, settle: Settle) => boolean;
   /** Shows a register of the current map, open. */
   readonly openRegister: (node: number) => void;
   /** Leaves the place where the user is, before the changes take it. */
@@ -45,12 +48,19 @@ export class Changes {
   readonly #host: ChangesHost;
   readonly choice: Choice;
   readonly review: Review;
+  readonly undoing: Undoing;
   screen = $state<Screen>("closed");
 
   constructor(host: ChangesHost) {
     this.#host = host;
     this.choice = new Choice(host);
     this.review = new Review(() => this.comparison);
+    this.undoing = new Undoing({
+      comparison: () => this.comparison,
+      review: this.review,
+      canRevert: host.canRevert,
+      revert: host.revert,
+    });
   }
 
   /** Follows the file, for example after a save. */
@@ -159,9 +169,10 @@ export class Changes {
     this.#host.comeBack();
   }
 
-  /** One step out: the open register, then what covers the list, and then the list. */
+  /** One step out: a refusal, the open register, what covers the list, and then the list. */
   escape() {
-    if (this.screen !== "changes") {
+    if (this.undoing.refusal) this.undoing.forget();
+    else if (this.screen !== "changes") {
       if (this.choice.current) this.#show("changes");
       else this.close();
     } else if (this.review.openRow >= 0)

@@ -8,11 +8,11 @@
 
   let { changes }: { changes: Changes } = $props();
 
-  const { choice, review } = $derived(changes);
+  const { choice, review, undoing } = $derived(changes);
   const comparison = $derived(changes.comparison);
   const isVersions = $derived(changes.screen === "versions");
   const hasStrip = $derived(
-    isVersions || choice.reading !== undefined || choice.trouble !== undefined,
+    isVersions || (choice.reading ?? choice.trouble ?? undoing.refusal) !== undefined,
   );
 </script>
 

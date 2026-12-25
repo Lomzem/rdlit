@@ -2,7 +2,7 @@ import { Comparison } from "./comparison.ts";
 import type { Issue } from "./issues.ts";
 import type { BaseReading } from "./reader.ts";
 import { Sheet } from "./sheet.ts";
-import type { Compared } from "./versions.ts";
+import type { Compared, Shown } from "./versions.ts";
 
 /** An older text of the document. Each object is a text of its own, also with equal content. */
 export interface Base {
@@ -28,9 +28,16 @@ interface Entry {
   reviewed: Reviewed | undefined;
 }
 
-function comparisonOf({ id, sheet }: Entry, compared: readonly Compared[], shown?: Sheet) {
+/** The map that the page shows, and its number in the Worker. */
+interface Current {
+  readonly map: number;
+  readonly sheet: Sheet;
+}
+
+function comparisonOf({ id, sheet }: Entry, compared: readonly Compared[], shown?: Current) {
   const found = compared.find(({ base }) => base === id);
-  return found && sheet && shown && new Comparison(sheet, shown, found.comparison);
+  if (!found || !sheet || !shown) return undefined;
+  return new Comparison(sheet, shown.sheet, found.comparison, { map: shown.map, base: id });
 }
 
 const MOST_FAILURES = 2;
@@ -100,7 +107,7 @@ export class Bases {
     return asked !== undefined;
   }
 
-  receive({ base, columns, issues, compared }: BaseReading, shown: Sheet | undefined) {
+  receive({ base, columns, issues, compared }: BaseReading, shown: Current | undefined) {
     this.#asked = undefined;
     const entry = this.#entries.find(({ id }) => id === base);
     if (!entry) return;
@@ -110,10 +117,13 @@ export class Bases {
   }
 
   /** The comparisons of a new map. Those of the map before it do not hold for it. */
-  compare(compared: readonly Compared[], shown: Sheet) {
+  compare({ map, compared }: Pick<Shown, "map" | "compared">, sheet: Sheet) {
     for (const entry of this.#entries) {
       if (!entry.reviewed) continue;
-      entry.reviewed = { ...entry.reviewed, comparison: comparisonOf(entry, compared, shown) };
+      entry.reviewed = {
+        ...entry.reviewed,
+        comparison: comparisonOf(entry, compared, { map, sheet }),
+      };
     }
   }
 

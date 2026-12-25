@@ -77,8 +77,10 @@ function partial(command: EditCommand): EditCommand {
 
 /** Another part of the text can set the same value again, and that one wins. */
 function hasEffect(edit: MapEdit, sheet: Sheet, changes: readonly Change[]) {
-  if (edit.kind === "delete" || edit.kind === "addField" || edit.kind === "addRegister")
+  if (edit.kind === "delete" || edit.kind === "restore" || edit.kind === "assign") {
     return true;
+  }
+  if (edit.kind === "addField" || edit.kind === "addRegister") return true;
   const own = moved(edit.at.own, changes);
   const name = edit.kind === "name" ? edit.name : edit.at.name;
   const found = own && sheet.useAt(own.from, { around: edit.at.around, name });
@@ -116,11 +118,18 @@ function hasSetting(
   return shown?.replaceAll("\r\n", "\n") === ("text" in value ? value.text : value.word);
 }
 
+interface Options {
+  /** The last map, to keep what did not change. */
+  readonly previous?: Packed | undefined;
+  /** A comparison tells what the edits did, so nothing else has to look for it. */
+  readonly isRevert?: boolean;
+}
+
 /** Refuses the edits of the library that would break the text or not change the map as asked. */
 export function change(
   project: Project,
   edits: readonly MapEdit[],
-  previous?: Packed,
+  { previous, isRevert = false }: Options = {},
 ): Prepared | string {
   const [configuration] = project.configurations;
   const before = configuration && project.analyze(configuration.id);
@@ -137,9 +146,10 @@ export function change(
   if (analysis.status === "failed") {
     return { project: step.project, analysis, changes, packed: undefined };
   }
+  const packed = packedOf(step.project, analysis, previous);
+  if (isRevert) return { project: step.project, analysis, changes, packed };
   const stray = before.value.status !== "failed" && strayOf(before.value.map, analysis.map, edits);
   if (stray) return `Also moves ${stray}`;
-  const packed = packedOf(step.project, analysis, previous);
   const sheet = new Sheet(packed.columns);
   if (!edits.every((edit) => hasEffect(edit, sheet, changes))) return "Set elsewhere";
   return { project: step.project, analysis, changes, packed };

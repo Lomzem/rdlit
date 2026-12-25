@@ -73,6 +73,7 @@
     </button>
     <button
       class="changes"
+      id="changes"
       title="Changes · C"
       aria-pressed={changes.isOpen}
       onclick={() => session.toggleChanges()}

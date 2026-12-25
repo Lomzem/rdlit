@@ -4,8 +4,9 @@
 
   let { changes }: { changes: Changes } = $props();
 
-  const { choice } = $derived(changes);
+  const { choice, undoing } = $derived(changes);
   const trouble = $derived(choice.trouble);
+  const refusal = $derived(undoing.refusal);
 </script>
 
 {#snippet words(all: readonly string[])}
@@ -14,10 +15,13 @@
   </span>
 {/snippet}
 
-<div class={["strip", { trouble: trouble && !choice.reading }]} role="status">
+<div class={["strip", { trouble: (trouble ?? refusal) && !choice.reading }]} role="status">
   {#if choice.reading}
     {@render words(["◷", choice.reading.name, "·", "Reading…"])}
     <button onclick={() => choice.cancel()}>Cancel</button>
+  {:else if refusal}
+    {@render words(refusal)}
+    <button onclick={() => undoing.forget()}>Cancel</button>
   {:else if trouble}
     {@render words(trouble.words)}
     {#if trouble.canAllow}<button onclick={() => choice.allow()}>Allow…</button>{/if}

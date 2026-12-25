@@ -123,7 +123,7 @@ export class Findings {
       // A blank text has a map too, but that one is no reason to hide a later one.
       this.#hasMap = issues.length === 0 && sheet.size > 0;
       this.#map = shown.map;
-      this.bases.compare(shown.compared, sheet);
+      this.bases.compare(shown, sheet);
     }
     this.#show({ progress: isCurrent ? "ready" : "reading", sheet, issues, revision });
   }
@@ -134,7 +134,9 @@ export class Findings {
   }
 
   receiveBase(answer: BaseReading) {
-    this.bases.receive(answer, this.#compiled.sheet);
+    const { sheet } = this.#compiled;
+    const map = this.#map;
+    this.bases.receive(answer, sheet && map !== undefined ? { map, sheet } : undefined);
     this.#show({});
   }
 
