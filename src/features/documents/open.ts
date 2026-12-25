@@ -80,7 +80,7 @@ const openCopy = Effect.fnUntraced(function* (links: Links, source: DiskSource) 
 
 const describe = Effect.fnUntraced(function* (source: DiskSource) {
   const { name } = source;
-  if (!(source instanceof File)) return { name, handle: source };
+  if (!(source instanceof File)) return { name, handle: source, base: undefined };
   const { content, hash } = yield* Disk.readText(source);
   return { name, base: { hash, position: 0, text: textOf(content) } };
 });
@@ -93,12 +93,14 @@ const openFile = Effect.fnUntraced(function* (
 ) {
   const stored = Effect.gen(function* () {
     yield* Scope.provide(identifying, identity);
-    const [id] = yield* findKnown(links.connection, yield* describe(source));
+    const file = yield* describe(source);
+    const [id] = yield* findKnown(links.connection, file);
     if (id === undefined) {
       const document = yield* openCopy(links, source);
       return { document, begin: document.begin(NOBODY) } satisfies Opened;
     }
     const known = yield* openKnown(links, id);
+    if (file.base) known.document.confirmDownload(file.base.hash);
     // No other document can take the file of an open one, so other tabs can go on.
     yield* Scope.close(identity, Exit.void);
     return known;

@@ -100,7 +100,9 @@ export interface FileState {
   readonly bom: boolean;
   readonly handle?: FileSystemFileHandle | undefined;
   readonly base?: Version | undefined;
-  /** The version that a save started to write. A crash can leave it on disk. */
+  /**
+   * The version that a save started to write, or that a download has. A crash can leave it on disk.
+   */
   readonly writing?: Version | undefined;
 }
 
@@ -371,7 +373,9 @@ export const findByVersion = Effect.fnUntraced(function* (
   hash: string,
 ) {
   const rows = yield* everyDocument(database);
-  return rows.find((row) => !row.handle && row.name === name && row.base?.hash === hash)?.id;
+  const hasVersion = ({ base, writing }: typeof DocumentRow.Type) =>
+    base?.hash === hash || writing?.hash === hash;
+  return rows.find((row) => !row.handle && row.name === name && hasVersion(row))?.id;
 });
 
 export function erase(database: IDBDatabase, id: DocumentId) {

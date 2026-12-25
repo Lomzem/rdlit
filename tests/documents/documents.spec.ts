@@ -543,11 +543,32 @@ test("a browser without file handles picks with an input and saves a download", 
   const chunks = await (await (await download).createReadStream()).toArray();
   expect((await download).suggestedFilename()).toBe("picked.rdl");
   expect(Buffer.concat(chunks).toString()).toBe("\uFEFFNEW text\r\n");
-  expect(await saved).toMatchObject({
-    outcome: "downloaded",
-    base: "NEW text\r\n",
-    edited: false,
+  expect(await saved).toEqual({ outcome: "downloaded", base: "text\r\n", edited: true });
+});
+
+test("a download counts as saved only when the user opens it", async ({ page }) => {
+  await page.evaluate(() => Reflect.deleteProperty(globalThis, "showSaveFilePicker"));
+  const download = page.waitForEvent("download");
+  await page.evaluate(async () => {
+    globalThis.shared = await rdlit.open(new File(["text"], "chip.rdl"));
+    shared.insert(0, "NEW ");
+    await shared.save();
+    await shared.close();
   });
+  await download;
+  const reopen = (text: string) =>
+    page.evaluate(async (content) => {
+      const document = await rdlit.open(new File([content], "chip.rdl"));
+      const { edited, storage } = document.view();
+      const { id } = shared.view();
+      const reopened = { isSame: document.view().id === id, text: document.text(), edited };
+      await document.close();
+      return { ...reopened, storage: storage.state };
+    }, text);
+  expect(await reopen("text")).toMatchObject({ isSame: true, text: "NEW text", edited: true });
+  expect(await reopen("NEW text")).toMatchObject({ isSame: true, text: "NEW text", edited: false });
+  // Storage has it too.
+  expect(await reopen("NEW text")).toMatchObject({ isSame: true, edited: false, storage: "saved" });
 });
 
 test("the browser is asked once to keep the storage, after the first edit", async ({ page }) => {

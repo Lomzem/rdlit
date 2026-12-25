@@ -117,7 +117,8 @@ export interface Document {
    * If a closed document had that file, it keeps its text and history without a file. If that
    * document is open, or this one closed in the meantime, the empty file that the dialog leaves
    * gets a copy of the text. The save fails with `InUse` or `ReadOnly` only if the file has a text
-   * then. Call it from a click or a key press.
+   * then. After a download the edits still count as unsaved, until the user opens that file. Call
+   * it from a click or a key press.
    */
   readonly save: (
     choice?: Conflict | "elsewhere",
@@ -318,6 +319,12 @@ export class LiveDocument implements Document {
     );
   });
 
+  /** The user opened a file with this version, so an earlier download of it worked. */
+  confirmDownload(hash: string) {
+    const { writing } = this.#mode.shown.loaded.file;
+    if (writing?.hash === hash) this.#keeper?.changeFile({ base: writing, writing: undefined });
+  }
+
   /** Shows that storage does not work before the first attempt to store. */
   fail(reason: StorageReason) {
     this.#keeper?.fail(reason);
@@ -517,9 +524,10 @@ export class LiveDocument implements Document {
       Effect.gen({ self: this }, function* () {
         const handle = yield* Disk.pickTarget(name);
         if (handle) return yield* this.#saveChosen(keeper, handle, next, bytes);
+        // The browser does not tell whether the user got the file, so the edits stay unsaved.
         const leave = Effect.sync(() => {
           keeper.touch();
-          keeper.changeFile({ handle: undefined, base: next, writing: undefined });
+          keeper.changeFile({ writing: next });
           return "downloaded" as const;
         });
         const download = Effect.andThen(Disk.download(bytes, name), leave);
