@@ -16,7 +16,7 @@ export interface Frame {
 }
 
 const DESKTOP: RowHeights = { folder: 43, register: 42, word: 46, hit: 22, branch: 54 };
-const PHONE: RowHeights = { folder: 36, register: 66, word: 46, hit: 22, branch: 62 };
+const PHONE: RowHeights = { folder: 36, register: 66, word: 46, hit: 22, branch: 64 };
 
 /** `split` means that the source stands beside the map. */
 export function frameOf(width: number, height: number, split: boolean): Frame {

@@ -12,7 +12,6 @@ import {
   highlightActiveLineGutter,
   keymap,
   lineNumbers,
-  placeholder,
   type ViewUpdate,
 } from "@codemirror/view";
 import type { Change, Document } from "#features/document";
@@ -32,8 +31,6 @@ export interface Caret {
 export interface EditorOptions {
   readonly document: Document;
   readonly position: number;
-  /** Shows in an empty text. */
-  readonly hint: string;
   /** `isUser` is false if the caret only follows the map or an undo step. */
   readonly oncaret: (caret: Caret, isUser: boolean) => void;
 }
@@ -86,7 +83,7 @@ function caretOf({ doc, selection }: EditorState): Caret {
  * style elements that the editor makes in a page.
  */
 export function startEditor(host: HTMLElement, options: EditorOptions): Editor {
-  const { document, position, hint, oncaret } = options;
+  const { document, position, oncaret } = options;
   const root = host.shadowRoot ?? host.attachShadow({ mode: "open" });
   const text = document.text();
   const stepOf = startSteps();
@@ -132,7 +129,6 @@ export function startEditor(host: HTMLElement, options: EditorOptions): Editor {
         highlightActiveLineGutter(),
         problemMarks,
         theme,
-        placeholder(hint),
         EditorView.lineWrapping,
         EditorView.contentAttributes.of({ "aria-label": "SystemRDL", spellcheck: "false" }),
         EditorView.updateListener.of(listen),

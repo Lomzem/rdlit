@@ -13,7 +13,6 @@ export const theme = EditorView.theme({
   },
   ".cm-content": { padding: "0", caretColor: "var(--focus)" },
   ".cm-line": { padding: "0 10px 0 calc(var(--editor-pad) + 6ch)", textIndent: "-6ch" },
-  ".cm-placeholder": { color: "var(--quiet)" },
   "&.cm-focused .cm-content ::selection, .cm-line::selection, .cm-line ::selection": {
     backgroundColor: "var(--focus)",
     color: "var(--bg)",

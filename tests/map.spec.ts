@@ -113,6 +113,22 @@ test("an error keeps the last good map, and its repair, undo and redo work by ke
   await expect(registerIn(page, "DMA0_STATUS")).toHaveAccessibleName(/extra \[4\]/u);
 });
 
+test("each element of an array of register files has its registers and its bytes", async ({
+  page,
+}) => {
+  const register = "reg { field { sw = rw; } value[8]; }";
+  await open(
+    page,
+    `addrmap top { regfile { ${register} CTRL; ${register} DATA; } channel[8] @ 0x100 += 0x20; };`,
+  );
+  await expect(registerIn(page, "DATA")).toHaveAccessibleName(/0x0000_0104/u);
+  const others = page.getByRole("button", { name: /channel \[1…7\]/u });
+  await others.press("Enter");
+  await expect(registerIn(page, "DATA")).toHaveAccessibleName(/0x0000_0124/u);
+  await expect(page.getByRole("button", { name: /channel \[1\]/u })).toBeFocused();
+  await expect(page.getByText("0x0000_0120 – 0x0000_013F")).toBeVisible();
+});
+
 test("a new file starts in the source, and its first register makes the map", async ({ page }) => {
   await start(page);
   await page.getByRole("button", { name: "New" }).click();
@@ -123,10 +139,16 @@ test("a new file starts in the source, and its first register makes the map", as
 
 test("text pasted on the start screen opens", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  await start(page);
-  await page.evaluate((text) => navigator.clipboard.writeText(text), chip(3));
-  await page.keyboard.press("Control+v");
-  await expect(registerIn(page, "DMA0_STATUS")).toBeVisible();
+  for (const paste of [
+    () => page.keyboard.press("Control+v"),
+    () => page.getByRole("button", { name: "Paste…" }).click(),
+  ]) {
+    await start(page);
+    await page.evaluate((text) => navigator.clipboard.writeText(text), chip(3));
+    await paste();
+    await expect(registerIn(page, "DMA0_STATUS")).toBeVisible();
+    await expect(editor(page)).toBeFocused();
+  }
 });
 
 test("a map that is late moves nothing, and the selection and the edit are right", async ({

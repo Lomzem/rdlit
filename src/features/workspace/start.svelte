@@ -5,7 +5,7 @@
 
   function paste(event: ClipboardEvent) {
     const text = event.clipboardData?.getData("text/plain");
-    if (text) workbench.open({ name: "untitled.rdl", text, showSource: true });
+    if (text) workbench.openSource("untitled.rdl", text);
   }
 </script>
 
@@ -15,8 +15,8 @@
   <h1>rdlit</h1>
   <div class="actions">
     <button onclick={onpick}>Open…</button>
-    <button onclick={() => workbench.openBlank("untitled.rdl")}>Paste…</button>
-    <button onclick={() => workbench.openBlank("new.rdl")}>New</button>
+    <button onclick={() => workbench.paste()}>Paste…</button>
+    <button onclick={() => workbench.openSource("new.rdl")}>New</button>
   </div>
 </header>
 <main>

@@ -28,6 +28,13 @@ export interface MapHost {
   readonly notice: boolean;
 }
 
+/** One element of an array of containers, or several closed ones, with its bytes. */
+export interface Container {
+  readonly name: string;
+  readonly from: bigint;
+  readonly to: bigint;
+}
+
 export interface Place {
   readonly scrollTop: number;
   /** The distance from the top of the view to the selected register, if there is one. */
@@ -44,6 +51,8 @@ export class MapState {
   nameWidth = $state(0);
   viewHeight = $state(0);
   scrollTop = $state(0);
+  /** The container that has the focus. */
+  focused = $state.raw<Container>();
   #fontsLoaded = $state(false);
   /** The place of the marked hit, if an arrow key moved it. */
   #moved = $state.raw<{ readonly hits: object; readonly at: number }>();
@@ -108,9 +117,10 @@ export class MapState {
     return kept < 0 || (first <= kept && kept < end) ? shown : [...shown, kept];
   });
 
-  /** The strip names the parts of the selected register. */
+  /** The strip names the parts of the selected register, or the bytes of a container. */
   readonly showsStrip = $derived.by(() => {
     const { notice, selected, source } = this.host;
+    if (this.focused && !notice && source === "closed") return true;
     if (notice || !selected || this.searching || (this.rows?.of(selected.node) ?? -1) < 0) {
       return false;
     }

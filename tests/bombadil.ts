@@ -1,9 +1,7 @@
 import { always, eventually } from "@antithesishq/bombadil";
-import { actions, extract } from "@antithesishq/bombadil/browser";
+import { extract } from "@antithesishq/bombadil/browser";
 
 export * from "@antithesishq/bombadil/browser/defaults";
-
-export const possibleWithoutControls = actions(() => ["Reload", "Wait"]);
 
 const failedRequests = extract(({ window }) =>
   window.performance

@@ -21,8 +21,19 @@ export class Workbench {
     this.session = new Session(file);
   }
 
-  openBlank(name: string) {
-    this.open({ name, text: "", showSource: true });
+  openSource(name: string, text = "") {
+    this.open({ name, text, showSource: true });
+  }
+
+  /** Without a permission for the clipboard, the user can paste in the empty source. */
+  paste() {
+    const reading = Effect.tryPromise(() => navigator.clipboard.readText());
+    Effect.runFork(
+      Effect.map(
+        Effect.orElseSucceed(reading, () => ""),
+        (text) => this.openSource("untitled.rdl", text),
+      ),
+    );
   }
 
   read(file: File | null | undefined) {

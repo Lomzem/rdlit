@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { addressParts } from "#features/compile";
   import BranchRow from "./branch-row.svelte";
   import Folder from "./folder.svelte";
   import type { MapState } from "./map.svelte.ts";
@@ -20,6 +21,10 @@
       ? `${map.hits.nodes.length.toLocaleString("en-US")} / ${sheet.registers.toLocaleString("en-US")}`
       : "Register",
   );
+
+  function addressText(address: bigint) {
+    return addressParts(address).join("");
+  }
 
   /** Names a field that has no room for its name. */
   function point(event: PointerEvent) {
@@ -93,7 +98,16 @@
     <div class="rail"><Overview {map} {sheet} {rows} /></div>
   {/if}
   {#if map.showsStrip && sheet}
-    <div class="foot"><Strip {map} {sheet} node={selected} /></div>
+    <div class="foot">
+      {#if map.focused}
+        {const [from, to] = $derived([map.focused.from, map.focused.to].map(addressText))}
+        <div class="bytes">
+          <span>{map.focused.name}</span><span class="interval">{from} – {to}</span>
+        </div>
+      {:else}
+        <Strip {map} {sheet} node={selected} />
+      {/if}
+    </div>
   {/if}
   {#if pointed}
     <div class="pointed" style:--left="{pointed.left}px" style:--top="{pointed.top}px">
@@ -202,6 +216,17 @@
     height: var(--strip);
     border-top: 1px solid var(--line);
     background: var(--bg);
+  }
+  .bytes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 30px;
+    padding-top: 26px;
+    font-size: 15px;
+    line-height: 22px;
+  }
+  .interval {
+    font-family: var(--font-number);
   }
   .pointed {
     position: fixed;

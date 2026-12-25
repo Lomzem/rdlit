@@ -21,7 +21,6 @@
         startEditor(host, {
           document: of,
           position: at,
-          hint: "Paste SystemRDL",
           oncaret: (caret, isUser) => oncaret(caret, isUser),
         }),
       );
