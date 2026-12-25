@@ -44,6 +44,7 @@ export default defineConfig([
       "rdlit/feature-placement": "error",
       "rdlit/no-throw": "error",
       "rdlit/no-try": "error",
+      "rdlit/worker-file": "error",
     },
   },
   {

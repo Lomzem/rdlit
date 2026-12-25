@@ -88,9 +88,43 @@ function featurePlacement(context: Context) {
   };
 }
 
+/** The policy in static/_headers covers only the scripts that Vite bundles from this form. */
+function workerFile(context: Context) {
+  const message = 'Use new Worker(new URL("./file.ts", import.meta.url)).';
+
+  function checkImport(node: ESTree.Node | null | undefined) {
+    if (node && /[?&](?:shared)?worker\b/u.test(staticText(node) ?? "")) {
+      context.report({ node, message });
+    }
+  }
+
+  return {
+    ImportDeclaration: ({ source }: ESTree.ImportDeclaration) => checkImport(source),
+    ImportExpression: ({ source }: ESTree.ImportExpression) => checkImport(source),
+    ExportNamedDeclaration: ({ source }: ESTree.ExportNamedDeclaration) => checkImport(source),
+    ExportAllDeclaration: ({ source }: ESTree.ExportAllDeclaration) => checkImport(source),
+    NewExpression(node: ESTree.NewExpression) {
+      const { callee } = node;
+      const [script] = node.arguments;
+      const property = callee.type === "MemberExpression" ? callee.property : callee;
+      const name = property.type === "Identifier" ? property.name : staticText(property);
+      if (!/^(?:Shared)?Worker$/u.test(name ?? "")) return;
+      const bundled =
+        callee.type === "Identifier" &&
+        script?.type === "NewExpression" &&
+        script.callee.type === "Identifier" &&
+        script.callee.name === "URL" &&
+        staticText(script.arguments[0])?.startsWith("./") &&
+        isImportMeta(script.arguments[1], "url");
+      if (!bundled) context.report({ node, message });
+    },
+  };
+}
+
 export default {
   meta: { name: "rdlit" },
   rules: {
+    "worker-file": { create: workerFile },
     "feature-boundary": { create: featureBoundary },
     "feature-placement": { create: featurePlacement },
     "no-try": {

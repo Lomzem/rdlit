@@ -7,6 +7,7 @@ import { Schema } from "effect";
 const root = resolve(import.meta.dirname, "..");
 const boundary = "rdlit(feature-boundary)";
 const placement = "rdlit(feature-placement)";
+const worker = "rdlit(worker-file)";
 
 const fixtures: [file: string, source: string, ...rules: string[]][] = [
   ["src/features/a/index.ts", 'export { a } from "./internal.ts";'],
@@ -46,6 +47,23 @@ const fixtures: [file: string, source: string, ...rules: string[]][] = [
   ["src/features/c/try.ts", "try { f(); } catch { g(); }", "rdlit(no-try)"],
   ["src/features/c/throw.ts", "throw new Error();", "rdlit(no-throw)"],
   ["scripts/throw.ts", "throw new Error();"],
+  ["src/features/c/bundled.ts", 'new SharedWorker(new URL("./a.ts", import.meta.url));'],
+  ["src/features/c/path.ts", 'new Worker("/a.js");', worker],
+  ["src/features/c/blob.ts", "new Worker(URL.createObjectURL(new Blob([])));", worker],
+  ["src/features/c/other-base.ts", 'new Worker(new URL("./a.js", location.href));', worker],
+  ["src/features/c/static-file.ts", 'new SharedWorker(new URL("/a.js", import.meta.url));', worker],
+  [
+    "src/features/c/global.ts",
+    'new globalThis.Worker(new URL("./a.ts", import.meta.url));',
+    worker,
+  ],
+  ["src/features/c/self.worker.ts", 'new self["SharedWorker"]("/a.js");', worker],
+  ["src/features/c/query.ts", 'import A from "./a.ts?worker&inline";', worker],
+  ["src/features/c/shared-query.ts", 'export { default } from "./a.ts?sharedworker";', worker],
+  ["src/features/c/late-query.ts", 'export const a = import("./a.ts?url&worker");', worker],
+  ["src/features/c/all-query.ts", 'export * from "./a.ts?worker";', worker],
+  ["src/features/c/longer-query.ts", 'export * from "./a.ts?workerId=1";'],
+  ["src/features/c/other-query.ts", 'export { default } from "./worker.wasm?url";'],
   ["src/features/c/line.ts", "f(); // oxlint-disable-line", "rdlit(no-disable-comment)"],
   ["src/features/c/file.ts", "/* eslint-disable */\nf();", "rdlit(no-disable-comment)"],
   [
