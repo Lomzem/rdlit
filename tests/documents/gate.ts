@@ -275,7 +275,10 @@ export function failFileWrite() {
   );
 }
 
-/** The user chooses this file in every save dialog from now on. No test can use the real dialog. */
+/**
+ * The user chooses this file in every save dialog from now on. The real dialog of Chromium also
+ * empties the file, which `dialog.spec.ts` covers.
+ */
 export function chooseInDialog(handle: FileSystemFileHandle) {
   Object.assign(globalThis, { showSaveFilePicker: () => Promise.resolve(handle) });
 }
@@ -346,4 +349,32 @@ export async function ownersOf(names: readonly string[]) {
 export async function countLocks() {
   const locks = await navigator.locks.query();
   return (locks.held?.length ?? 0) + (locks.pending?.length ?? 0);
+}
+
+/** Holds the next document that opens just before it tells other tabs that it is open. */
+export function holdOpening() {
+  const reached = Promise.withResolvers<void>();
+  const released = Promise.withResolvers<void>();
+  const request = navigator.locks.request.bind(navigator.locks);
+  Object.assign(navigator.locks, {
+    request: async (name: string, options: LockOptions, run: LockGrantedCallback<unknown>) => {
+      if (name.startsWith("rdlit:open:")) {
+        reached.resolve();
+        await released.promise;
+      }
+      return request(name, options, run);
+    },
+  });
+  return { reached: reached.promise, release: () => released.resolve() };
+}
+
+/** The locks that a tab waits for. */
+export async function awaitedLocks() {
+  const { pending = [] } = await navigator.locks.query();
+  return pending.map(({ name }) => name);
+}
+
+/** Waits until a tab waits for this lock. */
+export async function untilAwaited(lock: string) {
+  while (!(await awaitedLocks()).includes(lock));
 }

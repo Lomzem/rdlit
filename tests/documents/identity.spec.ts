@@ -213,3 +213,60 @@ test("a file chosen without storage gets one owner when storage is back", async 
   }, older);
   expect(result).toEqual({ isMine: true, kept: { text: "older disk", hasFile: false } });
 });
+
+test("storing after the document closed asks for no lock", async ({ page, context }) => {
+  await leaveOlder(page);
+  const release = await blockStorage(context);
+  expect(await openBlocked(page)).toEqual(BLOCKED);
+  await page.evaluate(async () => {
+    shared.insert(0, "newer ");
+    await shared.close();
+  });
+  await release();
+  const result = await page.evaluate(() =>
+    // A request for this lock would have to wait here.
+    navigator.locks.request("rdlit:identify", async () => {
+      const flushing = shared.flush();
+      const awaited = await rdlit.gate.awaitedLocks();
+      return { awaited, outcome: await flushing, locks: await rdlit.gate.countLocks() };
+    }),
+  );
+  expect(result).toEqual({ awaited: [], outcome: "StorageError:blocked", locks: 1 });
+  expect(await page.evaluate(async () => (await rdlit.recent()).length)).toBe(2);
+});
+
+test("no document takes a file while the document of the file opens", async ({ page, context }) => {
+  const older = await leaveOlder(page);
+  const other = await ready(await context.newPage());
+  await other.evaluate(async () => {
+    globalThis.shared = await rdlit.open({ newFile: "taking.rdl" });
+    shared.insert(0, "taking");
+    await shared.flush();
+    rdlit.gate.chooseInDialog(await rdlit.fileOnDisk("known.rdl"));
+  });
+  const opening = await page.evaluateHandle(async () => {
+    const file = await rdlit.fileOnDisk("known.rdl");
+    const { reached, release } = rdlit.gate.holdOpening();
+    const opened = rdlit.open(file);
+    await reached;
+    return { opened, release };
+  });
+  const saving = other.evaluate(async () => {
+    const saved = shared.save();
+    await Promise.race([saved, rdlit.gate.untilAwaited("rdlit:identify")]);
+    document.title = "tried";
+    return (await saved).outcome;
+  });
+  await expect(other).toHaveTitle("tried");
+  const opened = await opening.evaluate(async (held) => {
+    held.release();
+    const session = await held.opened;
+    return { id: session.view().id, text: session.text(), savesTo: session.view().savesTo };
+  });
+  expect(opened).toEqual({ id: older, text: "older disk", savesTo: "file" });
+  expect(await saving).toBe("InUse");
+  const owners = await page.evaluate(() => rdlit.gate.ownersOf(["known.rdl"]));
+  expect(owners).toEqual([1]);
+  const disk = await page.evaluate(async () => rdlit.textOf(await rdlit.fileOnDisk("known.rdl")));
+  expect(disk).toBe("disk");
+});

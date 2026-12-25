@@ -337,6 +337,27 @@ test("the view tells whether another tab writes", async ({ page }) => {
   expect(await access()).toBe("write");
 });
 
+test("a tab that took a free document over never shows it as free again", async ({ page }) => {
+  const { reader, id } = await openTwice(page);
+  await page.evaluate(() => shared.close());
+  await expect.poll(() => reader.evaluate(() => shared.view().access)).toBe("free");
+  await reader.evaluate(async () => {
+    await shared.takeOver();
+    globalThis.running = [];
+    shared.subscribe(({ view }) => running.push(view.access));
+  });
+  const taken = await page.evaluate(async (known) => {
+    globalThis.shared = await rdlit.open(known);
+    return shared.takeOver();
+  }, id);
+  expect(taken).toBe("ok");
+  const seen = await reader.evaluate(async () => {
+    await rdlit.until(shared, ({ access }) => access !== "write");
+    return { access: shared.view().access, wasFree: running.includes("free") };
+  });
+  expect(seen).toEqual({ access: "read", wasFree: false });
+});
+
 test("after a refusal the tab does not wait for the document any more", async ({ page }) => {
   const { reader, id } = await openTwice(page);
   await page.evaluate(() => {
