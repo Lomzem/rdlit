@@ -202,10 +202,35 @@ test("a refusal names what is wrong, and the text stays", async () => {
   expect(refusals.every(({ text }) => text === TEXT)).toBe(true);
 });
 
+function modes(off: bigint, on: bigint): EnumContent {
+  const members = [
+    { name: "off", value: off, was: "off" },
+    { name: "on", value: on, was: "on" },
+  ];
+  return { name: "mode_e", members };
+}
+
+test("a new value does not change the reset of a field without the enum", async () => {
+  const text = `enum mode_e { off = 0; on = 1; };
+addrmap top {
+  reg { field { encode = mode_e; } F[2] = mode_e::on; } A;
+  reg { field {} G[2] = mode_e::off; } B;
+};
+`;
+  expect(await withEnum(text, "A.F", modes(3n, 1n))).toMatchObject({
+    refusal: "Also resets G",
+    text,
+  });
+  const { refusal, after } = await withEnum(text, "A.F", modes(0n, 2n));
+  expect(refusal).toBe("");
+  expect(after?.field(after.nodeAt("A"), 0).reset).toBe(2n);
+});
+
 test("a field can have the enums before it in its scope, and an inner one hides an outer one", async () => {
   const text = `enum a_e { x = 0; };
 addrmap top {
-  reg { enum a_e { y = 0; }; enum in_e { y = 0; }; field { encode = a_e; } F; } A;
+  // enum gone_e { z = 0; }; }
+  reg { desc = "} enum text_e {"; enum a_e { y = 0; }; enum /* { */ in_e { y = 0; }; field { encode = a_e; } F; } A;
   reg { field { encode = a_e; } F; field { encode = a_e; } G; } B;
   enum late_e { z = 0; };
   reg { ${F} F; } C;

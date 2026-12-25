@@ -105,9 +105,6 @@ export function newDraft(sheet: Sheet, declaration: Declaration): EnumDraft {
 
 /** The most that each of these fields can have. */
 export function mostIn(sheet: Sheet, fields: readonly Declaration[]) {
-  const widths = fields.map(({ node, field }) => {
-    const { msb, lsb } = sheet.field(node, field);
-    return msb - lsb + 1;
-  });
-  return largest(Math.min(...widths));
+  const least = fields.reduce((width, field) => Math.min(width, sheet.fieldWidth(field)), Infinity);
+  return largest(Number.isFinite(least) ? least : 1);
 }

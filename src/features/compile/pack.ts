@@ -11,7 +11,7 @@ import { accessOf, ACCESSES, codeOf } from "./access.ts";
 import { BREAK, digitsOf, KINDS, packed, type Columns } from "./columns.ts";
 import { assignedNames } from "./deletions.ts";
 import { notesOf } from "./differences.ts";
-import { enumsIn } from "./enums.ts";
+import { enumsIn } from "./enum-scope.ts";
 import { hintsOf } from "./hints.ts";
 import { FITS, levelOf, PLACED, stepOf } from "./layout.ts";
 import {
@@ -597,15 +597,15 @@ export function packedOf(
   const { map, diagnostics, toolPlaces } = analysis;
   const [root] = map.roots;
   const definition = root?.kind === "addrmap" ? map.definition(root) : undefined;
+  const text = project.documents[0]?.text ?? "";
   const facts = {
     toolPlaces,
     notes: notesOf(diagnostics),
     assigned: assignedNames(project, analysis),
     diagnostics,
     start: definition?.range.start ?? -1,
-    enums: enumsIn(project),
+    enums: enumsIn(text),
   };
-  const text = project.documents[0]?.text ?? "";
   // The names in a map with errors can repeat, and then a place does not tell a statement.
   return pack(map, text, facts, analysis.status === "valid" ? previous : undefined);
 }

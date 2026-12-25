@@ -1,6 +1,6 @@
 import { ACCESSES, EFFECT_PROPERTIES, softwareOf, type Access } from "./access.ts";
 import { digitsOf, KINDS, SEPARATOR, type Columns, type Kind } from "./columns.ts";
-import { visibleIn, type DeclaredEnum } from "./enum-scope.ts";
+import { rivalsOf, visibleIn } from "./enum-scope.ts";
 import { FITS, PLACED, type Rule } from "./layout.ts";
 import { textAt } from "./strings.ts";
 
@@ -486,6 +486,12 @@ export class Sheet {
     };
   }
 
+  fieldWidth(field: Declaration) {
+    const { msb, lsb } = this.#columns;
+    const place = this.#fieldPlace(field);
+    return (msb[place] ?? 0) - (lsb[place] ?? 0) + 1;
+  }
+
   fields(node: number): readonly Field[] {
     return Array.from({ length: this.fieldCount(node) }, (_, index) => this.field(node, index));
   }
@@ -527,13 +533,13 @@ export class Sheet {
   withSameEnum(from: Declaration): readonly Declaration[] {
     const { enumeration, enums } = this.#columns;
     const own = this.#fieldPlace(from);
-    const name = this.settings(from).get("encode") ?? "";
-    const same = enums.filter((one) => one.name === name);
-    const declared = (place: number): DeclaredEnum | undefined =>
-      visibleIn(same, this.#encodeSpan(place)).get(name);
-    const wanted = declared(own);
+    const wanted = visibleIn(enums, this.#encodeSpan(own)).get(
+      this.settings(from).get("encode") ?? "",
+    );
+    if (!wanted) return [from];
+    const declared = rivalsOf(enums, wanted);
     return sameAs(enumeration, own)
-      .filter((place) => declared(place) === wanted)
+      .filter((place) => declared(this.#encodeSpan(place)) === wanted)
       .map((place) => this.#fieldAt(place));
   }
 

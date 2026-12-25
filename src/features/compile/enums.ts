@@ -7,6 +7,7 @@ import {
   type EnumMemberNode,
   type EnumNode,
   type Project,
+  type RegisterMap,
   type SyntaxNode,
 } from "@lomzem/rdl";
 import { withChanges, type Change } from "#features/documents";
@@ -22,40 +23,27 @@ import {
   type EnumContent,
   type MapEdit,
 } from "./edits.ts";
-import { visibleIn, type DeclaredEnum } from "./enum-scope.ts";
+import { enumsIn, visibleIn } from "./enum-scope.ts";
 import { known } from "./instances.ts";
 import { commandRefusal } from "./refusals.ts";
 import type { Span } from "./sheet.ts";
 
-interface Declaring extends DeclaredEnum {
-  readonly node: EnumNode;
+type Source = Project["documents"][number];
+
+/** Whether a type or an enum has a name, anywhere in the text. */
+function isTaken({ text, nodes }: Source, name: string) {
+  return [...text.matchAll(new RegExp(`\\b${name}\\b`, "gu"))].some(({ index }) =>
+    pathTo(nodes, { from: index, to: index + name.length }).some(
+      (node) => (isComponent(node) || node.kind === "enum") && node.nameRange?.start === index,
+    ),
+  );
 }
 
-function declaringIn(nodes: readonly SyntaxNode[], scopeTo: number): readonly Declaring[] {
-  return nodes.flatMap((node) => {
-    if (isComponent(node)) return declaringIn(node.body, node.bodyRange?.end ?? node.range.end);
-    if (node.kind !== "enum") return [];
-    return [{ name: node.name, from: node.range.start, to: node.range.end, scopeTo, node }];
-  });
-}
-
-/** All enums of a text, in its order. */
-export function enumsIn({ documents: [source] }: Project): readonly DeclaredEnum[] {
-  // Most large texts have none, and a walk through all nodes takes time.
-  if (!source || !/\benum\b/u.test(source.text)) return [];
-  return declaringIn(source.nodes, source.text.length).map(({ name, from, to, scopeTo }) => ({
-    name,
-    from,
-    to,
-    scopeTo,
-  }));
-}
-
-function named(nodes: readonly SyntaxNode[], name: string): readonly SyntaxNode[] {
-  return nodes.flatMap((node) => {
-    const isNamed = (isComponent(node) || node.kind === "enum") && node.name === name;
-    return [...(isNamed ? [node] : []), ...(isComponent(node) ? named(node.body, name) : [])];
-  });
+/** The enum that a part of the text names. */
+function enumNodeIn({ text, nodes }: Source, place: Span, name: string) {
+  const declared = visibleIn(enumsIn(text), place).get(name);
+  const node = declared && pathTo(nodes, { from: declared.from, to: declared.to }).at(-1);
+  return node?.kind === "enum" ? node : undefined;
 }
 
 type EnumEdit = Extract<MapEdit, { kind: "enum" }>;
@@ -64,8 +52,6 @@ interface Step {
   readonly project: Project;
   readonly changes: readonly Change[];
 }
-
-type Source = Project["documents"][number];
 
 /** All changes are for the same text. The last one comes first, so its place holds after the others. */
 function stepWith(project: Project, { text }: Source, all: readonly Change[]): Step | string {
@@ -226,8 +212,7 @@ function changed(
     values.size === from.members.length &&
     from.members.every(({ name, value }) => values.get(name) === value);
   const place = placeOfEncode(target);
-  const declared = declaringIn(source.nodes, source.text.length);
-  const node = place && visibleIn(declared, place).get(from.name)?.node;
+  const node = place && enumNodeIn(source, place, from.name);
   const last = node?.members.at(-1);
   if (!isSame || !node || !last) return STALE;
 
@@ -252,6 +237,22 @@ function changed(
   ];
 }
 
+/**
+ * A field that does not have the enum, but whose reset names one of its values. The page tells only
+ * of the fields that have it.
+ */
+export function strayReset(before: RegisterMap, after: RegisterMap, { from }: EnumEdit) {
+  if (!from) return undefined;
+  const now = [...after.walk()];
+  for (const [at, one] of [...before.walk()].entries()) {
+    const other = now[at];
+    if (one.kind !== "field" || other?.kind !== "field" || one.reset === other.reset) continue;
+    const encode = known(one, "encode");
+    if (encode?.kind !== "enumType" || encode.name !== from.name) return one.name;
+  }
+  return undefined;
+}
+
 /** Where the text gives the field its enum: in its type, or in an assignment from outside. */
 function placeOfEncode({
   component,
@@ -270,8 +271,7 @@ export function enumStep(project: Project, analysis: Analysis, edit: EnumEdit): 
   if (!source) return STALE;
   const { from, to } = edit;
   // The same name in another scope would hide it from some fields, or hide the other one.
-  const isTaken = to.name !== from?.name && named(source.nodes, to.name).length > 0;
-  if (isTaken) return "Name in use";
+  if (to.name !== from?.name && isTaken(source, to.name)) return "Name in use";
   const changes = from
     ? changed(project, source, analysis, edit)
     : inserted(project, source, analysis, edit);

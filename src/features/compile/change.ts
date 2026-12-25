@@ -10,7 +10,7 @@ import type { Change } from "#features/documents";
 import { deletionOf } from "./deletions.ts";
 import { moved } from "./drift.ts";
 import { commandsOf, FOLDER, instancesFor, type MapEdit, type SimpleEdit } from "./edits.ts";
-import { enumStep } from "./enums.ts";
+import { enumStep, strayReset } from "./enums.ts";
 import { packedOf, type Packed } from "./pack.ts";
 import { commandRefusal, errorRefusal } from "./refusals.ts";
 import { Sheet } from "./sheet.ts";
@@ -161,6 +161,11 @@ export function change(
   }
   const packed = packedOf(step.project, analysis, previous);
   if (isRevert) return { project: step.project, analysis, changes, packed };
+  const [first] = edits;
+  if (first?.kind === "enum" && before.value.status !== "failed") {
+    const name = strayReset(before.value.map, analysis.map, first);
+    if (name !== undefined) return `Also resets ${name}`;
+  }
   const stray = before.value.status !== "failed" && strayOf(before.value.map, analysis.map, edits);
   if (stray) return stray;
   const sheet = new Sheet(packed.columns);

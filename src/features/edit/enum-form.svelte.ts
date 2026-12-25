@@ -60,12 +60,15 @@ export class EnumForm {
     this.#host = host;
   }
 
-  readonly #at = $derived(this.#open && { node: this.#open.node, field: this.#open.box.field });
+  // Numbers, so that a letter in a box does not look for the other fields again.
+  readonly #node = $derived(this.#open?.node ?? -1);
+  readonly #field = $derived(this.#open?.box.field ?? -1);
   readonly #from = $derived(this.#open?.draft.from?.name);
   /** All fields that a change of the enum changes, or the ones that get the new one. */
   readonly shared = $derived.by((): Shared | undefined => {
-    const [sheet, at, from] = [this.#host.sheet(), this.#at, this.#from];
-    if (!sheet || !at) return undefined;
+    const [sheet, from] = [this.#host.sheet(), this.#from];
+    if (!sheet || this.#node < 0) return undefined;
+    const at = { node: this.#node, field: this.#field };
     if (from === undefined) return sheet.sharedBy(at, "encode");
     return { type: from, uses: sheet.withSameEnum(at) };
   });
