@@ -9,7 +9,20 @@ interface FileSystemHandle {
   requestPermission?(permission: FileSystemPermission): Promise<PermissionState>;
 }
 
-declare function showOpenFilePicker(): Promise<[FileSystemFileHandle]>;
+interface FilePickerType {
+  readonly description: string;
+  readonly accept: Readonly<Record<string, readonly string[]>>;
+}
+
+declare function showOpenFilePicker(options: {
+  readonly types: readonly FilePickerType[];
+}): Promise<[FileSystemFileHandle]>;
 declare function showSaveFilePicker(options: {
   readonly suggestedName: string;
+  readonly types: readonly FilePickerType[];
 }): Promise<FileSystemFileHandle>;
+
+interface DataTransferItem {
+  /** Only Chromium has it. Call it before the end of the event. */
+  getAsFileSystemHandle?(): Promise<FileSystemHandle | null>;
+}

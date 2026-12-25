@@ -41,7 +41,8 @@ export class Reader {
     return this.#failure ? 0 : this.#loaded.history.revision;
   }
 
-  readonly diskChanged = false;
+  readonly conflict = undefined;
+  readonly unread = undefined;
 
   get isFree() {
     return this.#isFree;

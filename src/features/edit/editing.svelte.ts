@@ -211,9 +211,12 @@ export class Editing {
   /**
    * Drops an invalid draft, or sends a valid one. A click on something else goes on in any case. A
    * box that loses the focus leaves only its own draft, because a refused one can come to another.
+   * While another tab writes, the value stays in the box, because this tab can take over again.
    */
-  leave(box = this.box) {
+  leave(left?: Box) {
+    const box = left ?? this.box;
     if (this.#isKept || !box || this.textIn(box) === undefined) return;
+    if (left && !this.canEdit) return;
     if (this.error !== undefined) this.cancel();
     else this.commit();
   }
@@ -225,11 +228,11 @@ export class Editing {
     this.#isKept = false;
   }
 
-  /** An invalid draft stays in its box. */
+  /** An invalid draft stays in its box. A refused one goes again, because the reason can be gone. */
   commit() {
     const draft = this.#draft;
     if (!draft) return true;
-    if (this.error !== undefined) return false;
+    if (this.#trial?.error !== undefined) return false;
     const { assignment, word } = this.#trial ?? {};
     this.#draft = undefined;
     if (word !== undefined) this.decode(word);

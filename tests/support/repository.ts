@@ -6,10 +6,13 @@ export async function dropFrom(page: Page, folder: string, name: string) {
   await pickFolder(page, folder);
   await page.evaluate(async (file) => {
     const handle = await globalThis.folder.getFileHandle(file);
-    const arrayBuffer = () => handle.getFile().then((read) => read.arrayBuffer());
+    const item = {
+      kind: "file",
+      getAsFile: () => null,
+      getAsFileSystemHandle: () => Promise.resolve(handle),
+    };
     const event = new Event("drop", { bubbles: true, cancelable: true });
-    Object.assign(handle, { arrayBuffer });
-    Object.defineProperty(event, "dataTransfer", { value: { files: [handle] } });
+    Object.defineProperty(event, "dataTransfer", { value: { items: [item] } });
     dispatchEvent(event);
   }, name);
 }

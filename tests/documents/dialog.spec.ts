@@ -59,7 +59,7 @@ test("the save dialog empties the file before the page can read it", async ({ pa
   await answerDialogs(page, file);
   await page.mouse.click(10, 10);
   const size = await page.evaluate(async () => {
-    const handle = await showSaveFilePicker({ suggestedName: "new.rdl" });
+    const handle = await showSaveFilePicker({ suggestedName: "new.rdl", types: [] });
     return (await handle.getFile()).size;
   });
   expect(size).toBe(0);
@@ -101,7 +101,10 @@ for (const edited of [false, true]) {
     expect(await page.evaluate(() => shared.view().savesTo)).toBe("dialog");
 
     const owner = () =>
-      other.evaluate(() => ({ text: shared.text(), diskChanged: shared.view().diskChanged }));
+      other.evaluate(() => ({
+        text: shared.text(),
+        diskChanged: shared.view().conflict !== undefined,
+      }));
     await expect
       .poll(owner)
       .toEqual(

@@ -238,6 +238,8 @@ test("old undo steps go, and the newest 10,000 stay with the base", async ({ pag
 test("a reload keeps the edits, the undo steps, and the write access", async ({ page }) => {
   const id = await page.evaluate(async () => {
     const document = await rdlit.open({ newFile: "reload.rdl" });
+    document.insert(0, "0");
+    await document.flush();
     return document.view().id;
   });
   for (let round = 1; round <= 10; round += 1) {
@@ -255,7 +257,7 @@ test("a reload keeps the edits, the undo steps, and the write access", async ({ 
       },
       [id, round] as const,
     );
-    expect(result).toEqual({ access: "write", before: "12345678901".slice(0, round - 1) });
+    expect(result).toEqual({ access: "write", before: "0123456789".slice(0, round) });
   }
 });
 
@@ -386,12 +388,12 @@ test("a save over another program's text gives both texts, and overwrites only a
     document.insert(0, "my ");
     await rdlit.writeOutside(handle, "their");
     const { conflict } = await document.save();
-    const refused = { mine: conflict?.mine, theirs: conflict?.theirs, disk: await disk() };
+    const refused = { theirs: conflict?.theirs, disk: await disk() };
     const { outcome } = await document.save(conflict);
     return { refused, outcome, disk: await disk(), base: document.base() };
   });
   expect(result).toEqual({
-    refused: { mine: "my base", theirs: "their", disk: "their" },
+    refused: { theirs: "their", disk: "their" },
     outcome: "written",
     disk: "my base",
     base: "my base",
@@ -460,8 +462,8 @@ test("a document that closed can open and go away in the same moment", async ({ 
   const results = await page.evaluate(async () => {
     const source = await rdlit.fileOnDisk("again.rdl", "text");
     return [
-      await rdlit.closeThenReopenThenRemove({ newFile: "new.rdl" }),
       await rdlit.closeThenReopenThenRemove(source),
+      await rdlit.closeThenReopenThenRemove(new File(["text"], "copy.rdl")),
     ];
   });
   expect(results).toEqual(Array.from({ length: 2 }, () => ({ access: "write", removed: "ok" })));
@@ -469,11 +471,11 @@ test("a document that closed can open and go away in the same moment", async ({ 
 
 test("the newest document comes first, and a removed one is gone", async ({ page }) => {
   const result = await page.evaluate(async () => {
-    const first = await rdlit.open({ newFile: "first.rdl" });
+    const first = await rdlit.open(new File(["1"], "first.rdl"));
     const { id } = first.view();
     await first.close();
     await new Promise((resolve) => setTimeout(resolve, 5));
-    const second = await rdlit.open({ newFile: "second.rdl" });
+    const second = await rdlit.open(new File(["2"], "second.rdl"));
     const names = (await rdlit.recent()).map(({ name }) => name);
     const inUse = await rdlit.remove(second.view().id);
     const removed = await rdlit.remove(id);
@@ -493,7 +495,8 @@ test("a document that lost its file comes right after the one that took it", asy
   const names = await page.evaluate(async () => {
     const taking = await rdlit.open(await rdlit.fileOnDisk("taking.rdl", "A"));
     const file = await rdlit.fileOnDisk("taken.rdl", "B");
-    for (const source of [{ newFile: "between.rdl" }, file, { newFile: "newest.rdl" }]) {
+    const others = [new File(["1"], "between.rdl"), new File(["2"], "newest.rdl")] as const;
+    for (const source of [others[0], file, others[1]]) {
       await new Promise((resolve) => setTimeout(resolve, 5));
       const document = await rdlit.open(source);
       await document.close();
@@ -543,11 +546,32 @@ test("a browser without file handles picks with an input and saves a download", 
   const chunks = await (await (await download).createReadStream()).toArray();
   expect((await download).suggestedFilename()).toBe("picked.rdl");
   expect(Buffer.concat(chunks).toString()).toBe("\uFEFFNEW text\r\n");
-  expect(await saved).toMatchObject({
-    outcome: "downloaded",
-    base: "NEW text\r\n",
-    edited: false,
+  expect(await saved).toEqual({ outcome: "downloaded", base: "text\r\n", edited: true });
+});
+
+test("a download counts as saved only when the user opens it", async ({ page }) => {
+  await page.evaluate(() => Reflect.deleteProperty(globalThis, "showSaveFilePicker"));
+  const download = page.waitForEvent("download");
+  await page.evaluate(async () => {
+    globalThis.shared = await rdlit.open(new File(["text"], "chip.rdl"));
+    shared.insert(0, "NEW ");
+    await shared.save();
+    await shared.close();
   });
+  await download;
+  const reopen = (text: string) =>
+    page.evaluate(async (content) => {
+      const document = await rdlit.open(new File([content], "chip.rdl"));
+      const { edited, storage } = document.view();
+      const { id } = shared.view();
+      const reopened = { isSame: document.view().id === id, text: document.text(), edited };
+      await document.close();
+      return { ...reopened, storage: storage.state };
+    }, text);
+  expect(await reopen("text")).toMatchObject({ isSame: true, text: "NEW text", edited: true });
+  expect(await reopen("NEW text")).toMatchObject({ isSame: true, text: "NEW text", edited: false });
+  // Storage has it too.
+  expect(await reopen("NEW text")).toMatchObject({ isSame: true, edited: false, storage: "saved" });
 });
 
 test("the browser is asked once to keep the storage, after the first edit", async ({ page }) => {

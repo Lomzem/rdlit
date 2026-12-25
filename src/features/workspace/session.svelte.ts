@@ -23,7 +23,8 @@ import {
 import { Arranging } from "#features/arrange";
 import { Changes } from "#features/changes";
 import { Editing } from "#features/edit";
-import { MapState, type MapHost, type Place } from "#features/map";
+import { FileWork, keepThumbnail, type Owner } from "#features/files";
+import { barsOf, MapState, thumbnailOf, type MapHost, type Place } from "#features/map";
 import type { Caret, Editor } from "#features/source";
 import { Cursor, Places } from "#features/selection";
 import { remember } from "./tab.ts";
@@ -49,6 +50,10 @@ export interface Opening {
   /** The first edit of the document. */
   readonly pasted?: string;
   readonly showSource?: boolean;
+  /** Whether the user can expect the text of the disk, and not stored edits. */
+  readonly recovers?: boolean;
+  /** Whether a click opened it, so that the browser can ask for the file. */
+  readonly reads?: boolean;
 }
 
 /** Where the user was before a search or the source took the focus. */
@@ -58,6 +63,8 @@ interface Before {
   readonly focus: "find" | "map" | "none";
 }
 
+type Strip = "file" | "problem" | "answer";
+
 function withChange(text: string, { from, to, insert }: Change) {
   return text.slice(0, from) + insert + text.slice(to);
 }
@@ -66,6 +73,8 @@ function withChange(text: string, { from, to, insert }: Change) {
 export class Session implements MapHost {
   readonly map: MapState;
   readonly document: Editable;
+  readonly files: FileWork;
+  readonly flush: Document["flush"];
   readonly #takeOver: Document["takeOver"];
   readonly #scope: Scope.Closeable;
   readonly #compiler: Compiler;
@@ -92,11 +101,17 @@ export class Session implements MapHost {
   #isPaused = true;
 
   /** Closes the document with the scope. */
-  constructor(document: Document, scope: Scope.Closeable, showSource: boolean) {
+  constructor(
+    document: Document,
+    scope: Scope.Closeable,
+    { showSource, recovers }: Pick<Opening, "showSource" | "recovers">,
+  ) {
     this.#scope = scope;
     this.#takeOver = document.takeOver;
     this.map = new MapState(this);
     this.document = editableOf(document);
+    this.files = new FileWork(document, recovers === true);
+    this.flush = document.flush;
     this.view = $state.raw(document.view());
     remember(this.view.id);
     this.#cursor = new Cursor(this.document, () => this.#compiler);
@@ -124,6 +139,7 @@ export class Session implements MapHost {
       focus: (box) => void this.map.focusBox(box),
       refuse: (reason) => this.arranging.say(reason, { isWrong: true }),
     });
+    this.files.settleDraft = () => this.editing.settleDraft();
     this.arranging = new Arranging({
       sheet: () => this.sheet,
       selected: () => this.selected,
@@ -172,7 +188,8 @@ export class Session implements MapHost {
       this.#update();
       this.#waitForPause();
     });
-    this.#showsSource = showSource;
+    // Without a text there is no map to show.
+    this.#showsSource = showSource ?? document.text() === "";
   }
 
   /** Ends when storage has the last edits, or refused them. */
@@ -201,6 +218,7 @@ export class Session implements MapHost {
     if (isNew && this.open) void this.map.followField();
     this.#editor?.mark(this.problems);
     if (isNew) this.#editor?.hint(this.#hints());
+    if (isNew && this.#isPaused) this.#keepThumbnail();
   }
 
   /** Where the text is unusual. */
@@ -229,7 +247,13 @@ export class Session implements MapHost {
       this.#isPaused = true;
       this.#showsIssues = this.#compiled.issues.length > 0;
       this.#editor?.mark(this.problems);
+      this.#keepThumbnail();
     }, PAUSE);
+  }
+
+  /** The list of files shows how the map looks. */
+  #keepThumbnail() {
+    if (this.sheet) keepThumbnail(this.view.id, thumbnailOf(this.sheet));
   }
 
   /** Keeps the object if it has the same content, so the map does no work. */
@@ -238,6 +262,21 @@ export class Session implements MapHost {
     const isSame =
       selected?.node === this.selected?.node && selected?.field === this.selected?.field;
     if (!isSame) this.selected = selected;
+  }
+
+  /** The register and the field at a place, with the bars of the register. */
+  ownerAt(position: number): Owner {
+    const { sheet } = this;
+    const { line } = this.document.placeOf(position);
+    const at = this.#compiler.declarationAt(position);
+    if (!sheet || !at) return { line, register: undefined, field: undefined, bars: [] };
+    const { node, field } = at;
+    return {
+      line,
+      register: sheet.name(node),
+      field: field < 0 ? undefined : sheet.field(node, field).name,
+      bars: sheet.isRegister(node) ? barsOf(sheet, node, true) : [],
+    };
   }
 
   /** Neither of them is reactive, but both follow each edit, as the view does. */
@@ -256,7 +295,7 @@ export class Session implements MapHost {
   readonly sheet = $derived(this.#compiled.sheet);
   readonly comparison = $derived.by(() => this.changes.comparison);
   readonly source = $derived.by(() => {
-    if (!this.#showsSource) return "closed";
+    if (!this.#showsSource || this.files.comparison) return "closed";
     return this.map.width >= SOURCE_BESIDE_MAP ? "beside" : "below";
   });
   /** The short view above the source has no room for a form. */
@@ -300,7 +339,22 @@ export class Session implements MapHost {
   readonly problem = $derived(
     this.problems.find(({ line }) => line === this.caret.line) ?? this.problems[0],
   );
-  readonly notice = $derived(this.problem !== undefined || this.progress === "stopped");
+  readonly isBroken = $derived(this.problem !== undefined || this.progress === "stopped");
+  /**
+   * What the strips tell, from the bottom up. A third one would leave no room for the map, so an
+   * error of the text waits until the user closes the answer. A command of the map has a strip too,
+   * as the changes can have, and then only the newest fact stays.
+   */
+  readonly strips = $derived.by((): readonly Strip[] => {
+    const { fact, answer } = this.files;
+    const isAsked = this.arranging.isActive || this.changes.hasStrip;
+    const showsProblem = this.isBroken && !isAsked && !(fact && answer);
+    return [
+      ...(fact && !(isAsked && answer) ? (["file"] as const) : []),
+      ...(showsProblem ? (["problem"] as const) : []),
+      ...(answer ? (["answer"] as const) : []),
+    ];
+  });
 
   /** The declaration with the start of its first line, which gives the indentation. */
   #spanOf(node: number): Span | undefined {
@@ -435,11 +489,17 @@ export class Session implements MapHost {
   }
 
   toggleChanges() {
+    // The version on disk stands on the changes.
+    if (this.files.comparison) {
+      this.files.closeComparison();
+      if (this.changes.isOpen) return;
+    }
     this.#makeRoomForChanges();
     this.changes.toggle();
   }
 
   compareWith() {
+    if (this.files.comparison) this.files.closeComparison();
     this.#makeRoomForChanges();
     this.changes.open("versions");
   }
@@ -515,13 +575,15 @@ export class Session implements MapHost {
   }
 }
 
-export const openSession = Effect.fnUntraced(function* ({ source, pasted, showSource }: Opening) {
+export const openSession = Effect.fnUntraced(function* (opening: Opening) {
+  const { source, pasted } = opening;
   const scope = yield* Scope.make();
   return yield* Effect.gen(function* () {
     const document = yield* openDocument(source);
     if (pasted) yield* document.edit([{ from: 0, to: 0, insert: pasted }]);
-    // Without a text there is no map to show.
-    return new Session(document, scope, showSource ?? document.text() === "");
+    const session = new Session(document, scope, opening);
+    if (opening.reads) session.files.read();
+    return session;
   }).pipe(
     Scope.provide(scope),
     Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),

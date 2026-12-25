@@ -1,4 +1,4 @@
-import { tick } from "svelte";
+import { tick, untrack } from "svelte";
 import {
   addressParts,
   timesText,
@@ -43,8 +43,8 @@ export interface MapHost {
   readonly declaration: (node: number) => string;
   readonly select: (declaration: Declaration, open: boolean) => void;
   readonly closeRegister: () => void;
-  /** Whether a notice covers the strip. */
-  readonly notice: boolean;
+  /** What stands on the end of the map in place of its own strip. */
+  readonly strips: readonly unknown[];
   /** The values of the open register that the user changes. */
   readonly editing: Editing;
   readonly arranging: Arranging;
@@ -86,6 +86,8 @@ export class MapState {
   #moved = $state.raw<{ readonly hits: object; readonly at: number }>();
   #elements = $state.raw<ReadonlyMap<string, number>>(new Map());
   #viewport: HTMLElement | undefined;
+  /** How many strips the selected register is kept clear of. */
+  #strips = 1;
   /** A press of the mouse gives the focus before its click, and nothing may move between them. */
   isPressed = false;
   /** A long touch chose a register, so the click after it does nothing. */
@@ -213,7 +215,8 @@ export class MapState {
 
   /** The strip names the parts of the selected register, or the bytes of a container. */
   readonly showsStrip = $derived.by(() => {
-    const { arranging, notice, selected, source } = this.host;
+    const { arranging, strips, selected, source } = this.host;
+    const notice = strips.length > 0;
     if (arranging.isActive) return true;
     if (this.focused && !notice && source === "closed") return true;
     if (notice || !selected || this.searching || (this.rows?.of(selected.node) ?? -1) < 0) {
@@ -228,9 +231,15 @@ export class MapState {
       : (text: string) => text.length * size * 0.55;
   }
 
-  /** The strip covers the end of the view while a register has the focus. */
+  /** How many strips cover the end of the page. The one with a command stands on the others. */
+  readonly stripCount = $derived.by(() => {
+    const { arranging, strips } = this.host;
+    return strips.length + Number(arranging.isActive) || Number(this.showsStrip);
+  });
+
+  /** A strip covers the end of the view while a register has the focus. */
   get usableHeight() {
-    return this.viewHeight - this.frame.strip;
+    return this.viewHeight - this.frame.strip * Math.max(1, this.stripCount);
   }
 
   /** On a phone, how far below the strip the actions of the open register end. */
@@ -250,6 +259,17 @@ export class MapState {
     [this.width, this.height] = [innerWidth, innerHeight];
     void loadFonts().then(() => (this.#fontsLoaded = true));
     return () => (this.#viewport = undefined);
+  };
+
+  /** One more strip covers the end of the view, but the selected register there stays in view. */
+  keepAboveStrips = () => {
+    const [before, now] = [this.#strips, Math.max(1, this.stripCount)];
+    this.#strips = now;
+    if (now <= before) return;
+    untrack(() => {
+      const node = this.host.selected?.node ?? -1;
+      if (this.#isInView(node)) void this.show(node);
+    });
   };
 
   /** The name of an open register, as long as its row allows. */
@@ -465,15 +485,20 @@ export class MapState {
     return this.host.source === "below" ? this.#anchor(node) : this.reveal(node);
   }
 
-  /** A new size changes the heights of the rows, but a selected register in view stays there. */
-  async resize(width: number, height: number) {
-    const node = this.host.selected?.node ?? -1;
+  #isInView(node: number) {
     const row = this.rows?.of(node) ?? -1;
-    const isInView =
+    return (
       this.rows !== undefined &&
       row >= 0 &&
       this.rows.bottom(row) > this.scrollTop &&
-      this.rows.bodyTop(row) < this.scrollTop + this.viewHeight;
+      this.rows.bodyTop(row) < this.scrollTop + this.viewHeight
+    );
+  }
+
+  /** A new size changes the heights of the rows, but a selected register in view stays there. */
+  async resize(width: number, height: number) {
+    const node = this.host.selected?.node ?? -1;
+    const isInView = this.#isInView(node);
     [this.width, this.height] = [width, height];
     if (isInView) await this.show(node);
   }
@@ -648,6 +673,19 @@ export class MapState {
       document.getElementById(id)?.focus({ preventScroll: true });
     }
   }
+
+  /** Where the rows in view end, from the top of the view. */
+  readonly rowEnds = $derived.by(() => {
+    const { rows, scrollTop, viewHeight } = this;
+    if (!rows || rows.length === 0) return [];
+    const first = rows.at(scrollTop);
+    const count = rows.at(scrollTop + viewHeight) - first + 1;
+    return Array.from({ length: count }, (_, index) => first + index).flatMap((row) => {
+      const folder = rows.bodyTop(row) - rows.top(row);
+      const ends = folder > 0 ? [rows.bodyTop(row), rows.bottom(row)] : [rows.bottom(row)];
+      return ends.map((end) => end - scrollTop);
+    });
+  });
 
   firstVisible() {
     const { rows } = this;

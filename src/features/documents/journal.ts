@@ -4,6 +4,7 @@ import { isSameFile } from "./disk.ts";
 import { StorageError } from "./errors.ts";
 import {
   chainOf,
+  positionOf,
   replayAll,
   splicesOf,
   stacksOf,
@@ -46,6 +47,10 @@ const DocumentRow = Schema.Struct({
   handle: Schema.optional(Handle),
   base: Schema.optional(VersionRow),
   writing: Schema.optional(VersionRow),
+  gone: Schema.optional(Schema.Boolean),
+  /** Rows from before these two lack them. */
+  edited: Schema.optional(Schema.Boolean),
+  changed: Schema.optional(Schema.Number),
 });
 
 const SnapshotRow = Schema.Struct({
@@ -100,8 +105,12 @@ export interface FileState {
   readonly bom: boolean;
   readonly handle?: FileSystemFileHandle | undefined;
   readonly base?: Version | undefined;
-  /** The version that a save started to write. A crash can leave it on disk. */
+  /**
+   * The version that a save started to write, or that a download has. A crash can leave it on disk.
+   */
   readonly writing?: Version | undefined;
+  /** The last look did not find the file, so no disk holds the text. */
+  readonly gone?: boolean | undefined;
 }
 
 /** What storage holds, so that the next transaction writes only the rest. */
@@ -115,13 +124,21 @@ export interface Stored {
 export interface Loaded {
   readonly history: History;
   readonly file: FileState;
+  /** The time of the last edit, in milliseconds. */
+  readonly changed?: number | undefined;
   readonly stored: Stored;
+}
+
+/** Whether the disk lacks the text, as far as this document knows. */
+export function isEdited({ history, file }: Pick<Loaded, "history" | "file">) {
+  return file.gone === true || positionOf(history) !== (file.base?.position ?? 0);
 }
 
 export interface Summary {
   readonly id: DocumentId;
   readonly name: string;
   readonly opened: Date;
+  readonly edited: boolean;
 }
 
 export const NOTHING_STORED: Stored = { seq: 0, pages: new Map(), nextPage: 0, blocks: new Map() };
@@ -164,7 +181,13 @@ export const load = Effect.fnUntraced(function* (database: IDBDatabase, id: Docu
     ]);
   });
   if (rows[0] === undefined && rows[1] === undefined) return undefined;
-  const { id: _id, opened: _opened, ...file } = yield* read(DocumentRow, rows[0]);
+  const {
+    id: _id,
+    opened: _opened,
+    edited: _edited,
+    changed,
+    ...file
+  } = yield* read(DocumentRow, rows[0]);
   const snapshot = yield* read(SnapshotRow, rows[1]);
   const stepRows = yield* read(Schema.Array(StepsRow), rows[2]);
   const pageRows = yield* read(Schema.Array(PageRow), rows[3]);
@@ -200,6 +223,7 @@ export const load = Effect.fnUntraced(function* (database: IDBDatabase, id: Docu
   return {
     history: moves.at(-1)?.history ?? history,
     file: { ...file, base: version(file.base), writing: version(file.writing) },
+    changed,
     stored: {
       seq: snapshot.seq,
       pages: new Map(Array.from(numbered, ([number, page]) => [page, number])),
@@ -240,7 +264,7 @@ export interface Unsaved {
   readonly opened: number;
   readonly history: History;
   readonly file: FileState;
-  readonly fileChanged: boolean;
+  readonly changed: number | undefined;
   readonly entries: readonly Entry[];
   readonly compact: boolean;
   /**
@@ -291,18 +315,19 @@ export function store(database: IDBDatabase, unsaved: Unsaved, stored: Stored) {
       const opened = unsaved.opened - JUST_BEFORE;
       into("documents").put({ ...rest, opened, version: versionAfter(row.version) });
     }
-    if (unsaved.fileChanged || !known) {
-      into("documents").put({
-        id,
-        opened: unsaved.opened,
-        version: file.version,
-        name: file.name,
-        bom: file.bom,
-        ...(file.handle && { handle: file.handle }),
-        ...(file.base && { base: versionRow(file.base) }),
-        ...(file.writing && { writing: versionRow(file.writing) }),
-      });
-    }
+    into("documents").put({
+      id,
+      opened: unsaved.opened,
+      version: file.version,
+      name: file.name,
+      bom: file.bom,
+      ...(file.handle && { handle: file.handle }),
+      ...(file.base && { base: versionRow(file.base) }),
+      ...(file.writing && { writing: versionRow(file.writing) }),
+      ...(file.gone && { gone: true }),
+      edited: isEdited(unsaved),
+      ...(unsaved.changed !== undefined && { changed: unsaved.changed }),
+    });
     if (!compact) {
       for (const { seq, ...entry } of entries) into("journal").put({ document: id, seq, entry });
       return { ...before, pages, nextPage };
@@ -349,7 +374,12 @@ const everyDocument = Effect.fnUntraced(function* (database: IDBDatabase) {
 
 export const list = Effect.fnUntraced(function* (database: IDBDatabase) {
   const rows = yield* everyDocument(database);
-  return rows.map(({ id, name, opened }): Summary => ({ id, name, opened: new Date(opened) }));
+  return rows.map(({ id, name, opened, edited = true }): Summary => ({
+    id,
+    name,
+    opened: new Date(opened),
+    edited,
+  }));
 });
 
 /** The last opened document first. */
@@ -371,7 +401,9 @@ export const findByVersion = Effect.fnUntraced(function* (
   hash: string,
 ) {
   const rows = yield* everyDocument(database);
-  return rows.find((row) => !row.handle && row.name === name && row.base?.hash === hash)?.id;
+  const hasVersion = ({ base, writing }: typeof DocumentRow.Type) =>
+    base?.hash === hash || writing?.hash === hash;
+  return rows.find((row) => !row.handle && row.name === name && hasVersion(row))?.id;
 });
 
 export function erase(database: IDBDatabase, id: DocumentId) {

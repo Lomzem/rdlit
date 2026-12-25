@@ -119,6 +119,7 @@ test("without storage a file opens in memory, and its edits are stored when stor
   await ready(page);
   const known = await page.evaluate(async () => {
     const document = await rdlit.open({ newFile: "known.rdl" });
+    document.insert(0, "known");
     await document.close();
     return document.view().id;
   });
@@ -129,6 +130,9 @@ test("without storage a file opens in memory, and its edits are stored when stor
     const documents = await Promise.all(sources.map((source) => rdlit.open(source)));
     globalThis.opened = documents;
     for (const document of documents) document.insert(0, "newer ");
+    // A new file has nothing to store before its first text.
+    for (const document of documents)
+      await rdlit.until(document, ({ storage }) => storage.state === "unsaved");
     return {
       byId: await byId,
       documents: documents.map((document) => [document.text(), document.view().storage]),

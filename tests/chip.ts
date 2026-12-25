@@ -1,4 +1,4 @@
-import { expect, test as base, type Page } from "@playwright/test";
+import { expect, test as base, type Locator, type Page } from "@playwright/test";
 
 const NAMES = ["CTRL", "STATUS", "MASK", "CLEAR", "ENABLE", "TIMER", "COUNT", "LIMIT"];
 
@@ -25,18 +25,76 @@ export async function start(page: Page) {
   await page.getByRole("button").first().waitFor();
 }
 
-export async function pickFile(page: Page, content: string | Buffer) {
-  await page.locator("input[type=file]").setInputFiles({
-    name: "chip.rdl",
-    mimeType: "text/plain",
-    buffer: Buffer.from(content),
-  });
+/** Drops a file on the page, which gets no handle for it. */
+export async function dropFile(page: Page, content: string | Buffer, name = "chip.rdl") {
+  const bytes = Buffer.from(content).toString("base64");
+  await page.evaluate(
+    ([base64, fileName]) => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([Uint8Array.fromBase64(base64)], fileName));
+      dispatchEvent(new DragEvent("drop", { dataTransfer: transfer, cancelable: true }));
+    },
+    [bytes, name] as const,
+  );
 }
 
 export async function open(page: Page, text: string) {
   await start(page);
-  await pickFile(page, text);
+  await dropFile(page, text);
   await page.locator("[data-node]").first().waitFor();
+}
+
+/** The button with the name of the open file, which tells whether it has unsaved edits. */
+export function fileIn(page: Page) {
+  return page.locator("header").getByRole("button", { name: /\.rdl/u });
+}
+
+/** Opens a file from the list of the start page. */
+export async function openRecent(page: Page, name = "chip.rdl") {
+  await start(page);
+  await page
+    .getByRole("listitem")
+    .getByRole("button", { name: new RegExp(`^${name}`, "u") })
+    .click();
+  await fileIn(page).waitFor();
+}
+
+function stripIn(page: Page) {
+  return page.locator(".strip", { has: page.getByRole("status") });
+}
+
+export function expectNoStrip(page: Page) {
+  return expect(stripIn(page)).toHaveCount(0);
+}
+
+/** What several strips say, from the bottom up. Each one stands on the one before. */
+export function expectStrips(page: Page, facts: readonly (string | RegExp)[]) {
+  return expect(stripIn(page).getByRole("status")).toHaveText([...facts]);
+}
+
+/** Checks that no strip covers another one or this element. */
+export function expectAboveStrips(page: Page, element: Locator) {
+  return expect(async () => {
+    const strips = await stripIn(page).all();
+    const boxes = await Promise.all([...strips, element].map((each) => each.boundingBox()));
+    expect(boxes.length).toBeGreaterThan(1);
+    for (const [index, one] of boxes.slice(1).entries()) {
+      expect((one?.y ?? Infinity) + (one?.height ?? 0)).toBeLessThanOrEqual(boxes[index]?.y ?? 0);
+    }
+  }).toPass({ timeout: 3000 });
+}
+
+/** What the only strip at the bottom says and offers. */
+export async function expectStrip(page: Page, fact: string | RegExp, actions: readonly string[]) {
+  const shown = stripIn(page);
+  await expect(shown.getByRole("status")).toHaveText(fact);
+  await expect(shown.getByRole("button")).toHaveText([...actions]);
+}
+
+export async function showRecent(page: Page) {
+  await fileIn(page).click();
+  await page.getByRole("menuitem", { name: "Recent" }).click();
+  await page.getByRole("heading", { name: "Recent files" }).waitFor();
 }
 
 export function registerIn(page: Page, name: string) {
@@ -50,6 +108,23 @@ export function fieldIn(page: Page, name: string) {
 
 export function editor(page: Page) {
   return page.getByRole("textbox", { name: "SystemRDL" });
+}
+
+/** Types at the start of the text. */
+export async function typeFirst(page: Page, text: string) {
+  if ((await editor(page).count()) === 0) await page.keyboard.press("Control+e");
+  await editor(page).focus();
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.type(text);
+}
+
+function canClose() {
+  return dispatchEvent(new Event("beforeunload", { cancelable: true }));
+}
+
+/** The page asks before it closes as long as storage does not have the last edits. */
+export function untilStored(page: Page) {
+  return expect.poll(() => page.evaluate(canClose)).toBe(true);
 }
 
 /** The whole text of the editor, which draws only the lines in view. */

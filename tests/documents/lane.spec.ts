@@ -99,7 +99,7 @@ test("a save decides again after the user answered", async ({ page }) => {
     return {
       outcome,
       edited: first.view().edited,
-      diskChanged: second.view().diskChanged,
+      diskChanged: second.view().conflict !== undefined,
       disk: await rdlit.textOf(file),
     };
   });
@@ -212,14 +212,14 @@ test("a document that loses its file forgets that the disk changed", async ({ pa
     second?.insert(0, "second ");
     await rdlit.writeOutside(await rdlit.fileOnDisk("one.rdl"), "outside");
     const saved = await second?.save();
-    const before = second?.view().diskChanged;
+    const before = second?.view().conflict !== undefined;
     rdlit.gate.loseStorage(false);
     await second?.flush();
     const view = second?.view();
     return {
       outcome: saved?.outcome,
       before,
-      after: view?.diskChanged,
+      after: view?.conflict !== undefined,
       hasFile: view?.savesTo === "file",
     };
   });
@@ -233,10 +233,10 @@ test("a document that moves to another file forgets that the old one changed", a
     document.insert(0, "mine ");
     await rdlit.writeOutside(file, "outside");
     await document.save();
-    const before = document.view().diskChanged;
+    const before = document.view().conflict !== undefined;
     rdlit.gate.chooseInDialog(await rdlit.fileOnDisk("right.rdl"));
     const { outcome } = await document.save("elsewhere");
-    return { before, outcome, after: document.view().diskChanged };
+    return { before, outcome, after: document.view().conflict !== undefined };
   });
   expect(result).toEqual({ before: true, outcome: "written", after: false });
 });
@@ -327,6 +327,30 @@ test("a writer that closes during a hand-over stores its edit and lets go", asyn
   expect(await reader.evaluate(() => shared.text())).toBe("last disk");
 });
 
+test("a document that closes while it shows its hand-over lets go", async ({ page }) => {
+  const reader = await ready(await page.context().newPage());
+  const id = await page.evaluate(async () => {
+    globalThis.shared = await rdlit.open(await rdlit.fileOnDisk("a.rdl", "disk"));
+    shared.insert(0, "last ");
+    await shared.flush();
+    return shared.view().id;
+  });
+  await reader.evaluate(async (known) => {
+    globalThis.shared = await rdlit.open(known);
+  }, id);
+  await page.evaluate(() => {
+    const shown: string[] = [];
+    shared.subscribe(({ view }) => {
+      shown.push(view.access);
+      // The first one tells that it hands over, and the second one that it did.
+      if (shown.length === 2) void shared.close();
+    });
+  });
+  expect(await reader.evaluate(() => shared.takeOver())).toBe("ok");
+  await reader.evaluate(() => shared.close());
+  await expect.poll(() => page.evaluate(() => rdlit.gate.countLocks())).toBe(0);
+});
+
 test("a document that closes shows a refusal of its running store", async ({ page }) => {
   const result = await page.evaluate(async () => {
     const { gate } = rdlit;
@@ -378,7 +402,7 @@ test("a tab that takes over knows that the disk changed", async ({ page }) => {
   const access = await reader.evaluate(async (known) => {
     globalThis.shared = await rdlit.open(known);
     await shared.takeOver();
-    await rdlit.until(shared, ({ diskChanged }) => diskChanged);
+    await rdlit.until(shared, ({ conflict }) => conflict !== undefined);
     return shared.view().access;
   }, id);
   expect(access).toBe("write");

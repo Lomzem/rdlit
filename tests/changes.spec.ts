@@ -1,7 +1,10 @@
 import { rmSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { expect, type Page } from "@playwright/test";
 import { Git, scratch } from "./base/git.ts";
-import { box, editor, open, registerIn, start, strip, test, textOf } from "./chip.ts";
+import { box, editor, open, registerIn, start, strip, test, textOf, typeFirst } from "./chip.ts";
+import { look, openOnDisk, test as onDisk, TEXT } from "./support/disk.ts";
 import { chooseHead, dropFrom } from "./support/repository.ts";
 
 function register(name: string, address: number, { sw = "rw", reset = 0, bits = "7:0" } = {}) {
@@ -168,3 +171,32 @@ test("an older text with an error shows where it is, and compares nothing", asyn
   await expect(page.getByRole("status").filter({ hasText: "Missing ;" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Compare with" })).toContainText("Last save");
 });
+
+onDisk(
+  "the file and the changes each have their strip, and Escape closes the newest view",
+  async ({ page, disk }) => {
+    const path = join(disk, "chip.rdl");
+    await openOnDisk(page, path);
+    await typeFirst(page, "// mine\n");
+    await writeFile(path, TEXT.replaceAll("= 0x", "= 0x1"));
+    await look(page);
+    const fileStrip = page.getByRole("status").filter({ hasText: "Changed on disk" });
+    await expect(fileStrip).toBeVisible();
+    await page.getByRole("button", { name: "Changes" }).click();
+    await expect(page.getByText("Last save = chip.rdl")).toBeVisible();
+    await page.getByRole("button", { name: "Compare with" }).click();
+    const close = page.getByRole("button", { name: "Close Esc" });
+    const [own, other] = [await close.boundingBox(), await fileStrip.boundingBox()];
+    expect((own?.y ?? 0) + (own?.height ?? 0)).toBeLessThan(other?.y ?? 0);
+    await page.keyboard.press("Escape");
+
+    await page.getByRole("button", { name: "Compare", exact: true }).click();
+    const panel = page.getByRole("region", { name: "Compare chip.rdl" });
+    await expect(panel).toContainText("10 differences");
+    await page.keyboard.press("Escape");
+    await expect(panel).toHaveCount(0);
+    await expect(page.getByText("Last save = chip.rdl")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(registerIn(page, "DMA0_CTRL")).toBeVisible();
+  },
+);

@@ -26,6 +26,8 @@ export interface EditorOptions {
   readonly position: number;
   /** `isUser` is false if the caret only follows the map or an undo step. */
   readonly oncaret: (caret: Caret, isUser: boolean) => void;
+  /** The user typed, but another tab writes the document. */
+  readonly onrefuse: () => void;
 }
 
 export interface Editor {
@@ -65,6 +67,16 @@ function caretOf({ doc, selection }: EditorState): Caret {
   return { position, line: line.number, column: position - line.from + 1 };
 }
 
+/** A document that takes no edits would not know what the user typed. */
+function takenChanges({ document, onrefuse }: EditorOptions) {
+  return EditorState.changeFilter.of((change) => {
+    if (!change.docChanged || change.annotation(fromDocument) === true) return true;
+    if (document.view().access === "write") return true;
+    onrefuse();
+    return false;
+  });
+}
+
 /**
  * An editor for a document. The root is a shadow root, because the policy of the page refuses the
  * style elements that the editor makes in a page.
@@ -76,6 +88,7 @@ export function startEditor(host: HTMLElement, options: EditorOptions): Editor {
   const stepOf = startSteps();
   const lineHeight = Number.parseFloat(getComputedStyle(host).lineHeight);
   let isOwn = false;
+  let shownAccess = document.view().access;
 
   /**
    * Shows the target below four other lines. The editor knows the real heights only of the lines it
@@ -111,8 +124,7 @@ export function startEditor(host: HTMLElement, options: EditorOptions): Editor {
       doc: text,
       selection: { anchor: position },
       extensions: [
-        // A document that takes no edits would not know what the user typed.
-        EditorState.changeFilter.of(() => document.view().access === "write"),
+        takenChanges(options),
         lineBreaks,
         lineNumbers(),
         highlightActiveLineGutter(),
@@ -120,7 +132,11 @@ export function startEditor(host: HTMLElement, options: EditorOptions): Editor {
         problemMarks,
         theme,
         EditorView.lineWrapping,
-        EditorView.contentAttributes.of({ "aria-label": "SystemRDL", spellcheck: "false" }),
+        EditorView.contentAttributes.of(() => ({
+          "aria-label": "SystemRDL",
+          "aria-readonly": String(document.view().access !== "write"),
+          spellcheck: "false",
+        })),
         EditorView.updateListener.of(listen),
         Prec.high(keymap.of([{ key: "Enter", run: insertNewlineKeepIndent }])),
         keymap.of(defaultKeymap.filter(({ key }) => key !== "Escape")),
@@ -132,6 +148,10 @@ export function startEditor(host: HTMLElement, options: EditorOptions): Editor {
 
   const unsubscribe = document.subscribe(({ changes, view: { access } }) => {
     const last = changes.at(-1);
+    if (access !== shownAccess) {
+      shownAccess = access;
+      view.dispatch({});
+    }
     if (isOwn || !last) return;
     view.dispatch({
       changes: changeSetOf(changes, view.state.doc.length),

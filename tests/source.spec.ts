@@ -1,5 +1,15 @@
 import { expect, type Page } from "@playwright/test";
-import { box, copyOf, editor, expectSource, open, registerIn, strip, test } from "./chip.ts";
+import {
+  box,
+  copyOf,
+  editor,
+  expectSource,
+  open,
+  registerIn,
+  strip,
+  test,
+  untilStored,
+} from "./chip.ts";
 
 const FIELD = "field { sw = rw; hw = r; }";
 const NAMES = ["R0", "R1", "R2"];
@@ -171,6 +181,8 @@ for (const { name, text } of FILES) {
       expect(before).toBe(text);
       for (let step = 0; step < STEPS; step += 1) {
         const check = await ACTIONS[random(ACTIONS.length)]?.(page, random);
+        // An edit of the map can still be on its way to the text.
+        await untilStored(page);
         await expect(page.getByLabel("Reading")).toHaveCount(0);
         await expectSource(page);
         expect(faults).toEqual([]);

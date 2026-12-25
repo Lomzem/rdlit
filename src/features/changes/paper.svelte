@@ -47,7 +47,8 @@
   section {
     display: grid;
     position: absolute;
-    inset: calc(var(--axis) + 129px) var(--edge) var(--strip) var(--inset);
+    inset: calc(var(--axis) + 129px) var(--edge) calc(max(1, var(--strips)) * var(--strip))
+      var(--inset);
     z-index: 5;
     grid-template-rows: 46px minmax(0, 1fr);
     border-block: 1px solid var(--line);

@@ -1,8 +1,9 @@
 <script lang="ts">
   import { Effect } from "effect";
+  import { Recent } from "#features/files";
   import type { Workbench } from "./workbench.svelte.ts";
 
-  let { workbench, onpick }: { workbench: Workbench; onpick: () => void } = $props();
+  let { workbench, isDragging }: { workbench: Workbench; isDragging: boolean } = $props();
 
   function paste(event: ClipboardEvent) {
     const text = event.clipboardData?.getData("text/plain");
@@ -15,14 +16,19 @@
 <header>
   <h1>rdlit</h1>
   <div class={["actions", { ready: workbench.isReady }]}>
-    <button onclick={onpick}>Open…</button>
+    <button onclick={() => workbench.pick()}>Open…</button>
     <button onclick={() => workbench.paste()}>Paste…</button>
     <button onclick={() => workbench.create()}>New</button>
   </div>
 </header>
-<main>
-  {#if workbench.unread}
-    <div role="alert"><b>{workbench.unread}</b> Cannot read</div>
+<main class={{ dragging: isDragging }} tabindex="-1">
+  {#if !workbench.isRestoring}
+    <Recent
+      fact={workbench.waiting ?? workbench.unread}
+      changes={workbench.ended}
+      onopen={(id, name) => workbench.open(id, name)}
+      onclose={() => (workbench.unread = undefined)}
+    />
   {/if}
 </main>
 
@@ -41,9 +47,9 @@
   }
   .actions {
     display: flex;
-    gap: 35px;
+    gap: 36px;
     color: var(--focus);
-    font-size: 16px;
+    font-size: 17px;
   }
   .actions:not(.ready) {
     visibility: hidden;
@@ -51,14 +57,12 @@
   button {
     height: 44px;
   }
-  [role="alert"] {
-    margin: 0 var(--inset);
-    color: var(--bad);
-    line-height: var(--strip);
+  main {
+    position: relative;
+    height: calc(100dvh - var(--header));
   }
-  b {
-    margin-right: 12px;
-    font-weight: 600;
+  .dragging {
+    background: var(--hover);
   }
   @media (width < 720px) {
     header {

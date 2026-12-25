@@ -6,19 +6,23 @@
   import Strip from "./strip.svelte";
   import Versions from "./versions.svelte";
 
-  let { changes }: { changes: Changes } = $props();
+  interface Props {
+    changes: Changes;
+    /** How many strips of the page cover its end. */
+    level: number;
+  }
 
-  const { choice, review, undoing } = $derived(changes);
+  let { changes, level }: Props = $props();
+
+  const { choice, review } = $derived(changes);
   const comparison = $derived(changes.comparison);
   const isVersions = $derived(changes.screen === "versions");
-  const hasStrip = $derived(
-    isVersions || (choice.reading ?? choice.trouble ?? undoing.refusal) !== undefined,
-  );
+  const strips = $derived(level + Number(changes.hasStrip));
 </script>
 
 <svelte:window onresize={() => (review.width = innerWidth)} />
 
-<div class={["screen", { strip: hasStrip, versions: isVersions }]}>
+<div class={["screen", { covered: strips > 0, versions: isVersions }]} style:--strips={strips}>
   <div class="axis">
     {#if isVersions}
       <span class="heading">Compare with</span>
@@ -41,7 +45,7 @@
     <ChangeRows {changes} />
     {#if changes.screen !== "changes"}<Paper {changes} />{/if}
   {/if}
-  {#if hasStrip}<Strip {changes} />{/if}
+  {#if changes.hasStrip}<Strip {changes} {level} />{/if}
 </div>
 
 <style>
@@ -54,8 +58,8 @@
     height: 100%;
     padding: 0 var(--edge) 0 var(--inset);
   }
-  .strip {
-    --bottom: var(--strip);
+  .covered {
+    --bottom: calc(var(--strips) * var(--strip));
   }
   .versions {
     --axis: var(--ruler);

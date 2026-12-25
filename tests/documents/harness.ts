@@ -25,8 +25,21 @@ function calls(document: documents.Document) {
     redo: () => outcomeNow(document.redo),
     flush: () => outcome(document.flush),
     takeOver: () => outcome(document.takeOver),
+    look: () => Effect.runSync(document.look),
+    read: () => Effect.runPromise(document.read),
+    resolve: (changes: readonly documents.Change[], conflict?: Conflict) =>
+      outcome(document.resolve(changes, conflict)),
+    saveCopy: async () => {
+      const result = await Effect.runPromise(Effect.result(document.saveCopy));
+      return Result.isSuccess(result) ? result.success : nameOf(result);
+    },
+    /** With a conflict, the text of this document replaces that version. */
     save: async (choice?: Conflict | "elsewhere") => {
-      const result = await Effect.runPromise(Effect.result(document.save(choice)));
+      const isElsewhere = choice === "elsewhere";
+      if (choice && !isElsewhere)
+        await Effect.runPromise(Effect.ignore(document.resolve([], choice)));
+      const saving = document.save(isElsewhere ? choice : undefined);
+      const result = await Effect.runPromise(Effect.result(saving));
       const failure = Result.isFailure(result) ? result.failure : undefined;
       return {
         outcome: Result.isSuccess(result) ? result.success : nameOf(result),
@@ -36,6 +49,7 @@ function calls(document: documents.Document) {
     },
   };
 }
+
 export type Conflict = documents.Conflict;
 export type Session = Awaited<ReturnType<typeof open>>;
 

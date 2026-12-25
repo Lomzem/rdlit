@@ -24,12 +24,15 @@ jobs:
           - test:app:1
           - test:app:2
           - test:app:3
+          - test:app:4
+          - test:app:firefox
           - test:format
           - test:documents
           - test:tabs
           - replay:journal:1
           - replay:journal:2
-          - replay:disk
+          - replay:disk:1
+          - replay:disk:2
           - replay:flush
           - verify:journal
           - verify:close
@@ -37,6 +40,8 @@ jobs:
           - verify:disk
           - verify:save
           - verify:owner
+          - verify:choice
+          - verify:crash
           - verify:flush
           - verify:known
           - verify:moves

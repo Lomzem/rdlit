@@ -83,6 +83,13 @@ export class Changes {
     return this.screen !== "closed";
   }
 
+  /** Whether it has something to tell or to ask below its rows. */
+  get hasStrip() {
+    const { reading, trouble } = this.choice;
+    const isTold = (reading ?? trouble ?? this.undoing.refusal) !== undefined;
+    return this.screen === "versions" || (this.isOpen && isTold);
+  }
+
   get canGoToBreak() {
     return (this.comparison?.breaking ?? 0) > 0;
   }
