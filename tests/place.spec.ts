@@ -92,6 +92,8 @@ for (const width of [390, 1440]) {
       expect(added).toMatch(/\} LOAD;\n {2}reg \{[^@]*\} IRQ @ 0x14;\n\};\n$/u);
       await page.keyboard.press("Control+z");
       await expect.poll(() => linesOf(page)).toBe(TEXT);
+      // Its address would stop the folder from growing.
+      await expect(registerIn(page, "IRQ")).toHaveCount(0);
 
       await registerIn(page, "LEVEL").focus();
       await page.keyboard.press("n");
