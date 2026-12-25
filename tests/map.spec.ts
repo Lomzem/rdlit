@@ -1,5 +1,5 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
-import { chip, editor, fieldIn, open, pickFile, registerIn, start } from "./chip.ts";
+import { expect, type Locator, type Page } from "@playwright/test";
+import { chip, editor, fieldIn, open, pickFile, registerIn, start, test } from "./chip.ts";
 
 const status = "[role=status]";
 

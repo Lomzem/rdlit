@@ -16,6 +16,7 @@ export {
   type EnumMember,
   type Field,
   sharedText,
+  timesText,
   type Shared,
   type Sheet,
   type Span,

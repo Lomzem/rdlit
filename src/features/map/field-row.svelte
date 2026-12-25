@@ -4,7 +4,7 @@
   import CommandMenu from "#lib/ui/command-menu.svelte";
   import AccessSelect from "./access-select.svelte";
   import type { MapState } from "./map.svelte.ts";
-  import { hex } from "./numbers.ts";
+  import { hexOf } from "#lib/hex.ts";
   import { balancedName } from "./strip.ts";
 
   interface Props {
@@ -23,7 +23,7 @@
 
   const { editing } = $derived(map.host);
   const isWrong = $derived(editing.isWrong({ field: index, key: "bits" }));
-  const reset = $derived(field.reset === undefined ? "" : hex(field.reset));
+  const reset = $derived(field.reset === undefined ? "" : hexOf(field.reset));
   /** A reset from a signal or another field has no number to edit. */
   const source = $derived(field.resetSource || "—");
   const decoded = $derived(editing.word === undefined ? undefined : bitsIn(editing.word, field));
@@ -33,9 +33,9 @@
   const commands = $derived(
     members.map(({ name, value }) => ({
       value: name,
-      label: `${hex(value)}　${name}`,
+      label: `${hexOf(value)}　${name}`,
       onselect: () => {
-        editing.set({ field: index, key }, hex(value));
+        editing.set({ field: index, key }, hexOf(value));
         return map.focusBox({ field: index, key });
       },
     })),
@@ -108,12 +108,11 @@
   <ValueBox
     {editing}
     box={{ field: index, key }}
-    value={decoded === undefined ? reset : hex(decoded)}
+    value={decoded === undefined ? reset : hexOf(decoded)}
     label="{field.name} {key}"
     placeholder={source}
     tabindex={-1}
     {disabled}
-    hasNote
   />
 </span>
 

@@ -59,7 +59,7 @@
     "verify:compile": "bun scripts/verify-formal.ts Compile",
     "verify:settles": "bun scripts/verify-formal.ts CompileProgress",
     "verify:edits": "bun scripts/verify-formal.ts Edits",
-    "verify:commits": "bun scripts/verify-formal.ts EditsProgress EditsReload",
+    "verify:commits": "bun scripts/verify-formal.ts EditsProgress EditsReload EditsFields",
     "replay:compile": "bun test tests/compile",
     "browser": "playwright install chromium firefox --no-shell",
     "deploy:check": "wrangler deploy --dry-run && bun scripts/check-workers.ts build"
@@ -68,7 +68,7 @@
     "@codemirror/commands": "6.11.2",
     "@codemirror/state": "6.7.6",
     "@codemirror/view": "6.44.5",
-    "@lomzem/rdl": "file:vendor/lomzem-rdl-0.1.0-a0942bf.tgz",
+    "@lomzem/rdl": "file:vendor/lomzem-rdl-0.1.0.tgz",
     "@ui-sdk/core": "0.1.0-beta.26",
     "@ui-sdk/svelte": "0.1.0-beta.26",
     "effect": "4.2.2",

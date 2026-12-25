@@ -3,6 +3,7 @@
   import { FindBox, RegisterMap } from "#features/map";
   import FileMenu from "./file-menu.svelte";
   import { keysOf } from "./keys.ts";
+  import LeaveGuard from "./leave-guard.svelte";
   import Notice from "./notice.svelte";
   import type { Session } from "./session.svelte.ts";
   import SourcePane from "./source-pane.svelte";
@@ -28,6 +29,7 @@
 </script>
 
 <svelte:window onkeydown={keydown} onfocus={() => changes.refresh()} />
+{#if session.hasUnsaved}<LeaveGuard />{/if}
 <svelte:document onvisibilitychange={() => session.takeFree()} />
 
 <header>

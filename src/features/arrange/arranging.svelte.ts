@@ -13,7 +13,6 @@ import {
   folderPath,
   freeAddress,
   freeBit,
-  membersOf,
   parseRegister,
   planDeletion,
   planMove,
@@ -97,13 +96,12 @@ export class Arranging {
   readonly prompt = $derived(this.#prompt);
   /** A command is on its way to the text, so a second Enter does nothing. */
   readonly isBusy = $derived(this.#drop !== undefined);
-  /** Whether the strip waits for an answer. */
-  readonly isAsking = $derived.by(
-    () =>
-      this.chosen.length > 0 ||
-      this.push !== undefined ||
-      (this.#prompt !== undefined && this.#prompt.kind !== "said"),
+  /** Whether the strip has a question. It takes the keys of the map until it goes. */
+  readonly hasQuestion = $derived.by(
+    () => this.push !== undefined || (this.#prompt !== undefined && this.#prompt.kind !== "said"),
   );
+  /** Whether the strip waits for an answer, or for a command to the chosen registers. */
+  readonly isAsking = $derived.by(() => this.chosen.length > 0 || this.hasQuestion);
   readonly chosen = $derived.by(() => this.#host.chosen());
 
   /** The chosen register with the lowest address, which the others follow. */
@@ -127,7 +125,7 @@ export class Arranging {
     const sheet = this.#host.sheet();
     if (!sheet || this.#prompt?.kind !== "add") return undefined;
     const { after, name, address } = this.#prompt;
-    return parseRegister(sheet, after, { name, address });
+    return parseRegister(sheet, after, { name, address, shift: this.#shiftOf(after) });
   });
 
   /** The registers that leave their place for a move, with the text of the button. */
@@ -324,8 +322,8 @@ export class Arranging {
     const sheet = this.#host.sheet();
     if (!sheet || !this.#host.editing.commit()) return;
     this.#host.choose([]);
-    const place = after < 0 ? (membersOf(sheet, -1).at(-1) ?? -1) : after;
-    const names = new Set(membersOf(sheet, sheet.parent(place)).map((node) => sheet.name(node)));
+    const place = after < 0 ? (sheet.membersOf(-1).at(-1) ?? -1) : after;
+    const names = new Set(sheet.membersOf(sheet.parent(place)).map((node) => sheet.name(node)));
     let number = sheet.registers;
     while (names.has(`REG_${number}`)) number += 1;
     const address = freeAddress(sheet, place) + this.#shiftOf(place);

@@ -1,12 +1,13 @@
 import { tick } from "svelte";
-import { addressParts, type Declaration, type Sheet } from "#features/compile";
+import { addressParts, timesText, type Declaration, type Sheet } from "#features/compile";
 import type { Arranging } from "#features/arrange";
 import { propertyOf, type Box, type Editing } from "#features/edit";
 import { find, queryOf, type Hits } from "./find.ts";
 import { focusControl } from "./cells.ts";
 import { formHeight, frameOf, PANEL_ROWS, phoneDeclaration } from "./frame.ts";
 import { loadFonts, measureIn, wrapLines, type Family } from "#lib/ui/measure.ts";
-import { hex, resetValue } from "./numbers.ts";
+import { hexOf } from "#lib/hex.ts";
+import { resetValue, valueText } from "./numbers.ts";
 import { elementsOf, RowList, Rows } from "./rows.ts";
 import { balancedName, wordsOf } from "./strip.ts";
 
@@ -121,6 +122,20 @@ export class MapState {
     if (!this.#focusedValue || this.openNode < 0) return undefined;
     const { field, property } = this.#focusedValue;
     return this.host.sheet?.sharedBy({ node: this.openNode, field }, property);
+  });
+
+  /** The values of the other uses that the same change replaces. */
+  readonly otherValues = $derived.by(() => {
+    const { sheet } = this.host;
+    if (!this.#focusedValue || !sheet || this.openNode < 0) return [];
+    const { field, property } = this.#focusedValue;
+    return sheet.otherValues({ node: this.openNode, field }, property).map(({ use, count }) => {
+      const name = sheet.path(use.node);
+      return {
+        value: valueText(sheet.field(use.node, use.field), property),
+        name: count > 1 ? timesText(name, count) : name,
+      };
+    });
   });
 
   readonly measureName = $derived.by(() => this.#measure("label", this.frame.nameSize));
@@ -311,9 +326,8 @@ export class MapState {
     else void this.focusRegister(node);
   }
 
-  async editFolder() {
-    this.editsFolder = true;
-    await this.focusBox({ field: -1, key: "folder" });
+  editFolder() {
+    return this.focusBox({ field: -1, key: "folder" });
   }
 
   async toggleDecode() {
@@ -386,7 +400,7 @@ export class MapState {
     const showsStride = sheet.count(node) > 1 && (first === 0 || first < last);
     return [
       ...(address === undefined ? [] : [addressParts(address).join("")]),
-      ...(showsStride && shift !== 0n ? [`+= ${hex(sheet.stride(node) + shift)}`] : []),
+      ...(showsStride && shift !== 0n ? [`+= ${hexOf(sheet.stride(node) + shift)}`] : []),
     ];
   }
 
@@ -489,6 +503,7 @@ export class MapState {
 
   /** Puts the focus into a value of the open register. */
   async focusBox({ field, key }: Box) {
+    if (key === "folder") this.editsFolder = true;
     await tick();
     const form = document.querySelector(`[data-node="${this.openNode}"]`);
     const place = field < 0 ? "" : `[data-field-row="${field}"] `;

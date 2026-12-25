@@ -11,14 +11,7 @@
 </script>
 
 <script lang="ts">
-  import {
-    Menu,
-    MenuContent,
-    MenuItem,
-    MenuSeparator,
-    MenuTrigger,
-    type MenuTriggerState,
-  } from "@ui-sdk/svelte/menu";
+  import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui-sdk/svelte/menu";
   import type { ComponentProps, Snippet } from "svelte";
 
   type TriggerProps = Parameters<NonNullable<ComponentProps<typeof MenuTrigger>["render"]>>[0];

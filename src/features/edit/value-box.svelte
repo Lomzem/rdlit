@@ -13,8 +13,6 @@
     placeholder?: string;
     /** What shows without the focus if the value has no room. */
     short?: string;
-    /** Whether another notation of the value stands inside. */
-    hasNote?: boolean;
   }
 
   let {
@@ -27,29 +25,19 @@
     disabled,
     placeholder,
     short = value,
-    hasNote = false,
   }: Props = $props();
-
-  let width = $state(0);
 
   const text = $derived(editing.textIn(box));
   const isWrong = $derived(editing.isWrong(box));
-  const note = $derived(hasNote && text !== undefined && !isWrong ? editing.note : undefined);
+  const { notation } = $derived(editing);
   /** A command for the draft can stand outside of its box. */
   function leave({ relatedTarget }: FocusEvent) {
     const isKept = relatedTarget instanceof Element && relatedTarget.closest("[data-keeps-draft]");
-    if (!isKept) editing.leave();
+    if (!isKept) editing.leave(box);
   }
-
-  /** The note is smaller than the text, and 14 px are for the margins. */
-  const hasRoom = $derived((text ?? "").length * 8 + (note ?? "").length * 7 + 14 < width);
 </script>
 
-<span
-  class={["box", { short: short !== value, draft: text !== undefined }]}
-  data-short={short}
-  bind:clientWidth={width}
->
+<span class={["box", { short: short !== value, draft: text !== undefined }]} data-short={short}>
   <input
     {id}
     {tabindex}
@@ -63,10 +51,14 @@
     data-key={box.key}
     title={short === value ? undefined : value}
     value={text ?? value}
-    oninput={(event) => editing.type(box, event.currentTarget.value)}
+    oninput={({ currentTarget }) =>
+      editing.type(box, currentTarget.value, currentTarget.clientWidth)
+    }
     onblur={leave}
   />
-  {#if note !== undefined && hasRoom}<span class="note" aria-hidden="true">{note}</span>{/if}
+  {#if text !== undefined && notation?.isInside}
+    <span class="note" aria-hidden="true">{notation.text}</span>
+  {/if}
 </span>
 
 <style>

@@ -25,7 +25,7 @@ import { Changes } from "#features/changes";
 import { Editing } from "#features/edit";
 import { MapState, type MapHost, type Place } from "#features/map";
 import type { Caret, Editor } from "#features/source";
-import { Cursor } from "#features/selection";
+import { Cursor, Places } from "#features/selection";
 import { remember } from "./tab.ts";
 
 /** An error can last for a moment while the user types, so it shows only after a pause. */
@@ -100,6 +100,9 @@ export class Session implements MapHost {
     this.view = $state.raw(document.view());
     remember(this.view.id);
     this.#cursor = new Cursor(this.document, () => this.#compiler);
+    // The compiler tells at once which edits an edit of the text ends, so the boxes follow it first.
+    this.document.subscribe(({ changes }) => this.editing.move(changes));
+    const places = new Places(() => this.#compiler);
     this.#compiler = Effect.runSync(
       startCompiler(this.document, (compiled) => this.#receive(compiled)).pipe(
         Scope.provide(this.#scope),
@@ -112,6 +115,8 @@ export class Session implements MapHost {
       addressOf: (node) => this.map.addressOf(node),
       canEdit: () => this.canEdit,
       declared: (declaration) => this.#compiler.declared(declaration),
+      placeOf: (declaration) => places.of(declaration),
+      find: (place) => places.find(place),
       change: (edits, settle) => this.#compiler.change(edits, settle),
       changed: Effect.suspend(() => this.#compiler.changed),
       preview: (edits, show) => this.#showPreview(edits, show),
@@ -166,7 +171,6 @@ export class Session implements MapHost {
   /** Ends when storage has the last edits, or refused them. */
   readonly close = Effect.suspend(() => {
     clearTimeout(this.#pause);
-    removeEventListener("beforeunload", this.#askBeforeClosing);
     return Scope.close(this.#scope, Exit.void);
   });
 
@@ -179,13 +183,8 @@ export class Session implements MapHost {
     Effect.runFork(Effect.ignore(this.#takeOver));
   }
 
-  /** The text, which storage keeps, does not have the edits that wait. */
-  readonly #askBeforeClosing = (event: BeforeUnloadEvent) => event.preventDefault();
-
   #receive(compiled: Compiled) {
     const isNew = compiled.sheet !== this.#compiled.sheet;
-    if (compiled.hasPending) addEventListener("beforeunload", this.#askBeforeClosing);
-    else removeEventListener("beforeunload", this.#askBeforeClosing);
     this.#compiled = compiled;
     if (isNew) this.#renew();
     this.changes.choice.update();
@@ -205,10 +204,8 @@ export class Session implements MapHost {
 
   /** The new map can give other numbers to what the user selected and to what a box has. */
   #renew() {
-    const before = this.selected;
     this.#cursor.renew();
-    const after = this.#cursor.selected;
-    if (before) this.editing.follow(before, after);
+    this.editing.renew();
     this.#chosen = this.#cursor.chosen;
   }
 
@@ -233,7 +230,6 @@ export class Session implements MapHost {
     const { selected } = this.#cursor;
     const isSame =
       selected?.node === this.selected?.node && selected?.field === this.selected?.field;
-    if (this.selected && !selected) this.editing.follow(this.selected, undefined);
     if (!isSame) this.selected = selected;
   }
 
@@ -247,6 +243,8 @@ export class Session implements MapHost {
   readonly progress = $derived(this.#compiled.progress);
   /** Whether the text does not have all edits of the map yet. */
   readonly hasPending = $derived(this.#compiled.hasPending);
+  /** Whether the user gave a value that is not in the text, which is all that storage keeps. */
+  readonly hasUnsaved = $derived.by(() => this.hasPending || this.editing.hasTyped);
   readonly canUndo = $derived.by(() => this.hasPending || this.view.canUndo);
   readonly sheet = $derived(this.#compiled.sheet);
   readonly source = $derived.by(() => {

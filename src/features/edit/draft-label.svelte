@@ -15,8 +15,8 @@
     </div>
   {/if}
 </div>
-{#if editing.error === undefined && key === "address" && editing.note !== undefined}
-  <div class="label address">{editing.note}</div>
+{#if editing.addressNote !== undefined}
+  <div class="label address">{editing.addressNote}</div>
 {/if}
 
 <style>
@@ -61,15 +61,17 @@
     background: var(--track);
     line-height: 15px;
   }
-  @position-try --to-the-left {
-    right: anchor(right);
-    left: auto;
+  /* A label that would cover the overview goes to the left of it. */
+  @position-try --beside-overview {
+    left: 8px;
+    justify-self: end;
   }
   @media (width < 720px) {
     .number {
-      right: auto;
+      right: 22px;
       left: anchor(left);
-      position-try-fallbacks: --to-the-left, flip-block;
+      justify-self: start;
+      position-try-fallbacks: --beside-overview, flip-block;
     }
   }
 </style>

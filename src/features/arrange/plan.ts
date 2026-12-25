@@ -1,5 +1,6 @@
 import type { Sheet } from "#features/compile";
-import { addressText, hexOf, parseName, parseNumber, type Parsed } from "#features/edit";
+import { addressText, parseName, parseNumber } from "#features/edit";
+import { hexOf } from "#lib/hex.ts";
 
 /** New places for registers. The numbers are offsets in their containers. */
 export interface Plan {
@@ -30,14 +31,6 @@ function overlaps(one: Range, other: Range) {
   return one.from < other.to && other.from < one.to;
 }
 
-/** The nodes directly in a container, or at the top for -1. */
-export function membersOf(sheet: Sheet, parent: number) {
-  const members: number[] = [];
-  const end = parent < 0 ? sheet.size : sheet.end(parent);
-  for (let node = parent + 1; node < end; node = sheet.end(node)) members.push(node);
-  return members;
-}
-
 export interface Deletion {
   /** What goes away: registers, or a container without any register left. */
   readonly nodes: readonly number[];
@@ -57,7 +50,7 @@ export function planDeletion(
   let nodes = new Set(registers);
   const open = [...new Set(registers.map((node) => sheet.parent(node)))];
   for (let parent = open.pop(); parent !== undefined; parent = open.pop()) {
-    const members = membersOf(sheet, parent);
+    const members = sheet.membersOf(parent);
     if (members.some((node) => !nodes.has(node))) continue;
     if (parent < 0) return { last: undefined };
     if (sheet.kind(parent) === "mem") continue;
@@ -129,7 +122,8 @@ export function planMove(sheet: Sheet, nodes: readonly number[], distance: bigin
     const taken = new Taken(
       own.map((node) => rangeAt(sheet, node, sheet.address(node) + distance)),
     );
-    const others = membersOf(sheet, parent)
+    const others = sheet
+      .membersOf(parent)
       .filter((node) => !moved.has(node))
       .toSorted((one, other) => (sheet.address(one) < sheet.address(other) ? -1 : 1));
     for (const node of others) {
@@ -161,7 +155,7 @@ export function planMove(sheet: Sheet, nodes: readonly number[], distance: bigin
 export function freeAddress(sheet: Sheet, after: number) {
   if (after < 0) return 0n;
   const taken = new Taken(
-    membersOf(sheet, sheet.parent(after)).map((node) => rangeAt(sheet, node, sheet.address(node))),
+    sheet.membersOf(sheet.parent(after)).map((node) => rangeAt(sheet, node, sheet.address(node))),
   );
   let address = rangeAt(sheet, after, sheet.address(after)).to;
   address += (4n - (address % 4n)) % 4n;
@@ -174,39 +168,45 @@ export interface NewRegister {
   readonly address: bigint;
 }
 
-/** Reads a new register for the container of `after`, or finds the box with a wrong value. */
+/**
+ * Reads a new register for the container of `after`, or finds the box with a wrong value. In an open
+ * element of an array, the user sees all addresses with `shift`.
+ */
 export function parseRegister(
   sheet: Sheet,
   after: number,
-  typed: { readonly name: string; readonly address: string },
+  typed: { readonly name: string; readonly address: string; readonly shift: bigint },
 ): NewRegister | { readonly wrong: "name" | "address"; readonly error: string } {
   const parent = after < 0 ? -1 : sheet.parent(after);
-  const members = membersOf(sheet, parent);
+  const members = sheet.membersOf(parent);
   const name = parseName(typed.name);
   if ("error" in name) return { wrong: "name", error: name.error };
   if (members.some((node) => sheet.name(node) === name.value)) {
     return { wrong: "name", error: "Name in use" };
   }
-  const address = placeFor(sheet, parent, members, parseNumber(typed.address, "hex"));
+  const address = parseNumber(typed.address, "hex");
   if ("error" in address) return { wrong: "address", error: address.error };
+  const error = placeError(sheet, { parent, members, shift: typed.shift }, address.value);
+  if (error !== undefined) return { wrong: "address", error };
   return { name: name.value, address: address.value };
 }
 
-function placeFor(
-  sheet: Sheet,
-  parent: number,
-  members: readonly number[],
-  address: Parsed<bigint>,
-): Parsed<bigint> {
-  if ("error" in address) return address;
-  const from = address.value;
-  if (from % 4n !== 0n) return { error: "Align to 4 bytes" };
-  if (from < sheet.address(parent)) return { error: `Min ${addressText(sheet.address(parent))}` };
-  if (from + 4n > 1n << 64n) return { error: "Max 64 bits" };
+interface Container {
+  readonly parent: number;
+  readonly members: readonly number[];
+  readonly shift: bigint;
+}
+
+function placeError(sheet: Sheet, { parent, members, shift }: Container, address: bigint) {
+  const from = address - shift;
+  const least = sheet.address(parent);
+  if (address % 4n !== 0n) return "Align to 4 bytes";
+  if (from < least) return `Min ${addressText(least + shift)}`;
+  if (address + 4n > 1n << 64n) return "Max 64 bits";
   const owner = members.find((node) =>
     overlaps(rangeAt(sheet, node, sheet.address(node)), { from, to: from + 4n }),
   );
-  return owner === undefined ? address : { error: `In use by ${sheet.name(owner)}` };
+  return owner === undefined ? undefined : `In use by ${sheet.name(owner)}`;
 }
 
 /** The lowest bit that no field has, or `undefined`. */

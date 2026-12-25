@@ -11,6 +11,7 @@ import {
   type Project,
   type SyntaxNode,
 } from "@lomzem/rdl";
+import { hexOf } from "#lib/hex.ts";
 import { softwareOf } from "./access.ts";
 import type { Bits, Span } from "./sheet.ts";
 
@@ -79,7 +80,7 @@ type Translated = readonly EditCommand[] | string;
 
 const STALE = "Source changed";
 const NOT_WRITTEN = "Not in source";
-const FOLDER = "doc_group";
+export const FOLDER = "doc_group";
 
 function isAt(node: SyntaxNode, { from, to }: Span) {
   return node.range.start === from && node.range.end === to;
@@ -127,20 +128,24 @@ function findIn(nodes: readonly SyntaxNode[], { own, type, name }: Declared): Fo
   return instance?.kind === "instance" && isAt(instance, own) ? { instance, component } : undefined;
 }
 
-function hexOf(value: bigint) {
-  return `0x${value.toString(16).toUpperCase()}`;
-}
-
-/** A number in the notation of the one that it replaces. */
+/** A number in the notation of the one that it replaces, with the same groups of digits. */
 function numberLike(before: string, value: bigint) {
-  if (/^\d+$/u.test(before)) return value.toString();
+  const size = before.split("_").at(-1)?.length ?? 0;
+  const grouped = (digits: string) =>
+    before.includes("_")
+      ? digits.replaceAll(/\w(?=\w)/gu, (digit, at: number) =>
+          (digits.length - at - 1) % size === 0 ? `${digit}_` : digit,
+        )
+      : digits;
+  if (/^[\d_]+$/u.test(before)) return grouped(value.toString());
   const [, prefix = "", digits = ""] = /^(0x|\d+'h)([\da-f_]+)$/iu.exec(before) ?? [];
   const width = /^\d+/u.exec(prefix)?.[0];
   const isTooWide = width !== undefined && prefix !== "0x" && value >> BigInt(width) > 0n;
   if (!prefix || isTooWide) return hexOf(value);
   const written = value.toString(16);
   const cased = /[a-f]/u.test(digits) ? written : written.toUpperCase();
-  return prefix + (digits.startsWith("0") ? cased.padStart(digits.length, "0") : cased);
+  const least = digits.startsWith("0") ? digits.replaceAll("_", "").length : 0;
+  return prefix + grouped(cased.padStart(least, "0"));
 }
 
 function expressionOf(value: PropertyValue, before = "") {
@@ -205,7 +210,8 @@ function resetCommands(target: Target, value: bigint | undefined): Translated {
   if (!reset || overrideOf(target, "reset")) {
     return propertyCommands(target, "reset", value);
   }
-  if (value === undefined) return NOT_WRITTEN;
+  // The library has no command for that.
+  if (value === undefined) return "Cannot be removed";
   const expression = numberLike(reset.text, value);
   return [{ kind: "replaceExpression", target: target.instance, expression }];
 }
@@ -262,21 +268,26 @@ function folderOf(register: Instance | undefined) {
   return folder.value.elements.flatMap((part) => (part.kind === "string" ? [part.value] : []));
 }
 
-/** One use of a named type gets its folder at that use, so the other uses keep theirs. */
-function folderCommands({ component, shown }: Target, path: readonly string[]): Translated {
+/**
+ * One use of a named type gets its folder at that use, so the other uses keep theirs. An assignment
+ * from outside wins over all others.
+ */
+function folderCommands(target: Target, path: readonly string[]): Translated {
+  const { component, shown } = target;
   const isInline = component?.anonymous === true && component.instances.length === 1;
-  if (isInline) {
-    if (path.length > 0) {
-      return [
-        { kind: "setProperty", target: component, property: FOLDER, expression: literal(path) },
-      ];
-    }
-    return ownOf(component, FOLDER) ? [property(component, FOLDER, undefined)] : [];
+  const override = overrideOf(target, FOLDER);
+  if (path.length === 0) {
+    const own = isInline && ownOf(component, FOLDER);
+    return [
+      ...(override ? [{ kind: "delete", target: override } as const] : []),
+      ...(own ? [property(component, FOLDER, undefined)] : []),
+    ];
   }
+  const expression = literal(path);
+  if (override) return [{ kind: "replaceExpression", target: override, expression }];
+  if (isInline) return [{ kind: "setProperty", target: component, property: FOLDER, expression }];
   if (!shown) return STALE;
-  return path.length > 0
-    ? [{ kind: "setInstanceProperty", target: shown, property: FOLDER, expression: literal(path) }]
-    : [{ kind: "removeInstanceProperty", target: shown, property: FOLDER }];
+  return [{ kind: "setInstanceProperty", target: shown, property: FOLDER, expression }];
 }
 
 /** The instances that some parts of the text make, by the start of the part. */

@@ -11,7 +11,7 @@
 
   let { map, reading }: { map: MapState; reading: boolean } = $props();
 
-  let pointed = $state.raw<{ text: string; left: number; top: number }>();
+  let pointed = $state.raw<{ rows: object; text: string; left: number; top: number }>();
 
   const sheet = $derived(map.host.sheet);
   const rows = $derived(map.rows);
@@ -84,7 +84,7 @@
     const block =
       event.target instanceof Element ? event.target.closest("[data-field][data-short]") : null;
     const row = block?.closest("[data-node]");
-    if (!sheet || !block || !row || event.pointerType === "touch") {
+    if (!sheet || !rows || !block || !row || event.pointerType === "touch") {
       pointed = undefined;
       return;
     }
@@ -92,6 +92,7 @@
     const { name, bits, software } = sheet.field(node, Number(block.getAttribute("data-field")));
     const { left, width, top } = block.getBoundingClientRect();
     pointed = {
+      rows,
       text: `${name} [${bits}] ${software}`,
       left: left + width / 2,
       top,
@@ -197,7 +198,7 @@
       {/if}
     </div>
   {/if}
-  {#if pointed}
+  {#if pointed && pointed.rows === rows}
     <div class="pointed" style:--left="{pointed.left}px" style:--top="{pointed.top}px">
       {pointed.text}
     </div>

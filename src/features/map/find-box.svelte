@@ -147,7 +147,7 @@
     input {
       font-size: 16px;
     }
-    .find:not(:focus-within, .filled) kbd {
+    .find:not(:focus-within, .filled, .moving) kbd {
       display: block;
     }
   }

@@ -1,5 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
-import { box, editor, fieldIn, open, registerIn, start, strip, textOf } from "./chip.ts";
+import { expect, type Page } from "@playwright/test";
+import { box, editor, fieldIn, open, registerIn, start, strip, test, textOf } from "./chip.ts";
 
 const TEXT = `property doc_group { type = string[]; component = reg; };
 reg queue_t {
@@ -107,6 +107,23 @@ test("a value of a shared type shows its uses before it changes them", async ({ 
   );
 });
 
+test("a value from a parameter shows the other values that go before it changes", async ({
+  page,
+}) => {
+  const uses = ["A", "B", "C"].map((name, index) => `  p_reg #(.RST(${index + 5})) ${name};\n`);
+  await open(
+    page,
+    `reg p_reg #(longint RST = 1) { field { sw = rw; hw = r; } F[8] = RST; };\naddrmap top {\n${uses.join("")}};\n`,
+  );
+  await registerIn(page, "A").click();
+  await expect(strip(page)).not.toContainText("p_reg");
+  await box(page, "F reset").focus();
+  await expect(strip(page)).toContainText("p_reg × 3");
+  await expect(strip(page).locator(".item")).toHaveText([/0x6\s*B/u, /0x7\s*C/u]);
+  await box(page, "F bits").focus();
+  await expect(strip(page).locator(".item")).toHaveCount(0);
+});
+
 test("a field comes by key, takes the lowest free bit, and goes from its properties", async ({
   page,
 }) => {
@@ -182,6 +199,24 @@ test("several registers move to a folder, and go away, each with one step of und
   await page.keyboard.press("Control+z");
   await expect(registerIn(page, "DIV")).toBeVisible();
   expect(await textOf(page)).toBe(TEXT);
+});
+
+test("an open list of accesses takes the arrow keys, and a closed one gives them to the rows", async ({
+  page,
+}) => {
+  await open(page, TEXT);
+  await registerIn(page, "Q0").click();
+  const access = page.getByRole("combobox", { name: "FLAG SW" });
+  await access.focus();
+  await page.keyboard.press("Alt+ArrowDown");
+  await expect(access.locator("option", { hasText: /^rw$/u })).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(access.locator("option", { hasText: /^r$/u })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(access).toBeFocused();
+  await expect(access).toHaveValue("rw");
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("combobox", { name: "LEVEL SW" })).toBeFocused();
 });
 
 test("a register that moves to a used address pushes only after a second key", async ({ page }) => {
@@ -266,6 +301,15 @@ test("bits and values keep the numbers of an msb0 register", async ({ page }) =>
   await expect(box(page, "LOW value")).toHaveValue("0xCD");
 });
 
+test("the strip has the name that the user types", async ({ page }) => {
+  await open(page, TEXT);
+  const long = "A_NAME_THAT_IS_MUCH_TOO_LONG_FOR_THE_ROW_OF_ITS_REGISTER";
+  await registerIn(page, "DIV").click();
+  await box(page, "Register name").fill(long);
+  await expect(strip(page)).toContainText(long);
+  await expect(strip(page)).not.toContainText("DIV");
+});
+
 test("an unusual field has a line in the source and a fact in the strip, but no sign", async ({
   page,
 }) => {
@@ -299,6 +343,18 @@ test("a chosen theme and font outlast a reload", async ({ page }) => {
   await expect(page.locator("html")).not.toHaveAttribute("data-theme");
 });
 
+test("a page without storage for the theme opens a file", async ({ page }) => {
+  const problems: string[] = [];
+  page.on("pageerror", (error) => problems.push(error.message));
+  await page.addInitScript(() => {
+    Object.defineProperty(globalThis, "localStorage", {
+      get: (): unknown => new DOMException("", "Nope").code.toFixed(-1),
+    });
+  });
+  await open(page, TEXT);
+  expect(problems).toEqual([]);
+});
+
 test("the focus stays with a field that its new bits move to another row", async ({ page }) => {
   await open(page, TEXT);
   await registerIn(page, "Q0").click();
@@ -320,6 +376,38 @@ test("a folder gets another path in the heading, and the register goes there", a
   await expect(page.locator("h2").last()).toHaveText(/^Clock \/ PLL/u);
   await expect(box(page, "Register name")).toBeFocused();
   expect(await textOf(page)).toBe(TEXT.replace('{"Clock"}', '{"Clock", "PLL"}'));
+});
+
+test("a folder that the text cannot have comes back into its box with the reason", async ({
+  page,
+}) => {
+  await open(page, TEXT.replace("addrmap top {", `addrmap top {\n  default doc_group = '{"All"};`));
+  await registerIn(page, "DIV").click();
+  await page.getByRole("button", { name: "Move / Delete" }).click();
+  await page.getByRole("menuitem", { name: "Edit folder" }).click();
+  await box(page, "Folder").fill("");
+  await page.keyboard.press("Enter");
+  await expect(box(page, "Folder")).toBeFocused();
+  await expect(box(page, "Folder")).toHaveAttribute("aria-invalid", "true");
+  await expect(page.getByRole("alert").filter({ hasText: "Set elsewhere" })).toBeVisible();
+});
+
+test("a refused value comes back into its box while the next one has the focus", async ({
+  page,
+}) => {
+  const field = "field { sw = rw; hw = r; }";
+  const text = `reg f_t { ${field} low; ${field} high; };
+addrmap other { f_t R; R.high->reset = 0; };
+addrmap top { f_t R; };
+`;
+  await open(page, text);
+  await registerIn(page, "R").click();
+  await fieldIn(page, "high").fill("top_bit");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("alert").filter({ hasText: "Used elsewhere" })).toBeVisible();
+  const refused = page.locator("[data-key=field]").first();
+  await expect(refused).toBeFocused();
+  await expect(refused).toHaveValue("top_bit");
 });
 
 test("the menu of an enum writes the reset, and the decoded value with Decode", async ({
@@ -420,6 +508,36 @@ test("on a phone, the strip leads to the actions that are below the view", async
   await expect(cue).toHaveCount(0);
   await page.getByRole("button", { name: "Decode" }).click();
   await expect(box(page, "Hex value")).toBeFocused();
+});
+
+test("on a phone, a label of a value leaves the overview free, and its other notation is below", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const more = Array.from(
+    { length: 30 },
+    (_, index) => `  queue_t R${index} @ 0x${(0x100 + index * 4).toString(16)};\n`,
+  );
+  await open(page, TEXT.replace(/\};\n$/u, `${more.join("")}};\n`));
+  await registerIn(page, "Q0").click();
+  const rail = await page.locator(".rail").boundingBox();
+  for (const [typed, wrong] of [
+    ["256", "Max 0xFF"],
+    ["zz", "Decimal or 0x hex"],
+  ]) {
+    await box(page, "LEVEL reset").fill(typed ?? "");
+    const label = await page.getByText(wrong ?? "").boundingBox();
+    expect((label?.x ?? 0) + (label?.width ?? 0)).toBeLessThan(rail?.x ?? 0);
+    expect(label?.x).toBeGreaterThanOrEqual(8);
+  }
+  await box(page, "LEVEL reset").fill("0x00000000F0");
+  await expect(strip(page)).toContainText("240 dec");
+  await page.keyboard.press("Escape");
+  await expect(strip(page)).not.toContainText("dec");
+  await registerIn(page, "Q0").focus();
+  await page.keyboard.press("m");
+  await box(page, "Find").press("Tab");
+  await expect(page.locator(".find kbd")).toBeHidden();
 });
 
 test("a long touch chooses a register", async ({ browser, baseURL }) => {

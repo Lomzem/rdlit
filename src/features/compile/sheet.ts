@@ -45,12 +45,21 @@ export interface Shared {
   readonly uses: readonly Declaration[];
 }
 
+/** Another value that a change replaces, with the first field that has it, and their number. */
+export interface OtherValue {
+  readonly use: Declaration;
+  readonly count: number;
+}
+
 /** `queue_t × 12`, if a change has more than one effect. */
 export function sharedText(shared: Shared | undefined) {
   if (!shared || shared.uses.length < 2) return undefined;
+  return timesText(shared.type, shared.uses.length);
+}
+
+export function timesText(name: string, count: number) {
   // `toLocaleString` needs 20 ms for its first number.
-  const count = `${shared.uses.length}`.replaceAll(/\B(?=(?:\d{3})+$)/gu, ",");
-  return `${shared.type} × ${count}`.trim();
+  return `${name} × ${`${count}`.replaceAll(/\B(?=(?:\d{3})+$)/gu, ",")}`.trim();
 }
 
 /** They belong to an instance. The other values belong to its type. */
@@ -127,6 +136,14 @@ export class Sheet {
 
   end(node: number) {
     return this.#columns.end[node] ?? this.size;
+  }
+
+  /** The nodes directly in a container, or at the top for -1. */
+  membersOf(parent: number) {
+    const members: number[] = [];
+    const end = parent < 0 ? this.size : this.end(parent);
+    for (let node = parent + 1; node < end; node = this.end(node)) members.push(node);
+    return members;
   }
 
   isFlat(node: number) {
@@ -411,13 +428,6 @@ export class Sheet {
     return sameAs(fieldFrom, place).map((use) => this.#fieldAt(use));
   }
 
-  /** Whether the text assigns the property to this field from outside its type. */
-  isOverridden({ node, field }: Declaration, property: string) {
-    const place = (this.#columns.fieldStart[node] ?? 0) + field;
-    const { fieldOwnId } = this.#columns;
-    return field >= 0 && (this.#ownPlace(fieldOwnId, place, property)?.includes("@") ?? false);
-  }
-
   #placesOf(field: number): Places {
     const columns = this.#columns;
     if (field < 0) {
@@ -484,6 +494,35 @@ export class Sheet {
       type: type === 0 ? this.#typeAround(around) : this.#string(type),
       uses: uses().map((use) => (isField ? this.#fieldAt(use) : { node: use, field: -1 })),
     };
+  }
+
+  /** The numbers that are equal for two fields with the same value. */
+  #valueOf(property: string): readonly ArrayLike<number>[] | undefined {
+    const { resetId, resetSourceId, softwareId, hardwareId, msb, lsb } = this.#columns;
+    if (property === "reset") return [resetId, resetSourceId];
+    if (property === "bits") return [msb, lsb];
+    if (property === "sw") return [softwareId];
+    return property === "hw" ? [hardwareId] : undefined;
+  }
+
+  /**
+   * The values that the uses of one text have beside this one, for example from a parameter. A change
+   * gives all of them the same value. Each has its first use, and tells how many there are.
+   */
+  otherValues(from: Declaration, property: string): readonly OtherValue[] {
+    const parts = this.#valueOf(property);
+    if (from.field < 0 || !parts) return [];
+    const place = (this.#columns.fieldStart[from.node] ?? 0) + from.field;
+    const keyOf = (use: number) => parts.map((column) => column[use]).join();
+    const own = keyOf(place);
+    const found = new Map<string, { place: number; count: number }>();
+    for (const use of this.#sharing(from, property).uses()) {
+      const key = keyOf(use);
+      const known = found.get(key);
+      if (known) known.count += 1;
+      else if (key !== own) found.set(key, { place: use, count: 1 });
+    }
+    return [...found.values()].map(({ place: use, count }) => ({ use: this.#fieldAt(use), count }));
   }
 
   /** The fields of a register that a change of this value changes. */

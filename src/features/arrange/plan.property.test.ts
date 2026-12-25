@@ -72,3 +72,31 @@ test("a register in an array without a row takes only its own bytes", async () =
   expect(planMove(sheet, [load], 4n)).toMatchObject({ count: 0 });
   expect(destinationsOf(sheet, [])).toMatchObject([{ path: "Timer", from: 0n, to: 0xebn }]);
 });
+
+function at(folder: string, name: string, address: string) {
+  return `reg { doc_group = '{"${folder}"}; field { sw = rw; } a[8]; } ${name} @ ${address};`;
+}
+
+test("a destination has the range, the first gap and some registers of its folder", async () => {
+  const sheet = await sheetOf(`property doc_group { type = string[]; component = reg; };
+    addrmap top {
+      ${at("Timer", "T1", "0x14")} ${at("Timer", "T0", "0x10")} ${at("Timer", "T2", "0x20")}
+      ${at("Clock", "C0", "0x40")} ${at("Reset", "R0", "0x50")}
+    };`);
+  const [t0 = -1, t1 = -1, t2 = -1, c0 = -1] = ["T0", "T1", "T2", "C0"].map((name) =>
+    nodeNamed(sheet, name),
+  );
+  const [timer, clock] = destinationsOf(sheet, [nodeNamed(sheet, "R0")]);
+  expect(timer).toEqual({
+    path: "Timer",
+    from: 0x10n,
+    to: 0x23n,
+    free: { from: 0x18n, to: 0x1fn },
+    sample: [t0, t1, t2],
+  });
+  expect(clock).toMatchObject({ path: "Clock", free: { from: 0x44n, to: undefined } });
+  const paths = (...chosen: readonly number[]) =>
+    destinationsOf(sheet, chosen).map(({ path }) => path);
+  expect(paths(t0, t1)).toEqual(["Clock", "Reset"]);
+  expect(paths(t0, c0)).toEqual(["Timer", "Clock", "Reset"]);
+});

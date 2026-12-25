@@ -152,6 +152,26 @@ test("a value knows what else changes with it", () => {
   expect(sharedBy("Q1.A", "reset")).toBe("queue_t × 1");
 });
 
+test("uses with values from a parameter tell each value that an edit replaces", () => {
+  const uses = ["A 5", "B 7", "C 7", "D 5"].map((use) => use.split(" "));
+  const text = `reg p_reg #(longint RST = 1) { ${FIELD} F[8] = RST; ${FIELD} G[8] = 0; };
+addrmap top { ${uses.map(([name, value]) => `p_reg #(.RST(${value})) ${name};`).join(" ")} };
+`;
+  const sheet = read(text);
+  const others = (path: string, property: string) =>
+    sheet
+      ?.otherValues(find(sheet, path), property)
+      .map(({ use, count }) => [
+        sheet.path(use.node),
+        sheet.field(use.node, use.field).reset,
+        count,
+      ]);
+  expect(others("A.F", "reset")).toEqual([["B", 7n, 2]]);
+  expect(others("C.F", "reset")).toEqual([["A", 5n, 2]]);
+  expect(others("A.G", "reset")).toEqual([]);
+  expect(others("A.F", "sw")).toEqual([]);
+});
+
 describe("the map refuses", () => {
   const list = `addrmap top { reg { ${FIELD} a[2], b[2]; } A, B; reg { ${FIELD} a; } C @ 0x20; };`;
   const implicit = `addrmap top {\n  reg { ${FIELD} a; ${FIELD} b; } A @ 0x0;\n  reg { ${FIELD} a; } B;\n};\n`;
@@ -227,6 +247,11 @@ describe("a deletion", () => {
     );
   });
 
+  test("takes the first of one statement, with others behind the statement", () => {
+    const text = `addrmap top { reg { ${FIELD} a; } A @ 0x0, B @ 0x4; reg { ${FIELD} a; } C @ 0x8; };`;
+    expect(deleteAll(text, "A")).toBe(text.replace("A @ 0x0, B", "B"));
+  });
+
   test("of a register that another one uses is refused with the user", () => {
     expect(deleteAll(LINES, "P2")).toBe("Used by Q0.A");
   });
@@ -299,6 +324,66 @@ test("a folder of a register with a named type stays at that use", () => {
   const sheet = read(changed);
   const folders = ["Q0", "Q1"].map((path) => sheet?.folder(find(sheet, path).node));
   expect(folders).toEqual(["Clock", "top"]);
+});
+
+/** Without a group of its own, a register is in the folder of what is around it. */
+function folderAfter(changed: string, path: string) {
+  const sheet = read(changed);
+  return sheet ? sheet.folder(find(sheet, path).node) : changed;
+}
+
+test("a folder from an assignment or a default changes, and goes away or the edit is refused", () => {
+  const own = `reg { doc_group = '{"Own"}; ${FIELD} A; }`;
+  const text = `property doc_group { type = string[]; component = reg; };
+addrmap top {
+  ${own} BOTH @ 0x0;
+  reg { ${FIELD} A; } NONE @ 0x4;
+  regfile { default doc_group = '{"Default"}; ${own.replace("Own", "In")} OWN; reg { ${FIELD} A; } BARE; } BLOCK @ 0x10;
+  BOTH->doc_group = '{"Assigned"};
+};
+`;
+  const folder = (path: string, to: readonly string[]) =>
+    folderAfter(edit(text, path, { kind: "folder", path: to }), path);
+  expect(folder("BOTH", ["New"])).toBe("New");
+  expect(folder("BLOCK.BARE", ["New"])).toBe("New");
+  expect(folder("BOTH", [])).toBe("top");
+  expect(folder("NONE", [])).toBe("top");
+  expect(folder("BLOCK.BARE", [])).toBe("Set elsewhere");
+  expect(folder("BLOCK.OWN", [])).toBe("Set elsewhere");
+});
+
+function mapAt(address: string) {
+  return `addrmap top { reg { ${FIELD} A; } R @ ${address}; reg { ${FIELD} A; } S @ 0x10_0000; };`;
+}
+
+test.each([
+  ["0x0000_0100", 0x104n, "0x0000_0104"],
+  ["0x100", 0x12344n, "0x12344"],
+  ["0x1_0000", 0x20000n, "0x2_0000"],
+  ["0x00fc", 0xacn, "0x00ac"],
+  ["1_000", 12_000n, "12_000"],
+  ["32'h0000_0010", 0x20n, "32'h0000_0020"],
+])("a new number for %s has the same form", (before, offset, after) => {
+  expect(edit(mapAt(before), "R", { kind: "offset", offset })).toBe(mapAt(after));
+});
+
+function fieldWith(properties: string) {
+  return `addrmap top { reg { field {${properties}} A[8] = 0x5; } R; };`;
+}
+
+test("another access takes the properties of the one before with it", () => {
+  const own = fieldWith(" sw = rw; hw = r; woclr; rclr; ");
+  const software = (from: string, to: string) =>
+    edit(own, "R.A", { kind: "software", from, to }).replaceAll(/\s+/gu, " ");
+  expect(software("w1crc", "rw")).toBe(fieldWith(" sw = rw; hw = r; "));
+  expect(software("w1crc", "w1c")).toBe(fieldWith(" sw = rw; hw = r; woclr; "));
+  expect(software("w1crc", "w1src")).toBe(fieldWith(" sw = rw; hw = r; rclr; onwrite = woset; "));
+  expect(software("w1crc", "r")).toBe(fieldWith(" sw = r; hw = r; rclr; ").replace(" rclr;", ""));
+});
+
+test("a reset beside the bits cannot go, and the reason does not deny that it is there", () => {
+  const text = `addrmap top { reg { ${FIELD} A[8] = 0x5; } R; };`;
+  expect(edit(text, "R.A", { kind: "reset", value: undefined })).toBe("Cannot be removed");
 });
 
 test("a width without a range changes only from its lowest bit", () => {

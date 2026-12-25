@@ -1,7 +1,8 @@
 <script lang="ts">
   import { addressParts, sharedText, type Sheet } from "#features/compile";
   import type { MapState } from "./map.svelte.ts";
-  import { hex, maskOf, otherFact, resetWord } from "./numbers.ts";
+  import { hexOf } from "#lib/hex.ts";
+  import { maskOf, otherFact, resetWord } from "./numbers.ts";
 
   let { map, sheet, node }: { map: MapState; sheet: Sheet; node: number } = $props();
 
@@ -11,7 +12,10 @@
 
   const fields = $derived(map.fieldsOf(node));
   const isOpen = $derived(map.openNode === node);
-  const isShortened = $derived(map.openName(node) !== sheet.name(node));
+  const { register } = $derived(map.host.editing);
+  const name = $derived(register?.node === node ? register.name : sheet.name(node));
+  const { notation } = $derived(map.host.editing);
+  const isShortened = $derived(map.openName(node) !== name);
   const selected = $derived(map.host.selected?.field ?? -1);
   const field = $derived(fields[selected]);
   const members = $derived(selected < 0 ? [] : sheet.members(node, selected));
@@ -46,7 +50,7 @@
       {#if sheet.dimensions(node) || effect}
         <span class="array">
           {#if sheet.dimensions(node)}
-            {sheet.dimensions(node)} <span class="number">+= {hex(sheet.stride(node))}</span>
+            {sheet.dimensions(node)} <span class="number">+= {hexOf(sheet.stride(node))}</span>
           {/if}
           <span class="effect">{effect}</span>
         </span>
@@ -54,7 +58,7 @@
     </div>
   {:else}
     <div class="caption">
-      <b>{sheet.name(node)}</b>
+      <b>{name}</b>
       <span class="number">{addressParts(map.addressOf(node)).join("")}</span>
     </div>
   {/if}
@@ -66,13 +70,17 @@
       onscroll={() => (scrolled = list?.scrollTop ?? 0)}
     >
       {#if isOpen}
-        {#if isShortened}<span class="item whole">{sheet.name(node)}</span>{/if}
+        {#if isShortened}<span class="item whole">{name}</span>{/if}
+        {#if notation && !notation.isInside}<span class="item">{notation.text}</span>{/if}
+        {#each map.otherValues as { value, name: use } (use)}
+          <span class="item"><span class="number">{value}</span>{use}</span>
+        {/each}
         {#each others as fact (fact)}
           <span class="item">{otherFact(fact)}</span>
         {/each}
         {#each hints as fact (fact)}<span class="item">{fact}</span>{/each}
         {#each members as { name, value } (name)}
-          <span class="item"><span class="number">{hex(value)}</span>{name}</span>
+          <span class="item"><span class="number">{hexOf(value)}</span>{name}</span>
         {/each}
       {:else}
         {#each fields as shown, index (index)}

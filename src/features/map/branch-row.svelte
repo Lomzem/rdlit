@@ -2,7 +2,8 @@
   import { onDestroy } from "svelte";
   import { addressParts, type Sheet } from "#features/compile";
   import type { Container, MapState } from "./map.svelte.ts";
-  import { elementOf, hex, otherFact } from "./numbers.ts";
+  import { hexOf } from "#lib/hex.ts";
+  import { elementOf, otherFact } from "./numbers.ts";
 
   let { map, sheet, row }: { map: MapState; sheet: Sheet; row: number } = $props();
 
@@ -91,7 +92,7 @@
     {#if isFirst && !isStatic}
       <span>{sheet.kind(node)}</span>
       <span>× {count.toLocaleString("en-US")}</span>
-      <span class="stride">+= {hex(sheet.stride(node))}</span>
+      <span class="stride">+= {hexOf(sheet.stride(node))}</span>
     {/if}
   </span>
 {/snippet}
