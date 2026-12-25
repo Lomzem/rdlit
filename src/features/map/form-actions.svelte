@@ -91,7 +91,6 @@
           box={{ field: -1, key: "word" }}
           value={hexOf(editing.word, width / 4)}
           label="Hex value"
-          hasNote
         />
       </span>
     {/if}

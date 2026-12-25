@@ -52,6 +52,8 @@ interface Placed {
 
 interface Draft extends Placed {
   readonly text: string;
+  /** The width of the box. */
+  readonly room: number;
   /** Why the library did not take it. */
   readonly refusal?: string;
 }
@@ -65,6 +67,7 @@ interface Decoded extends Placed {
   readonly word: bigint;
 }
 
+const MARGINS = 14;
 const STALE = "Source changed";
 
 function valueOf(word: string | undefined): PropertyValue | undefined {
@@ -142,7 +145,16 @@ export class Editing {
     return boxes.map(({ box }) => box).filter(({ field }) => field >= 0);
   });
   readonly error = $derived(this.#draft?.refusal ?? this.#trial?.error);
-  readonly note = $derived(this.#trial?.note);
+  readonly #note = $derived(this.error === undefined ? this.#trial?.note : undefined);
+  /** An address has its note at the box, because the whole number shows how the input was read. */
+  readonly addressNote = $derived(this.#draft?.box.key === "address" ? this.#note : undefined);
+  /** The value in another notation, and whether it has room in the box. It is smaller than the text. */
+  readonly notation = $derived.by(() => {
+    const [draft, text] = [this.#draft, this.#note];
+    if (!draft || draft.box.key === "address" || text === undefined) return undefined;
+    const isInside = draft.text.length * 8 + text.length * 7 + MARGINS < draft.room;
+    return { text, isInside };
+  });
   /** Whether a box has a value for the text that Enter did not send yet. */
   readonly hasTyped = $derived.by(() => {
     const key = this.#draft?.box.key;
@@ -181,10 +193,10 @@ export class Editing {
     return this.error !== undefined && this.textIn(box) !== undefined;
   }
 
-  type(box: Box, text: string) {
+  type(box: Box, text: string, room = 0) {
     if (this.#sent.length === 0 && this.textIn(box) === undefined) this.#changes = [];
     const placed = this.#placed(box);
-    this.#draft = placed && { ...placed, text };
+    this.#draft = placed && { ...placed, text, room };
     this.#showPreview();
   }
 
@@ -346,8 +358,8 @@ export class Editing {
       this.#host.refuse(refusal);
       return;
     }
-    const { place, node, box, text } = sent;
-    this.#draft = { place, node, box, text, refusal };
+    const { place, node, box, text, room } = sent;
+    this.#draft = { place, node, box, text, room, refusal };
     this.#host.focus(box);
   }
 }

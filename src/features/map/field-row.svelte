@@ -113,7 +113,6 @@
     placeholder={source}
     tabindex={-1}
     {disabled}
-    hasNote
   />
 </span>
 

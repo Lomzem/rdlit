@@ -13,6 +13,7 @@
   const isOpen = $derived(map.openNode === node);
   const { register } = $derived(map.host.editing);
   const name = $derived(register?.node === node ? register.name : sheet.name(node));
+  const { notation } = $derived(map.host.editing);
   const isShortened = $derived(map.openName(node) !== name);
   const selected = $derived(map.host.selected?.field ?? -1);
   const field = $derived(fields[selected]);
@@ -69,6 +70,10 @@
     >
       {#if isOpen}
         {#if isShortened}<span class="item whole">{name}</span>{/if}
+        {#if notation && !notation.isInside}<span class="item">{notation.text}</span>{/if}
+        {#each map.otherValues as { value, name: use } (use)}
+          <span class="item"><span class="number">{value}</span>{use}</span>
+        {/each}
         {#each others as fact (fact)}
           <span class="item">{otherFact(fact)}</span>
         {/each}

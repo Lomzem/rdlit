@@ -149,6 +149,27 @@ test("a value knows what else changes with it", () => {
   expect(sharedBy("Q1.A", "reset")).toBe("queue_t × 1");
 });
 
+test("uses with values from a parameter tell each value that an edit replaces", () => {
+  const uses = ["A 5", "B 7", "C 7", "D 5"].map((use) => use.split(" "));
+  const text = `reg p_reg #(longint RST = 1) { ${FIELD} F[8] = RST; ${FIELD} G[8] = 0; };
+addrmap top { ${uses.map(([name, value]) => `p_reg #(.RST(${value})) ${name};`).join(" ")} };
+`;
+  const { columns } = startReader().read({ text, partial: false });
+  const sheet = columns && new Sheet(columns);
+  const others = (path: string, property: string) =>
+    sheet
+      ?.otherValues(find(sheet, path), property)
+      .map(({ use, count }) => [
+        sheet.path(use.node),
+        sheet.field(use.node, use.field).reset,
+        count,
+      ]);
+  expect(others("A.F", "reset")).toEqual([["B", 7n, 2]]);
+  expect(others("C.F", "reset")).toEqual([["A", 5n, 2]]);
+  expect(others("A.G", "reset")).toEqual([]);
+  expect(others("A.F", "sw")).toEqual([]);
+});
+
 describe("the map refuses", () => {
   const list = `addrmap top { reg { ${FIELD} a[2], b[2]; } A, B; reg { ${FIELD} a; } C @ 0x20; };`;
   const implicit = `addrmap top {\n  reg { ${FIELD} a; ${FIELD} b; } A @ 0x0;\n  reg { ${FIELD} a; } B;\n};\n`;

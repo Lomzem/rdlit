@@ -107,6 +107,23 @@ test("a value of a shared type shows its uses before it changes them", async ({ 
   );
 });
 
+test("a value from a parameter shows the other values that go before it changes", async ({
+  page,
+}) => {
+  const uses = ["A", "B", "C"].map((name, index) => `  p_reg #(.RST(${index + 5})) ${name};\n`);
+  await open(
+    page,
+    `reg p_reg #(longint RST = 1) { field { sw = rw; hw = r; } F[8] = RST; };\naddrmap top {\n${uses.join("")}};\n`,
+  );
+  await registerIn(page, "A").click();
+  await expect(strip(page)).not.toContainText("p_reg");
+  await box(page, "F reset").focus();
+  await expect(strip(page)).toContainText("p_reg × 3");
+  await expect(strip(page).locator(".item")).toHaveText([/0x6\s*B/u, /0x7\s*C/u]);
+  await box(page, "F bits").focus();
+  await expect(strip(page).locator(".item")).toHaveCount(0);
+});
+
 test("a field comes by key, takes the lowest free bit, and goes from its properties", async ({
   page,
 }) => {
@@ -479,6 +496,36 @@ test("on a phone, the strip leads to the actions that are below the view", async
   await expect(cue).toHaveCount(0);
   await page.getByRole("button", { name: "Decode" }).click();
   await expect(box(page, "Hex value")).toBeFocused();
+});
+
+test("on a phone, a label of a value leaves the overview free, and its other notation is below", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const more = Array.from(
+    { length: 30 },
+    (_, index) => `  queue_t R${index} @ 0x${(0x100 + index * 4).toString(16)};\n`,
+  );
+  await open(page, TEXT.replace(/\};\n$/u, `${more.join("")}};\n`));
+  await registerIn(page, "Q0").click();
+  const rail = await page.locator(".rail").boundingBox();
+  for (const [typed, wrong] of [
+    ["256", "Max 0xFF"],
+    ["zz", "Decimal or 0x hex"],
+  ]) {
+    await box(page, "LEVEL reset").fill(typed ?? "");
+    const label = await page.getByText(wrong ?? "").boundingBox();
+    expect((label?.x ?? 0) + (label?.width ?? 0)).toBeLessThan(rail?.x ?? 0);
+    expect(label?.x).toBeGreaterThanOrEqual(8);
+  }
+  await box(page, "LEVEL reset").fill("0x00000000F0");
+  await expect(strip(page)).toContainText("240 dec");
+  await page.keyboard.press("Escape");
+  await expect(strip(page)).not.toContainText("dec");
+  await registerIn(page, "Q0").focus();
+  await page.keyboard.press("m");
+  await box(page, "Find").press("Tab");
+  await expect(page.locator(".find kbd")).toBeHidden();
 });
 
 test("a long touch chooses a register", async ({ browser, baseURL }) => {

@@ -27,6 +27,13 @@ export function resetOf({ reset, resetSource }: Pick<Field, "reset" | "resetSour
   return reset === undefined ? resetSource || UNSET : hex(reset);
 }
 
+/** A value of a field as its box shows it. */
+export function valueText(field: Field, property: string) {
+  if (property === "reset") return resetOf(field);
+  if (property === "bits") return field.bits;
+  return property === "sw" ? field.software : field.hardware;
+}
+
 function maskValue({ msb, lsb }: Pick<Field, "msb" | "lsb">) {
   return ((1n << BigInt(msb - lsb + 1)) - 1n) << BigInt(lsb);
 }

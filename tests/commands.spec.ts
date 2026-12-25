@@ -196,10 +196,14 @@ test("a typed name makes a new folder, and the list keeps the ones that match", 
 
 test("only a block of a bar shows its name at the pointer", async ({ page }) => {
   await open(page, TEXT);
-  await registerIn(page, "Q0").click();
+  await registerIn(page, "Q0").focus();
   const label = page.locator(".pointed");
-  await page.locator("[data-field][data-short='']").first().hover();
+  // The form of the register above it takes the place of this block.
+  await page.locator("[data-field][data-short='']").nth(1).hover();
   await expect(label).toContainText("FLAG [8] rw");
+  await page.keyboard.press("Enter");
+  await expect(box(page, "LEVEL reset")).toBeVisible();
+  await expect(label).toHaveCount(0);
   for (const name of ["LEVEL reset", "FLAG bits", "Address"]) {
     await box(page, name).hover();
     await expect(label).toHaveCount(0);
