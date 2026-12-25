@@ -32,8 +32,13 @@ function calls(document: documents.Document) {
       const result = await Effect.runPromise(Effect.result(document.saveCopy));
       return Result.isSuccess(result) ? result.success : nameOf(result);
     },
+    /** With a conflict, the text of this document replaces that version. */
     save: async (choice?: Conflict | "elsewhere") => {
-      const result = await Effect.runPromise(Effect.result(document.save(choice)));
+      const isElsewhere = choice === "elsewhere";
+      if (choice && !isElsewhere)
+        await Effect.runPromise(Effect.ignore(document.resolve([], choice)));
+      const saving = document.save(isElsewhere ? choice : undefined);
+      const result = await Effect.runPromise(Effect.result(saving));
       const failure = Result.isFailure(result) ? result.failure : undefined;
       return {
         outcome: Result.isSuccess(result) ? result.success : nameOf(result),

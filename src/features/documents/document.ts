@@ -124,8 +124,8 @@ export interface Document {
     conflict?: Conflict,
   ) => Effect.Effect<void, ReadOnly | OutOfRange>;
   /**
-   * Writes the text to the file on disk. Pass a conflict to replace the version that it holds.
-   * Pass "elsewhere" to let the user choose another file, which becomes the file of this document.
+   * Writes the text to the file on disk. It fails with a conflict until `resolve` settles it. Pass
+   * "elsewhere" to let the user choose another file, which becomes the file of this document.
    * If a closed document had that file, it keeps its text and history without a file. If that
    * document is open, or this one closed in the meantime, the empty file that the dialog leaves
    * gets a copy of the text. The save fails with `InUse` or `ReadOnly` only if the file has a text
@@ -133,7 +133,7 @@ export interface Document {
    * it from a click or a key press.
    */
   readonly save: (
-    choice?: Conflict | "elsewhere",
+    choice?: "elsewhere",
   ) => Effect.Effect<
     "written" | "copied" | "downloaded",
     ReadOnly | Conflict | FileError | InUse | Cancelled
@@ -285,10 +285,10 @@ export class LiveDocument implements Document {
     Effect.raceFirst(Effect.andThen(this.#closed.await, REFUSE_CLOSED)),
   );
 
-  readonly save = (choice?: Conflict | "elsewhere") =>
+  readonly save = (choice?: "elsewhere") =>
     Effect.suspend((): ReturnType<Document["save"]> => {
       const { handle } = this.#mode.shown.loaded.file;
-      return handle && choice !== "elsewhere" ? this.#saveOwn(handle, choice) : this.#saveElsewhere;
+      return handle && choice === undefined ? this.#saveOwn(handle) : this.#saveElsewhere;
     });
 
   readonly saveCopy = Effect.gen({ self: this }, function* () {
@@ -557,10 +557,10 @@ export class LiveDocument implements Document {
 
   readonly #saveOwn = Effect.fnUntraced(
     { self: this },
-    function* (handle: FileSystemFileHandle, accepted: Conflict | undefined) {
+    function* (handle: FileSystemFileHandle) {
       yield* this.#writer;
       yield* Disk.requireWrite(handle);
-      return yield* this.#lane.withPermit(replaceOwn(this.#writer, this.#identify, accepted));
+      return yield* this.#lane.withPermit(replaceOwn(this.#writer, this.#identify));
     },
     // Without storage, nobody knows whether another tab has the file.
     Effect.tap(() => (this.#keeper?.isSure === false ? this.#tellAboutDisk : Effect.void)),

@@ -110,7 +110,6 @@ const replaceOnce = Effect.fnUntraced(function* (
   keeper: Keeper,
   handle: FileSystemFileHandle,
   { mine, disk }: { readonly mine: Captured; readonly disk: Disk.Found },
-  accepted: Conflict | undefined,
 ) {
   const wasSure = keeper.isSure;
   const { known, bom } = recognize(keeper, disk);
@@ -123,8 +122,7 @@ const replaceOnce = Effect.fnUntraced(function* (
     keeper.conflict = undefined;
     return true;
   }
-  const base = known ?? (accepted?.theirHash === disk.hash ? versionOnDisk(disk) : undefined);
-  if (!base) return yield* conflictOf(disk);
+  if (!known) return yield* conflictOf(disk);
   const { bytes, hash } = yield* Disk.encode(text, bom);
   const next = { ...mine, hash };
   const replace = (isAnswered: boolean) =>
@@ -133,7 +131,7 @@ const replaceOnce = Effect.fnUntraced(function* (
       : Disk.replaceFile(handle, bytes, disk.stamp, () => {
           keeper.late = next;
         });
-  if (!(yield* write(keeper, { bom, base, writing: next }, replace))) return false;
+  if (!(yield* write(keeper, { bom, base: known, writing: next }, replace))) return false;
   keeper.touch();
   keeper.changeFile({ bom, base: next, writing: undefined });
   keeper.conflict = undefined;
@@ -147,7 +145,6 @@ const replaceOnce = Effect.fnUntraced(function* (
 export const replaceOwn = Effect.fnUntraced(function* (
   writer: Effect.Effect<Keeper, ReadOnly>,
   identify: Effect.Effect<void, StorageError>,
-  accepted: Conflict | undefined,
 ) {
   let keeper = yield* writer;
   let mine = capture(keeper);
@@ -157,7 +154,7 @@ export const replaceOwn = Effect.fnUntraced(function* (
     const disk = yield* Disk.readHandle(handle);
     if (!keeper.isSure) yield* Effect.ignore(Effect.andThen(keeper.store(), identify));
     const isSame = (yield* writer) === keeper && keeper.loaded.file.handle === handle;
-    return isSame && (yield* replaceOnce(keeper, handle, { mine, disk }, accepted));
+    return isSame && (yield* replaceOnce(keeper, handle, { mine, disk }));
   });
   while (!(yield* attempt)) {
     const now = yield* writer;
