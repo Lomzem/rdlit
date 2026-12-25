@@ -97,8 +97,14 @@ export interface Revert {
   readonly isAlone: boolean;
   /** The nodes of the current map that change, as the page told the user. */
   readonly nodes: readonly number[];
-  /** The names of the fields that change in them. */
-  readonly fields: readonly string[];
+  /** The fields that change in them. */
+  readonly fields: readonly NamedField[];
+}
+
+/** A field of a node. One that comes back is not in the map yet, so it has only its name. */
+export interface NamedField {
+  readonly node: number;
+  readonly name: string;
 }
 
 /** The commands for an edit, or a short reason against it. */

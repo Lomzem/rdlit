@@ -127,6 +127,8 @@ function propertyUndo(
   }
   const value = old && wantedOf(old);
   if (old && value === undefined) return undefined;
+  // Another property gives it, so the text has nothing to take away.
+  if (!old && after && !isWritten(after)) return undefined;
   if (name !== "reset") return { kind: "property", property: name, value };
   return value === undefined || typeof value === "bigint" ? { kind: "reset", value } : undefined;
 }

@@ -4,6 +4,7 @@ import { Comparison } from "./comparison.ts";
 import { START, stepped, steps, type Step } from "./random-text.ts";
 import { startReader, type Request } from "./reader.ts";
 import { Sheet } from "./sheet.ts";
+import { textOf } from "./strings.ts";
 
 function comparedIn(answer: ReturnType<typeof startReader>["answer"], before: string, now: string) {
   const ask = (request: Request) => structuredClone(answer(request));
@@ -53,15 +54,21 @@ function revert(
   const result = answer({
     ...known,
     changes: [],
-    edits: [{ ...edit, at, ...(announced && { fields: ["A", ...announced] }) }],
+    edits: [
+      {
+        ...edit,
+        at,
+        ...(announced && { fields: announced.map((told) => ({ node, name: told })) }),
+      },
+    ],
   });
   if ("refused" in result) return result.refused;
   if ("base" in result) return undefined;
   const changes = result.changes ?? [];
   return {
-    also: reverting.also,
+    also: textOf(reverting.also),
     nodes: edit.nodes.map((one) => sheet.path(one)),
-    fields: edit.fields,
+    fields: edit.fields.map((one) => `${sheet.path(one.node)}.${one.name}`),
     text: changes.reduce(
       (text, { from, to, insert }) => text.slice(0, from) + insert + text.slice(to),
       now,
@@ -90,6 +97,12 @@ describe("the text gets back", () => {
       `${all} P.A->reset = 5;`,
       all,
       `${type} r_t P @ 0; r_t Q @ 4; P.A->reset = 0x5;`,
+    ],
+    [
+      "a value of the only use where it was",
+      `${type} r_t P @ 0; P.A->reset = 5;`,
+      `${type} r_t P @ 0;`,
+      `${type} r_t P @ 0; P.A->reset = 0x5;`,
     ],
     [
       "the bits of a field",
@@ -158,7 +171,7 @@ describe("a type has the value for more than one register", () => {
     const result = revert(before, now, 0, 0);
     expect(result).toHaveProperty("text");
     if (typeof result !== "object") return;
-    expect(result.also).toBeUndefined();
+    expect(result.also).toBe("");
     expect(result.text.replaceAll(/\s+/gu, " ")).toBe(now.replace("4;  }", `4; ${wanted} }`));
   });
 
@@ -178,10 +191,10 @@ describe("a type has the value for more than one register", () => {
     const [before, now] = [shared(bit(" = 1")), shared(bit(" = 0"))];
     expect(revert(before, now, 0, 0)).toMatchObject({ also: "c_t × 2" });
     const own = "RX.EN->reset = 1;";
-    expect(revert(before, shared(bit(" = 0"), own), 0, 0)).toMatchObject({ also: undefined });
+    expect(revert(before, shared(bit(" = 0"), own), 0, 0)).toMatchObject({ also: "" });
     const parameter = `reg r_t #(longint V = 1) { ${FIELD} A[8] = V; }; ${top("r_t #(.V(2)) P; r_t Q;")}`;
     const plain = parameter.replace("#(.V(2)) ", "");
-    expect(revert(parameter, plain, 0, 0)).toMatchObject({ also: undefined });
+    expect(revert(parameter, plain, 0, 0)).toMatchObject({ also: "" });
   });
 
   test("the page names the registers that follow a moved one", () => {
@@ -195,8 +208,91 @@ describe("a type has the value for more than one register", () => {
 const fields = (a: string, ...rest: readonly string[]) =>
   top(`reg { ${[a, ...rest].map((one) => `${FIELD} ${one};`).join(" ")} } R;`);
 
+/** Takes back the first difference with this label. */
+function revertOf(before: string, now: string, label: string) {
+  const comparison = comparedIn(startReader().answer, before, now);
+  for (let row = 0; row < (comparison?.size ?? 0); row += 1) {
+    const at = comparison?.row(row).differences.findIndex((one) => one.label === label) ?? -1;
+    if (at >= 0) return revert(before, now, row, at);
+  }
+  return undefined;
+}
+
+const uses = (software: string, more = "") =>
+  `reg r_t { field { ${software} hw = r; } A[8]; }; ${top(`r_t P; r_t Q; r_t S; ${more}`)}`;
+
+describe("the page tells what an access changes", () => {
+  test.each<[string, string, string, string]>([
+    ["an effect outside", uses("sw = rw;"), uses("sw = rw;", "P.A->onwrite = woclr;"), ""],
+    ["an effect as a flag outside", uses("sw = rw;"), uses("sw = rw;", "P.A->rclr;"), ""],
+    [
+      "an effect beside an access outside",
+      uses("sw = rw;", "P.A->sw = r;"),
+      uses("sw = rw;", "P.A->sw = r; P.A->onread = rclr;"),
+      "",
+    ],
+    ["an effect in the type", uses("sw = rw;"), uses("sw = rw; onwrite = woclr;"), "r_t × 3"],
+    ["an access in the type", uses("sw = rw;"), uses("sw = r;"), "r_t × 3"],
+  ])("%s", (_name, before, now, also) => {
+    const result = revertOf(before, now, "SW");
+    expect(result).toMatchObject({ also });
+    if (typeof result !== "object") return;
+    expect(result.text.replaceAll(/\s+/gu, "")).toBe(before.replaceAll(/\s+/gu, ""));
+  });
+});
+
+const typed = (sw: string) =>
+  `field f_t { sw = ${sw}; hw = r; }; ${top("reg { f_t A[8]; } P; reg { f_t B[8]; f_t C[8]; } Q;")}`;
+
+test("a revert reaches each use of a field type, whatever its name", () => {
+  expect(revert(typed("rw"), typed("r"), 0, 0)).toMatchObject({
+    also: "f_t × 3",
+    text: typed("rw"),
+  });
+});
+
+test("a field that cannot come back tells which one has its bits", () => {
+  const now = fields("A[0:0]", "C[7:3]");
+  expect(revertOf(fields("A[0:0]", "B[4:4]"), now, "Removed")).toBe("Overlaps C");
+});
+
+const withMore = (more: string) => `field { sw = rw; hw = r; ${more} } A;`;
+
+test("the reason is the one of the type if a use cannot have the value alone", () => {
+  const type = `reg r_t { ${withMore("")} }; ${top("r_t TX @ 0; r_t RX @ 4;")}`;
+  const before = pair(withMore("paritycheck;"), withMore(""));
+  expect(revertOf(before, type, "paritycheck")).toBe("Also changes RX");
+});
+
+test("a value that follows from another one has no revert of its own", () => {
+  const [before, now] = ["intr;", ""].map((more) => top(`${inline(`field { ${more} } A;`)}R;`));
+  expect(revertOf(before ?? "", now ?? "", "intr")).toHaveProperty("text");
+  expect(revertOf(before ?? "", now ?? "", "stickybit")).toBeUndefined();
+});
+
+describe("a register that moves back takes with it", () => {
+  const wide = `reg { regwidth = 64; ${FIELD} A; } `;
+  const one = inline(bit(""));
+  test.each<[string, string, string, string]>([
+    [
+      "only what moved with it, and not what another change moved",
+      top(`${one} R0 @ 0; ${one} R1; ${wide} R2;`),
+      top(`${one} R0 @ 4; ${one} R1[2]; ${wide} R2;`),
+      "+ R1",
+    ],
+    [
+      "the array around it, and what follows that",
+      top(`regfile { ${one} A @ 0; ${one} B @ 4; } G[2]; ${one} Z;`),
+      top(`regfile { ${one} A @ 0; ${one} B @ 12; } G[2]; ${one} Z;`),
+      "+ G, Z",
+    ],
+  ])("%s", (_name, before, now, also) => {
+    expect(revertOf(before, now, "Address")).toMatchObject({ also });
+  });
+});
+
 describe("the bits of a field that follow the ones before it", () => {
-  test.each<[string, string, string, string | undefined]>([
+  test.each<[string, string, string, string]>([
     ["and take back their difference", fields("A[4]", "B[4]"), fields("A[8]", "B[4]"), "+ B"],
     [
       "up to the next one with a range",
@@ -204,15 +300,15 @@ describe("the bits of a field that follow the ones before it", () => {
       fields("A[8]", "B[4]", "C", "D[31:28]", "E[23:20]"),
       "+ B, C",
     ],
-    ["but only behind it", fields("A[4]", "B[4]"), fields("A[4]", "B[8]"), undefined],
-    ["but not with a range", fields("A[3:0]", "B[15:8]"), fields("A[7:0]", "B[15:8]"), undefined],
+    ["but only behind it", fields("A[4]", "B[4]"), fields("A[4]", "B[8]"), ""],
+    ["but not with a range", fields("A[3:0]", "B[15:8]"), fields("A[7:0]", "B[15:8]"), ""],
   ])("move %s", (_name, before, now, also) => {
     expect(revert(before, now, 0, 0)).toMatchObject({ also });
   });
 
   test("move without a word if nothing told it", () => {
     const [before, now] = [fields("A[4]", "B[4]"), fields("A[8]", "B[4]")];
-    const result = revert(before, now, 0, 0, []);
+    const result = revert(before, now, 0, 0, ["A"]);
     expect(result).toBe("Also changes B");
   });
 });
@@ -239,7 +335,8 @@ function changedIn(before: string, now: string) {
         row.differences.flatMap((one) => {
           const former =
             one.before < 0 ? undefined : comparison?.before.field(row.before, one.before);
-          return (former ?? comparison?.fieldOf(row, one))?.name.split("[")[0] ?? [];
+          const field = (former ?? comparison?.fieldOf(row, one))?.name.split("[")[0];
+          return field === undefined ? [] : `${comparison?.before.path(row.before)}.${field}`;
         }),
       ),
   };

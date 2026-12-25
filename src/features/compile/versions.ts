@@ -1,7 +1,7 @@
 import type { Columns } from "./columns.ts";
 import { compare, type Compared as Rows, type ComparisonColumns } from "./compare.ts";
 import type { Row } from "./drafts.ts";
-import type { MapEdit, Revert } from "./edits.ts";
+import type { MapEdit, NamedField, Revert } from "./edits.ts";
 import type { Packed } from "./pack.ts";
 import { Side } from "./side.ts";
 import { namesText } from "./strings.ts";
@@ -75,9 +75,9 @@ export class Versions {
   }
 
   /**
-   * A revert takes its difference away, brings no other one, and changes only the registers
-   * and the fields that the page named. Else this tells what it did. A value can have a second assignment, and other
-   * registers can have it from the same type.
+   * A revert takes its difference away, brings no other one, and changes only the registers and the
+   * fields that the page named. Else this tells what it did. A value can have a second assignment,
+   * and other registers can have it from the same type.
    */
   refusalOf(
     { map, base, row, difference, nodes, fields }: Revert,
@@ -94,7 +94,10 @@ export class Versions {
     const left = is.flat();
     const others = [
       ...left.filter(({ thing, values }) => thing !== wanted.thing && !known.has(thing + values)),
-      ...othersIn(old.side, now.side, { nodes: new Set(nodes), fields: new Set(fields) }),
+      ...othersIn(old.side, now.side, {
+        nodes: new Set(nodes),
+        fields: new Set(fields.map(keyOf)),
+      }),
     ].map(({ name }) => name);
     if (others.length > 0) return `Also changes ${namesText([...new Set(others)])}`;
     return left.some(({ thing }) => thing === wanted.thing) ? "Set elsewhere" : undefined;
@@ -121,7 +124,12 @@ function toldBy({ before, after, drafts }: Row, side: Side): readonly Told[] {
 
 interface Meant {
   readonly nodes: ReadonlySet<number>;
+  /** The keys of the fields. Two uses of one type can have two names. */
   readonly fields: ReadonlySet<string>;
+}
+
+function keyOf({ node, name }: NamedField) {
+  return `${node} ${name}`;
 }
 
 /**
@@ -138,7 +146,8 @@ function othersIn(old: Side, now: Side, { nodes, fields }: Meant) {
     if (!before || !after) return [];
     return drafts.flatMap((draft) => {
       const field = draft.before ?? draft.after;
-      return field && !fields.has(field.name) ? [{ name: field.name }] : [];
+      const isNamed = !field || fields.has(keyOf({ node: old.node(before), name: field.name }));
+      return isNamed ? [] : [{ name: field.name }];
     });
   });
 }

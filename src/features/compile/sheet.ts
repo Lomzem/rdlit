@@ -51,6 +51,12 @@ export interface OtherValue {
   readonly count: number;
 }
 
+/** Two access codes, such as `w1c` and `rw`. */
+export interface AccessChange {
+  readonly from: string;
+  readonly to: string;
+}
+
 /** `queue_t × 12`, if a change has more than one effect. */
 export function sharedText(shared: Shared | undefined) {
   if (!shared || shared.uses.length < 2) return undefined;
@@ -68,6 +74,7 @@ const OF_INSTANCE = new Set(["name", "address", "bits"]);
 export const TITLE = "title";
 
 const EFFECTS = ["onwrite", "onread"] as const;
+const SOFTWARE_PARTS = ["sw", ...EFFECTS] as const;
 
 function isEffect(property: string): property is (typeof EFFECTS)[number] {
   return property in EFFECT_PROPERTIES;
@@ -513,8 +520,23 @@ export class Sheet {
 
   /** The access of a field has its effects in properties of their own. */
   #sharings(from: Declaration, property: string) {
-    const properties = property === "sw" ? ["sw", ...EFFECTS] : [property];
+    const properties = property === "sw" ? SOFTWARE_PARTS : [property];
     return properties.map((name) => ({ name, ...this.#sharing(from, name) }));
+  }
+
+  /** The places where a change from one access to another one writes. */
+  #writtenBy(from: Declaration, change: AccessChange) {
+    const all = SOFTWARE_PARTS.map((name) => ({ name, ...this.#sharing(from, name) }));
+    const [now, next] = [softwareOf(change.from), softwareOf(change.to)];
+    const outside = all.filter(({ isOutside }) => isOutside);
+    return all
+      .filter(({ name }) => now[name] !== next[name])
+      .flatMap((one) => {
+        if (one.name === "sw" || next[one.name] === undefined) return [one];
+        // A new effect goes where the text sets the access.
+        const places = outside.filter(({ name }) => name === "sw" || name === one.name);
+        return places.length > 0 ? places : [one];
+      });
   }
 
   /** The places where a change of this value can write. */
@@ -541,9 +563,9 @@ export class Sheet {
     return counts.values().reduce((sum, count) => sum + count, 0);
   }
 
-  /** What else a change of this value changes. */
-  sharedBy(from: Declaration, property: string): Shared {
-    const written = this.#written(from, property);
+  /** What else a change of this value changes. An access can have only some of its parts changed. */
+  sharedBy(from: Declaration, property: string, access?: AccessChange): Shared {
+    const written = access ? this.#writtenBy(from, access) : this.#written(from, property);
     const uses = [...new Set(written.flatMap((one) => one.uses()))].toSorted((a, b) => a - b);
     const type = written.find((one) => one.type !== 0)?.type ?? 0;
     const around = from.field < 0 && type === 0 ? this.parent(from.node) : from.node;

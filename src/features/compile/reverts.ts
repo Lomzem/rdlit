@@ -1,8 +1,8 @@
 import type { ComparisonColumns } from "./compare.ts";
 import { LABELS, LONE } from "./drafts.ts";
-import { FOLDER, type Revert } from "./edits.ts";
-import { sharedText, type Declaration, type Shared, type Sheet } from "./sheet.ts";
-import { namesText, textAt } from "./strings.ts";
+import { FOLDER, type NamedField, type Revert } from "./edits.ts";
+import { timesText, type Declaration, type Shared, type Sheet } from "./sheet.ts";
+import { namesIn, textAt, type Part } from "./strings.ts";
 
 /** The numbers of the two maps in the Worker. */
 export interface Compared {
@@ -15,7 +15,14 @@ export interface Reverting {
   readonly declaration: Declaration;
   readonly edit: Omit<Revert, "at">;
   /** What else it changes: `queue_t × 12` for a type, or `+ Q1, Q2` for what follows a register. */
-  readonly also: string | undefined;
+  readonly also: readonly Part[];
+}
+
+function alsoOf({ type, uses }: Shared, names: readonly string[]): readonly Part[] {
+  const count = { text: `${type && " "}${timesText("", uses.length)}`, isName: false };
+  const shared = uses.length < 2 ? [] : [...(type ? [{ text: type, isName: true }] : []), count];
+  if (names.length === 0) return shared;
+  return [...shared, { text: shared.length > 0 ? " + " : "+ ", isName: false }, ...namesIn(names)];
 }
 
 /** The ways back from the differences between two maps, each with all registers that it changes. */
@@ -102,7 +109,7 @@ export class Reverts {
 
   /** The declarations that the edit changes, for a value of a type all its uses. */
   #usesOf(declaration: Declaration, at: number): Shared {
-    const { fieldBefore, propertyId } = this.#columns;
+    const { fieldBefore, propertyId, oldId, nowId } = this.#columns;
     const property = textAt(this.#columns, propertyId[at]);
     const { node, field } = declaration;
     // A lost field comes back in the type of its register, and a lost register beside another one.
@@ -110,7 +117,12 @@ export class Reverts {
     if (property === "" && !isLostField) return this.#after.sharedBy(declaration, "name");
     const isNamed = this.#after.typeSpan(node).from !== this.#after.span(node).from;
     if (property === FOLDER && isNamed) return { type: "", uses: [declaration] };
-    return this.#after.sharedBy({ node, field: isLostField ? -1 : field }, property);
+    const [to, from] = [textAt(this.#columns, oldId[at]), textAt(this.#columns, nowId[at])];
+    return this.#after.sharedBy(
+      { node, field: isLostField ? -1 : field },
+      property,
+      property === "sw" ? { from, to } : undefined,
+    );
   }
 
   /** Whether the difference moves a node, or is a whole one. Then the ones behind it can move. */
@@ -163,12 +175,21 @@ export class Reverts {
       .map((index) => this.#after.nameOf({ node, field: index }));
   }
 
-  /** The field that has the difference, which can be gone. */
-  #fieldOf(row: number, at: number): readonly string[] {
-    const { rowBefore, rowAfter, fieldBefore, fieldAfter } = this.#columns;
-    const [from, to] = [fieldBefore[at] ?? -1, fieldAfter[at] ?? -1];
-    if (to >= 0) return [this.#after.nameOf({ node: rowAfter[row] ?? -1, field: to })];
-    return from < 0 ? [] : [this.#before.nameOf({ node: rowBefore[row] ?? -1, field: from })];
+  /** The field that comes back, if the difference is a lost one. */
+  #lostField(row: number, at: number) {
+    const { rowBefore, fieldBefore, fieldAfter } = this.#columns;
+    const from = fieldBefore[at] ?? -1;
+    if (from < 0 || (fieldAfter[at] ?? -1) >= 0) return undefined;
+    return this.#before.nameOf({ node: rowBefore[row] ?? -1, field: from });
+  }
+
+  /** The field that has the difference in each use, with the ones that move with it. */
+  #fieldsIn(uses: readonly Declaration[], lost: string | undefined, moved: readonly string[]) {
+    return uses.flatMap((use): readonly NamedField[] => {
+      const own = use.field < 0 ? lost : this.#after.nameOf(use);
+      const names = own === undefined ? moved : [own, ...moved];
+      return names.map((name) => ({ node: use.node, name }));
+    });
   }
 
   /** The other nodes that move with some. */
@@ -202,10 +223,6 @@ export class Reverts {
     const followers = isAlone ? [] : this.#movedWith(own, at);
     const fields = this.#fieldsWith(declaration, at);
     const names = [...fields, ...followers.map((node) => this.#after.name(node))];
-    const also = [
-      ...(isAlone ? [] : [sharedText(shared)]),
-      ...(names.length > 0 ? [`+ ${namesText(names)}`] : []),
-    ].filter((part) => part !== undefined);
     return {
       declaration,
       edit: {
@@ -215,9 +232,9 @@ export class Reverts {
         difference,
         isAlone,
         nodes: [...own, ...followers],
-        fields: [...this.#fieldOf(row, at), ...fields],
+        fields: this.#fieldsIn(uses, this.#lostField(row, at), fields),
       },
-      also: also.length > 0 ? also.join(" ") : undefined,
+      also: alsoOf({ type: shared.type, uses }, names),
     };
   }
 }

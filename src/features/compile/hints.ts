@@ -15,6 +15,8 @@ const FACTS: Readonly<Record<string, string>> = {
 };
 
 const READS = new Set(["r", "rw", "rw1"]);
+/** They give the value of the field to the hardware in another way. */
+const READERS = ["intr", "anded", "ored", "xored"];
 const DRIVES_WRITES = ["intr", "counter", "sticky", "stickybit", "we", "wel"];
 
 function isOn(field: FieldInstance, name: string) {
@@ -24,12 +26,11 @@ function isOn(field: FieldInstance, name: string) {
 
 /** The library has one code for two facts about the access of a field, `field.access`. */
 function accessFact(field: FieldInstance) {
+  const isSet = (name: string) => isOn(field, name);
   const [sw = "rw", hw = "rw"] = [memberOf(field, "sw"), memberOf(field, "hw")];
-  if (!READS.has(sw) && !READS.has(hw)) return "never read";
+  if (!READS.has(sw) && !READS.has(hw)) return READERS.some(isSet) ? undefined : "never read";
   const isLost = hw === "w" && (sw === "rw" || sw === "rw1");
-  return isLost && !DRIVES_WRITES.some((name) => isOn(field, name))
-    ? "hw = w without we"
-    : undefined;
+  return isLost && !DRIVES_WRITES.some(isSet) ? "hw = w without we" : undefined;
 }
 
 interface Placed {

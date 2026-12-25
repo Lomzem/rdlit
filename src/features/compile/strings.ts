@@ -27,10 +27,30 @@ export class Strings {
   }
 }
 
+/** A part of a text. If there is no room, only a name can be cut. */
+export interface Part {
+  readonly text: string;
+  readonly isName: boolean;
+}
+
 /** `Q0, Q1, 5 more`. */
-export function namesText(names: readonly string[]) {
+export function namesIn(names: readonly string[]): readonly Part[] {
   const more = names.length - 2;
-  return [...names.slice(0, 2), ...(more > 0 ? [`${more} more`] : [])].join(", ");
+  const shown = names
+    .slice(0, 2)
+    .flatMap((text, index) => [
+      ...(index > 0 ? [{ text: ", ", isName: false }] : []),
+      { text, isName: true },
+    ]);
+  return more > 0 ? [...shown, { text: `, ${more} more`, isName: false }] : shown;
+}
+
+export function textOf(parts: readonly Part[]) {
+  return parts.map(({ text }) => text).join("");
+}
+
+export function namesText(names: readonly string[]) {
+  return textOf(namesIn(names));
 }
 
 export function textAt(

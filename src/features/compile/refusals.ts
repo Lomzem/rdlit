@@ -88,6 +88,12 @@ const ERRORS: Readonly<Record<string, string>> = {
   "udp.componentwidth": "Too wide",
 };
 
+/** What an edit is for, or what it brings. */
+function nameIn(edit: MapEdit) {
+  if (edit.kind === "restore") return edit.component.instance?.replace(/^\\/u, "");
+  return edit.kind === "addField" || edit.kind === "addRegister" ? edit.name : edit.at.name;
+}
+
 function namesIn(message: string) {
   return [...message.matchAll(/'([^']+)'/gu)].map(([, name = ""]) => name);
 }
@@ -102,7 +108,7 @@ export function commandRefusal({ code }: EditError, edits: readonly MapEdit[]): 
 export function errorRefusal({ code, message }: Diagnostic, edits: readonly MapEdit[]): string {
   const names = namesIn(message);
   if (code.endsWith(".overlap")) {
-    const own = new Set(edits.map(({ at }) => at?.name));
+    const own = new Set(edits.map(nameIn));
     const other = names.find((name) => !own.has(name));
     return other === undefined ? "In use" : `Overlaps ${other}`;
   }
