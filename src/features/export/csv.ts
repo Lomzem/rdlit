@@ -1,4 +1,4 @@
-import type { AddressableInstance, FieldInstance, RegisterMap } from "@lomzem/rdl";
+import type { AddressableInstance, FieldInstance, Instance, RegisterMap } from "@lomzem/rdl";
 import { memberOf, resetSourceOf, softwareOf } from "#features/compile";
 
 /** A spreadsheet takes this many rows below the row with the names. */
@@ -54,6 +54,11 @@ function rowCount({ children, dimensions }: AddressableInstance): number {
   return dimensions.reduce((count, size) => count * Number(size), inside);
 }
 
+/** The instances with rows. An array of a memory without fields can have any number of elements. */
+function withRows(instances: readonly Instance[]) {
+  return instances.filter((child) => "address" in child).filter((child) => rowCount(child) > 0);
+}
+
 /**
  * One row for each field of each register, by address, or `undefined` for more rows than a
  * spreadsheet takes. The library has no such table.
@@ -64,18 +69,17 @@ export function toCsv({ roots }: RegisterMap): string | undefined {
   /** Adds the registers in one element, whose first element is what the library describes. */
   function add(instance: AddressableInstance, path: string, distance: bigint) {
     const fields = instance.kind === "reg" ? instance.children.filter(isField).map(cellsOf) : [];
+    const inner = withRows(instance.children);
     for (const element of elementsOf(instance)) {
       const name = path + element.name;
       const address = element.address + distance;
       const shift = address - instance.address;
       for (const cells of fields) rows.push({ address, text: `${name},${hex(address)},${cells}` });
-      for (const child of instance.children) {
-        if ("address" in child) add(child, `${name}.`, shift);
-      }
+      for (const child of inner) add(child, `${name}.`, shift);
     }
   }
 
-  const inside = roots.flatMap(({ children }) => children).filter((child) => "address" in child);
+  const inside = withRows(roots.flatMap(({ children }) => children));
   if (inside.reduce((sum, child) => sum + rowCount(child), 0) > MOST_ROWS) return undefined;
   for (const child of inside) add(child, "", 0n);
   const sorted = rows.toSorted((a, b) => Number(a.address - b.address));

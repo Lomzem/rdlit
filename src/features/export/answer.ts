@@ -1,5 +1,6 @@
-import { openSource, toJson, toMarkdown, type RegisterMap } from "@lomzem/rdl";
+import { openSource, toMarkdown, type RegisterMap } from "@lomzem/rdl";
 import { MOST_ROWS, toCsv } from "./csv.ts";
+import { toJsonFile } from "./json.ts";
 
 export type Format = "json" | "csv";
 
@@ -20,10 +21,7 @@ function fileOf(map: RegisterMap, format: Format): Answer {
   // `toJson` takes an incomplete map too, but every other export of the library says why not.
   const refused = map.complete ? undefined : toMarkdown(map);
   if (refused?.ok === false) return refuse(refused.error.message);
-  if (format === "json") {
-    const text = `${JSON.stringify(toJson(map), undefined, 2)}\n`;
-    return { file: new Blob([text], { type: "application/json" }) };
-  }
+  if (format === "json") return { file: toJsonFile(map) };
   const table = toCsv(map);
   return table === undefined ? refuse(TOO_LONG) : { file: new Blob([table], { type: "text/csv" }) };
 }

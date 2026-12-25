@@ -56,3 +56,13 @@ test("a table with more rows than a spreadsheet takes is refused, not cut", () =
   expect(rowsOf(`addrmap top { reg { ${FIELD} } R[${MOST_ROWS + 1}]; };`)).toBeUndefined();
   expect(rowsOf(`addrmap top { reg { ${FIELD} } R[1000]; };`)).toHaveLength(1000);
 });
+
+test("a huge array without a field has no rows and takes no time", () => {
+  const map = mapOf(`addrmap top {
+    external mem { mementries = 4; memwidth = 32; } NONE[0x40000000] @ 0x0 += 0x10;
+    reg { ${FIELD} } R @ 0x900000000000;
+  };`);
+  const start = performance.now();
+  expect(toCsv(map)?.split("\r\n").slice(1)).toEqual(["R,0x900000000000,v,7:0,rw,r,0x0", ""]);
+  expect(performance.now() - start).toBeLessThan(500);
+});
