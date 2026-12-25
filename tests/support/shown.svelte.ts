@@ -4,4 +4,5 @@ import type { Declaration, Sheet } from "#features/compile";
 export class Shown {
   sheet = $state.raw<Sheet>();
   selected = $state.raw<Declaration>();
+  chosen = $state.raw<readonly number[]>([]);
 }

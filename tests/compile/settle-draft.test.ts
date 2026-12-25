@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Effect } from "effect";
 import { startBoxes } from "../support/boxes.ts";
+import { documentOf } from "../support/document.ts";
 import { HeldWorker } from "../support/held-worker.ts";
 
 beforeAll(() => HeldWorker.install());
@@ -25,7 +26,7 @@ const answer = Effect.andThen(
 /** Settles the draft after the user did something, and runs `meanwhile`. */
 function settleAfter(act: (boxes: Boxes) => void, meanwhile: Effect.Effect<void>) {
   const run = Effect.gen(function* () {
-    const boxes = yield* startBoxes(TEXT);
+    const boxes = yield* startBoxes(yield* documentOf(TEXT));
     yield* pause;
     yield* answer;
     boxes.select("A", 0);
@@ -101,7 +102,7 @@ describe("a save gets the text with each value that the user gave", () => {
       boxes = started;
       started.editing.type(LOW, "5");
     };
-    const drop = Effect.sync(() => void boxes?.editing.dropLast());
+    const drop = Effect.sync(() => void boxes?.compiler.dropLast());
     expect(await settleAfter(act, drop)).toEqual({
       isAtOnce: false,
       isSettled: true,

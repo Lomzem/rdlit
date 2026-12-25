@@ -1,21 +1,26 @@
 import type { Instance, RegisterMap } from "@lomzem/rdl";
+import { placeOf } from "./differences.ts";
 import type { MapEdit } from "./edits.ts";
 
 type Roots = Pick<RegisterMap, "roots">;
 
-/** What the edits change on purpose. The numbers are the starts of declarations in the old text. */
+/** What the edits change on purpose, by its place in the old text. */
 interface Meant {
-  readonly moved: ReadonlySet<number>;
-  readonly deleted: ReadonlySet<number>;
+  readonly moved: ReadonlySet<string>;
+  readonly deleted: ReadonlySet<string>;
   readonly added: ReadonlySet<string>;
 }
 
 function meantBy(edits: readonly MapEdit[]): Meant {
-  const startsOf = (kinds: readonly MapEdit["kind"][]) =>
-    new Set(edits.flatMap(({ kind, at }) => (at && kinds.includes(kind) ? [at.own.from] : [])));
+  const placesOf = (kinds: readonly MapEdit["kind"][]) =>
+    new Set(
+      edits.flatMap(({ kind, at }) =>
+        at && kinds.includes(kind) ? [placeOf(at.own.from, at.name)] : [],
+      ),
+    );
   return {
-    moved: startsOf(["offset", "bits"]),
-    deleted: startsOf(["delete"]),
+    moved: placesOf(["offset", "bits"]),
+    deleted: placesOf(["delete"]),
     added: new Set(
       edits.flatMap((edit) =>
         edit.kind === "addField" || edit.kind === "addRegister" ? [edit.name] : [],
@@ -25,10 +30,10 @@ function meantBy(edits: readonly MapEdit[]): Meant {
 }
 
 /** The declaration starts at the instance, or at its type if that is inline. */
-function isAt(starts: ReadonlySet<number>, { source, definition }: Instance) {
+function isAt(places: ReadonlySet<string>, { name, source, definition }: Instance) {
   const [start = -1, from = -1] = [source?.range.start, definition?.range.start];
   const isInline = from <= start && start < (definition?.range.end ?? 0);
-  return starts.has(isInline ? from : start);
+  return places.has(placeOf(isInline ? from : start, name));
 }
 
 function isMoved(before: Instance, after: Instance) {

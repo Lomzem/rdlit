@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
 const NAMES = ["CTRL", "STATUS", "MASK", "CLEAR", "ENABLE", "TIMER", "COUNT", "LIMIT"];
 
@@ -50,4 +50,21 @@ export function fieldIn(page: Page, name: string) {
 
 export function editor(page: Page) {
   return page.getByRole("textbox", { name: "SystemRDL" });
+}
+
+/** The text of the file, from the source beside the map. */
+export async function textOf(page: Page) {
+  await page.keyboard.press("Control+e");
+  const lines = await editor(page).locator(".cm-line").allTextContents();
+  await page.keyboard.press("Control+e");
+  await expect(editor(page)).toHaveCount(0);
+  return lines.join("\n");
+}
+
+export function box(page: Page, name: string) {
+  return page.getByRole("textbox", { name, exact: true });
+}
+
+export function strip(page: Page) {
+  return page.locator(".foot");
 }

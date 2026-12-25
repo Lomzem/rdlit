@@ -462,6 +462,19 @@ export class Sheet {
     }
   }
 
+  /** How many assignments from outside go with some declarations. Two uses can have the same one. */
+  assignmentsTo(declarations: readonly Declaration[]) {
+    const counts = new Map<string, number>();
+    for (const { node, field } of declarations) {
+      const { own, name } = this.#placesOf(field);
+      const place = field < 0 ? node : (this.#columns.fieldStart[node] ?? 0) + field;
+      const { nodeAssigned, fieldAssigned } = this.#columns;
+      const count = (field < 0 ? nodeAssigned : fieldAssigned)[place] ?? 0;
+      counts.set(`${own[place]}:${name[place]}`, count);
+    }
+    return counts.values().reduce((sum, count) => sum + count, 0);
+  }
+
   /** What else a change of this value changes. */
   sharedBy(from: Declaration, property: string): Shared {
     const { type, uses } = this.#sharing(from, property);

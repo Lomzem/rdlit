@@ -17,7 +17,8 @@
   let listTop = $state(0);
 
   const { arranging } = $derived(map.host);
-  const { chosen, destinations } = $derived(arranging);
+  const { chosen, destinations, newFolder } = $derived(arranging);
+  const count = $derived(destinations.length + (newFolder === undefined ? 0 : 1));
   const rowHeight = $derived(map.frame.phone ? 64 : 62);
   const first = $derived(Math.max(0, Math.floor((scrollTop - listTop) / rowHeight) - ROWS_AROUND));
   const shown = $derived(
@@ -40,13 +41,13 @@
       ArrowDown: at + 1,
       ArrowUp: at - 1,
       Home: 0,
-      End: destinations.length - 1,
+      End: count - 1,
     };
     const next = places[event.key];
     if (next === undefined || !view || (at < 0 && event.key !== "ArrowDown")) return;
     event.preventDefault();
     event.stopPropagation();
-    if (next < 0 || next >= destinations.length) return;
+    if (next < 0 || next >= count) return;
     if (next < first || next >= first + shown.length) {
       view.scrollTop = listTop + next * rowHeight;
       ({ scrollTop } = view);
@@ -76,8 +77,8 @@
     {/each}
     {#if chosen.length > MOST_CHOSEN}<div class="rest">…</div>{/if}
   </div>
-  {#if destinations.length === 0}<div class="nothing">∅</div>{/if}
-  <div class="list" style:--height="{destinations.length * rowHeight}px">
+  {#if count === 0}<div class="nothing">∅</div>{/if}
+  <div class="list" style:--height="{count * rowHeight}px">
     {#each shown as { path, from, to, free, sample }, index (path)}
       <button
         class="destination"
@@ -91,6 +92,17 @@
         <Print {sheet} nodes={sample} />
       </button>
     {/each}
+    {#if newFolder !== undefined}
+      <button
+        class="destination"
+        aria-label="New folder {newFolder}"
+        data-destination={destinations.length}
+        style:--top="{destinations.length * rowHeight}px"
+        onclick={() => arranging.moveTo(newFolder)}
+      >
+        <span class="path">+ {newFolder}</span>
+      </button>
+    {/if}
   </div>
 </div>
 

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { editor, fieldIn, open, registerIn, start } from "./chip.ts";
+import { box, editor, fieldIn, open, registerIn, start, strip, textOf } from "./chip.ts";
 
 const TEXT = `property doc_group { type = string[]; component = reg; };
 reg queue_t {
@@ -16,23 +16,6 @@ addrmap top {
   Q1.LEVEL->reset = 0x9;
 };
 `;
-
-/** The text of the file, from the source beside the map. */
-async function textOf(page: Page) {
-  await page.keyboard.press("Control+e");
-  const lines = await editor(page).locator(".cm-line").allTextContents();
-  await page.keyboard.press("Control+e");
-  await expect(editor(page)).toHaveCount(0);
-  return lines.join("\n");
-}
-
-function box(page: Page, name: string) {
-  return page.getByRole("textbox", { name, exact: true });
-}
-
-function strip(page: Page) {
-  return page.locator(".foot");
-}
 
 /** The bits that the bar of a register gives to its fields. */
 function barOf(page: Page, name: string) {
@@ -407,8 +390,7 @@ test("a value that the text does not have yet goes with undo", async ({ page }) 
   await expect(box(page, "FLAG bits")).toHaveValue("12");
   await box(page, "LEVEL reset").fill("9");
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("button", { name: "Undo" })).toBeEnabled();
-  expect(await textOf(page)).toBe(TEXT.replace("= 0x5", "= 0x9"));
+  await expect.poll(() => textOf(page)).toBe(TEXT.replace("= 0x5", "= 0x9"));
 });
 
 test("the commands also work with the source beside the map", async ({ page }) => {

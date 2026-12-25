@@ -2,11 +2,10 @@ import { openSource, type Project } from "@lomzem/rdl";
 import type { Change } from "#features/documents";
 import { change, preview } from "./change.ts";
 import type { Columns } from "./columns.ts";
-import { differencesOf } from "./differences.ts";
+import { withChanges } from "./drift.ts";
 import type { MapEdit } from "./edits.ts";
-import { hintsOf } from "./hints.ts";
 import { issuesOf, refusalOf, type Issue } from "./issues.ts";
-import { pack } from "./pack.ts";
+import { columnsOf, pack } from "./pack.ts";
 
 /** A new Worker gets the whole text. Later, it gets only the changes. */
 export type Request = ({ readonly text: string } | { readonly changes: readonly Change[] }) & {
@@ -38,13 +37,6 @@ function isBlank(text: string) {
   return text.replaceAll(COMMENTS, "").trim() === "";
 }
 
-function changed(text: string, changes: readonly Change[]) {
-  return changes.reduce(
-    (before, { from, to, insert }) => before.slice(0, from) + insert + before.slice(to),
-    text,
-  );
-}
-
 /** Reads and changes each text of one document. A project keeps its map, so none is read twice. */
 export function startReader() {
   let text = "";
@@ -62,19 +54,19 @@ export function startReader() {
   /** Prepares the edits for the text of the last request. */
   function changeText(edits: readonly MapEdit[], partial: boolean): Answer {
     const project = open();
-    if (typeof project === "string") return { refused: project };
+    if (typeof project === "string") return { refused: "Not valid here" };
     const prepared = change(project, edits);
     if (typeof prepared === "string") return { refused: prepared };
     const { changes, analysis, columns } = prepared;
     // The page can drop this answer, so `text` stays. The next request brings the changes if not.
-    known = { text: changed(text, changes), project: prepared.project };
+    known = { text: withChanges(text, changes), project: prepared.project };
     const [source] = prepared.project.documents;
     const issues = source ? issuesOf(source, analysis.diagnostics) : [];
     return { changes, columns: issues.length === 0 || partial ? columns : undefined, issues };
   }
 
   function update(request: Request) {
-    text = "text" in request ? request.text : changed(text, request.changes);
+    text = "text" in request ? request.text : withChanges(text, request.changes);
   }
 
   function read(request: Request): Reading {
@@ -87,11 +79,8 @@ export function startReader() {
     const { value } = analyzed;
     const [source] = project.documents;
     const issues = source ? issuesOf(source, value.diagnostics) : [];
-    const map = value.status === "failed" ? undefined : value.map;
-    const shows = map && (issues.length === 0 || request.partial);
-    const { diagnostics } = value;
-    const columns = shows ? pack(map, differencesOf(diagnostics), hintsOf(diagnostics)) : undefined;
-    return { columns, issues };
+    const shows = value.status !== "failed" && (issues.length === 0 || request.partial);
+    return { columns: shows ? columnsOf(project, value) : undefined, issues };
   }
 
   function answer({ edits, ...request }: Request): Answer {

@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { Effect, Schema } from "effect";
+import { Effect, Exit, Schema, Scope } from "effect";
 import { TestClock } from "effect/testing";
-import type { Sheet } from "#features/compile";
+import type { MapEdit, Sheet } from "#features/compile";
 import { startBoxes } from "../support/boxes.ts";
+import { documentOf } from "../support/document.ts";
 import { HeldWorker } from "../support/held-worker.ts";
 import { nodeNamed } from "../support/sheet.ts";
 import { tracesOf } from "./traces.ts";
@@ -15,6 +16,8 @@ const Step = Schema.Struct({
   text: Values,
   draft: Schema.Struct({ reg: Schema.Int, value: Schema.Int, refused: Schema.Boolean }),
   sel: Schema.Int,
+  queue: Schema.Array(Schema.Struct({ value: Schema.Int })),
+  question: Schema.Boolean,
   asked: Schema.Struct({ rev: Schema.Int }),
   work: Schema.Boolean,
   map: Schema.Struct({ text: Values }),
@@ -63,10 +66,22 @@ const FIELD = 0;
 const startReplay = Effect.gen(function* () {
   const text = TYPE + START + registerText(1, 0) + registerText(2, 0) + END;
   const ended: Step["ended"][number][] = [];
-  const { document, compiler, editing, shown, select } = yield* startBoxes(text, {
-    onEnd: (edit, how) =>
-      ended.push({ value: edit?.kind === "reset" ? Number(edit.value) : None, how }),
+  const document = yield* documentOf(text);
+  let deletion = None;
+  const numberOf = (edit: MapEdit | undefined) =>
+    edit?.kind === "reset" ? Number(edit.value) : deletion;
+
+  const onEnd = (edit: MapEdit | undefined, how: string) =>
+    void ended.push({ value: numberOf(edit), how });
+
+  /** A page starts with the document that storage kept, and has its own Worker. */
+  const startPage = Effect.gen(function* () {
+    const scope = yield* Scope.fork(yield* Effect.scope);
+    const boxes = yield* Scope.provide(startBoxes(document, { onEnd }), scope);
+    return { ...boxes, close: Scope.close(scope, Exit.void) };
   });
+  let page = yield* startPage;
+  let question = false;
 
   const box = { field: FIELD, key: "reset" } as const;
 
@@ -75,7 +90,23 @@ const startReplay = Effect.gen(function* () {
     document.edit([{ from, to: from + old.length, insert: next }]);
   }
 
+  const reload = Effect.fnUntraced(function* (step: Step, before: Step) {
+    question = page.compiler.compiled().hasPending;
+    yield* page.close;
+    ended.push(...step.ended.slice(before.ended.length));
+    page = yield* startPage;
+  });
+
+  /** The command selects a neighbour. The user goes back, so the model needs no order of registers. */
+  function remove(step: Step) {
+    deletion = step.queue.at(-1)?.value ?? None;
+    page.arranging.askDelete();
+    page.arranging.delete();
+    page.select(`r${step.step[1]}`, FIELD);
+  }
+
   const perform = Effect.fnUntraced(function* (step: Step, before: Step) {
+    const { editing, arranging, select } = page;
     const [name, register] = step.step;
     const value = valueIn(document.text(), `r${register}`) ?? 0;
     const worker = HeldWorker.current;
@@ -83,9 +114,11 @@ const startReplay = Effect.gen(function* () {
       select(`r${register}`, FIELD);
       editing.type(box, String(step.draft.value));
     } else if (name === "Commit") editing.commit();
-    else if (name === "Undo") {
-      if (!editing.cancel() && !editing.dropLast()) document.undo();
-    } else if (name === "Write") {
+    else if (name === "Delete") remove(step);
+    else if (name === "Cancel") arranging.cancel();
+    else if (name === "Undo") page.undo();
+    else if (name === "Reload") yield* reload(step, before);
+    else if (name === "Write") {
       const next = written(-before.rev - 1);
       replace(assignment(register, value), assignment(register, next));
     } else if (name === "Remove") replace(registerText(register, value), "");
@@ -97,8 +130,9 @@ const startReplay = Effect.gen(function* () {
   });
 
   function state(): Omit<ReturnType<typeof expected>, "path"> {
-    const { progress } = compiler.compiled();
-    const { sheet, selected } = shown;
+    const { progress, hasPending } = page.compiler.compiled();
+    const { sheet, selected } = page.shown;
+    const { editing } = page;
     return {
       rev: document.view().revision,
       text: valuesOf(NAMES, (name) => valueIn(document.text(), name)),
@@ -108,6 +142,8 @@ const startReplay = Effect.gen(function* () {
       isRefused: editing.isWrong(box),
       selected: selected && sheet ? sheet.name(selected.node) : undefined,
       ended,
+      hasPending,
+      question,
       isBusy: HeldWorker.current?.isBusy ?? false,
     };
   }
@@ -119,7 +155,8 @@ const startReplay = Effect.gen(function* () {
   return { perform, state };
 });
 
-function expected({ rev, text, map, progress, draft, sel, ended, asked }: Step) {
+function expected(step: Step) {
+  const { rev, text, map, progress, draft, sel, ended, queue, question, asked } = step;
   return {
     rev,
     text: text.map(written),
@@ -129,6 +166,8 @@ function expected({ rev, text, map, progress, draft, sel, ended, asked }: Step) 
     isRefused: draft.refused,
     selected: sel === None ? undefined : `r${sel}`,
     ended,
+    hasPending: queue.length > 0,
+    question,
     isBusy: asked.rev !== None,
   };
 }
@@ -159,9 +198,12 @@ test("a value goes from its box to the text as the model says", async () => {
   expect([...seen].toSorted()).toEqual([
     "Add",
     "Answer",
+    "Cancel",
     "Commit",
     "Crash",
+    "Delete",
     "Init",
+    "Reload",
     "Remove",
     "Send",
     "Type",

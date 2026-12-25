@@ -51,7 +51,18 @@ export interface Compiled {
   readonly issues: readonly Issue[];
   /** The revision that `issues` belongs to, or -1. */
   readonly revision: number;
+  /** Whether the text does not have all edits of the map yet. */
+  readonly hasPending: boolean;
 }
+
+/** Before the first answer. */
+export const UNREAD: Compiled = {
+  progress: "reading",
+  sheet: undefined,
+  issues: [],
+  revision: -1,
+  hasPending: false,
+};
 
 export interface Compiler {
   readonly compiled: () => Compiled;
@@ -69,9 +80,11 @@ export interface Compiler {
   /**
    * Changes the text as one step of undo, together with its map. The library prepares the edits for
    * the text of that moment. If the text changes meanwhile, it prepares them again. The function
-   * that it gives back drops the edits, and says whether the text did not have them yet.
+   * that it gives back drops the edits, or gives `false` if they have ended already.
    */
   readonly change: (edits: readonly MapEdit[], settle: Settle) => () => boolean;
+  /** Drops the newest edits that the text does not have yet. Gives `false` if there are none. */
+  readonly dropLast: () => boolean;
   /** Ends when the text has all edits that `change` got until now, but for the dropped ones. */
   readonly changed: Effect.Effect<void, EditRefused>;
 }
@@ -163,13 +176,15 @@ export const startCompiler = Effect.fnUntraced(function* (
   const work = Latch.makeUnsafe(true);
   const sheetDrift = new Drift(document.text().length);
   const issueDrift = new Drift(document.text().length);
-  let compiled: Compiled = { progress: "reading", sheet: undefined, issues: [], revision: -1 };
+  let compiled = UNREAD;
   let hasMap = false;
   let failures = 0;
   let patience = 1;
   /** The edits since the last request to the Worker in use, or `undefined` before the first one. */
   let unsent: Change[] | undefined;
-  const queue = new EditQueue();
+  const queue = new EditQueue(() => {
+    if (compiled.hasPending === queue.isEmpty) show({ hasPending: !queue.isEmpty });
+  });
 
   function show(next: Partial<Compiled>) {
     compiled = { ...compiled, ...next };
@@ -201,14 +216,11 @@ export const startCompiler = Effect.fnUntraced(function* (
 
   /** The text and its map change together, unless the user dropped the edits. */
   function changeText(id: number, answer: Reading) {
-    const change = queue.remove(id);
-    if (!change) return;
-    if (!document.edit(answer.changes ?? [])) {
-      change.settle("Read only");
-      return;
-    }
-    receive(answer, now());
-    change.settle(undefined);
+    const settle = queue.take(id);
+    if (!settle) return;
+    const isDone = document.edit(answer.changes ?? []);
+    if (isDone) receive(answer, now());
+    settle(isDone ? { how: "done" } : { how: "refused", reason: "Read only" });
   }
 
   function refuse({ reason }: WorkerFailed) {
@@ -238,7 +250,7 @@ export const startCompiler = Effect.fnUntraced(function* (
       // After another edit of the text, the loop prepares the same edits again.
       const isCurrent = read.revision === now().revision;
       if ("refused" in answer) {
-        if (change && isCurrent) queue.refuse(change.id, answer.refused);
+        if (change && isCurrent) queue.end(change.id, { how: "refused", reason: answer.refused });
       } else if (!change) receive(answer, read);
       else if (isCurrent) changeText(change.id, answer);
       if (compiled.progress === "ready" && queue.isEmpty) work.closeUnsafe();
@@ -259,11 +271,12 @@ export const startCompiler = Effect.fnUntraced(function* (
     retry: resume,
     ...placesOf({ compiled: () => compiled, sheetDrift, issueDrift }),
     change: (edits, settle) => {
-      const drop = queue.add({ edits, settle });
+      const id = queue.add({ edits, settle });
       failures = 0;
       work.openUnsafe();
-      return drop;
+      return () => queue.end(id, { how: "dropped" });
     },
+    dropLast: () => queue.dropLast(),
     changed: queue.ended,
   } satisfies Compiler;
 });

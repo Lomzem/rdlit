@@ -81,7 +81,8 @@
 
   /** Names a field that has no room for its name. */
   function point(event: PointerEvent) {
-    const block = event.target instanceof Element ? event.target.closest("[data-short]") : null;
+    const block =
+      event.target instanceof Element ? event.target.closest("[data-field][data-short]") : null;
     const row = block?.closest("[data-node]");
     if (!sheet || !block || !row || event.pointerType === "touch") {
       pointed = undefined;

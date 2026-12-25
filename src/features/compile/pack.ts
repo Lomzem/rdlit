@@ -1,13 +1,17 @@
 import type {
+  Analysis,
   EnumMemberValue,
   FieldInstance,
   Instance,
+  Project,
   RegisterMap,
   SourceProvenance,
 } from "@lomzem/rdl";
-import { NO_DIFFERENCES, placeOf, type Differences } from "./differences.ts";
+import { assignedNames } from "./deletions.ts";
+import { differencesOf, NO_DIFFERENCES, placeOf, type Differences } from "./differences.ts";
 import { accessOf, ACCESSES, codeOf, READ_EFFECTS, WRITE_EFFECTS } from "./access.ts";
-import type { Hint } from "./hints.ts";
+import { hintsOf } from "./hints.ts";
+import { countUpTo } from "./sheet.ts";
 import { BREAK, digitsOf, KINDS, packed, SEPARATOR, type Columns } from "./columns.ts";
 
 type Node = Exclude<Instance, { kind: "field" | "signal" }>;
@@ -186,6 +190,7 @@ class Packer {
     fieldStart: numbers(),
     nodeSettingsId: numbers(),
     nodeOwnId: numbers(),
+    nodeAssigned: numbers(),
     typeNameId: numbers(),
     nodeFrom: numbers(),
     nodeTo: numbers(),
@@ -203,6 +208,7 @@ class Packer {
     fieldSettingsId: numbers(),
     fieldTypeNameId: numbers(),
     fieldOwnId: numbers(),
+    fieldAssigned: numbers(),
     resetSourceId: numbers(),
     enumeration: numbers(),
     fieldFrom: numbers(),
@@ -223,8 +229,15 @@ class Packer {
   readonly #declared = new Set<string>();
   readonly #entries: { node: number; address: bigint; parts: readonly string[] }[] = [];
 
-  constructor(map: Pick<RegisterMap, "roots">, differences: Differences) {
+  readonly #assigned: readonly number[];
+
+  constructor(
+    map: Pick<RegisterMap, "roots">,
+    differences: Differences,
+    assigned: readonly number[],
+  ) {
     this.#differences = differences;
+    this.#assigned = assigned;
     for (const root of map.roots) {
       if (!isNode(root)) continue;
       const msb0 = isFromMsb(root, false);
@@ -234,6 +247,13 @@ class Packer {
       } else this.#add(root, around, "");
     }
     this.#nodes.fieldStart.push(this.#fields.msb.length);
+  }
+
+  /** How many assignments refer to the name of an instance. */
+  #assignedTo({ source }: Instance) {
+    if (!source || this.#assigned.length === 0) return 0;
+    const { start, end } = source.range;
+    return countUpTo(this.#assigned, end - 1) - countUpTo(this.#assigned, start - 1);
   }
 
   /** A declaration that moves takes its next siblings with it. */
@@ -273,6 +293,7 @@ class Packer {
     this.#nodes.fieldStart.push(this.#fields.msb.length);
     this.#nodes.nodeSettingsId.push(this.#strings.place(settingsOf(node, NODE_SETTINGS)));
     this.#nodes.nodeOwnId.push(this.#strings.place(ownOf(node, NODE_SETTINGS)));
+    this.#nodes.nodeAssigned.push(this.#assignedTo(node));
     this.#nodes.typeNameId.push(this.#strings.place(namedType(node)));
     this.#nodes.nodeFrom.push(own[0]);
     this.#nodes.nodeTo.push(own[1]);
@@ -321,6 +342,7 @@ class Packer {
     this.#fields.fieldSettingsId.push(this.#strings.place(settingsOf(field, FIELD_SETTINGS)));
     this.#fields.fieldTypeNameId.push(this.#strings.place(namedType(field)));
     this.#fields.fieldOwnId.push(this.#strings.place(ownOf(field, EDITED)));
+    this.#fields.fieldAssigned.push(this.#assignedTo(field));
     this.#fields.resetSourceId.push(this.#strings.place(resetSourceOf(field)));
     this.#fields.enumeration.push(this.#enumOf(field));
     this.#fields.fieldFrom.push(own[0]);
@@ -424,6 +446,7 @@ class Packer {
       fieldStart: Uint32Array.from(nodes.fieldStart),
       nodeSettingsId: Uint32Array.from(nodes.nodeSettingsId),
       nodeOwnId: Uint32Array.from(nodes.nodeOwnId),
+      nodeAssigned: Uint32Array.from(nodes.nodeAssigned),
       typeNameId: Uint32Array.from(nodes.typeNameId),
       nodeFrom: Uint32Array.from(nodes.nodeFrom),
       nodeTo: Uint32Array.from(nodes.nodeTo),
@@ -439,6 +462,7 @@ class Packer {
       fieldSettingsId: Uint32Array.from(fields.fieldSettingsId),
       fieldTypeNameId: Uint32Array.from(fields.fieldTypeNameId),
       fieldOwnId: Uint32Array.from(fields.fieldOwnId),
+      fieldAssigned: Uint32Array.from(fields.fieldAssigned),
       resetSourceId: Uint32Array.from(fields.resetSourceId),
       enumeration: Uint32Array.from(fields.enumeration),
       fieldFrom: Uint32Array.from(fields.fieldFrom),
@@ -465,7 +489,17 @@ function keyOf(name: string, members: readonly EnumMemberValue[]) {
 export function pack(
   map: Pick<RegisterMap, "roots">,
   differences = NO_DIFFERENCES,
-  hints: readonly Hint[] = [],
+  assigned: readonly number[] = [],
 ): Columns {
-  return { ...new Packer(map, differences).finish(), hints };
+  return { ...new Packer(map, differences, assigned).finish(), hints: [] };
+}
+
+/** Everything that the page shows of a text. */
+export function columnsOf(
+  project: Project,
+  analysis: Exclude<Analysis, { status: "failed" }>,
+): Columns {
+  const { map, diagnostics } = analysis;
+  const assigned = assignedNames(project, analysis);
+  return { ...pack(map, differencesOf(diagnostics), assigned), hints: hintsOf(diagnostics) };
 }

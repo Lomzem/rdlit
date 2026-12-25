@@ -13,7 +13,8 @@ function shortcuts(session: Session): Readonly<Record<string, () => unknown>> {
     "mod+shift+z": () => session.document.redo(),
     F8: () => session.showNextProblem(),
     Escape: () => {
-      if (session.arranging.isAsking) return session.map.cancelCommand();
+      if (session.arranging.isAsking || session.arranging.isBusy)
+        return session.map.cancelCommand();
       if (session.source !== "closed") return session.hideSource();
       return session.open ? session.map.close() : undefined;
     },
@@ -93,7 +94,11 @@ export function keysOf(session: Session) {
     }
     if (event.defaultPrevented || isIn(event, "[role=menu]")) return;
     const name = nameOf(event);
-    const isNative = isIn(event, "input:not([data-key])") && /^mod\+(?:shift\+)?[zy]$/u.test(name);
+    // A box of the strip can still have the focus while its command is on its way.
+    const isNative =
+      isIn(event, "input:not([data-key])") &&
+      !session.arranging.isBusy &&
+      /^mod\+(?:shift\+)?[zy]$/u.test(name);
     const isText = isIn(event, "input, [aria-label=Source], [aria-label=Declaration]");
     const run = isNative
       ? undefined

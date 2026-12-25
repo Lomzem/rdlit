@@ -3,6 +3,7 @@ import { tick } from "svelte";
 import {
   startCompiler,
   startPreview,
+  UNREAD,
   type Compiled,
   type Compiler,
   type Declaration,
@@ -73,12 +74,7 @@ export class Session implements MapHost {
   readonly arranging: Arranging;
 
   view: View;
-  #compiled = $state.raw<Compiled>({
-    progress: "reading",
-    sheet: undefined,
-    issues: [],
-    revision: -1,
-  });
+  #compiled = $state.raw(UNREAD);
   selected = $state.raw<Declaration>();
   #chosen = $state.raw<readonly number[]>([]);
   caret = $state.raw<Caret>({ position: 0, line: 1, column: 1 });
@@ -154,6 +150,7 @@ export class Session implements MapHost {
   /** Ends when storage has the last edits, or refused them. */
   readonly close = Effect.suspend(() => {
     clearTimeout(this.#pause);
+    removeEventListener("beforeunload", this.#askBeforeClosing);
     return Scope.close(this.#scope, Exit.void);
   });
 
@@ -166,8 +163,13 @@ export class Session implements MapHost {
     Effect.runFork(Effect.ignore(this.#takeOver));
   }
 
+  /** The text, which storage keeps, does not have the edits that wait. */
+  readonly #askBeforeClosing = (event: BeforeUnloadEvent) => event.preventDefault();
+
   #receive(compiled: Compiled) {
     const isNew = compiled.sheet !== this.#compiled.sheet;
+    if (compiled.hasPending) addEventListener("beforeunload", this.#askBeforeClosing);
+    else removeEventListener("beforeunload", this.#askBeforeClosing);
     this.#compiled = compiled;
     if (isNew) this.#renew();
     this.#showsIssues = compiled.issues.length > 0 && (this.#showsIssues || this.#isPaused);
@@ -226,6 +228,9 @@ export class Session implements MapHost {
     document: this.document,
   }));
   readonly progress = $derived(this.#compiled.progress);
+  /** Whether the text does not have all edits of the map yet. */
+  readonly hasPending = $derived(this.#compiled.hasPending);
+  readonly canUndo = $derived.by(() => this.hasPending || this.view.canUndo);
   readonly sheet = $derived(this.#compiled.sheet);
   readonly source = $derived.by(() => {
     if (!this.#showsSource) return "closed";
@@ -314,9 +319,10 @@ export class Session implements MapHost {
     return this.view.access === "write";
   }
 
+  /** Takes back the newest of these: the draft, an edit that waits, a step of the text. */
   undo() {
     this.arranging.forget();
-    if (!this.editing.cancel() && !this.editing.dropLast()) this.document.undo();
+    if (!this.editing.cancel() && !this.#compiler.dropLast()) this.document.undo();
   }
 
   select(declaration: Declaration, open: boolean) {

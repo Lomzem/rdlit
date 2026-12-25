@@ -9,7 +9,8 @@ export interface Plan {
     | { readonly node: number; readonly from: bigint; readonly to: bigint }
     | undefined;
   readonly count: number;
-  readonly step: bigint;
+  /** How far all of the pushed ones move, or `undefined` if they move by different distances. */
+  readonly distance: bigint | undefined;
 }
 
 interface Range {
@@ -35,6 +36,42 @@ export function membersOf(sheet: Sheet, parent: number) {
   const end = parent < 0 ? sheet.size : sheet.end(parent);
   for (let node = parent + 1; node < end; node = sheet.end(node)) members.push(node);
   return members;
+}
+
+export interface Deletion {
+  /** What goes away: registers, or a container without any register left. */
+  readonly nodes: readonly number[];
+  readonly containers: readonly number[];
+  /** How many assignments go with them. */
+  readonly assignments: number;
+}
+
+/**
+ * A container cannot be empty, so it goes with its last register. Gives the name of one that has to
+ * stay, because other registers have the same type, or `undefined` for the file.
+ */
+export function planDeletion(
+  sheet: Sheet,
+  registers: readonly number[],
+): Deletion | { readonly last: string | undefined } {
+  let nodes = new Set(registers);
+  const open = [...new Set(registers.map((node) => sheet.parent(node)))];
+  for (let parent = open.pop(); parent !== undefined; parent = open.pop()) {
+    const members = membersOf(sheet, parent);
+    if (members.some((node) => !nodes.has(node))) continue;
+    if (parent < 0) return { last: undefined };
+    if (sheet.kind(parent) === "mem") continue;
+    const { type, uses } = sheet.sharedBy({ node: members[0] ?? -1, field: -1 }, "name");
+    if (uses.length > 1) return { last: type };
+    nodes = nodes.difference(new Set(members)).add(parent);
+    open.push(sheet.parent(parent));
+  }
+  const all = [...nodes];
+  return {
+    nodes: all,
+    containers: all.filter((node) => !sheet.isRegister(node)),
+    assignments: sheet.assignmentsTo(all.map((node) => ({ node, field: -1 }))),
+  };
 }
 
 /** Ranges that do not overlap, in the order of their addresses. */
@@ -77,6 +114,7 @@ export function planMove(sheet: Sheet, nodes: readonly number[], distance: bigin
   }, 1n);
   const offsets = new Map<number, bigint>();
   let pushed: Plan["pushed"];
+  const distances = new Set<bigint>();
   let count = 0;
 
   for (const parent of new Set(nodes.map((node) => sheet.parent(node)))) {
@@ -106,6 +144,7 @@ export function planMove(sheet: Sheet, nodes: readonly number[], distance: bigin
       taken.add(rangeAt(sheet, node, to));
       offsets.set(node, to - base);
       pushed ??= { node, from, to };
+      distances.add(to - from);
       count += 1;
     }
   }
@@ -113,7 +152,9 @@ export function planMove(sheet: Sheet, nodes: readonly number[], distance: bigin
     ([node, offset]) =>
       rangeAt(sheet, node, sheet.address(sheet.parent(node)) + offset).to > 1n << 64n,
   );
-  return isTooHigh ? "Max 64 bits" : { offsets, pushed, count, step };
+  if (isTooHigh) return "Max 64 bits";
+  const [first, ...others] = distances;
+  return { offsets, pushed, count, distance: others.length === 0 ? first : undefined };
 }
 
 /** The address after a register, or after the ones that follow it without a gap. */
@@ -241,6 +282,12 @@ function destinationOf(sheet: Sheet, path: string, members: readonly number[]): 
   };
 }
 
-export function stepText(step: bigint) {
-  return `+${hexOf(step)}`;
+export function distanceText(distance: bigint) {
+  return `+${hexOf(distance)}`;
+}
+
+/** The path that a user typed for a folder, or an empty one. */
+export function folderPath(typed: string) {
+  const names = typed.split("/").map((name) => name.trim());
+  return names.filter(Boolean).join(" / ");
 }

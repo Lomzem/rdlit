@@ -1,21 +1,25 @@
 import { Effect } from "effect";
-import { startCompiler, type Compiler, type MapEdit, type Settle } from "#features/compile";
+import { Arranging } from "#features/arrange";
+import {
+  startCompiler,
+  type Compiler,
+  type Ending,
+  type MapEdit,
+  type Settle,
+} from "#features/compile";
+import type { Editable } from "#features/documents";
 import { Editing } from "#features/edit";
 import { Cursor } from "#features/selection";
-import { documentOf } from "./document.ts";
 import { nodeNamed } from "./sheet.ts";
 import { Shown } from "./shown.svelte.ts";
 
-type How = "done" | "refused" | "dropped";
-
 interface Hooks {
   /** Tells how each edit of the map ends. */
-  readonly onEnd?: (edit: MapEdit | undefined, how: How) => void;
+  readonly onEnd?: (edit: MapEdit | undefined, how: Ending["how"]) => void;
 }
 
-/** The real document, loop, selection and boxes, joined as `session.svelte.ts` does it. */
-export const startBoxes = Effect.fnUntraced(function* (text: string, { onEnd }: Hooks = {}) {
-  const document = yield* documentOf(text);
+/** The real loop, selection, boxes and commands, joined as `session.svelte.ts` does it. */
+export const startBoxes = Effect.fnUntraced(function* (document: Editable, { onEnd }: Hooks = {}) {
   const shown = new Shown();
   const said: string[] = [];
   const update = () => {
@@ -29,22 +33,21 @@ export const startBoxes = Effect.fnUntraced(function* (text: string, { onEnd }: 
       shown.sheet = sheet;
       cursor.renew();
       if (before) editing.follow(before, cursor.selected);
+      shown.chosen = cursor.chosen;
     }
     update();
   });
-  document.subscribe(update);
+  yield* Effect.acquireRelease(
+    Effect.sync(() => document.subscribe(update)),
+    (unsubscribe) => Effect.sync(unsubscribe),
+  );
 
   function change(edits: readonly MapEdit[], settle: Settle) {
     const [edit] = edits;
-    const drop = compiler.change(edits, (refusal) => {
-      onEnd?.(edit, refusal === undefined ? "done" : "refused");
-      settle(refusal);
+    return compiler.change(edits, (ending) => {
+      onEnd?.(edit, ending.how);
+      settle(ending);
     });
-    return () => {
-      const isDropped = drop();
-      if (isDropped) onEnd?.(edit, "dropped");
-      return isDropped;
-    };
   }
 
   const editing: Editing = new Editing({
@@ -60,10 +63,37 @@ export const startBoxes = Effect.fnUntraced(function* (text: string, { onEnd }: 
     refuse: (reason) => said.push(reason),
   });
 
+  const arranging = new Arranging({
+    sheet: () => shown.sheet,
+    selected: () => shown.selected,
+    chosen: () => shown.chosen,
+    choose: (nodes) => {
+      cursor.choose(nodes);
+      shown.chosen = cursor.chosen;
+    },
+    addressOf: (node) => shown.sheet?.address(node) ?? 0n,
+    declared: (declaration) => compiler.declared(declaration),
+    change,
+    select: (node) => {
+      cursor.select({ node, field: -1 });
+      update();
+    },
+    show: () => Promise.resolve(),
+    open: () => Promise.resolve(),
+    between: () => [],
+    askFolder: () => undefined,
+    editing,
+  });
+
   function select(name: string, field: number) {
     if (shown.sheet) cursor.select({ node: nodeNamed(shown.sheet, name), field });
     update();
   }
 
-  return { document, compiler, editing, shown, said, select };
+  function undo() {
+    arranging.forget();
+    if (!editing.cancel() && !compiler.dropLast()) document.undo();
+  }
+
+  return { document, compiler, editing, arranging, shown, said, select, undo };
 });

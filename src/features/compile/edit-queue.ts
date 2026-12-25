@@ -3,8 +3,12 @@ import type { Change } from "#features/documents";
 import type { MapEdit } from "./edits.ts";
 import { moved } from "./drift.ts";
 
-/** Tells whether the text has the edits now. A refusal has a short reason, and changes nothing. */
-export type Settle = (refusal: string | undefined) => void;
+/** How the edits left the queue. Only `done` changed the text. A refusal has a short reason. */
+export type Ending =
+  | { readonly how: "done" | "dropped" }
+  | { readonly how: "refused"; readonly reason: string };
+
+export type Settle = (ending: Ending) => void;
 
 /** The text cannot have an edit that the user made. The reason is short. */
 export class EditRefused extends Data.TaggedError("EditRefused")<{ readonly reason: string }> {}
@@ -22,15 +26,29 @@ function follow(edit: MapEdit, changes: readonly Change[]): MapEdit | undefined 
   return own && type && user && { ...edit, at: { ...edit.at, own, type, user } };
 }
 
-/** The edits of the map that the text does not have yet, in the order of the user. */
+interface Entry {
+  readonly id: number;
+  pending: Pending;
+  readonly end: Deferred.Deferred<void, EditRefused>;
+}
+
+/**
+ * The edits of the map that the text does not have yet, in the order of the user. It is the only
+ * place that knows them, so what takes one back does not have to ask who made it.
+ */
 export class EditQueue {
-  #entries: { readonly id: number; pending: Pending }[] = [];
+  #entries: readonly Entry[] = [];
   #nextId = 0;
-  readonly #open = new Set<Deferred.Deferred<void, EditRefused>>();
+  readonly #onchange: () => void;
+
+  /** Calls the listener when an edit comes, and before the owner hears that it left. */
+  constructor(onchange: () => void) {
+    this.#onchange = onchange;
+  }
 
   /** Ends when each of the edits that wait now has ended. Fails if one of them was refused. */
   readonly ended = Effect.suspend(() =>
-    Effect.forEach([...this.#open], (end) => Deferred.await(end), { discard: true }),
+    Effect.forEach(this.#entries, ({ end }) => Deferred.await(end), { discard: true }),
   );
 
   get isEmpty() {
@@ -42,40 +60,43 @@ export class EditQueue {
     return this.#entries[0];
   }
 
-  /** The function that it gives back drops the edits, and says whether they still waited. */
-  add({ edits, settle }: Pending) {
+  add(pending: Pending) {
     const id = this.#nextId++;
-    const end = Deferred.makeUnsafe<void, EditRefused>();
-    const finish = (how: Effect.Effect<void, EditRefused>) => {
-      this.#open.delete(end);
-      Deferred.doneUnsafe(end, how);
-    };
-    const settleAndEnd: Settle = (refusal) => {
-      settle(refusal);
-      finish(refusal === undefined ? Effect.void : new EditRefused({ reason: refusal }));
-    };
-    this.#open.add(end);
-    this.#entries.push({ id, pending: { edits, settle: settleAndEnd } });
-    return () => {
-      const isDropped = this.remove(id) !== undefined;
-      if (isDropped) finish(Effect.void);
-      return isDropped;
-    };
+    this.#entries = [...this.#entries, { id, pending, end: Deferred.makeUnsafe() }];
+    this.#onchange();
+    return id;
   }
 
-  /** Gives `undefined` if the edits were dropped already. */
-  remove(id: number) {
+  /**
+   * Takes the edits out, so that they do not follow the change that they make. The function that it
+   * gives back tells the owner how they ended. There is none if they have ended already.
+   */
+  take(id: number): Settle | undefined {
     const entry = this.#entries.find((one) => one.id === id);
+    if (!entry) return undefined;
     this.#entries = this.#entries.filter((one) => one !== entry);
-    return entry?.pending;
+    this.#onchange();
+    return (ending) => {
+      entry.pending.settle(ending);
+      const isRefused = ending.how === "refused";
+      Deferred.doneUnsafe(entry.end, isRefused ? new EditRefused(ending) : Effect.void);
+    };
   }
 
-  refuse(id: number, reason: string) {
-    this.remove(id)?.settle(reason);
+  /** Gives `false` if the edits have ended already. */
+  end(id: number, ending: Ending) {
+    const settle = this.take(id);
+    settle?.(ending);
+    return settle !== undefined;
+  }
+
+  dropLast() {
+    const last = this.#entries.at(-1);
+    return last !== undefined && this.end(last.id, { how: "dropped" });
   }
 
   refuseAll(reason: string) {
-    for (const { id } of this.#entries) this.refuse(id, reason);
+    for (const { id } of this.#entries) this.end(id, { how: "refused", reason });
   }
 
   /** The places follow the text. An edit without a place cannot be done any more. */
@@ -83,8 +104,9 @@ export class EditQueue {
     for (const entry of this.#entries) {
       const { edits } = entry.pending;
       const kept = edits.flatMap((edit) => follow(edit, changes) ?? []);
-      if (kept.length < edits.length) this.refuse(entry.id, "Source changed");
-      else entry.pending = { ...entry.pending, edits: kept };
+      if (kept.length < edits.length) {
+        this.end(entry.id, { how: "refused", reason: "Source changed" });
+      } else entry.pending = { ...entry.pending, edits: kept };
     }
   }
 }
