@@ -154,9 +154,18 @@ export class Keeper {
     );
   }
 
+  /**
+   * Waits for a running turn, which has the claim to the file that the document leaves. A claimed
+   * file is stored in the same turn, while the caller still has the lock for identifying.
+   */
   moveTo(file: Omit<FileState, "version" | "bom">, claim: Claim | undefined) {
-    this.changeFile(file);
-    this.#setIdentity(claim ? { is: "claimed", claim } : LOOSE);
+    return this.whileIdle(
+      Effect.suspend(() => {
+        this.changeFile(file);
+        this.#setIdentity(claim ? { is: "claimed", claim } : LOOSE);
+        return claim ? Effect.ignore(this.#told(this.#store)) : Effect.void;
+      }),
+    );
   }
 
   /** The storage may no longer hold what it acknowledged, and another document can have the file. */
@@ -165,7 +174,7 @@ export class Keeper {
     if (!this.isFresh) this.#setIdentity(LOOSE);
   }
 
-  /** Runs while no store runs. */
+  /** Runs while no turn runs. */
   readonly whileIdle = <A, E>(run: Effect.Effect<A, E>) => this.#storing.withPermit(run);
 
   release() {
@@ -185,7 +194,10 @@ export class Keeper {
       body: () => this.#turn(this.isLoose),
       step: () => undefined,
     });
-  }).pipe(Effect.tapError(({ reason }) => Effect.sync(() => this.fail(reason))));
+  });
+
+  /** One attempt that does nothing if it needs the lock for identifying, which a save can have. */
+  readonly storeKnown = Effect.suspend(() => Effect.ignore(this.#turn(false)));
 
   get #hasLeft() {
     return this.#identity.is === "released" && this.#entries.length === 0;
@@ -205,12 +217,17 @@ export class Keeper {
       if (!isIdentifying) return Effect.void;
       return Effect.andThen(this.isFresh ? this.#continueOlder : this.#claimFile, work);
     });
-    const turn = this.whileIdle(work);
-    return isIdentifying ? Effect.scoped(Effect.andThen(identifying, turn)) : turn;
+    // A document that closes interrupts its attempt, and its last view must still have the result.
+    const turn = this.whileIdle(Effect.uninterruptible(this.#told(work)));
+    return isIdentifying ? Effect.scoped(Effect.andThen(this.#told(identifying), turn)) : turn;
+  }
+
+  #told<A, R>(attempt: Effect.Effect<A, StorageError, R>) {
+    return Effect.tapError(attempt, ({ reason }) => Effect.sync(() => this.fail(reason)));
   }
 
   readonly #continueOlder = Effect.suspend(() =>
-    Effect.map(this.#listener.join, (isDone) => {
+    Effect.map(Effect.interruptible(this.#listener.join), (isDone) => {
       if (!this.isFresh) return;
       // Without a change, nobody misses this document.
       if (isDone) this.#storedFile = this.#loaded.file;
@@ -225,16 +242,11 @@ export class Keeper {
     return claimFile(this.#connection, this.#id, file).pipe(
       Effect.catchTag("InUse", () => Effect.succeed(undefined)),
       Effect.map((claim) => {
-        // A save can move the document to another file in the meantime.
-        if (!this.isLoose || this.#loaded.file.handle !== file.handle) {
-          claim?.release();
-          return;
-        }
         if (!claim) this.changeFile({ handle: undefined });
         this.#setIdentity({ is: "claimed", claim: claim ?? UNCLAIMED });
       }),
     );
-  }).pipe(Effect.uninterruptible);
+  });
 
   readonly #store = Effect.gen({ self: this }, function* () {
     this.#lock ??= yield* lockNow(writerLock(this.#id));
@@ -270,10 +282,7 @@ export class Keeper {
     this.#failure = undefined;
     this.#listener.changed([]);
     this.#listener.stored();
-  }).pipe(
-    // An interrupted transaction would leave its result unknown.
-    Effect.uninterruptible,
-  );
+  });
 
   /** Until the next attempt, the other documents of a claimed file stay locked. */
   fail(reason: StorageReason) {

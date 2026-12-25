@@ -485,10 +485,11 @@ export class LiveDocument implements Document {
       Effect.gen({ self: this }, function* () {
         const handle = yield* Disk.pickTarget(name);
         if (handle) return yield* this.#saveChosen(keeper, handle, next, bytes);
-        const download = Effect.map(Disk.download(bytes, name), () => {
+        const leave = Effect.sync(() => {
           keeper.changeFile({ handle: undefined, base: next, writing: undefined });
           return "downloaded" as const;
         });
+        const download = Effect.andThen(Disk.download(bytes, name), keeper.whileIdle(leave));
         return yield* this.#changeFileOf(keeper, download);
       }),
     );

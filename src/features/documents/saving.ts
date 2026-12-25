@@ -65,8 +65,7 @@ function write(
   const { bom, base, writing } = keeper.loaded.file;
   const forget = Effect.sync(() => keeper.changeFile({ bom, base, writing }));
   keeper.changeFile(intention);
-  return Effect.suspend(() => (keeper.isLoose ? Effect.void : keeper.flush)).pipe(
-    Effect.ignore,
+  return keeper.storeKnown.pipe(
     Effect.andThen(replace),
     Effect.tap((done) => (done ? Effect.void : forget)),
     Effect.onError(() => forget),
@@ -155,9 +154,8 @@ export const replaceChosen = Effect.fnUntraced(function* (
       const claim = yield* keeper.claim(handle);
       const release = Effect.sync(() => claim?.release());
       yield* write(keeper, { writing: next }, replace).pipe(Effect.onError(() => release));
-      keeper.moveTo({ name: handle.name, handle, base: next, writing: undefined }, claim);
+      yield* keeper.moveTo({ name: handle.name, handle, base: next, writing: undefined }, claim);
       keeper.diskChanged = false;
-      if (claim) yield* Effect.ignore(keeper.flush);
     }),
   );
   yield* Effect.ignore(keeper.flush);

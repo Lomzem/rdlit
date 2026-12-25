@@ -395,31 +395,52 @@ for (const action of ["save", "flush", "close"] as const) {
   });
 }
 
-test("flush covers an edit that is stored while a save moves the document", async ({ page }) => {
+test("flush stores again what storage loses while the store runs", async ({ page }) => {
   const result = await page.evaluate(async () => {
     const { gate } = rdlit;
-    const document = await rdlit.open(await rdlit.fileOnDisk("from.rdl", "disk"));
-    gate.chooseInDialog(await rdlit.fileOnDisk("to.rdl"));
-    gate.holdFileWrites();
-    const saving = document.save("elsewhere");
-    const opening = await gate.fileStepAt("opening");
+    const document = await rdlit.open(await rdlit.fileOnDisk("lost.rdl", "disk"));
     gate.holdTransactions();
     document.insert(0, "typed ");
     // The next attempt of the document itself comes later than this flush.
     await (await gate.nextTransaction()).refuse();
     const flushing = document.flush();
     await gate.nextTransaction();
-    opening.go();
-    (await gate.fileStepAt("closed")).go();
-    await rdlit.until(document, ({ name }) => name === "to.rdl");
+    const deleted = new Promise((resolve) => {
+      indexedDB.deleteDatabase("rdlit").addEventListener("success", resolve);
+    });
+    await rdlit.until(document, ({ storedRevision }) => storedRevision === 0);
     gate.commitAll();
     const flushed = await flushing;
     const { storedRevision } = document.view();
-    const { outcome } = await saving;
-    return { flushed, storedRevision, outcome };
+    await deleted;
+    await document.close();
+    const again = await rdlit.open(document.view().id);
+    return { flushed, storedRevision, again: again.text() };
   });
-  expect(result).toEqual({ flushed: "ok", storedRevision: 1, outcome: "written" });
+  expect(result).toEqual({ flushed: "ok", storedRevision: 1, again: "typed disk" });
 });
+
+for (const at of ["opening", "closed"] as const) {
+  test(`a save elsewhere does not wait for itself without storage from ${at}`, async ({ page }) => {
+    const result = await page.evaluate(async (stop) => {
+      const { gate } = rdlit;
+      const document = await rdlit.open(await rdlit.fileOnDisk("from.rdl", "disk"));
+      gate.chooseInDialog(await rdlit.fileOnDisk("to.rdl"));
+      gate.holdFileWrites();
+      const saving = document.save("elsewhere");
+      const opening = await gate.fileStepAt("opening");
+      if (stop === "opening") gate.loseStorage(true);
+      opening.go();
+      const closed = await gate.fileStepAt("closed");
+      gate.loseStorage(true);
+      const start = performance.now();
+      closed.go();
+      const { outcome } = await saving;
+      return { outcome, isLate: performance.now() - start > 2000 };
+    }, at);
+    expect(result).toEqual({ outcome: "written", isLate: false });
+  });
+}
 
 test("a joined document has the newest text of the disk after the first flush", async ({
   page,
