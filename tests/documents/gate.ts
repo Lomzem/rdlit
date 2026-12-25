@@ -20,6 +20,8 @@ function wrap<T, K extends keyof T>(target: T, name: K, around: (original: T[K])
 let held: HeldTransaction | undefined;
 /** Whether the held transaction is not on its way to the disk, and so blocks each read. */
 let blocks = false;
+/** The write transactions that began, until the module hears how they ended. */
+let storing = 0;
 const reads = { active: 0, ended: 0 };
 
 function count(transaction: IDBTransaction) {
@@ -42,6 +44,7 @@ function hold(transaction: IDBTransaction) {
   const commit = transaction.commit.bind(transaction);
   let free = false;
   let delivered = false;
+  storing += 1;
   // This listener is the first one, so the module does not see the event yet.
   const ended = new Promise<"durable" | "aborted">((resolve) => {
     transaction.addEventListener("complete", (event) => {
@@ -52,6 +55,7 @@ function hold(transaction: IDBTransaction) {
     transaction.addEventListener("abort", () => {
       held = undefined;
       blocks = false;
+      storing -= 1;
       resolve("aborted");
     });
   });
@@ -72,6 +76,7 @@ function hold(transaction: IDBTransaction) {
     acknowledge: () => {
       held = undefined;
       delivered = true;
+      storing -= 1;
       transaction.dispatchEvent(new Event("complete"));
     },
   };
@@ -257,6 +262,11 @@ export function endedReads() {
   return reads.active === 0 ? reads.ended : 0;
 }
 
+/** Whether a store began, also if it has not come to its `commit` yet. */
+export function isStoring() {
+  return storing > 0;
+}
+
 export function heldTransaction() {
   return held;
 }
@@ -299,20 +309,27 @@ export function deliverNews() {
   return news.length > 0;
 }
 
-const FIRST_RETRY = 100;
+const RETRIES = new Set([100, 200, 400, 800, 1600, 3200]);
+const retries: (() => void)[] = [];
 
 /**
- * No retry of a store begins while the test holds a store. On a slow machine it would then wait
- * for the lane before the next move of the test.
+ * No retry of the module begins by itself. At a time that nobody chose, it can wait for the lane
+ * before the next question of another tab, and the module then answers that one a store later.
  */
 export function holdRetries() {
   const start = globalThis.setTimeout.bind(globalThis);
   Object.assign(globalThis, {
-    setTimeout: (run: () => void, delay?: number) => {
-      const retry = () => (held ? start(retry, FIRST_RETRY) : run());
-      return start(delay === FIRST_RETRY ? retry : run, delay);
+    setTimeout: (run: () => void, delay = 0) => {
+      if (!RETRIES.has(delay)) return start(run, delay);
+      retries.push(run);
+      return start(() => undefined);
     },
   });
+}
+
+/** Lets the retries go that wait for their time. */
+export function retry() {
+  for (const run of retries.splice(0)) run();
 }
 
 /** Ends when the document of this tab has the next question for its lock. */
