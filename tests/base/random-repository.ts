@@ -135,3 +135,27 @@ export function loggedBy(git: Git, version: string, file: string = RANDOM_FILE) 
       return [{ id, message: message.trim(), time: Number(seconds) * 1000 }];
     });
 }
+
+/** Every version of a repository, with what git shows for each. */
+export function answersOf(git: Git, shape: string | undefined) {
+  const refs = git.run("for-each-ref", "--format=%(refname)").split("\n");
+  const commits = git.run("rev-list", "--all").split("\n");
+  const short = commits.map((id) => git.run("rev-parse", "--short=4", id));
+  const named = ["HEAD", ...refs].map((ref) => ({ ref }));
+  const versions = [...named, ...[...commits, ...short].map((commit) => ({ commit }))];
+  const nameOf = (version: (typeof versions)[number]) =>
+    "ref" in version ? version.ref : version.commit;
+  const below = (prefix: string) => refs.filter((ref) => ref.startsWith(prefix)).toSorted();
+  return {
+    versions,
+    texts: versions.map((version) => shownBy(git, nameOf(version))),
+    named,
+    histories: named.map(({ ref }) => loggedBy(git, ref)),
+    names: {
+      branch: shape === "detached" ? undefined : "refs/heads/main",
+      branches: below("refs/heads/"),
+      remoteBranches: below("refs/remotes/"),
+      tags: below("refs/tags/"),
+    },
+  };
+}

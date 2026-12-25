@@ -10,9 +10,9 @@ import {
   snapshotOf,
   stepsBetween,
   type Snapshot,
+  wholeHistory,
 } from "../../../../tests/base/moments.ts";
 import type { NoBase } from "../errors.ts";
-import type { Commit } from "../protocol.ts";
 import { Repository } from "./repository.ts";
 
 const FILE = "regs.rdl";
@@ -89,18 +89,6 @@ function openOn(disk: Disk) {
 function textFrom(repository: Repository) {
   return Effect.map(repository.read(HEAD), ({ text }) => text);
 }
-
-const wholeHistory = Effect.fnUntraced(function* (repository: Repository) {
-  const commits: Commit[] = [];
-  let part = yield* repository.history(HEAD, undefined);
-  commits.push(...part.commits);
-  while (!part.ended) {
-    const after = { key: part.key, skip: commits.length };
-    part = yield* repository.history({ commit: part.start }, after);
-    commits.push(...part.commits);
-  }
-  return commits;
-});
 
 function questionsTo(repository: Repository): Effect.Effect<string, NoBase>[] {
   return [
@@ -243,22 +231,36 @@ test("finds the text when another pack takes the place of one with the same name
   const copy = Git.init(scratch("repacked"));
   for (const [path, content] of packedState()) if (content) copy.write(path, content);
   copy.run("-c", "pack.compression=0", "repack", "-adqF");
-  const [old, other] = [repackedAs("a"), repackedAs("a", undefined, snapshotOf(copy.directory))];
+  const packed = [packedState(), snapshotOf(copy.directory)];
   rmSync(copy.directory, { recursive: true });
-  // Git writes the pack before its index, so for a moment they do not belong together.
-  const steps = [old, other, old, other].flatMap((next, index, all) => [
+  // Git writes the pack before its index, so for less than two looks they do not belong together.
+  const [old = new Map(), ...later] = [...packed, ...packed].map((state) =>
+    repackedAs("a", undefined, state),
+  );
+  const steps = [old, ...later].flatMap((next, index, all) => [
     ...stepsBetween(all[index - 1] ?? next, next),
   ]);
   const text = await answerTo(textFrom(openOn(new Disk([old]))));
   expect(steps.length).toBeGreaterThan(5);
   for (let first = 1; first <= 40; first += 1) {
-    for (const pace of [4, 9, 14]) {
+    for (const pace of [2, 5, 9]) {
       const disk = new Disk([old, ...steps]);
       disk.changes = steps.map((_, index) => first + index * pace);
-      const given = await answerTo(textFrom(openOn(disk)));
+      const repository = openOn(disk);
+      const given = await answerTo(textFrom(repository));
       expect([text, "changed"], `at ${first}, then ${pace}`).toContain(given);
+      disk.changes = [];
+      disk.now = steps.length;
+      expect(await answerTo(textFrom(repository)), `after ${first} and ${pace}`).toBe(text);
     }
   }
+});
+
+test("does not take another order of the same packs for a repack", async () => {
+  const packs = ["a", "b", "c"].flatMap((name) => [...repackedAs(name)]);
+  const repository = openOn(new Disk([new Map(packs)]));
+  const unknown = repository.read({ commit: "1".repeat(40) });
+  expect(await answerTo(unknown)).toBe("unknown-version");
 });
 
 test("asks for another try when a repack never ends", async () => {
@@ -273,6 +275,30 @@ test("forgets a damaged pack when the user repairs it", async () => {
   expect(await answerTo(textFrom(repository))).toBe("damaged");
   disk.now = 1;
   expect(heads.map((head) => head.text)).toContain(await answerTo(textFrom(repository)));
+});
+
+test("reads a pack again that got another size at the same time", async () => {
+  const cut = repackedAs("a", (content) => content.slice(0, -30));
+  const disk = new Disk([cut, repackedAs("a")]);
+  disk.isTimeless = true;
+  const repository = openOn(disk);
+  expect(await answerTo(textFrom(repository))).toBe("damaged");
+  disk.now = 1;
+  expect(heads.map((head) => head.text)).toContain(await answerTo(textFrom(repository)));
+});
+
+test("finds a folder again that the user deleted and made anew", async () => {
+  const disk = new Disk(states);
+  const repository = openOn(disk);
+  const ask = async (now: number) => {
+    disk.now = now;
+    const given = await Promise.all(questionsTo(repository).map(answerTo));
+    expect(given).toEqual(answersIn(now, now).map(([right = ""]) => right));
+  };
+  await ask(0);
+  disk.folder += 1;
+  await ask(0);
+  await ask(states.length - 1);
 });
 
 test("answers anew after git changes the history itself", async () => {
@@ -307,6 +333,10 @@ test("answers anew after git changes the history itself", async () => {
     const after = { key: first.key, skip: first.commits.length };
     if (now > 0) expect(await answerTo(repository.history(HEAD, after))).toBe("changed");
     const old = Effect.map(repository.read({ commit: ids.at(-11) ?? "" }), (read) => read.text);
-    expect([await answerTo(old), await answerTo(history)]).toEqual([text, subjects]);
+    expect(await answerTo(old)).toBe(text);
+    // The first request leaves a history with more parts, which the other two share.
+    await answerTo(repository.history(HEAD, undefined));
+    const both = await Promise.all([answerTo(history), answerTo(history)]);
+    expect(both).toEqual([subjects, subjects]);
   }
 });

@@ -6,7 +6,19 @@ import { dirname, join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { Effect } from "effect";
 import { Git, harm, randomFrom, roundsOf, scratch, thorough } from "../../../../tests/base/git.ts";
-import { answerTo, Disk, handlesOn, snapshotOf } from "../../../../tests/base/moments.ts";
+import {
+  createRepositoryToDamage,
+  DAMAGE_REASONS,
+  DAMAGED_FILE,
+  damageOneOf,
+} from "../../../../tests/base/damaged.ts";
+import {
+  answerTo,
+  Disk,
+  handlesOn,
+  snapshotOf,
+  wholeHistory,
+} from "../../../../tests/base/moments.ts";
 import type { Version } from "../protocol.ts";
 import { fromFile } from "../text.ts";
 import { Repository } from "./repository.ts";
@@ -111,6 +123,14 @@ test("does not call an object missing when only its index is damaged", async () 
   expect(await readWith(hide, { commit: commit.slice(0, 8) })).toBe("damaged");
 });
 
+test("leaves out a branch whose name is not UTF-8", async () => {
+  const snapshot = snapshotOf(git.directory);
+  const content = snapshot.get(".git/refs/heads/main");
+  const disk = new Disk([new Map([...snapshot, [".git/refs/heads/a\uFFFD", content]])]);
+  const given = await answerTo(Effect.map(openOn(disk).versions, ({ branches }) => branches));
+  expect(given).toEqual(await answerTo(Effect.map(openNow().versions, ({ branches }) => branches)));
+});
+
 test("tells a broken index from one in another format", async () => {
   for (const length of [0, 4, 7, 40, NAMES]) {
     expect(await readWith((index) => index.subarray(0, length)), `${length} bytes`).toBe("damaged");
@@ -158,36 +178,6 @@ test("ends for each malformed tree, with the text that git shows", async () => {
   for (const kind of ["two", "not-in-version", "damaged"]) expect([...seen]).toContain(kind);
 }, 60_000);
 
-/** A pack and its index, with one object that is a delta to another object. */
-function packOf(id: string, base: string) {
-  const [name, other] = [Buffer.from(id, "hex"), Buffer.from(base, "hex")];
-  // Type 7 is a delta with the hash of its base: https://git-scm.com/docs/pack-format
-  const entry = Buffer.concat([Buffer.of(0x72), other, deflateSync(Buffer.of(0, 0))]);
-  const pack = withChecksum(
-    Buffer.concat([Buffer.from("PACK\0\0\0\u0002\0\0\0\u0001"), entry, Buffer.alloc(CHECKSUM)]),
-  );
-  const fanout = Buffer.alloc(NAMES - 8);
-  for (let first = 0; first < 256; first += 1) {
-    fanout.writeUInt32BE(first < (name[0] ?? 0) ? 0 : 1, first * 4);
-  }
-  const index = [Buffer.from("ff744f6300000002", "hex"), fanout, name, Buffer.alloc(CRC)];
-  const rest = [Buffer.of(0, 0, 0, 12), pack.subarray(-CHECKSUM), Buffer.alloc(CHECKSUM)];
-  return { pack, index: withChecksum(Buffer.concat([...index, ...rest])) };
-}
-
-test("ends when the bases of two packs form a circle", async () => {
-  const [one, two] = ["1".repeat(40), "2".repeat(40)];
-  for (const [id, base] of [
-    [one, two],
-    [two, one],
-  ] as const) {
-    const { pack, index } = packOf(id, base);
-    git.write(`.git/objects/pack/pack-${id}.pack`, pack);
-    git.write(`.git/objects/pack/pack-${id}.idx`, index);
-  }
-  expect(await readNow({ commit: one })).toBe("damaged");
-});
-
 test("lists each ref of packed-refs or refuses the file", async () => {
   const random = randomFrom(seed);
   const first = git.run("rev-parse", "HEAD~1");
@@ -230,8 +220,9 @@ test("lists each ref of packed-refs or refuses the file", async () => {
           line.slice(line.lastIndexOf(" ") + 1),
         ]),
     );
+    // The feature leaves out a name that is not UTF-8.
     const others = [...listed.keys()].filter((name) =>
-      /^refs\/(?:heads|remotes|tags)\//u.test(name),
+      /^refs\/(?:heads|remotes|tags)\/[^\uFFFD]*$/u.test(name),
     );
     expect(names.toSorted(), told).toEqual(others.toSorted());
     for (const ref of names) {
@@ -240,6 +231,77 @@ test("lists each ref of packed-refs or refuses the file", async () => {
   }
   expect(accepted).toBeGreaterThan(ROUNDS / 30);
 }, 60_000);
+
+test.each([1, 2] as const)(
+  "gives no wrong text from %d damaged packs",
+  async (packs) => {
+    const random = randomFrom(seed * 77 + packs);
+    const {
+      git: other,
+      texts,
+      history,
+    } = createRepositoryToDamage(join(directory, `d${packs}`), packs);
+    let refused = 0;
+    for (let round = 0; round < ROUNDS; round += 1) {
+      const { told, repair } = damageOneOf(other, random);
+      const repository = new Repository(
+        ...handlesOn(new Disk([snapshotOf(other.directory)]), DAMAGED_FILE),
+      );
+      const given = await Promise.all([
+        answerTo(Effect.map(repository.read(HEAD), ({ text }) => text)),
+        answerTo(Effect.map(repository.read({ ref: "refs/heads/old" }), ({ text }) => text)),
+        answerTo(
+          Effect.map(wholeHistory(repository), (commits) => commits.map(({ id }) => id).join()),
+        ),
+      ]);
+      for (const [index, right] of [...texts, history.join()].entries()) {
+        const one = given[index] ?? "";
+        if (one === right) continue;
+        expect(DAMAGE_REASONS, `${told}, round ${round}`).toContain(one);
+        refused += 1;
+      }
+      repair();
+    }
+    expect(refused).toBeGreaterThan(ROUNDS / 2);
+  },
+  60_000,
+);
+
+test("tells a commit that is not there from a lost object, and keeps the packs", async () => {
+  git.run("repack", "-adq");
+  const disk = new Disk([snapshotOf(git.directory)]);
+  const repository = openOn(disk);
+  const read = (commit: string) =>
+    answerTo(Effect.map(repository.read({ commit }), ({ text }) => text));
+  const [last, first] = [git.run("rev-parse", "HEAD"), git.run("rev-parse", "HEAD~1")];
+  expect(await read(last)).toBe("two");
+  for (const commit of ["1".repeat(40), "12345678"]) {
+    expect(await read(commit)).toBe("unknown-version");
+  }
+  disk.locked.add([...(disk.states[0]?.keys() ?? [])].find((path) => path.endsWith(".pack")) ?? "");
+  expect(await read(first)).toBe("one");
+});
+
+test("stops at the header of a loose object that is too large", async () => {
+  const cut = deflateSync(Buffer.from(`blob ${LIMIT + 1}\0text`)).subarray(0, -8);
+  const huge = deflateSync(Buffer.from(`blob ${"9".repeat(15)}\0text`));
+  const longer = deflateSync(Buffer.from("blob 3\0text"));
+  for (const [content, reason] of [
+    [cut, "too-large"],
+    [huge, "too-large"],
+    [longer, "damaged"],
+  ] as const) {
+    const id = "ab".repeat(20);
+    git.write(pathOf(id), content);
+    const tree = Buffer.concat([Buffer.from(`100644 ${FILE}\0`), Buffer.from(id, "hex")]);
+    const who = "T <t@example.com> 1 +0000";
+    const commit = git.store(
+      "commit",
+      `tree ${git.store("tree", tree)}\nauthor ${who}\ncommitter ${who}\n\nlarge\n`,
+    );
+    expect(await readNow({ commit })).toBe(reason);
+  }
+});
 
 test("follows replacements as far as git does", async () => {
   const commits = Array.from({ length: 7 }, (_, index) => git.commit({ [FILE]: `text ${index}` }));
@@ -285,7 +347,14 @@ test("gives no text for a repository whose files are elsewhere", async () => {
 
 test("does not ask for another try when the system refuses a file", async () => {
   const blob = pathOf(git.run("rev-parse", `HEAD:${FILE}`));
-  const paths = [blob, blob.slice(0, blob.lastIndexOf("/")), ".git/config", ".git/refs/heads"];
+  const paths = [
+    blob,
+    blob.slice(0, blob.lastIndexOf("/")),
+    ".git/config",
+    ".git/refs/heads",
+    ".git/objects",
+    ".git",
+  ];
   for (const locked of paths) {
     const disk = new Disk([snapshotOf(git.directory)]);
     disk.locked.add(locked);
@@ -307,10 +376,8 @@ test.if(thorough)(
   async () => {
     const zeros = new Uint8Array(LIMIT + 1);
     expect(await answerTo(fromFile(new File([zeros], FILE)))).toBe("too-large");
-    const commit = git.store(
-      "commit",
-      Buffer.concat([git.bytes(["cat-file", "-p", "HEAD"]), zeros]),
-    );
+    const start = git.bytes(["cat-file", "-p", "HEAD"]);
+    const commit = git.store("commit", Buffer.concat([start, zeros.subarray(start.length)]));
     git.run("tag", "large", commit);
     const blob = git.store("blob", zeros);
     git.run("update-index", "--cacheinfo", `100644,${blob},${FILE}`);
@@ -324,6 +391,20 @@ test.if(thorough)(
   },
   60_000,
 );
+
+test.if(thorough)("refuses a pack index of more than 256 MiB", async () => {
+  const files = [...snapshotOf(git.directory)].filter(([path]) => !/objects\/../u.test(path));
+  const content = new Uint8Array(2 ** 28 + 1);
+  const packs = ["idx", "pack"].map(
+    (name) => [`.git/objects/pack/pack-a.${name}`, content] as const,
+  );
+  const directories = [".git/objects", ".git/objects/pack"].map(
+    (path) => [path, undefined] as const,
+  );
+  expect(await readFrom(new Disk([new Map([...files, ...directories, ...packs])]))).toBe(
+    "too-large",
+  );
+});
 
 test.if(thorough)(
   "keeps at most some of the large objects in memory",

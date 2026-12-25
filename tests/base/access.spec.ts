@@ -250,6 +250,8 @@ test("tells that the system refuses a file", async ({ page, disk }) => {
   for (const [path, mode] of [
     [object, 0o400],
     [join(git.directory, ".git/objects", id.slice(0, 2)), 0o700],
+    [join(git.directory, ".git/objects"), 0o700],
+    [join(git.directory, ".git"), 0o700],
   ] as const) {
     chmodSync(path, 0);
     expect(await page.evaluate(() => repository.read())).toEqual({ reason: "unreadable" });

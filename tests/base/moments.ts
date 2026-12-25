@@ -54,6 +54,11 @@ export function* stepsBetween(before: Snapshot, after: Snapshot): Generator<Snap
   }
 }
 
+export interface Operation {
+  readonly kind: "find" | "list" | "open" | "read";
+  readonly path: string;
+}
+
 /** A disk that changes, or that the browser closes, right before a chosen file operation. */
 export class Disk {
   operations = 0;
@@ -63,6 +68,14 @@ export class Disk {
   closesAt = Infinity;
   /** The operating system does not let the browser read these. */
   readonly locked = new Set<string>();
+  /** Another number is another folder at the same path. */
+  folder = 0;
+  /** The clock of the disk stands still. */
+  isTimeless = false;
+  /** Chromium lists the same directory in another order each time. */
+  isSorted = false;
+  /** An operation waits for this. */
+  gate: (operation: Operation) => Promise<void> = () => Promise.resolve();
   readonly #written = new Map<Uint8Array, number>();
 
   constructor(readonly states: readonly Snapshot[]) {}
@@ -73,6 +86,7 @@ export class Disk {
 
   /** Another content was written at another time. */
   timeOf(content: Uint8Array) {
+    if (this.isTimeless) return 0;
     const time = this.#written.get(content) ?? this.#written.size;
     this.#written.set(content, time);
     return time;
@@ -89,8 +103,8 @@ export class Disk {
     );
   }
 
-  async operate() {
-    await Promise.resolve();
+  async operate(operation: Operation) {
+    await this.gate(operation);
     this.operations += 1;
     while ((this.changes[0] ?? Infinity) <= this.operations) {
       this.changes.shift();
@@ -118,13 +132,24 @@ class DiskFile extends File {
 }
 
 class Entry {
+  readonly #folder: number;
+
   constructor(
     protected readonly disk: Disk,
     readonly path: string,
-  ) {}
+  ) {
+    this.#folder = disk.folder;
+  }
 
   get name() {
     return this.path.slice(this.path.lastIndexOf("/") + 1);
+  }
+
+  protected async reach(kind: Operation["kind"], path = this.path) {
+    await this.disk.operate({ kind, path });
+    if (this.path !== "" && this.#folder !== this.disk.folder) {
+      throw new DOMException(this.path, "NotFoundError");
+    }
   }
 
   isSameEntry(other: FileSystemHandle) {
@@ -143,12 +168,12 @@ class DiskFileHandle extends Entry implements FileSystemFileHandle {
   readonly move = unused;
 
   async getFile() {
-    await this.disk.operate();
+    await this.reach("open");
     const opened = this.disk.at(this.path);
     if (!opened) throw new DOMException(this.path, "NotFoundError");
     // Chromium refuses to read a file that changed since `getFile`.
     return new DiskFile(opened, this.disk.timeOf(opened), async () => {
-      await this.disk.operate();
+      await this.disk.operate({ kind: "read", path: this.path });
       const content = this.disk.at(this.path);
       if (!content) throw new DOMException(this.path, "NotFoundError");
       if (content !== opened || this.disk.locked.has(this.path))
@@ -177,14 +202,13 @@ class DiskDirectoryHandle extends Entry implements FileSystemDirectoryHandle {
   async *entries(): FileSystemDirectoryHandleAsyncIterator<
     [string, DiskDirectoryHandle | DiskFileHandle]
   > {
-    await this.disk.operate();
+    await this.reach("list");
     if (!this.disk.has(this.path)) throw new DOMException(this.path, "NotFoundError");
     if (this.disk.locked.has(this.path)) {
       throw new DOMException(this.path, "NoModificationAllowedError");
     }
     const children = this.disk.childrenOf(this.path);
-    // Chromium lists the same directory in another order each time.
-    const first = this.disk.operations % (children.length || 1);
+    const first = this.disk.isSorted ? 0 : this.disk.operations % (children.length || 1);
     for (const path of [...children.slice(first), ...children.slice(0, first)]) {
       const kind = this.disk.at(path) ? DiskFileHandle : DiskDirectoryHandle;
       const handle = new kind(this.disk, path);
@@ -205,8 +229,8 @@ class DiskDirectoryHandle extends Entry implements FileSystemDirectoryHandle {
   }
 
   async #child<A>(name: string, file: boolean, open: (path: string) => A) {
-    await this.disk.operate();
     const path = this.path === "" ? name : `${this.path}/${name}`;
+    await this.reach("find", path);
     // Chromium does not tell a locked directory from one without this child.
     if (!this.disk.has(path) || this.disk.locked.has(this.path)) {
       throw new DOMException(path, "NotFoundError");
@@ -230,3 +254,30 @@ export async function answerTo<A, R extends string>(
   const result = await Effect.runPromise(Effect.result(question));
   return Result.isSuccess(result) ? result.success : result.failure.reason;
 }
+
+interface Part<Commit> {
+  readonly start: string;
+  readonly key: string;
+  readonly commits: readonly Commit[];
+  readonly ended: boolean;
+}
+
+/** All parts of a history. */
+export const wholeHistory = Effect.fnUntraced(function* <Commit, E>(
+  repository: {
+    history: (
+      version: { ref: string } | { commit: string },
+      after: { key: string; skip: number } | undefined,
+    ) => Effect.Effect<Part<Commit>, E>;
+  },
+  version = { ref: "HEAD" },
+) {
+  let part = yield* repository.history(version, undefined);
+  const commits = [...part.commits];
+  while (!part.ended) {
+    const after = { key: part.key, skip: commits.length };
+    part = yield* repository.history({ commit: part.start }, after);
+    commits.push(...part.commits);
+  }
+  return commits;
+});

@@ -3,6 +3,7 @@ import { rmSync } from "node:fs";
 import { Git, harm, randomFrom, roundsOf, scratch } from "../../../../tests/base/git.ts";
 import { attributesOf } from "./attributes.ts";
 import { parseConfig, settingsOf } from "./config.ts";
+import { conversionsOf } from "./conversions.ts";
 import { lineEndsOf } from "./line-ends.ts";
 
 const seed = Number(process.env.SEED ?? 1);
@@ -176,6 +177,7 @@ test("matches attributes as git does", () => {
 }, 60_000);
 
 test("leaves out a line that is too long for git", () => {
+  git.write(".git/info/attributes", "");
   for (const length of [2047, 2048]) {
     const text = "*.rdl t=".padEnd(length, "x");
     git.write(".gitattributes", text);
@@ -275,4 +277,32 @@ test.each(COMMITTED)("knows when git ignores a line end: %j", (committed) => {
       if (!careful) expect(given, `${name}, ${config}\n${text}`).toBe(expected);
     }
   }
+});
+
+const CONVERTED = "a $Id$ a\n";
+
+test.each([
+  ["working-tree-encoding=UTF-16LE", CONVERTED, "encoding"],
+  ["working-tree-encoding=utf-8", CONVERTED, ""],
+  ["working-tree-encoding=UTF8", CONVERTED, ""],
+  ["working-tree-encoding=", CONVERTED, ""],
+  ["-working-tree-encoding", CONVERTED, ""],
+  ["ident", CONVERTED, "ident"],
+  ["ident", "$Id: old $\n", "ident"],
+  ["ident", "$Id\n$ $Idx$ $Id: a\n$\n", ""],
+  ["ident=x", CONVERTED, ""],
+  ["-ident", CONVERTED, ""],
+  ["filter=other", CONVERTED, "filter"],
+  ["filter=lfs", CONVERTED, ""],
+  ["filter", CONVERTED, ""],
+  ["-filter", CONVERTED, ""],
+  ["ident filter=other working-tree-encoding=UTF-16LE", CONVERTED, "encoding,ident,filter"],
+])("knows what git changes in the working file with %s in %j", (setting, text, wanted) => {
+  git.run("config", "filter.other.smudge", "tr a b");
+  git.write(".gitattributes", `converted ${setting}\n`);
+  const id = git.bytes(["hash-object", "-w", "--stdin", "--no-filters"], text).toString().trim();
+  const working = git.bytes(["cat-file", "--filters", "--path=converted", id]);
+  expect(working.equals(Buffer.from(text))).toBe(wanted === "");
+  const files = [{ directory: "", text: `converted ${setting}` }];
+  expect(conversionsOf(text, attributesOf("converted", files, false)).join()).toBe(wanted);
 });
