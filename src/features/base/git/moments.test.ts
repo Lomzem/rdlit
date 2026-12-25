@@ -146,8 +146,23 @@ test("answers with a version of that moment, whenever git takes its steps", asyn
   }
 });
 
+/** The states before a step. Without the thorough checks, one for each kind of thing that git deletes. */
+function statesBefore() {
+  const steps = [...states.slice(1).entries()];
+  if (thorough) return steps.map(([now]) => now);
+  const kinds = new Map<string, number>();
+  for (const [now, next] of steps) {
+    const deleted = [...(states[now]?.keys() ?? [])].find((path) => !next.has(path));
+    const kind = deleted?.replaceAll(/[0-9a-f]{38,}|(?<=objects\/)[0-9a-f]{2}/gu, "");
+    if (kind !== undefined && !kinds.has(kind)) kinds.set(kind, now);
+  }
+  expect(kinds.size).toBe(5);
+  return [...kinds.values()];
+}
+
 test("answers whenever git takes one step", async () => {
-  for (const [now, state] of states.slice(0, -1).entries()) {
+  for (const now of statesBefore()) {
+    const state = states[now] ?? new Map();
     const versions = answersIn(now, now + 1);
     if (isGone(now, now + 1)) {
       versions[0]?.push("changed");
