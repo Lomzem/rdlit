@@ -34,12 +34,30 @@ interface Opened {
   readonly begin: Effect.Effect<unknown>;
 }
 
+/** The documents of this tab that still end, for example because a save runs. */
+const ending = new Map<LiveDocument, Promise<void>>();
+
 function live(links: Links, attached: Attached, isKnown: boolean) {
   return Effect.acquireRelease(
     Effect.sync(() => new LiveDocument(attached, isKnown, links)),
-    (opened) => opened.close,
+    (opened) => {
+      const ended = Promise.withResolvers<void>();
+      ending.set(opened, ended.promise);
+      const end = Effect.sync(() => {
+        ending.delete(opened);
+        ended.resolve();
+      });
+      return Effect.ensuring(opened.close, end);
+    },
   );
 }
+
+/** Until then, this tab would find that a tab has the document open, and that is itself. */
+const untilEnded = Effect.fnUntraced(function* (source: DocumentId | DiskSource) {
+  for (const [document, ended] of ending) {
+    if (yield* document.has(source)) yield* Effect.promise(() => ended);
+  }
+});
 
 /** A tab without the lock of the document reads along. */
 const openKnown = Effect.fnUntraced(function* (links: Links, id: DocumentId) {
@@ -135,7 +153,6 @@ const start = Effect.fnUntraced(function* <E>(
   yield* Effect.forkScoped(document.keepStoring);
   yield* Effect.forkScoped(document.answerTabs);
   yield* Effect.forkScoped(document.followWriter);
-  // The first look at the disk gets the lane before any save.
   yield* Effect.forkScoped(document.followDisk, { startImmediately: true });
   yield* Effect.forkScoped(document.watchWriter);
   yield* Effect.addFinalizer(() => Effect.sync(() => document.stop()));
@@ -145,30 +162,34 @@ const start = Effect.fnUntraced(function* <E>(
 /**
  * Opens a document until the scope closes. A file that is already known continues with its edits
  * and its undo history, and a newer text of the file comes as an update. The first tab writes, and
- * later tabs read along. Only a source that is a
- * document ID needs storage: any other source opens in memory without it. Closing the scope cannot
+ * later tabs read along. A document that this tab still saves opens after that. Only a source that
+ * is a document ID needs storage: any other source opens in memory without it. Closing the scope cannot
  * report edits that storage refuses, so call `flush` before.
  */
 export function open(
   source: Source,
 ): Effect.Effect<Document, StorageError | FileError | NotFound, Scope.Scope> {
   if (typeof source === "string") {
-    return start((links) => openKnown(links, source));
+    return Effect.andThen(
+      untilEnded(source),
+      start((links) => openKnown(links, source)),
+    );
   }
   if ("newFile" in source) {
     const file = { name: source.newFile, bom: false };
     return start((links) =>
       Effect.map(openNew(links, file, textOf("")), (document) => ({
         document,
-        begin: document.begin(NOBODY),
+        begin: Effect.void,
       })),
     );
   }
-  return Effect.acquireUseRelease(
+  const openIt = Effect.acquireUseRelease(
     Scope.make(),
     (identity) => start((links) => openFile(links, source, identity)),
     (identity, exit) => Scope.close(identity, exit),
   );
+  return Effect.andThen(untilEnded(source), openIt);
 }
 
 /** Fails where `open` would fail, before another document closes for it. */

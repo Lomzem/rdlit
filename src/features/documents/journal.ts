@@ -47,6 +47,7 @@ const DocumentRow = Schema.Struct({
   handle: Schema.optional(Handle),
   base: Schema.optional(VersionRow),
   writing: Schema.optional(VersionRow),
+  gone: Schema.optional(Schema.Boolean),
   /** Rows from before these two lack them. */
   edited: Schema.optional(Schema.Boolean),
   changed: Schema.optional(Schema.Number),
@@ -108,6 +109,8 @@ export interface FileState {
    * The version that a save started to write, or that a download has. A crash can leave it on disk.
    */
   readonly writing?: Version | undefined;
+  /** The last look did not find the file, so no disk holds the text. */
+  readonly gone?: boolean | undefined;
 }
 
 /** What storage holds, so that the next transaction writes only the rest. */
@@ -126,9 +129,9 @@ export interface Loaded {
   readonly stored: Stored;
 }
 
-/** Whether the text differs from the last known version on disk. */
+/** Whether the disk lacks the text, as far as this document knows. */
 export function isEdited({ history, file }: Pick<Loaded, "history" | "file">) {
-  return positionOf(history) !== (file.base?.position ?? 0);
+  return file.gone === true || positionOf(history) !== (file.base?.position ?? 0);
 }
 
 export interface Summary {
@@ -321,6 +324,7 @@ export function store(database: IDBDatabase, unsaved: Unsaved, stored: Stored) {
       ...(file.handle && { handle: file.handle }),
       ...(file.base && { base: versionRow(file.base) }),
       ...(file.writing && { writing: versionRow(file.writing) }),
+      ...(file.gone && { gone: true }),
       edited: isEdited(unsaved),
       ...(unsaved.changed !== undefined && { changed: unsaved.changed }),
     });

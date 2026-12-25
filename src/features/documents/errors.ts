@@ -36,6 +36,7 @@ export class TakeOverRefused extends Data.TaggedError("TakeOverRefused")<{
  * - `not-utf8`: the bytes are not UTF-8 text.
  * - `not-encodable`: the text holds half of a surrogate pair, which UTF-8 cannot hold.
  * - `denied`: the user or the browser refuses access.
+ * - `read-only`: the disk refuses a write to the file.
  * - `missing`: the file is no longer there.
  * - `no-answer`: the disk does not answer, for example a network drive. After a save, nobody knows
  *   whether the file has the text.
@@ -45,6 +46,7 @@ export type FileReason =
   | "not-utf8"
   | "not-encodable"
   | "denied"
+  | "read-only"
   | "missing"
   | "no-answer"
   | "changed"

@@ -35,6 +35,7 @@ export interface Situation {
 const IN_USE = "Open in another tab";
 
 const FILE: Readonly<Record<FileReason, string>> = {
+  "read-only": "File is read-only",
   "not-utf8": "Not UTF-8",
   "not-encodable": "Broken character",
   denied: "Browser permission",

@@ -26,6 +26,7 @@ function calls(document: documents.Document) {
     flush: () => outcome(document.flush),
     takeOver: () => outcome(document.takeOver),
     look: () => Effect.runSync(document.look),
+    read: () => Effect.runPromise(document.read),
     resolve: (changes: readonly documents.Change[], conflict?: Conflict) =>
       outcome(document.resolve(changes, conflict)),
     saveCopy: async () => {

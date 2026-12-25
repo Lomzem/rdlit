@@ -1,7 +1,7 @@
 import { Effect, Semaphore } from "effect";
 import type { Connection } from "./database.ts";
 import type { Attached } from "./identity.ts";
-import { StorageError, type Conflict, type StorageReason } from "./errors.ts";
+import { StorageError, type Conflict, type FileReason, type StorageReason } from "./errors.ts";
 import { trim, type Entry, type Move } from "./history.ts";
 import {
   store,
@@ -26,6 +26,9 @@ export type StorageState =
   | { readonly state: "saving" }
   | { readonly state: "unsaved"; readonly reason: StorageReason }
   | { readonly state: "stale"; readonly reason: StorageReason };
+
+/** Why nobody knows yet what the file holds. */
+export type Unread = "reading" | FileReason;
 
 interface Listener {
   readonly changed: (changes: readonly Change[]) => void;
@@ -70,6 +73,7 @@ export class Keeper {
   #units = 0;
   #failure: StorageReason | undefined;
   #conflict: Conflict | undefined;
+  #unread: Unread | undefined;
   /** What a save without an answer wrote after all. The file can hold it until the next look. */
   late: Version | undefined;
 
@@ -87,6 +91,8 @@ export class Keeper {
     this.#lock = lock;
     this.#identity = isKnown ? "known" : "loose";
     this.#isTouched = loaded.history.revision > 0;
+    // The file of a new document was just read.
+    this.#unread = isKnown && loaded.file.handle ? "reading" : undefined;
     this.#connection = connection;
     this.#listener = listener;
   }
@@ -96,7 +102,7 @@ export class Keeper {
   }
 
   get storage(): StorageState {
-    if (this.holds(this.#loaded)) return { state: "saved" };
+    if (this.holds(this.#loaded) || this.isBlank) return { state: "saved" };
     return this.#failure ? { state: "unsaved", reason: this.#failure } : { state: "saving" };
   }
 
@@ -120,6 +126,12 @@ export class Keeper {
     return this.isLoose && !this.#isTouched;
   }
 
+  /** Whether this is a new file without a text, which has nothing to store. */
+  get isBlank() {
+    const { base, handle } = this.#loaded.file;
+    return this.isFresh && base === undefined && handle === undefined;
+  }
+
   /** Whether no other document can have the file. */
   get isSure() {
     return this.#identity === "known" && this.#connection.losses === this.#lossesAtStore;
@@ -133,6 +145,17 @@ export class Keeper {
   set conflict(conflict: Conflict | undefined) {
     if (conflict?.theirHash === this.#conflict?.theirHash) return;
     this.#conflict = conflict;
+    this.#listener.changed([]);
+  }
+
+  /** Set while the document shows a text without knowing what the file holds. */
+  get unread() {
+    return this.#unread;
+  }
+
+  set unread(unread: Unread | undefined) {
+    if (unread === this.#unread) return;
+    this.#unread = unread;
     this.#listener.changed([]);
   }
 
@@ -154,6 +177,7 @@ export class Keeper {
   /** Another tab has the document of the file. */
   loseFile() {
     this.#conflict = undefined;
+    this.#unread = undefined;
     this.changeFile({ handle: undefined });
   }
 
@@ -201,6 +225,7 @@ export class Keeper {
       Effect.suspend(() => {
         this.#identity = "loose";
         this.#conflict = undefined;
+        this.#unread = undefined;
         this.changeFile(file);
         return Effect.ignore(this.#attempt(displaced, this.#loaded));
       }),
@@ -210,7 +235,7 @@ export class Keeper {
   /** A document that closes interrupts its attempt, and its last view must still have the result. */
   #attempt(displaced: readonly DocumentId[] | undefined, goal: Loaded) {
     return Effect.suspend(() => {
-      const isDone = this.holds(goal) && this.#isListed;
+      const isDone = (this.holds(goal) && this.#isListed) || this.isBlank;
       const isUnable = this.isLoose && displaced === undefined;
       if (isDone || isUnable || this.#identity === "released") return Effect.void;
       return this.#write(displaced);

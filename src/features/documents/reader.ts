@@ -42,6 +42,7 @@ export class Reader {
   }
 
   readonly conflict = undefined;
+  readonly unread = undefined;
 
   get isFree() {
     return this.#isFree;

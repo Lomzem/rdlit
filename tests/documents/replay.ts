@@ -167,7 +167,8 @@ async function checkAnswers(
 }
 
 export async function replayJournal(moves: readonly Move<JournalStep>[]) {
-  const created = await rdlit.open({ newFile: "replay.rdl" });
+  // An untouched new file is not stored, and a file with a known name opens the earlier document.
+  const created = await rdlit.open(new File([], `${crypto.randomUUID()}.rdl`));
   const { id } = created.view();
   await created.close();
   const tabs = new Map<string, JournalTab>();

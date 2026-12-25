@@ -26,9 +26,9 @@ import {
 import { edit, redoLast, undoLast, type Move } from "./history.ts";
 import { attachKnown, claimFile, findKnown, type Attached } from "./identity.ts";
 import { isEdited, type DocumentId, type Loaded, type Version } from "./journal.ts";
-import { Keeper, type StorageState } from "./keeper.ts";
+import { Keeper, type StorageState, type Unread } from "./keeper.ts";
 import { Reader } from "./reader.ts";
-import { adopt, capture, choose, replaceChosen, replaceOwn, settle } from "./saving.ts";
+import { adopt, capture, choose, giveUp, replaceChosen, replaceOwn, settle } from "./saving.ts";
 import {
   identifying,
   isAwaited,
@@ -66,7 +66,7 @@ export interface View {
   /** Another tab writes while it is `read`. No tab writes while it is `free`. */
   readonly access: "write" | "read" | "free";
   readonly storage: StorageState;
-  /** Whether the text differs from the last known version on disk. */
+  /** Whether the text differs from the last known version on disk, or the file is gone. */
   readonly edited: boolean;
   /** The time of the last edit, also of one from before the document opened. */
   readonly changed: Date | undefined;
@@ -75,6 +75,11 @@ export interface View {
    * it. A document without edits takes such a text instead.
    */
   readonly conflict: Conflict | undefined;
+  /**
+   * Why the text can be older than the file: the first read still runs, or the last one failed. It
+   * is `denied` until `read` if the browser has to ask the user.
+   */
+  readonly unread: Unread | undefined;
   /** What `save` does: write the file of this document, ask for a file, or download. */
   readonly savesTo: "file" | "dialog" | "download";
   readonly canUndo: boolean;
@@ -115,6 +120,8 @@ export interface Document {
   readonly takeOver: Effect.Effect<void, TakeOverRefused | StorageError>;
   /** Looks at the file again, for example when the user comes back to the page. */
   readonly look: Effect.Effect<void>;
+  /** Asks the user for the file if the browser has to, and looks at it. Call it from a click. */
+  readonly read: Effect.Effect<void>;
   /**
    * Goes on from the version of a conflict, or from the last known version without one. The changes
    * are one undo step. The next save replaces that version without another conflict.
@@ -145,6 +152,15 @@ export interface Document {
   readonly saveCopy: Effect.Effect<"copied" | "downloaded", FileError | Cancelled>;
 }
 
+/** Reads once for all the news that came in the meantime. */
+function hear<E>(news: Latch.Latch, read: Effect.Effect<void, E>) {
+  const next = Effect.suspend(() => {
+    news.closeUnsafe();
+    return read;
+  });
+  return Effect.forever(Effect.andThen(news.await, next));
+}
+
 let askedToPersist = false;
 
 /** Firefox leaves the promise pending until the user answers. */
@@ -165,7 +181,10 @@ export interface Links {
   readonly scope: Scope.Scope;
 }
 
-interface Last extends Pick<Keeper, "loaded" | "storage" | "storedRevision" | "conflict"> {}
+interface Last extends Pick<
+  Keeper,
+  "loaded" | "storage" | "storedRevision" | "conflict" | "unread"
+> {}
 
 /** What this tab does with the document, and who knows its text. */
 type Mode =
@@ -174,8 +193,8 @@ type Mode =
   | { readonly is: "closed"; readonly shown: Last };
 
 function closed(shown: Last, storage: StorageState = shown.storage): Mode {
-  const { loaded, storedRevision, conflict } = shown;
-  return { is: "closed", shown: { loaded, storage, storedRevision, conflict } };
+  const { loaded, storedRevision, conflict, unread } = shown;
+  return { is: "closed", shown: { loaded, storage, storedRevision, conflict, unread } };
 }
 
 export class LiveDocument implements Document {
@@ -212,11 +231,13 @@ export class LiveDocument implements Document {
     this.#channel = attached.channel;
     this.#mode = this.#start(attached, isKnown);
     links.connection.onLost = () => this.#lose();
+    // The tab just read the file of a new document.
+    if (isKnown) this.#diskNews.openUnsafe();
     this.#publish();
   }
 
   readonly view = (): View => {
-    const { loaded, storage, storedRevision, conflict } = this.#mode.shown;
+    const { loaded, storage, storedRevision, conflict, unread } = this.#mode.shown;
     const { history, file } = loaded;
     const { access } = this;
     return {
@@ -229,6 +250,7 @@ export class LiveDocument implements Document {
       edited: isEdited(loaded),
       changed: loaded.changed === undefined ? undefined : new Date(loaded.changed),
       conflict,
+      unread,
       savesTo: file.handle ? "file" : Disk.saveTarget(),
       canUndo: access === "write" && history.undo !== undefined,
       canRedo: access === "write" && history.redo !== undefined,
@@ -257,6 +279,16 @@ export class LiveDocument implements Document {
 
   readonly look = Effect.sync(() => {
     this.#diskNews.openUnsafe();
+  });
+
+  readonly read = Effect.gen({ self: this }, function* () {
+    const { handle } = this.#mode.shown.loaded.file;
+    if (!handle) return;
+    if (yield* Effect.isSuccess(Disk.requirePermission(handle, "read"))) {
+      const keeper = this.#keeper;
+      if (keeper?.unread) keeper.unread = "reading";
+    }
+    yield* this.look;
   });
 
   readonly resolve = Effect.fnUntraced(
@@ -330,8 +362,10 @@ export class LiveDocument implements Document {
     Effect.forever,
   );
 
-  readonly followWriter = Effect.suspend(() => this.#hearInLane(this.#news, this.#follow));
-  readonly followDisk = Effect.suspend(() => this.#hearInLane(this.#diskNews, this.#look));
+  readonly followWriter = Effect.suspend(() =>
+    hear(this.#news, Effect.retry(this.#lane.withPermit(this.#follow), RETRY)),
+  );
+  readonly followDisk = Effect.suspend(() => hear(this.#diskNews, this.#look));
 
   /** The browser sends no event when a writer goes away. */
   readonly watchWriter = Effect.sleep(LOOK_AGAIN).pipe(
@@ -372,10 +406,19 @@ export class LiveDocument implements Document {
     );
   });
 
+  /** Whether a source is this document or the file that it has. */
+  has(source: DocumentId | FileSystemFileHandle | File) {
+    if (typeof source === "string") return Effect.succeed(source === this.#id);
+    const { name, handle } = this.#mode.shown.loaded.file;
+    if (source instanceof File) return Effect.succeed(!handle && source.name === name);
+    return Disk.isSameFile(source, handle);
+  }
+
   /** The user opened a file with this version, so an earlier download of it worked. */
   confirmDownload(hash: string) {
     const { writing } = this.#mode.shown.loaded.file;
-    if (writing?.hash === hash) this.#keeper?.changeFile({ base: writing, writing: undefined });
+    if (writing?.hash !== hash) return;
+    this.#keeper?.changeFile({ base: writing, writing: undefined, gone: undefined });
   }
 
   /** Shows that storage does not work before the first attempt to store. */
@@ -397,15 +440,6 @@ export class LiveDocument implements Document {
     this.#publish();
   }
 
-  /** Reads once for all the news that came in the meantime. */
-  #hearInLane(news: Latch.Latch, read: Effect.Effect<void, StorageError>) {
-    const next = Effect.suspend(() => {
-      news.closeUnsafe();
-      return this.#lane.withPermit(read);
-    });
-    return Effect.forever(Effect.andThen(news.await, Effect.retry(next, RETRY)));
-  }
-
   readonly #writer = Effect.suspend(() =>
     this.#mode.is === "writing" ? Effect.succeed(this.#mode.shown) : Effect.fail(new ReadOnly()),
   );
@@ -415,8 +449,6 @@ export class LiveDocument implements Document {
     const { id, loaded, lock, losses } = attached;
     if (losses !== this.#connection.losses) this.#news.openUnsafe();
     if (isKnown && !lock) return this.#readAlong(id, loaded);
-    // The tab just read the file of a new document.
-    if (lock) this.#diskNews.openUnsafe();
     const stored = (revision: number) => this.#channel.send({ type: "stored", revision });
     const listener = { changed: this.#changed, stored };
     return { is: "writing", shown: new Keeper(attached, isKnown, this.#connection, listener) };
@@ -445,7 +477,7 @@ export class LiveDocument implements Document {
       const goal = asked?.keeper === keeper ? asked : { keeper, loaded: keeper.loaded };
       // Without a change, nobody misses a document that closes.
       const isUnmissed = keeper.isFresh && this.#mode.is === "closing";
-      if (keeper.holds(goal.loaded) || isUnmissed) return Effect.void;
+      if (keeper.holds(goal.loaded) || keeper.isBlank || isUnmissed) return Effect.void;
       return Effect.andThen(
         keeper.isLoose ? identify : keeper.store(undefined, goal.loaded),
         this.#store(identify, goal),
@@ -540,17 +572,38 @@ export class LiveDocument implements Document {
     this.#channel = attached.channel;
     this.#mode = this.#start(attached, true);
     this.#news.openUnsafe();
+    yield* this.look;
     this.#publish(changes);
     yield* keeper.release;
   });
 
-  /** Takes the text of the disk, if this document has no edits. */
+  /**
+   * Takes the text of the disk, if this document has no edits. A large file on a slow drive can take
+   * minutes, so only the end of the look has the lane, and sees whether the text is still the one.
+   */
   readonly #look = Effect.gen({ self: this }, function* () {
     const mode = this.#mode;
     if (mode.is !== "writing") return;
-    const { handle } = mode.shown.loaded.file;
-    const disk = handle && (yield* Disk.readGranted(handle));
-    if (disk && this.#mode === mode) adopt(mode.shown, disk);
+    const { shown: keeper } = mode;
+    const { handle } = keeper.loaded.file;
+    if (!handle) return;
+    const read = yield* Effect.result(Disk.readGranted(handle));
+    const isMine = () => this.#mode === mode && keeper.loaded.file.handle === handle;
+    const end = Effect.gen({ self: this }, function* () {
+      if (!isMine()) return;
+      const disk = yield* Effect.fromResult(read);
+      const isCurrent = yield* Disk.isUnchanged(handle, disk);
+      if (!isMine()) return;
+      if (isCurrent) adopt(keeper, disk);
+      else yield* this.look;
+    }).pipe(
+      Effect.catch(({ reason }) =>
+        Effect.sync(() => {
+          if (isMine()) giveUp(keeper, reason);
+        }),
+      ),
+    );
+    yield* this.#lane.withPermit(end);
   });
 
   readonly #tellAboutDisk = tellEveryone({ type: "disk", from: this.#sender });
@@ -559,7 +612,7 @@ export class LiveDocument implements Document {
     { self: this },
     function* (handle: FileSystemFileHandle) {
       yield* this.#writer;
-      yield* Disk.requireWrite(handle);
+      yield* Disk.requirePermission(handle, "readwrite");
       return yield* this.#lane.withPermit(replaceOwn(this.#writer, this.#identify));
     },
     // Without storage, nobody knows whether another tab has the file.
@@ -722,5 +775,6 @@ export class LiveDocument implements Document {
     const attached = { id: this.#id, loaded: mode.shown.loaded, lock, losses };
     this.#mode = this.#start(attached, isStored);
     this.#publish();
+    yield* this.look;
   });
 }

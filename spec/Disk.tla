@@ -10,6 +10,14 @@
 \* crash or a refused write right after the dialog leaves the file empty.
 \* With choices, the user also comes back to the page, settles conflicts, gives up edits and saves
 \* copies. A copy to file 2 changes nothing in the document, so one file is enough for that.
+\* The model does not cover these, and tests/documents does:
+\* - A file that is gone, which counts as unsaved until a look finds it again.
+\* - A write that ends after its limit and replaces the file late, and a download.
+\* - The parts of a look. It reads outside the lane and then compares the size and time of the file
+\*   in the lane, so here it is one step.
+\* - The parts of a choice. The code edits the text first and settles the conflict when it has the
+\*   lane, so a save can come between. Here both are one step, and only while no save runs.
+\* - Choices together with two files, another document, or a fault, except in the replay.
 EXTENDS Integers
 CONSTANTS Files, WithRival, WithChoices, MaxTexts, MaxWrites, MaxCrashes, MaxFaults, Replay, Mutant
 VARIABLES
@@ -39,7 +47,8 @@ None == -1
 Empty == -2 \* the text of an empty file, which nobody can lose
 NoFile == 0
 Idle == [at |-> "idle", file |-> 1, chosen |-> FALSE, claims |-> FALSE, blind |-> FALSE,
-         copies |-> FALSE, looks |-> FALSE, text |-> None, seen |-> None, same |-> TRUE, base |-> None, outcome |-> "none"]
+         copies |-> FALSE, looks |-> FALSE, text |-> None, seen |-> None, same |-> TRUE, base |-> None,
+         writing |-> None, outcome |-> "none"]
 Fresh == [file |-> 1, text |-> 0, base |-> 0, writing |-> None]
 
 Init ==
@@ -64,6 +73,8 @@ File == files[memory.file]
 Used(m) == {m.text, m.base, m.writing} \ {None}
 Written(f, text) == [files EXCEPT ![f] = [text |-> text, held |-> @.held \cup {text}]]
 RivalBlocks == rival.owns /\ rival.open
+\* A replay lets the look come first, because the code reads at once.
+Looked == Replay => ~used.looks
 
 ----
 \* document.ts: #identify finds out who has the file and then stores. The model Flush splits both.
@@ -138,7 +149,7 @@ Save ==
 \* document.ts: resolve. The user goes on from the version of the conflict, with the own text or
 \* with that of the conflict. Without a conflict, the user gives up the edits.
 Resolved(text, base) ==
-    /\ save.at = "idle" /\ ~used.looks
+    /\ save.at = "idle" /\ Looked
     /\ memory' = [memory EXCEPT !.text = text, !.base = base]
     /\ UNCHANGED <<files, link, compact, storage, save, theirs, forgot, lost, used>>
 KeepMine ==
@@ -188,14 +199,14 @@ Take ==
         text == files[f].text
         taken == f = 2 /\ RivalBlocks /\ works /\ Mutant # "InUse"
         base == IF f = memory.file /\ text = Empty THEN Empty ELSE memory.base
-    IN /\ save.at = "chosen" /\ ~used.looks
+    IN /\ save.at = "chosen" /\ Looked
        /\ IF taken
           THEN /\ save' = IF text = Empty /\ Mutant # "NeverLeftEmpty"
                           THEN [save EXCEPT !.at = "ready", !.copies = TRUE, !.seen = text]
                           ELSE [Idle EXCEPT !.outcome = "inuse"]
                /\ UNCHANGED <<memory, stored, pages, forgot>>
           ELSE /\ save' = [save EXCEPT !.at = "ready", !.claims = works, !.blind = ~works,
-                                       !.seen = text, !.base = base]
+                                       !.seen = text, !.base = base, !.writing = memory.writing]
                /\ Intend([memory EXCEPT !.base = base, !.writing = save.text,
                                         !.file = IF Mutant = "FileRule" THEN f ELSE @])
        /\ UNCHANGED <<files, link, compact, rival, works, shown, settled, theirs, lost, used>>
@@ -214,7 +225,8 @@ Read ==
         known == text \in {memory.base, memory.writing}
         may == known \/ text = Empty \/ Mutant = "NothingOverwritten"
         mine == memory.file = save.file \/ Mutant = "DecidesLast"
-    IN /\ save.at = "reading" /\ ~used.looks /\ (works => link = "known")
+        follows == ~may /\ memory.text = memory.base
+    IN /\ save.at = "reading" /\ Looked /\ (works => link = "known")
        /\ UNCHANGED <<files, compact, rival, works, theirs, lost, used>>
        /\ \/ /\ ~mine
              /\ save' = [Idle EXCEPT !.outcome = "inuse"]
@@ -223,7 +235,14 @@ Read ==
              /\ Finish
              /\ settled' = settled \cup {<<save.file, text>>}
              /\ UNCHANGED <<stored, pages, forgot>>
-          \/ /\ mine /\ text # save.text /\ ~may
+          \* Without edits, the document takes the newer text, as a look does.
+          \/ /\ mine /\ text # save.text /\ follows
+             /\ memory' = [memory EXCEPT !.text = text, !.base = text, !.writing = None]
+             /\ save' = [Idle EXCEPT !.outcome = "written"]
+             /\ shown' = None
+             /\ settled' = settled \cup {<<save.file, text>>}
+             /\ UNCHANGED <<link, stored, pages, forgot>>
+          \/ /\ mine /\ text # save.text /\ ~may /\ ~follows
              /\ save' = [Idle EXCEPT !.outcome = "conflict", !.seen = text]
              /\ shown' = IF text = memory.text THEN None ELSE text
              /\ memory' = IF Mutant = "BaseRule" THEN [memory EXCEPT !.base = text]
@@ -237,12 +256,14 @@ Read ==
                     !.base = IF Mutant = "BaseWasOnDisk" THEN save.text ELSE text,
                     !.writing = IF Mutant = "NoFalseConflict" THEN @ ELSE save.text])
              /\ shown' = None
-             /\ UNCHANGED <<link, settled>>
+             /\ settled' = IF used.crashes > 0 /\ text = memory.writing
+                           THEN settled \cup {<<save.file, text>>} ELSE settled
+             /\ UNCHANGED link
 
 \* saving.ts: write forgets the intention when the file did not change.
 Forget ==
     memory' = IF save.copies THEN memory ELSE [memory EXCEPT !.base = save.base,
-                             !.writing = IF Mutant = "FailedSaveForgotten" THEN @ ELSE None]
+                             !.writing = IF Mutant = "FailedSaveForgotten" THEN @ ELSE save.writing]
 
 \* document.ts: saveCopy looks at the file of the document at the end, however it ends.
 LooksAfterCopy == [used EXCEPT !.looks = @ \/ (save.looks /\ memory.file # NoFile)]
@@ -299,14 +320,14 @@ Return ==
     /\ used' = [used EXCEPT !.looks = TRUE]
     /\ UNCHANGED <<files, memory, link, compact, storage, save, shown, history>>
 
-\* document.ts: #look, which has the lane before any save. After a crash nobody knows who wrote the
-\* text of an interrupted save, so the model takes it as known until this look.
+\* document.ts: #look. A save can have the lane before it. After a crash nobody knows who wrote the
+\* text of an interrupted save, so the model takes it as known until this look or a save.
 Look ==
     LET m == memory
         text == files[m.file].text
         known == text \in {m.base, m.writing} \/ (text = Empty /\ Mutant # "TextKept")
         takes == m.text \in {m.base, text} \/ Mutant = "EditsKept"
-    IN /\ used.looks
+    IN /\ used.looks /\ ~HasLane
        /\ used' = [used EXCEPT !.looks = FALSE]
        /\ memory' = IF known THEN [m EXCEPT !.base = text, !.writing = None]
                     ELSE IF takes THEN [m EXCEPT !.text = text, !.base = text, !.writing = None]
@@ -315,12 +336,19 @@ Look ==
        /\ settled' = IF known \/ takes THEN settled \cup {<<m.file, text>>} ELSE settled
        /\ UNCHANGED <<files, link, compact, storage, save, theirs, forgot, lost>>
 
+\* saving.ts: giveUp. The browser first has to ask the user, or the disk does not answer.
+Skip ==
+    /\ used.looks
+    /\ used' = [used EXCEPT !.looks = FALSE]
+    /\ UNCHANGED <<files, memory, link, compact, storage, save, shown, history>>
+
 \* The code stores and reads at once. A replay must not choose another step before that.
 Quiet == Replay => ~CanFlush /\ ~used.looks /\ save.at \notin {"chosen", "reading"}
 Named(name, f) == step' = IF Replay THEN <<name, f>> ELSE step
 Next ==
     \/ FlushNow /\ Named("Flush", 0)
     \/ Look /\ Named("Look", 0)
+    \/ ~Replay /\ Skip /\ Named("Skip", 0)
     \/ (Replay => ~CanFlush) /\ Read /\ Named("Read", 0)
     \/ (Replay => ~CanFlush) /\ Take /\ Named("Take", 0)
     \/ /\ Quiet
@@ -377,8 +405,8 @@ DecidesLast == InUse
 NeverLeftEmpty == save.outcome = "inuse" => files[2].text # Empty
 \* A look at the disk never replaces the text of a document with that of an empty file.
 TextKept == [][Look /\ files[memory.file].text = Empty => memory'.text = memory.text]_data
-\* A look never replaces a text that has edits.
-EditsKept == [][Look /\ memory.text # memory.base => memory'.text = memory.text]_data
+\* Neither a look nor a save replaces a text that has edits.
+EditsKept == [][(Look \/ Read) /\ memory.text # memory.base => memory'.text = memory.text]_data
 \* The base changes only on open, on a look, on a save that found or wrote it, when the user settles
 \* a conflict, or when the file is empty. A save that fails gives the earlier base back.
 BaseRule ==
@@ -389,7 +417,8 @@ BaseRule ==
         \/ (Replace \/ Refuse) /\ memory'.base = save.base
         \/ Take /\ memory'.base = Empty /\ files[memory.file].text = Empty
         \/ Read /\ memory'.base = files[save.file].text
-                /\ memory'.base \in {memory.writing, save.text, Empty}]_data
+                /\ \/ memory'.base \in {memory.writing, save.text, Empty}
+                   \/ memory.text = memory.base]_data
 \* The document moves to another file only after a save wrote its text there.
 FileRule ==
     [][memory'.file # memory.file =>

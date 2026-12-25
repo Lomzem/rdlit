@@ -1,6 +1,13 @@
 import { Effect, Result, type Scope } from "effect";
 import * as Disk from "./disk.ts";
-import { Conflict, FileError, InUse, type ReadOnly, type StorageError } from "./errors.ts";
+import {
+  Conflict,
+  FileError,
+  InUse,
+  type FileReason,
+  type ReadOnly,
+  type StorageError,
+} from "./errors.ts";
 import { edit, positionOf } from "./history.ts";
 import { isEdited, type DocumentId, type FileState, type Version } from "./journal.ts";
 import type { Keeper } from "./keeper.ts";
@@ -45,11 +52,12 @@ function matching(version: Version | undefined, { content, hash }: Disk.DiskText
  */
 function recognize(keeper: Keeper, disk: Disk.Found) {
   const { late } = keeper;
-  const { base, writing } = keeper.loaded.file;
-  if (writing || late) {
+  const { base, writing, gone } = keeper.loaded.file;
+  keeper.unread = undefined;
+  if (writing || late || gone) {
     const written = matching(writing, disk) ?? matching(late, disk);
     keeper.late = undefined;
-    keeper.changeFile({ base: written ?? base, writing: undefined });
+    keeper.changeFile({ base: written ?? base, writing: undefined, gone: undefined });
   }
   const { history, file } = keeper.loaded;
   const isEmpty = disk.content === "";
@@ -73,6 +81,14 @@ export function adopt(keeper: Keeper, disk: Disk.Found) {
   if (move) keeper.record(move);
   keeper.changeFile({ bom, base: { ...capture(keeper), hash: disk.hash } });
   keeper.conflict = undefined;
+}
+
+/** Nobody knows what the file holds. One that is gone holds nothing. */
+export function giveUp(keeper: Keeper, reason: FileReason) {
+  keeper.unread = reason;
+  if (reason !== "missing" || keeper.loaded.file.gone) return;
+  keeper.conflict = undefined;
+  keeper.changeFile({ gone: true });
 }
 
 /**
@@ -117,6 +133,10 @@ const replaceOnce = Effect.fnUntraced(function* (
 ) {
   const wasSure = keeper.isSure;
   const { known, bom } = recognize(keeper, disk);
+  if (!known && !isEdited(keeper.loaded)) {
+    adopt(keeper, disk);
+    return true;
+  }
   const text = contentOf(mine.text);
   if (disk.content === text) {
     const { base: before } = keeper.loaded.file;
@@ -201,7 +221,8 @@ export const replaceChosen = Effect.fnUntraced(
     }
     yield* write(keeper, { writing: next }, () => replace);
     keeper.touch();
-    yield* keeper.moveTo({ name: handle.name, handle, base: next, writing: undefined }, displaced);
+    const file = { name: handle.name, handle, base: next, writing: undefined, gone: undefined };
+    yield* keeper.moveTo(file, displaced);
     return "written" as const;
   },
   Effect.uninterruptible,

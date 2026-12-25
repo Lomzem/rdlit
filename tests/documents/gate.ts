@@ -677,14 +677,14 @@ export function slowDisk(delay: number) {
   );
 }
 
-/** Counts the reads of files from now on. */
+/** Counts how often the text of a small file is read from now on. */
 export function countFileReads() {
   let begun = 0;
   wrap(
-    FileSystemFileHandle.prototype,
-    "getFile",
+    Blob.prototype,
+    "arrayBuffer",
     (read) =>
-      function (this: FileSystemFileHandle) {
+      function (this: Blob) {
         begun += 1;
         return read.call(this);
       },
@@ -753,6 +753,14 @@ function track<T>(answer: Promise<T>) {
 
 /** Counts the calls of this tab that the browser has not answered. */
 export function watchWork() {
+  wrap(
+    FileSystemFileHandle.prototype,
+    "queryPermission",
+    (query) =>
+      function (this: FileSystemFileHandle, descriptor) {
+        return track(query?.call(this, descriptor) ?? Promise.resolve("granted"));
+      },
+  );
   wrap(
     FileSystemFileHandle.prototype,
     "getFile",

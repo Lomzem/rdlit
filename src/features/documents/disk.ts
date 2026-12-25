@@ -8,13 +8,14 @@ const BOM = "\uFEFF";
 /** Each part of a file has its own limit, so a slow drive has time for a large file. */
 const PART = 256 * 1024;
 const READ_LIMIT = 5000;
-/** Shorter than the time that another tab waits to take over, because a look holds it up. */
+/** Shorter than the time that another tab waits to take over, because this can hold it up. */
 const LOOK_LIMIT = 3000;
 /** A write to a network drive can end with the upload of the whole file. */
 const WRITE_LIMIT = 30_000;
 const REASONS: Readonly<Record<string, FileReason>> = {
   NotAllowedError: "denied",
   SecurityError: "denied",
+  NoModificationAllowedError: "read-only",
   NotFoundError: "missing",
   TimeoutError: "no-answer",
 };
@@ -129,11 +130,20 @@ export function readHandle(handle: FileSystemFileHandle) {
   );
 }
 
-export function readStamp(handle: FileSystemFileHandle) {
+export function readStamp(handle: FileSystemFileHandle, limit = READ_LIMIT) {
   return Effect.map(
-    answered(() => handle.getFile()),
+    answered(() => handle.getFile(), limit),
     stampOf,
   );
+}
+
+export function isSameStamp(one: Stamp, other: Stamp) {
+  return one.size === other.size && one.lastModified === other.lastModified;
+}
+
+/** Whether the file still is what a look found. */
+export function isUnchanged(handle: FileSystemFileHandle, { stamp }: Found) {
+  return Effect.map(readStamp(handle, LOOK_LIMIT), (now) => isSameStamp(now, stamp));
 }
 
 /** Compares the places of the files, which needs no answer of the disk. */
@@ -145,26 +155,26 @@ export function isSameFile(handle: FileSystemFileHandle, other: FileSystemFileHa
   );
 }
 
-/** What the file holds, or nothing if the browser would have to ask the user. */
+function requireGranted(state: PermissionState | undefined) {
+  if (state === undefined || state === "granted") return Effect.void;
+  return Effect.fail(new FileError({ reason: "denied" }));
+}
+
+/** What the file holds. It fails if the browser would have to ask the user. */
 export function readGranted(handle: FileSystemFileHandle) {
-  const read = answered(async () => {
-    const state = await handle.queryPermission?.({ mode: "read" });
-    return (state ?? "granted") === "granted" ? contentsOf(handle) : undefined;
-  }, LOOK_LIMIT);
-  return read.pipe(
-    Effect.flatMap((contents) => (contents ? found(contents) : Effect.succeed(undefined))),
-    Effect.orElseSucceed(() => undefined),
+  return answered(async () => handle.queryPermission?.({ mode: "read" })).pipe(
+    Effect.flatMap(requireGranted),
+    Effect.andThen(readHandle(handle)),
   );
 }
 
-export const requireWrite = Effect.fnUntraced(function* (handle: FileSystemFileHandle) {
-  const mode = "readwrite";
-  const state = yield* attempt(
-    async () => (await handle.requestPermission?.({ mode })) ?? "granted",
+/** Asks the user, if the browser has to. Call it from a click or a key press. */
+export function requirePermission(handle: FileSystemFileHandle, mode: "read" | "readwrite") {
+  return Effect.flatMap(
+    attempt(async () => handle.requestPermission?.({ mode })),
+    requireGranted,
   );
-  if (state === "granted") return;
-  yield* new FileError({ reason: "denied" });
-});
+}
 
 /**
  * Replaces the file unless its stamp differs from `expected`. Returns whether it did. The browser
@@ -188,8 +198,7 @@ export const replaceFile = Effect.fnUntraced(function* (
       const part = bytes.subarray(from, from + PART);
       yield* answered(() => stream.write(part), WRITE_LIMIT);
     }
-    const { size, lastModified } = yield* readStamp(handle);
-    if (size !== expected.size || lastModified !== expected.lastModified) {
+    if (!isSameStamp(yield* readStamp(handle), expected)) {
       yield* abort;
       return false;
     }
