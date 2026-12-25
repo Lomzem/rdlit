@@ -146,18 +146,25 @@ test("answers with a version of that moment, whenever git takes its steps", asyn
   }
 });
 
+const DELETED = [
+  ".git/refs/heads/main",
+  ".git/objects/<id>/<id>",
+  ".git/objects/<id>",
+  ".git/objects/pack/pack-<id>.idx",
+  ".git/objects/pack/pack-<id>.pack",
+];
+
 /** The states before a step. Without the thorough checks, one for each kind of thing that git deletes. */
 function statesBefore() {
-  const steps = [...states.slice(1).entries()];
-  if (thorough) return steps.map(([now]) => now);
   const kinds = new Map<string, number>();
-  for (const [now, next] of steps) {
-    const deleted = [...(states[now]?.keys() ?? [])].find((path) => !next.has(path));
-    const kind = deleted?.replaceAll(/[0-9a-f]{38,}|(?<=objects\/)[0-9a-f]{2}/gu, "");
-    if (kind !== undefined && !kinds.has(kind)) kinds.set(kind, now);
+  for (const [now, next] of states.slice(1).entries()) {
+    for (const path of states[now]?.keys() ?? []) {
+      const kind = path.replaceAll(/[0-9a-f]{38,}|(?<=objects\/)[0-9a-f]{2}(?=\/|$)/gu, "<id>");
+      if (!next.has(path) && !kinds.has(kind)) kinds.set(kind, now);
+    }
   }
-  expect(kinds.size).toBe(5);
-  return [...kinds.values()];
+  for (const kind of DELETED) expect([...kinds.keys()]).toContain(kind);
+  return thorough ? states.slice(1).keys() : new Set(kinds.values());
 }
 
 test("answers whenever git takes one step", async () => {
@@ -364,9 +371,24 @@ test("finds a folder again that the user deleted and made anew", async () => {
   await ask(states.length - 1);
 });
 
+/** One process of git makes all these commits, with an object in its own file as `git commit` does. */
+function commitAll(on: Git, texts: readonly string[]) {
+  const commits = texts.map((text) => {
+    on.time += 60;
+    const start = `commit refs/heads/main\ncommitter T <t@example.com> ${on.time} +0000\n`;
+    return `${start}data 6\nchange\nM 100644 inline ${FILE}\ndata ${text.length}\n${text}\n`;
+  });
+  on.bytes(["-c", "fastimport.unpackLimit=1000", "fast-import", "--quiet"], commits.join(""));
+  on.run("reset", "-q", "--hard");
+  return on.run("rev-list", "--reverse", "HEAD").split("\n");
+}
+
 test("answers anew after git changes the history itself", async () => {
   const other = Git.init(scratch("history"));
-  const ids = Array.from({ length: 50 }, (_, index) => other.commit({ [FILE]: `${index}` }));
+  const ids = commitAll(
+    other,
+    Array.from({ length: 50 }, (_, index) => `${index}`),
+  );
   const [, , , , fifth = "", sixth = ""] = ids;
   other.run("update-index", "--chmod=+x", FILE);
   ids.push(other.commit({}));
