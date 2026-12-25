@@ -23,3 +23,14 @@ test("fails a command that a signal ends", () => {
 test("fails without a usable limit", () => {
   expect(within("soon", "true")).toBe(1);
 });
+
+test("stops a command that hangs, with everything it started, and tells its name", async () => {
+  const hanging = "echo started $$; sleep 30 & wait";
+  const command = ["bun", `${import.meta.dir}/within.ts`, "0.2", "bash", "-c", hanging];
+  const { exitCode, stdout } = Bun.spawnSync(command);
+  const told = stdout.toString();
+  expect(exitCode).toBe(1);
+  expect(told).toContain(`Stopped, because it hangs: bash -c ${hanging}`);
+  const group = Number(/^started (\d+)$/mu.exec(told)?.[1]);
+  expect(() => process.kill(-group, 0)).toThrow("ESRCH");
+});
