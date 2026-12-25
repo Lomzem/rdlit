@@ -3,7 +3,7 @@ import { startCompiler, type Compiled, type Compiler, type Declaration } from "#
 import { openDocument, type Document, type View } from "#features/document";
 import { MapState, type MapHost, type Place } from "#features/map";
 import type { Caret, Editor } from "#features/source";
-import { Cursor } from "./cursor.ts";
+import { Cursor } from "#features/selection";
 
 /** An error can last for a moment while the user types, so it shows only after a pause. */
 const PAUSE = 950;
