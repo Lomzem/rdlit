@@ -7,6 +7,8 @@ const LOCK_LIMIT = "5 seconds";
 /** An attempt is one call of `takeOver`, so a late answer cannot end the next one. */
 const Message = Schema.Union([
   Schema.Struct({ type: Schema.Literal("stored") }),
+  /** A save wrote or emptied a file, which can belong to another document. */
+  Schema.Struct({ type: Schema.Literal("disk"), from: Schema.String }),
   Schema.Struct({ type: Schema.Literal("ask"), attempt: Schema.String }),
   Schema.Struct({
     type: Schema.Literal("refuse"),
@@ -131,17 +133,31 @@ export function isWritten(id: DocumentId) {
   return hasWriterLock(id, "held");
 }
 
+const EVERYONE = "everyone";
+
+/** Hears what concerns the open documents of all tabs. */
+export function joinEveryone(inbox: Queue.Queue<Message>) {
+  return joinChannel(EVERYONE, inbox);
+}
+
+/** Works also after the document closed. */
+export const tellEveryone = (message: Message) =>
+  Effect.ignore(
+    Effect.try(() => {
+      const channel = new BroadcastChannel(`rdlit:${EVERYONE}`);
+      channel.postMessage(message);
+      channel.close();
+    }),
+  );
+
 export interface Channel {
   readonly send: (message: Message) => void;
 }
 
 /** Without data for this site there are no other tabs to talk to, so the channel stays silent. */
-export const joinChannel = Effect.fnUntraced(function* (
-  id: DocumentId,
-  inbox: Queue.Queue<Message>,
-) {
+export const joinChannel = Effect.fnUntraced(function* (name: string, inbox: Queue.Queue<Message>) {
   const channel = yield* Effect.acquireRelease(
-    Effect.option(Effect.try(() => new BroadcastChannel(`rdlit:${id}`))),
+    Effect.option(Effect.try(() => new BroadcastChannel(`rdlit:${name}`))),
     (opened) => Effect.sync(() => Option.getOrUndefined(opened)?.close()),
   ).pipe(Effect.map(Option.getOrUndefined));
   channel?.addEventListener("message", ({ data }: MessageEvent<unknown>) => {

@@ -1,5 +1,6 @@
 import { Effect, Schema } from "effect";
 import { answer, transact, type StoreName } from "./database.ts";
+import { isSameFile } from "./disk.ts";
 import { StorageError } from "./errors.ts";
 import {
   chainOf,
@@ -387,12 +388,7 @@ export const findByHandle = Effect.fnUntraced(function* (
 ) {
   const found: DocumentId[] = [];
   for (const { id, file } of yield* everyFile(database)) {
-    const known = file.handle;
-    if (known === undefined) continue;
-    const same = yield* Effect.tryPromise(() => handle.isSameEntry(known)).pipe(
-      Effect.orElseSucceed(() => false),
-    );
-    if (same) found.push(id);
+    if (yield* isSameFile(handle, file.handle)) found.push(id);
   }
   return found;
 });

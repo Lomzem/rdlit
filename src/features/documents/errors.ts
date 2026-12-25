@@ -36,7 +36,11 @@ export class TakeOverRefused extends Data.TaggedError("TakeOverRefused")<{
  */
 export type FileReason = "not-utf8" | "not-encodable" | "denied" | "missing" | "changed" | "failed";
 
-export class FileError extends Data.TaggedError("FileError")<{ readonly reason: FileReason }> {}
+export class FileError extends Data.TaggedError("FileError")<{
+  readonly reason: FileReason;
+  /** The save dialog emptied the chosen file and the write failed, so the file is empty now. */
+  readonly emptied?: boolean;
+}> {}
 
 export class Cancelled extends Data.TaggedError("Cancelled") {}
 

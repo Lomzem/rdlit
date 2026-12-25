@@ -37,6 +37,7 @@ import {
   isAwaited,
   isWritten,
   queueForLock,
+  tellEveryone,
   writerLock,
   type Channel,
   type Lock,
@@ -70,6 +71,11 @@ export interface View {
   readonly storage: StorageState;
   /** Whether the text differs from the last known version on disk. */
   readonly edited: boolean;
+  /**
+   * The last look at the file found a text that this document does not know, so a save gives a
+   * `Conflict`. A document without edits takes such a text instead.
+   */
+  readonly diskChanged: boolean;
   /** What `save` does: write the file of this document, ask for a file, or download. */
   readonly savesTo: "file" | "dialog" | "download";
   readonly canUndo: boolean;
@@ -111,9 +117,10 @@ export interface Document {
   /**
    * Writes the text to the file on disk. Pass a conflict to replace the version that it holds.
    * Pass "elsewhere" to let the user choose another file, which becomes the file of this document.
-   * If a closed document had that file, it keeps its text and history without a file. If it is
-   * open, the file gets a copy of the text and stays with that document, or the save fails with
-   * `InUse` if the dialog left the old text in the file. Call it from a click or a key press.
+   * If a closed document had that file, it keeps its text and history without a file. If that
+   * document is open, or this one closed in the meantime, the empty file that the dialog leaves
+   * gets a copy of the text. The save fails with `InUse` or `ReadOnly` only if the file has a text
+   * then. Call it from a click or a key press.
    */
   readonly save: (
     choice?: Conflict | "elsewhere",
@@ -136,6 +143,10 @@ const askToPersist = Effect.suspend(() => {
   );
 });
 
+function versionOnDisk({ content, hash }: Pick<Disk.DiskText, "content" | "hash">): Version {
+  return { hash, position: NOWHERE, text: textOf(content) };
+}
+
 /** The version with the hash of the disk, if only a byte order mark can differ. */
 function matching(version: Version | undefined, { content, hash }: Disk.DiskText) {
   if (version === undefined) return undefined;
@@ -153,12 +164,20 @@ function replayAll(history: History, entries: readonly Entry[]) {
   return moves;
 }
 
+export interface Links {
+  readonly connection: Connection;
+  readonly inbox: Queue.Queue<Message>;
+  /** Closes after the document. */
+  readonly scope: Scope.Scope;
+}
+
 interface Idle {
   readonly storage: StorageState;
   readonly storedRevision?: number;
 }
 
 export class LiveDocument implements Document {
+  readonly #sender = crypto.randomUUID();
   #id: DocumentId;
   readonly #connection: Connection;
   #channel: Channel;
@@ -190,20 +209,19 @@ export class LiveDocument implements Document {
   /** The file of a document that opened before it was identified. */
   #original: FileState | undefined;
   #edited = false;
+  #diskChanged = false;
   #attempt: { id: string; refusal: Deferred.Deferred<never, TakeOverRefused> } | undefined;
 
   constructor(
     { id, loaded, channel }: Omit<Attached, "lock">,
-    connection: Connection,
-    inbox: Queue.Queue<Message>,
-    links: Scope.Scope,
+    { connection, inbox, scope }: Links,
   ) {
     this.#id = id;
     this.#loaded = loaded;
     this.#channel = channel;
     this.#connection = connection;
     this.#inbox = inbox;
-    this.#links = links;
+    this.#links = scope;
   }
 
   readonly view = (): View => {
@@ -218,6 +236,7 @@ export class LiveDocument implements Document {
       access,
       storage,
       edited: positionOf(history) !== (file.base?.position ?? 0),
+      diskChanged: access === "write" && this.#diskChanged,
       savesTo: file.handle ? "file" : Disk.saveTarget(),
       canUndo: access === "write" && history.undo !== undefined,
       canRedo: access === "write" && history.redo !== undefined,
@@ -529,18 +548,32 @@ export class LiveDocument implements Document {
     this.#changeFile({ base, writing: undefined });
   }
 
-  #adopt(disk: Disk.DiskText) {
-    if (!this.#accepting || this.#saving) return;
+  /** An empty file has no text to lose, so the text of the document only counts as unsaved. */
+  #recognize(disk: Disk.DiskText) {
     this.#settle(disk);
     const { history, file } = this.#now;
-    const { bom, hash } = disk;
-    const known = matching(file.base, disk);
+    const isEmpty = disk.content === "";
+    const known = matching(file.base, disk) ?? (isEmpty ? versionOnDisk(disk) : undefined);
+    const diskChanged = !known && disk.content !== contentOf(history.text);
+    if (diskChanged !== this.#diskChanged) {
+      this.#diskChanged = diskChanged;
+      this.#publish();
+    }
+    return { known, bom: disk.bom || (isEmpty && file.bom) };
+  }
+
+  #adopt(disk: Disk.DiskText) {
+    if (!this.#accepting || this.#saving) return;
+    const { known, bom } = this.#recognize(disk);
+    const { history, file } = this.#now;
+    const { hash } = disk;
     if (known) {
       if (hash !== file.base?.hash) this.#changeFile({ bom, base: known });
       return;
     }
     if (this.view().edited) return;
     const move = edit(history, difference(contentOf(history.text), disk.content), undefined);
+    this.#diskChanged = false;
     if (move) this.#record(move);
     const { text } = this.#now.history;
     const base = { hash, position: positionOf(this.#now.history), text };
@@ -556,30 +589,47 @@ export class LiveDocument implements Document {
       yield* this.#onDisk(this.#replaceOwn(file.handle, mine, choice));
       return "written";
     }
-    // A picker can empty the file that the user chooses, so the text must be ready before.
+    // The save dialog empties the file that the user chooses, so the text must be ready before.
     const { bytes, hash } = yield* Disk.encode(contentOf(mine.text), file.bom);
     const next = { ...mine, hash };
-    const chosen = yield* Disk.pickTarget(file.name);
-    if (chosen) {
+    const saved = yield* Effect.uninterruptible(
+      Effect.gen({ self: this }, function* () {
+        const chosen = yield* Disk.pickTarget(file.name);
+        return chosen && (yield* this.#saveChosen(chosen, next, bytes));
+      }),
+    );
+    if (saved) return saved;
+    if (!this.#accepting) return yield* new ReadOnly();
+    yield* Disk.download(bytes, file.name);
+    this.#changeFile({ handle: undefined, base: next, writing: undefined });
+    return "downloaded";
+  });
+
+  /** The save dialog of Chromium emptied the file, so a refusal would leave it without a text. */
+  readonly #saveChosen = Effect.fnUntraced(
+    { self: this },
+    function* (chosen: FileSystemFileHandle, next: Version, bytes: Uint8Array<ArrayBuffer>) {
       const stamp = yield* Disk.readStamp(chosen);
+      const isEmpty = stamp.size === 0;
+      if (isEmpty && (yield* Disk.isSameFile(chosen, this.#now.file.handle))) {
+        const { hash } = yield* Disk.encode("", false);
+        this.#changeFile({ base: versionOnDisk({ content: "", hash }) });
+      }
       const replace = Disk.replaceFile(chosen, bytes, stamp).pipe(
+        Effect.mapError(({ reason }) => new FileError({ reason, emptied: isEmpty })),
         Effect.filterOrFail(Boolean, () => new FileError({ reason: "changed" })),
       );
       const refusal = yield* this.#onDisk(this.#replaceChosen(chosen, next, replace)).pipe(
         Effect.as(undefined),
         Effect.catchTag(["InUse", "ReadOnly"], Effect.succeed),
       );
-      if (!refusal) return "written";
-      // The save dialog of Chromium emptied the file, so a refusal would leave it without a text.
-      if (stamp.size > 0) return yield* refusal;
+      if (!refusal) return "written" as const;
+      if (!isEmpty) return yield* refusal;
       yield* replace;
-      return "copied";
-    }
-    if (!this.#accepting) return yield* new ReadOnly();
-    yield* Disk.download(bytes, file.name);
-    this.#changeFile({ handle: undefined, base: next, writing: undefined });
-    return "downloaded";
-  });
+      return "copied" as const;
+    },
+    Effect.ensuring(tellEveryone({ type: "disk", from: this.#sender })),
+  );
 
   readonly #replace = Effect.fnUntraced(
     { self: this },
@@ -589,23 +639,23 @@ export class LiveDocument implements Document {
       accepted: Conflict | undefined,
     ) {
       const disk = yield* Disk.readHandle(handle);
-      this.#settle(disk);
-      const { content, bom, stamp } = disk;
-      const { file } = this.#now;
+      const { known, bom } = this.#recognize(disk);
+      const { content, stamp } = disk;
       const text = contentOf(mine.text);
       if (content === text) {
-        this.#changeFile({ bom, base: { ...mine, hash: disk.hash } });
+        this.#changeFile({ bom: disk.bom, base: { ...mine, hash: disk.hash } });
         return true;
       }
-      const seen = { hash: disk.hash, position: NOWHERE, text: textOf(content) };
-      const base = matching(file.base, disk) ?? (accepted?.theirHash === disk.hash && seen);
+      const base = known ?? (accepted?.theirHash === disk.hash && versionOnDisk(disk));
       if (!base) return yield* new Conflict({ mine: text, theirs: content, theirHash: disk.hash });
       const { bytes, hash } = yield* Disk.encode(text, bom);
       const next = { ...mine, hash };
       const intention = { bom, base, writing: next };
       const done = yield* this.#write(intention, Disk.replaceFile(handle, bytes, stamp));
-      if (done) this.#changeFile({ bom, base: next, writing: undefined });
-      return done;
+      if (!done) return false;
+      this.#diskChanged = false;
+      this.#changeFile({ bom, base: next, writing: undefined });
+      return true;
     },
     Effect.uninterruptible,
   );
@@ -648,6 +698,7 @@ export class LiveDocument implements Document {
           yield* this.#write({ writing: next }, replace).pipe(Effect.onError(() => release));
           this.#isUnidentified = true;
           if (claim) this.#writer?.claim(claim);
+          this.#diskChanged = false;
           this.#changeFile({ name: chosen.name, handle: chosen, base: next, writing: undefined });
           if (claim) yield* Effect.ignore(this.introduce);
         }),
@@ -681,6 +732,9 @@ export class LiveDocument implements Document {
   readonly #receive = Effect.fnUntraced({ self: this }, function* (message: Message) {
     if (message.type === "stored") {
       this.#news.openUnsafe();
+    } else if (message.type === "disk") {
+      if (message.from === this.#sender) return;
+      yield* Effect.forkScoped(this.#owning.withPermit(this.refresh));
     } else if (message.type === "ask") {
       const isAnswering = this.#asked.size > 0;
       this.#asked.add(message.attempt);

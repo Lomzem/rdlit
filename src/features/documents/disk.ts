@@ -71,6 +71,14 @@ export function readStamp(handle: FileSystemFileHandle) {
   );
 }
 
+export function isSameFile(handle: FileSystemFileHandle, other: FileSystemFileHandle | undefined) {
+  if (other === undefined) return Effect.succeed(false);
+  return Effect.orElseSucceed(
+    attempt(() => handle.isSameEntry(other)),
+    () => false,
+  );
+}
+
 export function mayRead(handle: FileSystemFileHandle) {
   return attempt(async () => (await handle.queryPermission?.({ mode: "read" })) ?? "granted").pipe(
     Effect.map((state) => state === "granted"),

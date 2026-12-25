@@ -5,7 +5,9 @@
 \* file. The browser has no atomic compare and replace, so the code cannot close that gap.
 \* It also assumes that a write during a save changes the size or the time of the file. A write of
 \* the same size within one tick of the file's clock does not.
-\* When the user chooses a file, the choice covers the text that the file holds then.
+\* The save dialog empties the file that the user chooses, before the page gets it. The choice
+\* covers the text before that, and what the page reads right after it. No page can prevent that a
+\* crash or a refused write right after the dialog leaves the file empty.
 EXTENDS Integers
 CONSTANTS WithRival, MaxTexts, MaxWrites, MaxCrashes, MaxFaults, Replay, Mutant
 VARIABLES
@@ -31,10 +33,11 @@ storage == <<stored, pages, rival, works>>
 data == <<files, memory, link, compact, storage, save, accepted, history, used>>
 
 None == -1
+Empty == -2 \* the text of an empty file, which nobody can lose
 NoFile == 0
 Files == {1, 2}
 Idle == [at |-> "idle", file |-> 1, chosen |-> FALSE, claims |-> FALSE, blind |-> FALSE,
-         text |-> None, seen |-> None, same |-> TRUE, base |-> None, outcome |-> "none"]
+         copies |-> FALSE, text |-> None, seen |-> None, same |-> TRUE, base |-> None, outcome |-> "none"]
 Fresh == [file |-> 1, text |-> 0, base |-> 0, writing |-> None]
 
 Init ==
@@ -144,20 +147,32 @@ Intend(m) ==
        THEN stored' = m /\ pages' = pages \cup Used(m) /\ UNCHANGED forgot
        ELSE forgot' = TRUE /\ UNCHANGED <<stored, pages>>
 
-\* document.ts: #replaceChosen. The user can also choose the file that the document has.
+\* The browser's own step. The user can also choose the file that the document has.
 Choose(f) ==
-    LET refused == f = 2 /\ RivalBlocks /\ works /\ Mutant # "InUse"
-    IN /\ CanSave
-       /\ accepted' = None
-       /\ IF refused
-          THEN /\ save' = [Idle EXCEPT !.outcome = "inuse"]
+    /\ CanSave
+    /\ accepted' = None
+    /\ files' = Written(f, Empty)
+    /\ save' = [Idle EXCEPT !.at = "chosen", !.file = f, !.chosen = TRUE, !.text = memory.text]
+    /\ UNCHANGED <<memory, link, compact, storage, history, used>>
+
+\* document.ts: #saveChosen and #replaceChosen. An open document keeps its file. The file gets only
+\* a copy of the text if it is empty, and otherwise the save is refused.
+Take ==
+    LET f == save.file
+        text == files[f].text
+        taken == f = 2 /\ RivalBlocks /\ works /\ Mutant # "InUse"
+        base == IF f = memory.file /\ text = Empty THEN Empty ELSE memory.base
+    IN /\ save.at = "chosen" /\ (works => link = "known")
+       /\ IF taken
+          THEN /\ save' = IF text = Empty /\ Mutant # "NeverLeftEmpty"
+                          THEN [save EXCEPT !.at = "ready", !.copies = TRUE, !.seen = text]
+                          ELSE [Idle EXCEPT !.outcome = "inuse"]
                /\ UNCHANGED <<memory, stored, pages, forgot>>
-          ELSE /\ save' = [Idle EXCEPT !.at = "ready", !.file = f, !.chosen = TRUE,
-                    !.claims = works, !.blind = ~works, !.text = memory.text,
-                    !.seen = files[f].text, !.base = memory.base]
-               /\ Intend([memory EXCEPT !.writing = memory.text,
+          ELSE /\ save' = [save EXCEPT !.at = "ready", !.claims = works, !.blind = ~works,
+                                       !.seen = text, !.base = base]
+               /\ Intend([memory EXCEPT !.base = base, !.writing = save.text,
                                         !.file = IF Mutant = "FileRule" THEN f ELSE @])
-       /\ UNCHANGED <<files, link, compact, rival, works, settled, theirs, lost, used>>
+       /\ UNCHANGED <<files, link, compact, rival, works, accepted, settled, theirs, lost, used>>
 
 \* The save ends before storage knows it, so a crash can still forget the end.
 Finish ==
@@ -171,7 +186,7 @@ Finish ==
 Read ==
     LET text == files[save.file].text
         known == text \in {memory.base, memory.writing}
-        may == known \/ text = accepted \/ Mutant = "NothingOverwritten"
+        may == known \/ text \in {accepted, Empty} \/ Mutant = "NothingOverwritten"
     IN /\ save.at = "reading"
        /\ UNCHANGED <<files, compact, rival, works, theirs, lost, used>>
        /\ \/ /\ text = save.text
@@ -194,7 +209,7 @@ Read ==
 
 \* document.ts: #write forgets the intention when the file did not change.
 Forget ==
-    memory' = [memory EXCEPT !.base = save.base,
+    memory' = IF save.copies THEN memory ELSE [memory EXCEPT !.base = save.base,
                              !.writing = IF Mutant = "FailedSaveForgotten" THEN @ ELSE None]
 
 \* disk.ts: replaceFile compares the stamp and closes the stream
@@ -204,7 +219,8 @@ Replace ==
     IN /\ save.at = "ready"
        /\ IF save.same \/ Mutant = "StampChecked"
           THEN /\ files' = Written(save.file, save.text)
-               /\ lost' = (lost \/ (<<save.file, target.text>> \notin settled /\ ~consented))
+               /\ lost' = (lost \/ (target.text # Empty /\ ~consented
+                                     /\ <<save.file, target.text>> \notin settled))
                /\ settled' = settled \cup {<<save.file, save.text>>}
                /\ save' = [save EXCEPT !.at = "written"]
                /\ UNCHANGED memory
@@ -225,7 +241,9 @@ Refuse ==
 
 Record ==
     /\ save.at = "written"
-    /\ Finish
+    /\ IF save.copies
+       THEN save' = [Idle EXCEPT !.outcome = "copied"] /\ UNCHANGED <<memory, link, accepted>>
+       ELSE Finish
     /\ UNCHANGED <<files, compact, storage, history, used>>
 
 \* open.ts: load, then refresh. After a crash nobody knows who wrote the text of an interrupted
@@ -239,7 +257,8 @@ Reopen ==
        /\ used' = [used EXCEPT !.crashes = @ + 1]
        /\ save' = Idle /\ accepted' = None /\ link' = "known" /\ compact' = FALSE
        /\ memory' = IF ~reads THEN m
-                    ELSE IF known THEN [m EXCEPT !.base = text, !.writing = None]
+                    ELSE IF known \/ (text = Empty /\ Mutant # "TextKept")
+                    THEN [m EXCEPT !.base = text, !.writing = None]
                     ELSE IF m.text = m.base \/ Mutant = "EditsKept"
                     THEN [m EXCEPT !.text = text, !.base = text, !.writing = None]
                     ELSE [m EXCEPT !.writing = None]
@@ -248,11 +267,12 @@ Reopen ==
        /\ UNCHANGED <<files, storage, theirs, forgot, lost>>
 
 \* The code stores and reads at once. A replay must not choose another step before that.
-Quiet == Replay => ~CanFlush /\ save.at # "reading"
+Quiet == Replay => ~CanFlush /\ save.at \notin {"chosen", "reading"}
 Named(name, f) == step' = IF Replay THEN <<name, f>> ELSE step
 Next ==
     \/ FlushNow /\ Named("Flush", 0)
     \/ (Replay => ~CanFlush) /\ Read /\ Named("Read", 0)
+    \/ (Replay => ~CanFlush) /\ Take /\ Named("Take", 0)
     \/ /\ Quiet
        /\ \/ Edit(FALSE) /\ Named("Edit", 0)
           \/ Edit(TRUE) /\ Named("EditLarge", 0)
@@ -270,7 +290,8 @@ Next ==
               \/ External(f) /\ Named("External", f)
               \/ Repeat(f) /\ Named("Repeat", f)
               \/ Choose(f) /\ Named("Choose", f)
-Spec == Init /\ [][Next]_data /\ WF_data(Read) /\ WF_data(Replace) /\ WF_data(Record)
+Spec == Init /\ [][Next]_data /\ WF_data(FlushNow) /\ WF_data(Take) /\ WF_data(Read)
+        /\ WF_data(Replace) /\ WF_data(Record)
 
 ----
 \* A text of another program is never overwritten before the user saw it or chose its file.
@@ -289,18 +310,26 @@ BaseKept == stored.base \in pages /\ stored.text \in pages
 \* In storage a file has one document.
 OneOwner == ~(stored.file = 2 /\ rival.owns)
 \* A save leaves the file of a document that a tab has open, unless storage could not tell.
-InUse == save.at \in {"ready", "written"} /\ save.file = 2 /\ ~save.blind => ~RivalBlocks
+InUse ==
+    save.at \in {"ready", "written"} /\ save.file = 2 /\ ~save.blind /\ RivalBlocks => save.copies
+\* A refused save never leaves the file that the dialog emptied without a text.
+NeverLeftEmpty == save.outcome = "inuse" => files[2].text # Empty
+\* Opening a document again never replaces its text with that of an empty file.
+TextKept ==
+    [][Reopen /\ stored.file # NoFile /\ files[stored.file].text = Empty
+        => memory'.text = stored.text]_data
 \* Opening again never replaces a text that has edits.
 EditsKept == [][Reopen /\ stored.text # stored.base => memory'.text = stored.text]_data
-\* The base changes only on open, on a save that found or wrote it, or on an accepted conflict. A
-\* save that fails gives the earlier base back.
+\* The base changes only on open, on a save that found or wrote it, on an accepted conflict, or when
+\* the file is empty. A save that fails gives the earlier base back.
 BaseRule ==
     [][memory'.base # memory.base =>
         \/ Reopen
         \/ Record /\ memory'.base = save.text
         \/ (Replace \/ Refuse) /\ memory'.base = save.base
+        \/ Take /\ memory'.base = Empty /\ files[memory.file].text = Empty
         \/ Read /\ memory'.base = files[save.file].text
-                /\ memory'.base \in {memory.writing, accepted, save.text}]_data
+                /\ memory'.base \in {memory.writing, accepted, save.text, Empty}]_data
 \* The document moves to another file only after a save wrote its text there.
 FileRule ==
     [][memory'.file # memory.file =>

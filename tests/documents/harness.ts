@@ -26,11 +26,12 @@ function calls(document: documents.Document) {
     takeOver: () => outcome(document.takeOver),
     save: async (choice?: Conflict | "elsewhere") => {
       const result = await Effect.runPromise(Effect.result(document.save(choice)));
-      const conflict =
-        Result.isFailure(result) && result.failure instanceof documents.Conflict
-          ? result.failure
-          : undefined;
-      return { outcome: Result.isSuccess(result) ? result.success : nameOf(result), conflict };
+      const failure = Result.isFailure(result) ? result.failure : undefined;
+      return {
+        outcome: Result.isSuccess(result) ? result.success : nameOf(result),
+        conflict: failure instanceof documents.Conflict ? failure : undefined,
+        emptied: failure instanceof documents.FileError && failure.emptied === true,
+      };
     },
   };
 }

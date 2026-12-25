@@ -290,6 +290,8 @@ export async function replayDisk(moves: readonly Move<DiskStep>[]) {
         saving = session.save(action === "Accept" ? conflict : undefined);
         return undefined;
       case "Choose":
+        // The real dialog empties the file too.
+        await writeOutside(file, "");
         gate.chooseInDialog(await inside.fileOnDisk(nameOf(file)));
         saving = session.save("elsewhere");
         return undefined;

@@ -113,6 +113,36 @@ test("edits stay when the file changed while the document was closed", async ({ 
   expect(result).toEqual({ text: "my base", base: "base", theirs: "their" });
 });
 
+for (const edited of [false, true]) {
+  const what = edited ? "with edits" : "without edits";
+  test(`a document ${what} keeps its text when its file is empty`, async ({ page }) => {
+    const result = await page.evaluate(async (hasEdits) => {
+      const file = await rdlit.fileOnDisk("emptied.rdl", "\uFEFFtext");
+      const before = await rdlit.open(file);
+      if (hasEdits) before.insert(0, "my ");
+      await before.close();
+      // A crash right after the save dialog leaves the file like this.
+      await rdlit.writeOutside(file, "");
+      const document = await rdlit.open(file);
+      const view = document.view();
+      const { outcome } = await document.save();
+      return {
+        text: document.text(),
+        before: { edited: view.edited, diskChanged: view.diskChanged },
+        outcome,
+        disk: await rdlit.textOf(file),
+      };
+    }, edited);
+    const text = edited ? "my text" : "text";
+    expect(result).toEqual({
+      text,
+      before: { edited: true, diskChanged: false },
+      outcome: "written",
+      disk: `\uFEFF${text}`,
+    });
+  });
+}
+
 test("a byte order mark that another program adds or removes stays its way", async ({ page }) => {
   const result = await page.evaluate(async () => {
     const results: string[] = [];

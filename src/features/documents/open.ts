@@ -1,7 +1,7 @@
 import { Effect, Exit, Queue, Result, Scope } from "effect";
 import { Connection } from "./database.ts";
 import * as Disk from "./disk.ts";
-import { LiveDocument, type Document } from "./document.ts";
+import { LiveDocument, type Document, type Links } from "./document.ts";
 import { InUse, FileError, NotFound, type StorageError } from "./errors.ts";
 import { historyOf } from "./history.ts";
 import { attachKnown, findKnown, type Attached } from "./identity.ts";
@@ -13,31 +13,28 @@ import {
   type FileState,
   type Summary,
 } from "./journal.ts";
-import { identifying, joinChannel, lockClosed, markOpen, type Message } from "./tabs.ts";
+import {
+  identifying,
+  joinChannel,
+  joinEveryone,
+  lockClosed,
+  markOpen,
+  type Message,
+} from "./tabs.ts";
 import { textOf, type Text } from "./text.ts";
 
 /** A known document, a file on disk, or the name of a new document. */
 export type Source = DocumentId | FileSystemFileHandle | File | { readonly newFile: string };
 type DiskSource = FileSystemFileHandle | File;
 
-interface Links {
-  readonly connection: Connection;
-  readonly inbox: Queue.Queue<Message>;
-  /** Closes after the document. */
-  readonly scope: Scope.Scope;
-}
-
 interface Opened {
   readonly document: LiveDocument;
   readonly begin: Effect.Effect<void, StorageError>;
 }
 
-const openLive = Effect.fnUntraced(function* (
-  { connection, inbox, scope }: Links,
-  attached: Attached,
-) {
+const openLive = Effect.fnUntraced(function* (links: Links, attached: Attached) {
   const document = yield* Effect.acquireRelease(
-    Effect.sync(() => new LiveDocument(attached, connection, inbox, scope)),
+    Effect.sync(() => new LiveDocument(attached, links)),
     (opened) => opened.close,
   );
   if (attached.lock) document.own(attached.lock);
@@ -126,6 +123,7 @@ const start = Effect.fnUntraced(function* <E>(
   );
   const inbox = yield* Queue.unbounded<Message>();
   const scope = yield* Scope.fork(yield* Effect.scope);
+  yield* joinEveryone(inbox);
   const { document, begin } = yield* openWith({ connection, inbox, scope }).pipe(
     Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
   );

@@ -23,9 +23,17 @@ export const DiskState = Schema.Struct({
   files: Schema.Array(Schema.Struct({ text: Schema.Number })),
   memory: Schema.Struct({ file: Schema.Number, text: Schema.Number, base: Schema.Number }),
   save: Schema.Struct({
-    at: Schema.Literals(["idle", "ready", "written", "reading"]),
+    at: Schema.Literals(["idle", "chosen", "ready", "written", "reading"]),
     seen: Schema.Number,
-    outcome: Schema.Literals(["none", "written", "conflict", "changed", "inuse", "denied"]),
+    outcome: Schema.Literals([
+      "none",
+      "written",
+      "copied",
+      "conflict",
+      "changed",
+      "inuse",
+      "denied",
+    ]),
   }),
   used: Schema.Struct({ texts: Schema.Number }),
 });
@@ -54,7 +62,13 @@ function expectedView({ mode, opening, shown, queue, history }: typeof Tab.Type)
   };
 }
 
-/** Texts are "T0", "T1" and so on, so that every file has the same size. */
+const EMPTY = -2;
+
+/** Texts are "T0", "T1" and so on, so that every file with a text has the same size. */
+function nameOf(text: number) {
+  return text === EMPTY ? "" : `T${text}`;
+}
+
 export function diskStep({
   step: [action, file],
   files,
@@ -63,15 +77,16 @@ export function diskStep({
   used,
 }: typeof DiskState.Type) {
   const expected = {
-    text: `T${memory.text}`,
-    base: `T${memory.base}`,
+    text: nameOf(memory.text),
+    base: nameOf(memory.base),
     edited: memory.text !== memory.base,
     file: memory.file,
-    files: files.map((held) => `T${held.text}`),
+    files: files.map((held) => nameOf(held.text)),
   };
   const outcome = {
     none: "none",
     written: "written",
+    copied: "copied",
     conflict: `Conflict T${save.seen}`,
     changed: "FileError:changed",
     denied: "FileError:denied",
@@ -89,7 +104,7 @@ export interface Move<Step> {
 
 /** The module takes these steps by itself, right after the step that enables them. */
 const PROMPT = new Set(
-  ["Begin", "Hear", "Release", "End", "Grant", "Own", "Follow"].concat("Flush", "Read"),
+  ["Begin", "Hear", "Release", "End", "Grant", "Own", "Follow"].concat("Flush", "Read", "Take"),
 );
 
 export function movesOf<Step extends { readonly action: string }>(steps: readonly Step[]) {
