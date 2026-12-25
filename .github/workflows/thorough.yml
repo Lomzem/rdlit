@@ -23,6 +23,7 @@ jobs:
           - check:app
           - test:format
           - test:documents
+          - test:tabs
           - replay:journal
           - replay:disk
           - replay:flush
