@@ -1,6 +1,7 @@
 import { Effect, Fiber } from "effect";
-import { remove } from "#features/documents";
+import { recent, remove } from "#features/documents";
 import { openSession, type Opening, type Session } from "./session.svelte.ts";
+import { remembered } from "./tab.ts";
 
 type Theme = "light" | "dark";
 
@@ -31,31 +32,44 @@ export class Workbench {
       }
       this.session = yield* Effect.interruptible(openSession(opening)).pipe(
         Effect.onError(() => Effect.sync(() => (this.session = undefined))),
+        Effect.tapError(() => this.#refuse(opening.name)),
       );
       this.unread = undefined;
     },
     Effect.uninterruptible,
   );
 
-  #open<E>(name: string, reading: Effect.Effect<Opening, E>) {
+  #refuse(name: string) {
+    return Effect.sync(() => {
+      this.unread = name;
+    });
+  }
+
+  #open<E>(reading: Effect.Effect<Opening, E>) {
     const before = this.#opening;
     this.#opening = Effect.runFork(
       Effect.andThen(
         before ? Fiber.interrupt(before) : Effect.void,
-        Effect.flatMap(reading, this.#replace),
-      ).pipe(
-        Effect.catch(() =>
-          Effect.sync(() => {
-            this.unread = name;
-          }),
-        ),
+        Effect.ignore(Effect.flatMap(reading, this.#replace)),
       ),
     );
   }
 
+  /** Goes on with the document that this tab had before a reload, or else with the last one. */
+  restore = () => {
+    const mine = remembered();
+    const last = Effect.map(recent, (all) => all.find(({ id }) => id === mine) ?? all[0]);
+    this.#open(
+      Effect.map(Effect.flatMap(last, Effect.fromNullishOr), ({ id, name }) => ({
+        name,
+        source: id,
+      })),
+    );
+  };
+
   create() {
     const name = "new.rdl";
-    this.#open(name, Effect.succeed({ source: { newFile: name }, showSource: true }));
+    this.#open(Effect.succeed({ name, source: { newFile: name } }));
   }
 
   /** Without a permission for the clipboard, the user can paste in the empty source. */
@@ -67,18 +81,23 @@ export class Workbench {
   ) {
     const name = "untitled.rdl";
     this.#open(
-      name,
-      Effect.map(reading, (pasted) => ({ source: { newFile: name }, pasted, showSource: true })),
+      Effect.map(reading, (pasted) => ({
+        name,
+        source: { newFile: name },
+        pasted,
+        showSource: true,
+      })),
     );
   }
 
   /** Reads the file first, because one that cannot open must not close another one. */
   read(source: File | null | undefined) {
     if (!source) return;
+    const { name } = source;
     const readable = Effect.tryPromise(async () =>
       new TextDecoder("utf-8", { fatal: true }).decode(await source.arrayBuffer()),
-    );
-    this.#open(source.name, Effect.as(readable, { source, showSource: false }));
+    ).pipe(Effect.tapError(() => this.#refuse(name)));
+    this.#open(Effect.as(readable, { name, source }));
   }
 
   /** A choice that equals the system follows it again. */

@@ -130,13 +130,15 @@ export function startEditor(host: HTMLElement, options: EditorOptions): Editor {
   oncaret(caretOf(view.state), false);
   scrollTo(position);
 
-  const unsubscribe = document.subscribe(({ changes }) => {
+  const unsubscribe = document.subscribe(({ changes, view: { access } }) => {
     const [last] = changes;
     if (isOwn || !last) return;
     view.dispatch({
       changes: changes.map(({ from, to, insert }) => ({ from, to, insert })),
       annotations: fromDocument.of(true),
     });
+    // The caret of a tab that reads along stays where its user put it.
+    if (access !== "write") return;
     const end = Math.min(last.from + last.insert.length, view.state.doc.length);
     view.dispatch({
       selection: EditorSelection.cursor(end),
