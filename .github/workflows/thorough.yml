@@ -39,6 +39,7 @@ jobs:
           - verify:save
           - verify:owner
           - verify:choice
+          - verify:crash
           - verify:flush
           - verify:known
           - verify:moves
