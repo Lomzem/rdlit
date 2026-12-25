@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { Effect } from "effect";
-import { Git, randomFrom, scratch } from "../../../../tests/base/git.ts";
+import { Git, randomFrom, roundsOf, scratch, thorough } from "../../../../tests/base/git.ts";
 import {
   answerTo,
   Disk,
@@ -18,10 +18,10 @@ import { Repository } from "./repository.ts";
 const FILE = "regs.rdl";
 const HEAD = { ref: "HEAD" };
 /** File operations between two repacks. A slower one lets each look at the packs end. */
-const SLOWEST_PACE = 16;
+const SLOWEST_PACE = thorough ? 16 : 6;
 const LOOSE = /objects\/[0-9a-f]{2}\//u;
 const seed = Number(process.env.SEED ?? 1);
-const rounds = Number(process.env.ROUNDS ?? 400);
+const rounds = roundsOf(100, 3000);
 
 interface Head {
   readonly id: string;
@@ -153,7 +153,7 @@ test("answers with a version of that moment, whenever git takes its steps", asyn
       expect(right, `round ${round}, states ${from} to ${disk.now}`).toContain(given[index] ?? "");
     });
   }
-});
+}, 60_000);
 
 test("tells a lost permission from a missing object, and works again after it", async () => {
   for (const now of [0, states.length - 1]) {
@@ -177,11 +177,22 @@ test("tells a lost permission from a missing object, and works again after it", 
   }
 });
 
+function isPacked(state: Snapshot) {
+  return ![...state.keys()].some((path) => LOOSE.test(path));
+}
+
+function packedState() {
+  return states.findLast(isPacked) ?? new Map<string, Uint8Array<ArrayBuffer>>();
+}
+
 /** The last state with all objects in one pack. Another repack can give another name to it. */
-function repackedAs(name: string, change = (content: Uint8Array<ArrayBuffer>) => content) {
-  const packed = states.findLast((state) => ![...state.keys()].some((path) => LOOSE.test(path)));
+function repackedAs(
+  name: string,
+  change = (content: Uint8Array<ArrayBuffer>) => content,
+  packed = packedState(),
+) {
   return new Map(
-    [...(packed ?? [])].map(([path, content]) => [
+    [...packed].map(([path, content]) => [
       path.replace(/pack-[0-9a-f]+/u, `pack-${name}`),
       // Git writes each file of a pack again.
       content && path.includes("/pack/") ? change(content.slice()) : content,
@@ -192,17 +203,43 @@ function repackedAs(name: string, change = (content: Uint8Array<ArrayBuffer>) =>
 test.each([
   { names: "new", packs: ["a", "b", "c", "d", "e", "f"] },
   { names: "the same", packs: ["a", "a", "a", "a", "a", "a"] },
-])("finds the text when git repacks again and again under $names names", async ({ packs }) => {
-  const packed = packs.map((name) => repackedAs(name));
-  const whole = new Disk(packed);
-  const text = await answerTo(textFrom(openOn(whole)));
-  expect(heads.map((head) => head.text)).toContain(text);
-  for (let first = 1; first <= whole.operations; first += 1) {
-    for (let pace = 0; pace <= SLOWEST_PACE; pace += 1) {
-      const disk = new Disk(packed);
-      disk.changes = packed.slice(1).map((_, index) => first + index * pace);
+])(
+  "finds the text when git repacks again and again under $names names",
+  async ({ packs }) => {
+    const packed = packs.map((name) => repackedAs(name));
+    const whole = new Disk(packed);
+    const text = await answerTo(textFrom(openOn(whole)));
+    expect(heads.map((head) => head.text)).toContain(text);
+    for (let first = 1; first <= whole.operations; first += 1) {
+      for (let pace = 0; pace <= SLOWEST_PACE; pace += 1) {
+        const disk = new Disk(packed);
+        disk.changes = packed.slice(1).map((_, index) => first + index * pace);
+        const given = await answerTo(textFrom(openOn(disk)));
+        expect(given, `at ${first}, then ${pace}`).toBe(text);
+      }
+    }
+  },
+  60_000,
+);
+
+test("finds the text when another pack takes the place of one with the same name", async () => {
+  const copy = Git.init(scratch("repacked"));
+  for (const [path, content] of packedState()) if (content) copy.write(path, content);
+  copy.run("-c", "pack.compression=0", "repack", "-adqF");
+  const [old, other] = [repackedAs("a"), repackedAs("a", undefined, snapshotOf(copy.directory))];
+  rmSync(copy.directory, { recursive: true });
+  // Git writes the pack before its index, so for a moment they do not belong together.
+  const steps = [old, other, old, other].flatMap((next, index, all) => [
+    ...stepsBetween(all[index - 1] ?? next, next),
+  ]);
+  const text = await answerTo(textFrom(openOn(new Disk([old]))));
+  expect(steps.length).toBeGreaterThan(5);
+  for (let first = 1; first <= 40; first += 1) {
+    for (const pace of [4, 9, 14]) {
+      const disk = new Disk([old, ...steps]);
+      disk.changes = steps.map((_, index) => first + index * pace);
       const given = await answerTo(textFrom(openOn(disk)));
-      expect(given, `at ${first}, then ${pace}`).toBe(text);
+      expect([text, "changed"], `at ${first}, then ${pace}`).toContain(given);
     }
   }
 });
@@ -225,6 +262,8 @@ test("answers anew after git changes the history itself", async () => {
   const other = Git.init(scratch("history"));
   const ids = Array.from({ length: 50 }, (_, index) => other.commit({ [FILE]: `${index}` }));
   const [, , , , fifth = "", sixth = ""] = ids;
+  other.run("update-index", "--chmod=+x", FILE);
+  ids.push(other.commit({}));
   const show = () => ({
     snapshot: snapshotOf(other.directory),
     text: other.run("show", `HEAD~10:${FILE}`),

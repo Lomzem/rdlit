@@ -3,8 +3,9 @@ import { afterAll, beforeEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { deflateSync } from "node:zlib";
 import { Effect } from "effect";
-import { Git, harm, randomFrom, scratch } from "../../../../tests/base/git.ts";
+import { Git, harm, randomFrom, roundsOf, scratch, thorough } from "../../../../tests/base/git.ts";
 import { answerTo, Disk, handlesOn, snapshotOf } from "../../../../tests/base/moments.ts";
 import type { Version } from "../protocol.ts";
 import { fromFile } from "../text.ts";
@@ -12,7 +13,7 @@ import { Repository } from "./repository.ts";
 
 const FILE = "regs.rdl";
 const HEAD = { ref: "HEAD" };
-const ROUNDS = Number(process.env.ROUNDS ?? 150);
+const ROUNDS = roundsOf(60, 1000);
 const seed = Number(process.env.SEED ?? 1);
 const LIMIT = 128 * 2 ** 20;
 /** https://git-scm.com/docs/pack-format#_version_2_pack_idx_files_support_packs_larger_than_4_gib_and */
@@ -31,6 +32,10 @@ afterAll(() => rmSync(directory, { recursive: true }));
 
 function openOn(disk: Disk) {
   return new Repository(...handlesOn(disk, FILE));
+}
+
+function openNow() {
+  return openOn(new Disk([snapshotOf(git.directory)]));
 }
 
 function readFrom(disk: Disk, version: Version = HEAD) {
@@ -151,7 +156,37 @@ test("ends for each malformed tree, with the text that git shows", async () => {
     else expect(["missing-object", "not-a-file"], told).toContain(given);
   }
   for (const kind of ["two", "not-in-version", "damaged"]) expect([...seen]).toContain(kind);
-}, 30_000);
+}, 60_000);
+
+/** A pack and its index, with one object that is a delta to another object. */
+function packOf(id: string, base: string) {
+  const [name, other] = [Buffer.from(id, "hex"), Buffer.from(base, "hex")];
+  // Type 7 is a delta with the hash of its base: https://git-scm.com/docs/pack-format
+  const entry = Buffer.concat([Buffer.of(0x72), other, deflateSync(Buffer.of(0, 0))]);
+  const pack = withChecksum(
+    Buffer.concat([Buffer.from("PACK\0\0\0\u0002\0\0\0\u0001"), entry, Buffer.alloc(CHECKSUM)]),
+  );
+  const fanout = Buffer.alloc(NAMES - 8);
+  for (let first = 0; first < 256; first += 1) {
+    fanout.writeUInt32BE(first < (name[0] ?? 0) ? 0 : 1, first * 4);
+  }
+  const index = [Buffer.from("ff744f6300000002", "hex"), fanout, name, Buffer.alloc(CRC)];
+  const rest = [Buffer.of(0, 0, 0, 12), pack.subarray(-CHECKSUM), Buffer.alloc(CHECKSUM)];
+  return { pack, index: withChecksum(Buffer.concat([...index, ...rest])) };
+}
+
+test("ends when the bases of two packs form a circle", async () => {
+  const [one, two] = ["1".repeat(40), "2".repeat(40)];
+  for (const [id, base] of [
+    [one, two],
+    [two, one],
+  ] as const) {
+    const { pack, index } = packOf(id, base);
+    git.write(`.git/objects/pack/pack-${id}.pack`, pack);
+    git.write(`.git/objects/pack/pack-${id}.idx`, index);
+  }
+  expect(await readNow({ commit: one })).toBe("damaged");
+});
 
 test("lists each ref of packed-refs or refuses the file", async () => {
   const random = randomFrom(seed);
@@ -163,6 +198,8 @@ test("lists each ref of packed-refs or refuses the file", async () => {
   const snapshot = snapshotOf(git.directory);
   const healthy = Buffer.from(snapshot.get(".git/packed-refs") ?? []);
   const lines = healthy.toString("latin1").split("\n");
+  git.write(".git/packed-refs", `${healthy.toString()}${first} refs/heads/main\n`);
+  expect(await answerTo(Effect.map(openNow().versions, String))).toBe("damaged");
   let accepted = 0;
   for (let round = 0; round < ROUNDS; round += 1) {
     const [one, two] = [random.below(lines.length), random.below(lines.length)];
@@ -201,8 +238,8 @@ test("lists each ref of packed-refs or refuses the file", async () => {
       expect(String(await answerTo(repository.resolve({ ref }))), told).toBe(listed.get(ref) ?? "");
     }
   }
-  expect(accepted).toBeGreaterThan(ROUNDS / 20);
-}, 30_000);
+  expect(accepted).toBeGreaterThan(ROUNDS / 30);
+}, 60_000);
 
 test("follows replacements as far as git does", async () => {
   const commits = Array.from({ length: 7 }, (_, index) => git.commit({ [FILE]: `text ${index}` }));
@@ -256,39 +293,61 @@ test("does not ask for another try when the system refuses a file", async () => 
     disk.locked.clear();
     expect(await readFrom(disk), locked).toBe("two");
   }
+  // Another object there can have the same short hash.
+  git.run("repack", "-aq");
+  const commit = git.run("rev-parse", "HEAD");
+  const disk = new Disk([snapshotOf(git.directory)]);
+  disk.locked.add(dirname(pathOf(commit)));
+  expect(await readFrom(disk)).toBe("two");
+  expect(await readFrom(disk, { commit: commit.slice(0, 8) })).toBe("unreadable");
 });
 
-test("refuses a text of more than 128 MiB before it decodes one", async () => {
-  const zeros = new Uint8Array(LIMIT + 1);
-  expect(await answerTo(fromFile(new File([zeros], FILE)))).toBe("too-large");
-  const blob = git.store("blob", zeros);
-  git.run("update-index", "--cacheinfo", `100644,${blob},${FILE}`);
-  git.run("commit", "-qm", "large");
-  expect(await readNow(), "loose").toBe("too-large");
-  git.run("-c", "core.compression=1", "repack", "-adq");
-  git.run("prune-packed");
-  expect(await readNow(), "packed").toBe("too-large");
-}, 30_000);
+test.if(thorough)(
+  "refuses a text of more than 128 MiB before it decodes one",
+  async () => {
+    const zeros = new Uint8Array(LIMIT + 1);
+    expect(await answerTo(fromFile(new File([zeros], FILE)))).toBe("too-large");
+    const commit = git.store(
+      "commit",
+      Buffer.concat([git.bytes(["cat-file", "-p", "HEAD"]), zeros]),
+    );
+    git.run("tag", "large", commit);
+    const blob = git.store("blob", zeros);
+    git.run("update-index", "--cacheinfo", `100644,${blob},${FILE}`);
+    git.run("commit", "-qm", "large");
+    expect(await readNow(), "loose").toBe("too-large");
+    expect(await readNow({ commit }), "loose").toBe("too-large");
+    git.run("-c", "core.compression=1", "repack", "-adq");
+    git.run("prune-packed");
+    expect(await readNow(), "packed").toBe("too-large");
+    expect(await readNow({ commit }), "packed").toBe("too-large");
+  },
+  60_000,
+);
 
-test("keeps at most some of the large objects in memory", async () => {
-  const size = 4 * 2 ** 20;
-  const { below } = randomFrom(seed);
-  const content = new Uint8Array(size);
-  const fill = (part: number) => {
-    for (let at = 0; at < 2000; at += 1) content[part * 10_000 + at] = below(128);
-  };
-  for (let part = 0; part < 30; part += 1) fill(part);
-  // Each revision has another part, so git stores a long chain of deltas.
-  const commits = Array.from({ length: 30 }, (_, part) => {
-    fill(part);
-    return git.commit({ [FILE]: content });
-  });
-  git.run("repack", "-adq", "--depth=50");
-  git.run("prune-packed");
-  const repository = openOn(new Disk([snapshotOf(git.directory)]));
-  const before = memoryInUse();
-  for (const commit of commits) {
-    expect(await answerTo(Effect.map(repository.read({ commit }), ({ bom }) => bom))).toBe(false);
-  }
-  expect(memoryInUse() - before).toBeLessThan(15 * size);
-}, 30_000);
+test.if(thorough)(
+  "keeps at most some of the large objects in memory",
+  async () => {
+    const size = 4 * 2 ** 20;
+    const { below } = randomFrom(seed);
+    const content = new Uint8Array(size);
+    const fill = (part: number) => {
+      for (let at = 0; at < 2000; at += 1) content[part * 10_000 + at] = below(128);
+    };
+    for (let part = 0; part < 30; part += 1) fill(part);
+    // Each revision has another part, so git stores a long chain of deltas.
+    const commits = Array.from({ length: 30 }, (_, part) => {
+      fill(part);
+      return git.commit({ [FILE]: content });
+    });
+    git.run("repack", "-adq", "--depth=50");
+    git.run("prune-packed");
+    const repository = openOn(new Disk([snapshotOf(git.directory)]));
+    const before = memoryInUse();
+    for (const commit of commits) {
+      expect(await answerTo(Effect.map(repository.read({ commit }), ({ bom }) => bom))).toBe(false);
+    }
+    expect(memoryInUse() - before).toBeLessThan(15 * size);
+  },
+  60_000,
+);

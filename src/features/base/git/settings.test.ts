@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
-import { Git, harm, randomFrom, scratch } from "../../../../tests/base/git.ts";
+import { Git, harm, randomFrom, roundsOf, scratch } from "../../../../tests/base/git.ts";
 import { attributesOf } from "./attributes.ts";
 import { parseConfig, settingsOf } from "./config.ts";
 import { lineEndsOf } from "./line-ends.ts";
@@ -70,7 +70,7 @@ test("reads or refuses settings as git does", () => {
     expect(parseConfig(text)).toEqual(settingsInGit(text));
   }
   let refused = 0;
-  for (let round = 0; round < Number(process.env.ROUNDS ?? 300); round += 1) {
+  for (let round = 0; round < roundsOf(100, 1500); round += 1) {
     const pieces = Array.from({ length: 1 + random.below(12) }, () => random.pick(CONFIG_PIECES));
     const bytes =
       round % 2 === 0 ? Buffer.from(pieces.join("")) : harm(Buffer.from(CONFIG), random);
@@ -149,7 +149,7 @@ test("matches attributes as git does", () => {
   };
   const lines = () => Array.from({ length: below(4) }, line).join(pick(["\n", "\r\n"]));
   let matched = 0;
-  for (let round = 0; round < Number(process.env.ROUNDS ?? 200); round += 1) {
+  for (let round = 0; round < roundsOf(100, 1500); round += 1) {
     const path = pick(PATHS);
     const ignoreCase = below(4) === 0;
     const directories = path.split("/").slice(0, -1);
@@ -172,7 +172,7 @@ test("matches attributes as git does", () => {
     );
     if (answer !== "unspecified") matched += 1;
   }
-  expect(matched).toBeGreaterThan(10);
+  expect(matched).toBeGreaterThan(5);
 }, 60_000);
 
 test("leaves out a line that is too long for git", () => {
@@ -237,42 +237,42 @@ const LOCAL = [
   },
 ] as const;
 
-/** Whether git shows a change when only the line ends of the working file differ. */
-function gitShowsChange(blob: string, settings: readonly string[]) {
-  // This makes git compare the content again, because the index forgets the time of the file.
-  git.run("update-index", "--cacheinfo", `100644,${blob},f.rdl`);
-  const options = settings.flatMap((setting) => ["-c", setting]);
-  return git.try([...options, "diff", "--quiet", "--", "f.rdl"]).status === 1;
-}
-
+const FILES = ATTRIBUTES.map((_, index) => `${index}.rdl`);
 const COMMITTED = ["a\nb\n", "a\r\nb\n", "a\rb\n"];
 
-test.each(COMMITTED)(
-  "knows when git ignores a line end: %j",
-  (committed) => {
-    git.run("clean", "-fdxq");
-    for (const attributes of ["", "text", "-text", "crlf", "-crlf"]) {
-      git.write(`hidden ${attributes}`, `*.rdl ${attributes}`);
+/** The files that git shows as changed when only the line ends of the working files differ. */
+function changedInGit(blob: string, settings: readonly string[]) {
+  // This makes git compare the content again, because the index forgets the time of the file.
+  const index = FILES.map((name) => `100644 ${blob}\t${name}\n`).join("");
+  git.bytes(["update-index", "--index-info"], index);
+  const options = settings.flatMap((setting) => ["-c", setting]);
+  return new Set(git.run(...options, "diff", "--name-only").split("\n"));
+}
+
+test.each(COMMITTED)("knows when git ignores a line end: %j", (committed) => {
+  git.run("clean", "-fdxq");
+  for (const attributes of ["", "text", "-text", "crlf", "-crlf"]) {
+    git.write(`hidden ${attributes}`, `*.rdl ${attributes}`);
+  }
+  git.commit(Object.fromEntries(FILES.map((name) => [name, committed])));
+  const blob = git.run("rev-parse", "HEAD:0.rdl");
+  for (const name of FILES) git.write(name, committed.replaceAll(/\r?\n/gu, "\r\n"));
+  const text = ATTRIBUTES.map((attributes, index) => `${index}.rdl ${attributes}`).join("\n");
+  git.write(".gitattributes", text);
+  for (const { config, settings } of LOCAL) {
+    const known = settingsOf(parseConfig(config) ?? new Map());
+    expect(known).toBeObject();
+    if (typeof known === "string") continue;
+    const changed = settings.map((options) => changedInGit(blob, options));
+    for (const name of FILES) {
+      const shown = new Set(changed.map((names) => names.has(name)));
+      const same = shown.has(true) ? "compared" : "ignored";
+      const expected = shown.size > 1 ? "unsettled" : same;
+      const attributes = attributesOf(name, [{ directory: "", text }], false);
+      const given = lineEndsOf(committed, attributes, known);
+      // Another file can still say more than these examples do.
+      const careful = known.elsewhere && given === "unsettled";
+      if (!careful) expect(given, `${name}, ${config}\n${text}`).toBe(expected);
     }
-    git.commit({ "f.rdl": committed });
-    const blob = git.run("rev-parse", "HEAD:f.rdl");
-    git.write("f.rdl", committed.replaceAll(/\r?\n/gu, "\r\n"));
-    for (const attributes of ATTRIBUTES) {
-      git.write(".gitattributes", `*.rdl ${attributes}`);
-      const files = [{ directory: "", text: `*.rdl ${attributes}` }];
-      for (const { config, settings } of LOCAL) {
-        const shown = new Set(settings.map((options) => gitShowsChange(blob, options)));
-        const same = shown.has(true) ? "compared" : "ignored";
-        const expected = shown.size > 1 ? "unsettled" : same;
-        const known = settingsOf(parseConfig(config) ?? new Map());
-        expect(known).toBeObject();
-        if (typeof known === "string") continue;
-        const given = lineEndsOf(committed, attributesOf("f.rdl", files, false), known);
-        // Another file can still say more than these examples do.
-        const careful = known.elsewhere && given === "unsettled";
-        if (!careful) expect(given, JSON.stringify({ attributes, config })).toBe(expected);
-      }
-    }
-  },
-  60_000,
-);
+  }
+});

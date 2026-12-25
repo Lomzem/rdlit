@@ -85,6 +85,13 @@ export function scratch(name: string) {
   return mkdtempSync(join(tmpdir(), `rdlit-${name}-`));
 }
 
+/** The thorough checks take more time than each commit can wait. */
+export const thorough = process.env.THOROUGH !== undefined;
+
+export function roundsOf(few: number, many: number) {
+  return Number(process.env.ROUNDS ?? (thorough ? many : few));
+}
+
 /** Changes some bytes of a healthy file, or cuts it. */
 export function harm(content: Buffer, { below, pick }: ReturnType<typeof randomFrom>) {
   const at = below(content.length + 1);
