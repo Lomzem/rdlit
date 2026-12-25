@@ -1,5 +1,13 @@
 import { defaultKeymap, insertNewlineKeepIndent } from "@codemirror/commands";
-import { Annotation, EditorSelection, EditorState, Prec, Transaction } from "@codemirror/state";
+import {
+  Annotation,
+  EditorSelection,
+  EditorState,
+  Prec,
+  Transaction,
+  type ChangeSet,
+  type Text,
+} from "@codemirror/state";
 import {
   EditorView,
   highlightActiveLineGutter,
@@ -7,7 +15,7 @@ import {
   lineNumbers,
   type ViewUpdate,
 } from "@codemirror/view";
-import { changeSetOf, changesOf, type Editable } from "#features/documents";
+import { changeSetOf, changesOf, type Change, type Editable } from "#features/documents";
 import { lineBreaks } from "./line-breaks.ts";
 import { hintMarks, problemMarks, showHints, showProblems, type Problem } from "./marks.ts";
 import { theme } from "./theme.ts";
@@ -59,6 +67,50 @@ function startSteps() {
     [kind, end, time] = [next, to, now];
     return `source-${step}`;
   };
+}
+
+/** Whether an edit leaves every word as it is. */
+function isOnlyLayout(changes: ChangeSet, text: Text) {
+  let isLayout = true;
+  changes.iterChanges((from, to, _fromB, _toB, inserted) => {
+    const words = text.sliceString(from, to) + inserted.sliceString(0);
+    isLayout &&= words.trim() === "";
+  });
+  return isLayout;
+}
+
+/** Without a caret in view, the editor holds the first line of the view by itself. */
+function holdCaret(view: EditorView, changes: ChangeSet) {
+  const { head } = view.state.selection.main;
+  const caret = view.coordsAtPos(head);
+  const { top, bottom } = view.scrollDOM.getBoundingClientRect();
+  if (!caret || caret.top < top || caret.bottom > bottom) return [];
+  const target = changes.mapPos(head);
+  return EditorView.scrollIntoView(target, { y: "start", yMargin: caret.top - top });
+}
+
+/** Shows an edit from outside, and goes to its end if the user wants to see it. */
+function showEdit(view: EditorView, edits: readonly Change[], follows: boolean) {
+  const last = edits.at(-1);
+  if (!last) return;
+  const changes = changeSetOf(edits, view.state.doc.length);
+  // A filter would make a transaction without the annotation, which counts as typing.
+  const own = { changes, annotations: fromDocument.of(true), filter: false };
+  if (!follows) {
+    view.dispatch(own);
+    return;
+  }
+  // A new layout is all over the text, so the caret stays at its word and at its place in the view.
+  if (isOnlyLayout(changes, view.state.doc)) {
+    view.dispatch({ ...own, effects: holdCaret(view, changes) });
+    return;
+  }
+  const end = Math.min(last.from + last.insert.length, changes.newLength);
+  view.dispatch({
+    ...own,
+    selection: EditorSelection.cursor(end),
+    scrollIntoView: true,
+  });
 }
 
 function caretOf({ doc, selection }: EditorState): Caret {
@@ -147,26 +199,12 @@ export function startEditor(host: HTMLElement, options: EditorOptions): Editor {
   scrollTo(position);
 
   const unsubscribe = document.subscribe(({ changes, view: { access } }) => {
-    const last = changes.at(-1);
     if (access !== shownAccess) {
       shownAccess = access;
       view.dispatch({});
     }
-    if (isOwn || !last) return;
-    view.dispatch({
-      changes: changeSetOf(changes, view.state.doc.length),
-      annotations: fromDocument.of(true),
-      // A filter would make a transaction without the annotation, which counts as typing.
-      filter: false,
-    });
     // The caret of a tab that reads along stays where its user put it.
-    if (access !== "write") return;
-    const end = Math.min(last.from + last.insert.length, view.state.doc.length);
-    view.dispatch({
-      selection: EditorSelection.cursor(end),
-      scrollIntoView: true,
-      annotations: fromDocument.of(true),
-    });
+    if (!isOwn && changes.length > 0) showEdit(view, changes, access === "write");
   });
 
   return {

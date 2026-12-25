@@ -5,11 +5,12 @@
   interface Props {
     map: MapState;
     input?: HTMLInputElement;
+    onenter: () => void;
     onsearch: () => void;
     onleave: () => void;
   }
 
-  let { map, input = $bindable(), onsearch, onleave }: Props = $props();
+  let { map, input = $bindable(), onenter, onsearch, onleave }: Props = $props();
 
   const { arranging } = $derived(map.host);
   /** While the user moves registers, the box finds folders. */
@@ -65,6 +66,7 @@
     spellcheck="false"
     value={folder?.query ?? map.query}
     oninput={(event) => search(event.currentTarget.value)}
+    onfocus={onenter}
     onkeydown={keydown}
   />
   <kbd aria-hidden="true">/</kbd>

@@ -22,9 +22,9 @@ export interface Change {
 
 const contents = new WeakMap<Text, string>();
 
-/** A slice can keep all of `whole` in memory. JSON makes a real copy of any string. */
-function detach(slice: string, whole: string): string {
-  return slice.length < whole.length / 2 ? String(JSON.parse(JSON.stringify(slice))) : slice;
+/** A slice can keep all of a longer string in memory. JSON makes a real copy of any string. */
+function detach(slice: string, length: number): string {
+  return slice.length < length / 2 ? String(JSON.parse(JSON.stringify(slice))) : slice;
 }
 
 function split(content: string): Page[] {
@@ -58,7 +58,7 @@ function lengthAt(pages: readonly Page[], index: number) {
   return pages[index]?.text.length ?? 0;
 }
 
-export function replace(text: Text, { from, to, insert }: Change): { text: Text; removed: string } {
+function replace(text: Text, { from, to, insert }: Change): Text {
   const { pages } = text;
   let first = 0;
   let start = 0;
@@ -79,14 +79,44 @@ export function replace(text: Text, { from, to, insert }: Change): { text: Text;
     .slice(first, end)
     .map((page) => page.text)
     .join("");
-  const removed = detach(touched.slice(from - start, to - start), touched);
   const next = split(touched.slice(0, from - start) + insert + touched.slice(to - start));
   return {
-    text: {
-      pages: [...pages.slice(0, first), ...next, ...pages.slice(end)],
-      length: text.length - removed.length + insert.length,
-    },
-    removed,
+    pages: [...pages.slice(0, first), ...next, ...pages.slice(end)],
+    length: text.length - (to - from) + insert.length,
+  };
+}
+
+/** Without the whole text, which a large file would have to join again for each key. */
+function partOf({ pages }: Text, from: number, to: number) {
+  let part = "";
+  let start = 0;
+  for (const page of pages) {
+    if (start >= to) break;
+    const end = start + page.text.length;
+    if (end > from) part += page.text.slice(Math.max(0, from - start), to - start);
+    start = end;
+  }
+  return part;
+}
+
+/** Joins changes with less than a page between them, because each one writes its pages again. */
+function joined(text: Text, atOnce: readonly Change[]) {
+  const all: { from: number; to: number; parts: string[] }[] = [];
+  for (const { from, to, insert } of atOnce) {
+    const last = all.at(-1);
+    if (last && from - last.to < PAGE) {
+      last.parts.push(partOf(text, last.to, from), insert);
+      last.to = to;
+    } else all.push({ from, to, parts: [insert] });
+  }
+  return all.map(({ from, to, parts }): Change => ({ from, to, insert: parts.join("") }));
+}
+
+/** Makes changes that have their places in this text and come in its order. */
+export function replaceAll(text: Text, atOnce: readonly Change[]) {
+  return {
+    text: joined(text, atOnce).reduceRight(replace, text),
+    removed: atOnce.map(({ from, to }) => detach(partOf(text, from, to), PAGE)),
   };
 }
 
@@ -97,6 +127,6 @@ export function difference(before: string, after: string): Change[] {
   while (from < shorter && before[from] === after[from]) from += 1;
   let tail = 0;
   while (tail < shorter - from && before.at(-1 - tail) === after.at(-1 - tail)) tail += 1;
-  const insert = detach(after.slice(from, after.length - tail), after);
+  const insert = detach(after.slice(from, after.length - tail), after.length);
   return [{ from, to: before.length - tail, insert }];
 }

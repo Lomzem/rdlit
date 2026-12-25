@@ -1,8 +1,6 @@
 import { ChangeSet, type ChangeDesc } from "@codemirror/state";
-import type { Change, Update } from "#features/documents";
+import { changeSetOf, type Change, type Update } from "#features/documents";
 import type { Span } from "./sheet.ts";
-
-const LINE_BREAK = "\n";
 
 /** Where a part of the text is after some edits: what is left of it, or `undefined`. */
 export function moved({ from, to }: Span, changes: readonly Change[]): Span | undefined {
@@ -40,11 +38,8 @@ export class Drift {
   }
 
   #add(changes: readonly Change[]) {
-    this.#changes.push(...changes);
-    for (const change of changes) {
-      const set = ChangeSet.of(change, this.#moves.newLength, LINE_BREAK);
-      this.#moves = this.#moves.composeDesc(set.desc);
-    }
+    this.#changes = this.#changes.concat(changes);
+    this.#moves = this.#moves.composeDesc(changeSetOf(changes, this.#moves.newLength).desc);
   }
 
   add(update: Update) {

@@ -10,6 +10,8 @@ const ENDING = /\r\n?|\n/g;
 const FIRST_ENDING = /\r\n?|\n/;
 const BLANK_LINES = /^[ \t\r\n]*[\r\n]/;
 const LINES = /^(?<end>[ \t]*)(?<ending>\r\n?|\n)(?<blank>[ \t\r\n]*[\r\n])?(?<indent>[ \t]*)$/;
+/** The engine has no other indentation. */
+export const ENGINE_INDENT = 4;
 /** An unclosed comment, string or part in Perl takes the rest of the text. */
 const TOKENS = {
   lineComment: /\/\/(?:[^\r\n]*[^ \t\r\n])?/,
@@ -100,6 +102,13 @@ function relayout(from: number, before: string, after: string): Change[] {
   ];
 }
 
+/** A layout with a line break ends with the indentation of the next line. */
+function withIndent(layout: string, indent: number) {
+  const start = layout.lastIndexOf("\n") + 1;
+  if (start === 0 || indent === ENGINE_INDENT) return layout;
+  return layout.slice(0, start) + " ".repeat(((layout.length - start) / ENGINE_INDENT) * indent);
+}
+
 /** The line breaks of `wanted` get the endings that the layout had. More of them repeat the last. */
 function withEndings(wanted: string, layout: string, lastEnding: string) {
   if (!wanted.includes("\n")) return wanted;
@@ -113,7 +122,11 @@ function withEndings(wanted: string, layout: string, lastEnding: string) {
  * only spaces, tabs and line breaks, and keep the ending of each line and of the file. Undefined if
  * the two differ in a token.
  */
-export function layoutChanges(text: string, formatted: string): Change[] | undefined {
+export function layoutChanges(
+  text: string,
+  formatted: string,
+  indent = ENGINE_INDENT,
+): Change[] | undefined {
   const changes: Change[] = [];
   const before = new Reader(text);
   const after = new Reader(formatted);
@@ -123,7 +136,7 @@ export function layoutChanges(text: string, formatted: string): Change[] | undef
   for (;;) {
     const layout = before.layout();
     const { start } = before;
-    const next = after.layout();
+    const next = withIndent(after.layout(), indent);
     if (before.done || after.done) {
       const [ending = ""] = FIRST_ENDING.exec(layout) ?? [];
       if (layout !== ending) changes.push(...relayout(start, layout, ending));

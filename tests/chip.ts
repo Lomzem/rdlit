@@ -127,6 +127,26 @@ export function untilStored(page: Page) {
   return expect.poll(() => page.evaluate(canClose)).toBe(true);
 }
 
+/** Runs a command of the menu. */
+export async function choose(page: Page, command: string) {
+  await fileIn(page).click();
+  await page.getByRole("menuitem", { name: command }).click();
+}
+
+/** The panel that shows a new layout. */
+export function formatPanel(page: Page) {
+  return page.getByRole("region", { name: "Format" });
+}
+
+/** The line of the caret, from the source that shows it. */
+export function caretLine(page: Page) {
+  return editor(page).evaluate((content) => {
+    const root = content.getRootNode();
+    if (!(root instanceof ShadowRoot)) return "";
+    const caret = root.querySelector(".cm-activeLineGutter");
+    return caret?.textContent ?? "";
+  });
+}
 /** The whole text of the editor, which draws only the lines in view. */
 export function copyOf(page: Page) {
   // Both events go in one task, so that a new map cannot move the caret between them.
@@ -182,11 +202,17 @@ export async function expectSource(page: Page) {
   expect(whole).toBe(shown);
 }
 
+/** Firefox gives a copy event from a script no data. */
+export function canCopy(browserName: string) {
+  return browserName !== "firefox";
+}
+
 /** Each test that ends with an open source also checks that the source shows the document. */
 export const test = base.extend<{ readonly source: void }>({
   source: [
-    async ({ context }, use) => {
+    async ({ context, browserName }, use) => {
       await use();
+      if (!canCopy(browserName)) return;
       for (const page of context.pages()) {
         if ((await editor(page).count()) === 1) await expectSource(page);
       }

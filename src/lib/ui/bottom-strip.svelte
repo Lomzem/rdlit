@@ -8,7 +8,7 @@
     flash?: number;
     /** How many strips are below it. */
     level?: number;
-    fact: Snippet;
+    fact?: Snippet;
     actions?: Snippet;
     onclose?: (() => void) | undefined;
   }
@@ -18,7 +18,7 @@
 
 <div class="strip" style:--level={level} {@attach returnFocus}>
   <div class={["fact", { bad: isBad }]} role="status">
-    {#key flash}<div class={["text", { flash: flash > 0 }]}>{@render fact()}</div>{/key}
+    {#key flash}<div class={["text", { flash: flash > 0 }]}>{@render fact?.()}</div>{/key}
   </div>
   {#if actions || onclose}
     <div class="actions">
@@ -94,6 +94,9 @@
     .text {
       flex-wrap: wrap;
       gap: 0 12px;
+    }
+    .text > :global([aria-hidden]:not(:first-child)) {
+      display: none;
     }
     .actions :global(button) {
       min-height: 40px;

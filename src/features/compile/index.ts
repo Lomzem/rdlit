@@ -4,6 +4,7 @@ export { digitsOf, packed, BREAK, type Kind } from "./columns.ts";
 export { startCompiler, UNREAD, type Compiled, type Compiler, type Progress } from "./compiler.ts";
 export type { Declared, MapEdit, PropertyValue } from "./edits.ts";
 export type { Issue, Repair } from "./issues.ts";
+export { memberOf, resetSourceOf, softwareCode } from "./pack.ts";
 export {
   addressParts,
   bitsText,

@@ -35,6 +35,8 @@ function placesOf({ compiled, sheetDrift, issueDrift }: Shown) {
 const BASE_LIMIT = Duration.seconds(10);
 const LIMIT_PER_CHARACTER = Duration.micros(10n);
 const MOST_FAILURES = 3;
+/** The Worker takes a whole text faster than more changes than this. */
+const MOST_CHANGES = 1000;
 
 /**
  * - `reading`: the map or the errors belong to an older text.
@@ -240,7 +242,9 @@ export const startCompiler = Effect.fnUntraced(function* (
       const read = now();
       const change = queue.first;
       const request: Request = {
-        ...(unsent ? { changes: unsent } : { text: document.text() }),
+        ...(unsent && unsent.length <= MOST_CHANGES
+          ? { changes: unsent }
+          : { text: document.text() }),
         partial: !hasMap,
         ...(change && { edits: change.pending.edits }),
       };
@@ -260,7 +264,7 @@ export const startCompiler = Effect.fnUntraced(function* (
   yield* followText(document, (update) => {
     sheetDrift.add(update);
     issueDrift.add(update);
-    unsent?.push(...update.changes);
+    unsent = unsent?.concat(update.changes);
     queue.follow(update.changes);
     resume();
   });

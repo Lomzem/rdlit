@@ -214,3 +214,15 @@ test.each([
 test("touches the last line with a caret at the end of the text", () => {
   expect(touched("reg{\n  field  {} a;\n}r;«»")).toBe("reg{\n  field  {} a;\n} r;");
 });
+
+test.each([
+  [2, "reg {\n  field {\n    sw = rw;\n    /* a\n    b */\n  } a;\n} r;\n"],
+  [
+    8,
+    "reg {\n        field {\n                sw = rw;\n                /* a\n    b */\n        } a;\n} r;\n",
+  ],
+])("indents with %i spaces, and leaves the lines of a comment", (indent, expected) => {
+  const text = "reg {\nfield {\nsw=rw;\n/* a\n    b */\n} a;\n} r;\n";
+  const answer = format(startEngine(module), text, undefined, indent);
+  expect(typeof answer === "string" ? answer : applied(text, answer)).toBe(expected);
+});

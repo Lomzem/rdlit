@@ -1,8 +1,10 @@
 <script lang="ts">
   import { FindBox, RegisterMap } from "#features/map";
   import { ComparisonPanel, FileStrip } from "#features/files";
+  import { FormatPanel } from "#features/format";
   import FileMenu from "./file-menu.svelte";
-  import { keysOf } from "./keys.ts";
+  import { handlerOf, keyNames, shortcutsOf, type Shortcut } from "./keys.ts";
+  import KeysScreen from "./keys-screen.svelte";
   import LeaveGuard from "./leave-guard.svelte";
   import Notice from "./notice.svelte";
   import type { Session } from "./session.svelte.ts";
@@ -18,9 +20,21 @@
 
   const map = $derived(session.map);
   const showsSource = $derived(session.source !== "closed");
-  const keydown = $derived(keysOf(session));
+  const tools = $derived(session.tools);
+  const shortcuts = $derived(shortcutsOf(session));
+  const keydown = $derived(handlerOf(shortcuts, session));
+  const place = $derived.by(() => {
+    if (showsSource) return "Source";
+    return session.open ? "Fields" : "Map";
+  });
   /** How many strips cover the end of the page, with the one of the map. */
   const strips = $derived(map.stripCount);
+
+  const shownStrips = $derived(session.hasPanel ? session.panelStrips : session.strips);
+
+  function titleOf(shortcut: Shortcut) {
+    return `${shortcut.label} · ${keyNames(shortcut)[0]}`;
+  }
 
   /** The register, field or Find box keeps the focus, so that closing the source gives it back. */
   function keepFocus(event: PointerEvent) {
@@ -38,61 +52,70 @@
 />
 
 <header>
-  <FileMenu {workbench} {session} />
+  <FileMenu {workbench} {session} {shortcuts} />
   <FindBox
     {map}
     bind:input={session.find}
+    onenter={() => (tools.isShowingKeys = false)}
     onsearch={() => session.beginSearch()}
     onleave={() => session.endSearch()}
   />
   <div class="actions">
     <button
       class={["source", { broken: session.isBroken }]}
-      title="Full source · Ctrl E"
+      title={titleOf(shortcuts.source)}
       aria-label="Full source"
       aria-pressed={showsSource}
       onpointerdown={keepFocus}
-      onclick={() => session.toggleSource()}
+      onclick={() => session.run(() => session.toggleSource())}
     >
       <svg viewBox="0 0 24 24"><path d="m7 6-6 6 6 6m10-12 6 6-6 6M14 3l-4 18" /></svg>
     </button>
     <button
-      title="Undo · Ctrl Z"
+      title={titleOf(shortcuts.undo)}
       aria-label="Undo"
       disabled={!session.canUndo}
       onpointerdown={keepFocus}
-      onclick={() => session.undo()}
+      onclick={() => session.run(() => session.undo())}
     >
       <svg viewBox="0 0 24 24"><path d="M9 5 3 11l6 6M4 11h10q7 0 7 8" /></svg>
     </button>
     <button
       class="save"
-      title="{session.files.verb} · Ctrl S"
+      title={titleOf(shortcuts.save)}
       aria-keyshortcuts="Control+S"
       disabled={!session.files.canSave}
       onpointerdown={keepFocus}
-      onclick={() => session.files.save()}
+      onclick={() => session.run(() => session.files.save())}
     >
       {session.files.verb}
     </button>
   </div>
 </header>
 <main tabindex="-1" style:--strips={strips}>
-  <RegisterMap {map} reading={session.progress === "reading"} />
-  {#if showsSource}<SourcePane {session} proportional={workbench.proportional} />{/if}
-  {#if session.files.comparison}
-    <ComparisonPanel
-      comparison={session.files.comparison}
-      name={session.view.name}
-      {map}
-      ownerAt={(position) => session.ownerAt(position)}
-      onapply={() => session.files.applyComparison()}
-      onclose={() => session.files.closeComparison()}
-    />
-  {:else}
-    {#each session.strips as strip, level (strip)}
+  <div class="contents" inert={tools.isShowingKeys}>
+    <RegisterMap {map} reading={session.progress === "reading"} />
+    {#if showsSource}<SourcePane {session} proportional={workbench.proportional} />{/if}
+    {#if session.files.comparison}
+      <ComparisonPanel
+        comparison={session.files.comparison}
+        name={session.view.name}
+        {map}
+        ownerAt={(position) => session.ownerAt(position)}
+        onapply={() => session.files.applyComparison()}
+        onclose={() => session.files.closeComparison()}
+      />
+    {:else if tools.formatting}
+      <FormatPanel
+        formatting={tools.formatting}
+        {map}
+        onapply={() => tools.applyFormat()}
+        onclose={() => tools.close()}
+      />
+    {/if}
+    {#each shownStrips as strip, level (strip)}
       {#if strip === "problem"}
-        <Notice {session} {level} />
+        <Notice {session} {shortcuts} {level} />
       {:else if strip === "file" && session.files.fact}
         <FileStrip
           fact={session.files.fact}
@@ -109,6 +132,9 @@
         />
       {/if}
     {/each}
+  </div>
+  {#if tools.isShowingKeys}
+    <KeysScreen {shortcuts} current={place} width={map.width} onclose={() => tools.close()} />
   {/if}
 </main>
 

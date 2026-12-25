@@ -11,7 +11,14 @@
 </script>
 
 <script lang="ts">
-  import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui-sdk/svelte/menu";
+  import {
+    Menu,
+    MenuContent,
+    MenuItem,
+    MenuSeparator,
+    MenuTrigger,
+    type MenuTriggerState,
+  } from "@ui-sdk/svelte/menu";
   import type { ComponentProps, Snippet } from "svelte";
 
   type TriggerProps = Parameters<NonNullable<ComponentProps<typeof MenuTrigger>["render"]>>[0];
@@ -32,7 +39,7 @@
   <Menu presentation="popover">
     <MenuTrigger render={trigger} />
     <MenuContent align="start" sideOffset={isMain ? 8 : 0} finalFocus={after}>
-      {#each commands as { value, label, key, disabled, startsGroup, onselect } (value)}
+      {#each commands as { value, label, key, disabled, startsGroup, onselect }, index (index)}
         {#if startsGroup}<MenuSeparator />{/if}
         <MenuItem {value} {disabled} onSelect={() => void onselect()}>
           {label}{#if key}<kbd>{key}</kbd>{/if}
@@ -56,6 +63,9 @@
   }
   .menu :global([role="menu"]) {
     width: var(--menu-width);
+    max-height: var(--available-height);
+    overflow: hidden auto;
+    scrollbar-width: none;
     padding: var(--menu-pad) 0;
     border: 1px solid var(--line);
     background: var(--pad);

@@ -54,7 +54,7 @@ function isSet(instance: Instance, property: string) {
   return value?.kind === "boolean" && value.value;
 }
 
-function memberOf(instance: Instance, property: string) {
+export function memberOf(instance: Instance, property: string) {
   const value = known(instance, property);
   return value?.kind === "enum" ? value.memberName : undefined;
 }
@@ -76,7 +76,7 @@ function effectOf(
   return memberOf(field, property) ?? Object.keys(effects).find((own) => isSet(field, own));
 }
 
-function softwareCode(field: FieldInstance) {
+export function softwareCode(field: FieldInstance) {
   return codeOf({
     sw: memberOf(field, "sw") ?? "rw",
     onwrite: effectOf(field, "onwrite", WRITE_EFFECTS),
@@ -104,7 +104,7 @@ function settingsOf(instance: Instance, names: readonly string[]) {
 }
 
 /** The name of the signal or the field that gives the reset. */
-function resetSourceOf({ properties: { reset } }: FieldInstance) {
+export function resetSourceOf({ properties: { reset } }: FieldInstance) {
   if (reset?.state !== "known" || reset.value.kind !== "reference") return "";
   const { path, property } = reset.value;
   const name = path.at(-1)?.name ?? "";

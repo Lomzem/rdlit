@@ -1,17 +1,21 @@
 <script lang="ts">
   import CommandMenu, { type Command } from "#lib/ui/command-menu.svelte";
+  import { keyNames, type Shortcuts } from "./keys.ts";
   import type { Session } from "./session.svelte.ts";
   import type { Workbench } from "./workbench.svelte.ts";
 
   interface Props {
     workbench: Workbench;
     session: Session;
+    shortcuts: Shortcuts;
   }
 
-  let { workbench, session }: Props = $props();
+  let { workbench, session, shortcuts }: Props = $props();
 
-  const { name, edited, canRedo, savesTo } = $derived(session.view);
-  const commands = $derived.by((): readonly Command[] => [
+  const { name, edited, canRedo, savesTo, access } = $derived(session.view);
+  const { files, tools } = $derived(session);
+
+  const fileCommands = $derived.by((): readonly Command[] => [
     { value: "open", label: "Open…", onselect: () => workbench.pick() },
     { value: "recent", label: "Recent", onselect: () => workbench.close() },
     { value: "paste", label: "Paste…", onselect: () => workbench.paste() },
@@ -22,17 +26,46 @@
           {
             value: "save-as",
             label: "Save as…",
-            disabled: !session.files.canSave,
-            onselect: () => session.files.saveElsewhere(),
+            disabled: !files.canSave,
+            onselect: () => files.saveElsewhere(),
           },
         ]),
     {
       value: "register",
       label: "+ Register",
-      key: "N",
+      key: keyNames(shortcuts.addRegister)[0],
       disabled: !session.canEdit || !session.sheet,
       onselect: () => session.askRegister(),
     },
+    {
+      value: "format",
+      label: "Format…",
+      disabled: access !== "write" || tools.isBusy,
+      onselect: () => tools.format(),
+    },
+  ]);
+  const exportCommands = $derived.by((): readonly Command[] => [
+    {
+      value: "rdl",
+      label: "Export SystemRDL",
+      startsGroup: true,
+      disabled: tools.isBusy,
+      onselect: () => tools.export("rdl"),
+    },
+    {
+      value: "json",
+      label: "Export JSON",
+      disabled: tools.isBusy,
+      onselect: () => tools.export("json"),
+    },
+    {
+      value: "csv",
+      label: "Export CSV",
+      disabled: tools.isBusy,
+      onselect: () => tools.export("csv"),
+    },
+  ]);
+  const pageCommands = $derived.by((): readonly Command[] => [
     {
       value: "theme",
       label: workbench.isDark ? "Light" : "Dark",
@@ -47,11 +80,24 @@
     {
       value: "redo",
       label: "Redo",
-      key: "Ctrl Y",
+      key: keyNames(shortcuts.redo)[0],
       disabled: !canRedo,
       onselect: () => session.document.redo(),
     },
+    {
+      value: "keys",
+      label: "Keys",
+      key: keyNames(shortcuts.keys)[0],
+      onselect: () => tools.toggleKeys(),
+    },
   ]);
+  const commands = $derived(
+    [...fileCommands, ...exportCommands, ...pageCommands].map((command) =>
+      command.value === "keys"
+        ? command
+        : { ...command, onselect: () => session.run(command.onselect) },
+    ),
+  );
 </script>
 
 <div class="file">
