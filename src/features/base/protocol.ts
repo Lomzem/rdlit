@@ -38,6 +38,7 @@ export const Committed = Schema.Struct({
   ...Text.fields,
   lineEnds: LineEnds,
   conversions: Schema.Array(Conversion),
+  replaced: Schema.Boolean,
   commit: Commit,
   /** The object that the version named: an annotated tag, or else the commit. */
   named: ObjectId,

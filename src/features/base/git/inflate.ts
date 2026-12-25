@@ -1,4 +1,4 @@
-import { Unzlib, unzlibSync } from "fflate/browser";
+import { Unzlib } from "fflate/browser";
 import { MAX_BYTES } from "../text.ts";
 
 export interface GitObject {
@@ -8,41 +8,45 @@ export interface GitObject {
 
 /** Deflate makes at most this many bytes from one: https://zlib.net/zlib_tech.html */
 const MOST = 1032;
+/** Each step can make up to 4 MiB, which a wrong size does not stop. */
 const CHUNK = 4096;
+/** `fflate` does not tell where an object ends, and keeps all input after the end. */
+const MAX_IDLE = 2 ** 20;
 const HEADER = /^(commit|tree|blob|tag) (\d{1,15})\0/u;
 const MAX_HEADER = 32;
+
+/** The first bytes of the object in `packed`, and how many it has at least. */
+function startOf(packed: Uint8Array, size: number) {
+  const content = new Uint8Array(size);
+  let made = 0;
+  let idle = 0;
+  const stream = new Unzlib((part) => {
+    if (part.length > 0) idle = 0;
+    content.set(part.subarray(0, Math.max(0, size - made)), made);
+    made += part.length;
+  });
+  for (let at = 0; at < packed.length; at += CHUNK) {
+    idle += CHUNK;
+    stream.push(packed.subarray(at, at + CHUNK));
+    if (made >= size || idle > MAX_IDLE) break;
+  }
+  return { content, made };
+}
 
 /** The first object in `packed`, or undefined if it does not have this size. */
 export function inflate(packed: Uint8Array, size: number) {
   if (size > packed.length * MOST) return undefined;
-  // Nothing tells where the packed object ends, so this bounds the work for one with a wrong size.
-  const input = packed.subarray(0, 2 * size + 1024);
-  const content = unzlibSync(input, { out: new Uint8Array(size + 1) });
-  return content.length === size ? content : undefined;
+  const { content, made } = startOf(packed, size);
+  return made === size ? content : undefined;
 }
 
 /** The object in a loose file, or why there is none. It makes no more than the header tells. */
 export function inflateLoose(packed: Uint8Array): GitObject | "too-large" | "damaged" {
-  let type = "";
-  let headerSize = 0;
-  let size = 0;
-  let whole = new Uint8Array();
-  let made = 0;
-  const stream = new Unzlib((part) => {
-    if (type === "") {
-      const start = String.fromCharCode(...part.subarray(0, MAX_HEADER));
-      const [header = "", name = "", digits = ""] = HEADER.exec(start) ?? [];
-      [type, headerSize, size] = [name, header.length, Number(digits)];
-      const wanted = headerSize + size;
-      if (size <= MAX_BYTES && size <= packed.length * MOST) whole = new Uint8Array(wanted);
-    }
-    whole.set(part.subarray(0, whole.length - made), made);
-    made += part.length;
-  });
-  for (let start = 0; start < packed.length && made <= whole.length; start += CHUNK) {
-    stream.push(packed.subarray(start, start + CHUNK));
-  }
+  const start = String.fromCharCode(...startOf(packed, MAX_HEADER).content);
+  const [header, type, digits] = HEADER.exec(start) ?? [];
+  if (header === undefined || type === undefined) return "damaged";
+  const size = Number(digits);
   if (size > MAX_BYTES) return "too-large";
-  if (type === "" || made !== headerSize + size) return "damaged";
-  return { type, content: whole.subarray(headerSize) };
+  const whole = inflate(packed, header.length + size);
+  return whole ? { type, content: whole.subarray(header.length) } : "damaged";
 }

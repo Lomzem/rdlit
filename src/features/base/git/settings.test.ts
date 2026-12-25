@@ -1,10 +1,12 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { Git, harm, randomFrom, roundsOf, scratch } from "../../../../tests/base/git.ts";
 import { attributesOf } from "./attributes.ts";
 import { parseConfig, settingsOf } from "./config.ts";
-import { conversionsOf } from "./conversions.ts";
-import { lineEndsOf } from "./line-ends.ts";
+import { conversionsOf, lineEndsOf } from "./line-ends.ts";
+
+// Each test starts git many times, which is slow on a busy machine.
+setDefaultTimeout(60_000);
 
 const seed = Number(process.env.SEED ?? 1);
 
@@ -174,7 +176,7 @@ test("matches attributes as git does", () => {
     if (answer !== "unspecified") matched += 1;
   }
   expect(matched).toBeGreaterThan(5);
-}, 60_000);
+});
 
 test("leaves out a line that is too long for git", () => {
   git.write(".git/info/attributes", "");

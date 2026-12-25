@@ -3,12 +3,18 @@ import { Connection, permissionOf } from "./connection.ts";
 import { Cancelled, NoBase } from "./errors.ts";
 import { folders } from "./folders.ts";
 import { Committed, ObjectId, Part, Versions, type Commit, type Version } from "./protocol.ts";
-import type { Base } from "./text.ts";
+import type { Base, Conversion } from "./text.ts";
 
 /** A committed text. `git show <commit>:<path>` gives the same bytes, with the byte order mark. */
 export interface CommittedBase extends Base {
   readonly version: Version;
   readonly commit: Commit;
+  readonly conversions: readonly Conversion[];
+  /**
+   * `git replace` changed the commit, a tree or the text. Git shows the original if the settings of
+   * the user turn replacements off, which the browser cannot see.
+   */
+  readonly replaced: boolean;
   /** For `isCurrent` only. */
   readonly named: unknown;
 }

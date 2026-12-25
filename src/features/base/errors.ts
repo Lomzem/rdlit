@@ -12,12 +12,14 @@ import { Data, Schema } from "effect";
  * - `no-repository`: no directory from the file up to the folder holds a repository.
  * - `linked`: the files or some objects are in another place, as in a worktree, in a submodule, with
  *   `core.worktree`, or in a clone that shares objects.
- * - `sha256`, `reftable`, `unsupported-format`: a format that this module does not read.
+ * - `sha256`, `reftable`, `unsupported-format`: a format that this module does not read, for example
+ *   version 3 of a pack.
  * - `included-settings`: the settings include another file, which can turn a replacement of
  *   `git replace` on or off, and the browser cannot read it.
  * - `grafts`: the file `info/grafts` changes the history. The texts are not affected.
- * - `too-large`: a pack of more than 1 GiB, its index of more than 256 MiB, a text or another object
- *   of more than 128 MiB, or an object that takes more than 512 MiB of steps to make.
+ * - `too-large`: a pack of more than 1 GiB, indexes of more than 256 MiB together, a text or another
+ *   object of more than 128 MiB, an object that takes more than 512 MiB of steps to make, or a file
+ *   with settings, attributes, or one ref of more than 1 MiB.
  * - `damaged`: a part of the repository does not match its hash or its format.
  * - `missing-object`: the repository lacks an object, for example in a partial clone.
  * - `changed`: the repository changed again and again during the read. Try again.

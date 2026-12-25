@@ -1,10 +1,13 @@
 import { Effect } from "effect";
 import { NoBase } from "../errors.ts";
-import { ObjectId } from "../protocol.ts";
+import { isObjectId, ObjectId } from "../protocol.ts";
 import { checkAccess, contentAt, isMissing, noBaseOf, orMissing } from "./files.ts";
 
 const MAX_DEPTH = 5;
-const MAX_TEXT = 128 * 2 ** 20;
+/** Real settings and attributes are far smaller, and their parsers are slow for more. */
+const MAX_TEXT = 2 ** 20;
+/** These have a line for each ref or commit. */
+const MAX_LIST = 128 * 2 ** 20;
 const HEADER = "# pack-refs with: ";
 const PACKED = /^([0-9a-f]{40}) (.+)$/iu;
 const PEELED = /^\^[0-9a-f]{40}$/iu;
@@ -28,25 +31,37 @@ function refFailure(cause: unknown) {
   return noBaseOf(cause, {}, "failed");
 }
 
-async function textAt(directory: FileSystemDirectoryHandle, path: string) {
+async function textAt(directory: FileSystemDirectoryHandle, path: string, limit: number) {
   const names = path.split("/");
   let parent = directory;
   const read = async () => {
     for (const name of names.slice(0, -1)) parent = await parent.getDirectoryHandle(name);
-    return contentAt(parent, names.at(-1) ?? "", MAX_TEXT);
+    return contentAt(parent, names.at(-1) ?? "", limit);
   };
   const content = await read().catch(async (cause: unknown) => {
     if (!isMissing(cause)) return Promise.reject(cause);
     await checkAccess(parent).catch(orMissing);
     return undefined;
   });
-  return content && new TextDecoder().decode(content);
+  return content && new TextDecoder("utf-8", { ignoreBOM: true }).decode(content);
 }
 
 /** The text of a file, or undefined if there is none. */
-export function readFile(directory: FileSystemDirectoryHandle, path: string) {
-  return Effect.tryPromise({ try: () => textAt(directory, path), catch: refFailure });
+export function readFile(directory: FileSystemDirectoryHandle, path: string, limit = MAX_TEXT) {
+  return Effect.tryPromise({ try: () => textAt(directory, path, limit), catch: refFailure });
 }
+
+/** The commits whose parents are not in a shallow clone, as text. */
+export const readShallow = Effect.fnUntraced(function* (git: FileSystemDirectoryHandle) {
+  const text = (yield* readFile(git, "shallow", MAX_LIST)) ?? "";
+  if (text === "") return [];
+  // Git reads the hash of each line and ignores the rest.
+  const ids = text
+    .replace(/\n$/u, "")
+    .split("\n")
+    .map((line) => line.slice(0, 40).toLowerCase());
+  return yield* accepted(ids.every((id) => isObjectId(id)) ? ids : undefined);
+});
 
 async function looseNames(parent: FileSystemDirectoryHandle, path: string): Promise<string[]> {
   const [name = "", ...rest] = path.split("/");
@@ -95,6 +110,13 @@ function parseLooseRef(text: string) {
   return target !== undefined && REF_NAME.test(target) ? { target } : undefined;
 }
 
+/** What a loose ref names. */
+const targetOf = Effect.fnUntraced(function* (text: string) {
+  const { id, target } = yield* accepted(parseLooseRef(text));
+  if (target?.includes(NOT_UTF_8)) return yield* new NoBase({ reason: "unsupported-format" });
+  return { id, target };
+});
+
 export class Refs {
   readonly #git: FileSystemDirectoryHandle;
 
@@ -125,9 +147,8 @@ export class Refs {
     for (let depth = 0; depth < MAX_DEPTH; depth += 1) {
       const loose = yield* readFile(this.#git, ref);
       if (loose === undefined) return (yield* this.#packed).get(ref);
-      const { id, target } = yield* accepted(parseLooseRef(loose));
+      const { id, target } = yield* targetOf(loose);
       if (target === undefined) return id;
-      if (target.includes(NOT_UTF_8)) return yield* new NoBase({ reason: "unsupported-format" });
       ref = target;
     }
     return yield* new NoBase({ reason: "damaged" });
@@ -136,13 +157,13 @@ export class Refs {
   /** The branch of `HEAD`, or undefined when `HEAD` is detached. */
   get branch() {
     return Effect.gen({ self: this }, function* () {
-      const { target } = yield* accepted(parseLooseRef((yield* readFile(this.#git, "HEAD")) ?? ""));
+      const { target } = yield* targetOf((yield* readFile(this.#git, "HEAD")) ?? "");
       return target?.startsWith("refs/heads/") ? target : undefined;
     });
   }
 
   get #packed() {
-    return Effect.flatMap(readFile(this.#git, "packed-refs"), (text = "") =>
+    return Effect.flatMap(readFile(this.#git, "packed-refs", MAX_LIST), (text = "") =>
       accepted(parsePackedRefs(text)),
     );
   }

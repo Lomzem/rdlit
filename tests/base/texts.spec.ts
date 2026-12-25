@@ -40,7 +40,7 @@ declare global {
   var kept: Record<string, Awaited<ReturnType<typeof rdlit.known>>>;
 }
 
-test("tells how git compares the line ends", async ({ page, disk }) => {
+test("tells how git compares the working file with the text", async ({ page, disk }) => {
   const git = Git.init(join(disk, "repository"));
   git.commit({
     ".gitattributes": "*.rdl text\n",
@@ -51,15 +51,16 @@ test("tells how git compares the line ends", async ({ page, disk }) => {
     "d.txt": LF,
     "e.txt": CRLF,
     "f.txt": `\uFEFF${LF}`,
+    "g.rdl": "$Id$",
   });
-  git.write(".git/info/attributes", "c/*.rdl eol=other -text\n");
+  git.write(".git/info/attributes", "c/*.rdl eol=other -text\ng.rdl ident filter=other\n");
   expect(await choose(page, disk, "repository/a.rdl")).toBeUndefined();
   await page.evaluate(() => {
     globalThis.kept = {};
   });
   const look = () =>
     page.evaluate(async () => {
-      const paths = ["a.rdl", "b/b.rdl", "c/c.rdl", "d.txt", "e.txt", "f.txt"];
+      const paths = ["a.rdl", "b/b.rdl", "c/c.rdl", "d.txt", "e.txt", "f.txt", "g.rdl"];
       const all = await Promise.all(
         paths.map(async (path) => {
           const known = (kept[path] ??= await rdlit.known(
@@ -67,7 +68,8 @@ test("tells how git compares the line ends", async ({ page, disk }) => {
           ));
           const read = typeof known === "object" ? await known.read() : undefined;
           if (!read || "reason" in read) return read;
-          return [read.value.text, read.value.lineEnds, read.value.bom];
+          const { text, lineEnds, bom, conversions, replaced } = read.value;
+          return [text, lineEnds, bom, ...conversions, ...(replaced ? ["replaced"] : [])];
         }),
       );
       return Object.fromEntries(paths.map((path, index) => [path, all[index]]));
@@ -77,6 +79,7 @@ test("tells how git compares the line ends", async ({ page, disk }) => {
     "b/b.rdl": [LF, "compared", false],
     "c/c.rdl": [LF, "compared", false],
     "e.txt": [CRLF, "compared", false],
+    "g.rdl": ["$Id$", "ignored", false, "ident", "filter"],
   };
   expect(await look()).toEqual({
     ...settled,
@@ -92,4 +95,6 @@ test("tells how git compares the line ends", async ({ page, disk }) => {
   git.run("config", "extensions.worktreeConfig", "true");
   git.run("config", "--worktree", "core.autocrlf", "false");
   expect(await look()).toMatchObject({ "d.txt": [LF, "compared", false] });
+  git.run("replace", "HEAD:d.txt", "HEAD:g.rdl");
+  expect(await look()).toMatchObject({ "d.txt": ["$Id$", "compared", false, "replaced"] });
 });

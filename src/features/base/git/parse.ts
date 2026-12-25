@@ -13,7 +13,8 @@ const KINDS: Readonly<Record<number, TreeEntry["kind"]>> = {
 };
 
 function headerOf(content: Uint8Array) {
-  const [header = ""] = new TextDecoder().decode(content).split("\n\n", 1);
+  const text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(content);
+  const [header = ""] = text.split("\n\n", 1);
   return header;
 }
 

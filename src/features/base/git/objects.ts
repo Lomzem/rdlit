@@ -109,12 +109,20 @@ async function looseIn(file: File, id: ObjectId) {
   return typeof object === "string" ? refuse(object) : verified(id, object);
 }
 
+/** Also if another pack fails. Then nothing tells whether that one has the object. */
 async function packedIn(packs: Iterable<Pack>, id: ObjectId) {
+  let failure: unknown;
   for (const pack of packs) {
-    const object = await pack.read(id);
-    if (object) return verified(id, object);
+    const object = await pack
+      .read(id)
+      .then((found) => found && verified(id, found))
+      .catch((cause: unknown) => {
+        failure ??= cause;
+        return undefined;
+      });
+    if (object) return { object };
   }
-  return undefined;
+  return { failure };
 }
 
 export class Objects {
@@ -130,17 +138,18 @@ export class Objects {
   read(id: ObjectId): Effect.Effect<GitObject, NoBase> {
     if (id === EMPTY_TREE) return Effect.succeed({ type: "tree", content: new Uint8Array() });
     return Effect.tryPromise({
-      try: async () => (await packedIn(this.#packs.known, id)) ?? (await this.#loose(id)),
+      try: async () => (await packedIn(this.#packs.known, id)).object ?? (await this.#loose(id)),
       catch: objectFailure,
     }).pipe(
       Effect.catch(() =>
         this.#settled(id, async ({ loose, packs }) => {
-          const object = await packedIn(this.#packs.update(packs.files), id);
+          const known = await this.#packs.update(packs.files);
+          const { object, failure } = await packedIn(known, id);
           if (object) return object;
           const file = loose.files.get(id.slice(2));
           if (file) return looseIn(file, id);
           return Promise.reject(
-            loose.locked ?? packs.locked ?? new NoBase({ reason: "missing-object" }),
+            failure ?? loose.locked ?? packs.locked ?? new NoBase({ reason: "missing-object" }),
           );
         }),
       ),
@@ -152,9 +161,8 @@ export class Objects {
     return this.#settled(prefix, async ({ loose, packs }) => {
       const locked = loose.locked ?? packs.locked;
       if (locked) return Promise.reject(locked);
-      const packed = await Promise.all(
-        this.#packs.update(packs.files).map((pack) => pack.startingWith(prefix)),
-      );
+      const known = await this.#packs.update(packs.files);
+      const packed = await Promise.all(known.map((pack) => pack.startingWith(prefix)));
       // Git leaves temporary files next to the objects.
       const names = [...loose.files.keys()].map((name) => prefix.slice(0, 2) + name);
       const found = new Set([...names.filter((name) => isObjectId(name)), ...packed.flat()]);

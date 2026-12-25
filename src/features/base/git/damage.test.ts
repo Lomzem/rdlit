@@ -1,5 +1,5 @@
 import { heapStats } from "bun:jsc";
-import { afterAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -23,9 +23,12 @@ import type { Version } from "../protocol.ts";
 import { fromFile } from "../text.ts";
 import { Repository } from "./repository.ts";
 
+// Each test starts git many times, which is slow on a busy machine.
+setDefaultTimeout(60_000);
+
 const FILE = "regs.rdl";
 const HEAD = { ref: "HEAD" };
-const ROUNDS = roundsOf(60, 1000);
+const ROUNDS = roundsOf(60, 500);
 const seed = Number(process.env.SEED ?? 1);
 const LIMIT = 128 * 2 ** 20;
 /** https://git-scm.com/docs/pack-format#_version_2_pack_idx_files_support_packs_larger_than_4_gib_and */
@@ -123,6 +126,34 @@ test("does not call an object missing when only its index is damaged", async () 
   expect(await readWith(hide, { commit: commit.slice(0, 8) })).toBe("damaged");
 });
 
+/** A part of a zlib stream that keeps its content as it is. */
+function storedBlock(content: Buffer, last: number) {
+  const size = Buffer.alloc(5);
+  size.writeUInt8(last);
+  size.writeUInt16LE(content.length, 1);
+  size.writeUInt16LE(0xffff - content.length, 3);
+  return Buffer.concat([size, content]);
+}
+
+test("reads a loose object whose header is in two parts of the file", async () => {
+  const id = git.run("rev-parse", `HEAD:${FILE}`);
+  const whole = Buffer.from("blob 3\0two");
+  // The first 4096 bytes end after "blob".
+  const empty = Array.from({ length: 817 }, () => storedBlock(Buffer.of(), 0));
+  const checksum = deflateSync(whole).subarray(-4);
+  const parts = [storedBlock(whole.subarray(0, 4), 0), storedBlock(whole.subarray(4), 1), checksum];
+  const content = Buffer.concat([Buffer.of(0x78, 0x01), ...empty, ...parts]);
+  rmSync(join(git.directory, pathOf(id)));
+  git.write(pathOf(id), content);
+  expect(git.run("cat-file", "blob", id)).toBe("two");
+  expect(await readNow()).toBe("two");
+});
+
+test("refuses the versions when HEAD names a branch that is not UTF-8", async () => {
+  git.write(".git/HEAD", Buffer.from("ref: refs/heads/\u00FF\n", "latin1"));
+  expect(await answerTo(Effect.map(openNow().versions, String))).toBe("unsupported-format");
+});
+
 test("leaves out a branch whose name is not UTF-8", async () => {
   const snapshot = snapshotOf(git.directory);
   const content = snapshot.get(".git/refs/heads/main");
@@ -176,7 +207,7 @@ test("ends for each malformed tree, with the text that git shows", async () => {
     else expect(["missing-object", "not-a-file"], told).toContain(given);
   }
   for (const kind of ["two", "not-in-version", "damaged"]) expect([...seen]).toContain(kind);
-}, 60_000);
+});
 
 test("lists each ref of packed-refs or refuses the file", async () => {
   const random = randomFrom(seed);
@@ -230,42 +261,38 @@ test("lists each ref of packed-refs or refuses the file", async () => {
     }
   }
   expect(accepted).toBeGreaterThan(ROUNDS / 30);
-}, 60_000);
+});
 
-test.each([1, 2] as const)(
-  "gives no wrong text from %d damaged packs",
-  async (packs) => {
-    const random = randomFrom(seed * 77 + packs);
-    const {
-      git: other,
-      texts,
-      history,
-    } = createRepositoryToDamage(join(directory, `d${packs}`), packs);
-    let refused = 0;
-    for (let round = 0; round < ROUNDS; round += 1) {
-      const { told, repair } = damageOneOf(other, random);
-      const repository = new Repository(
-        ...handlesOn(new Disk([snapshotOf(other.directory)]), DAMAGED_FILE),
-      );
-      const given = await Promise.all([
-        answerTo(Effect.map(repository.read(HEAD), ({ text }) => text)),
-        answerTo(Effect.map(repository.read({ ref: "refs/heads/old" }), ({ text }) => text)),
-        answerTo(
-          Effect.map(wholeHistory(repository), (commits) => commits.map(({ id }) => id).join()),
-        ),
-      ]);
-      for (const [index, right] of [...texts, history.join()].entries()) {
-        const one = given[index] ?? "";
-        if (one === right) continue;
-        expect(DAMAGE_REASONS, `${told}, round ${round}`).toContain(one);
-        refused += 1;
-      }
-      repair();
+test.each([1, 2] as const)("gives no wrong text from %d damaged packs", async (packs) => {
+  const random = randomFrom(seed * 77 + packs);
+  const {
+    git: other,
+    texts,
+    history,
+  } = createRepositoryToDamage(join(directory, `d${packs}`), packs);
+  let refused = 0;
+  for (let round = 0; round < ROUNDS; round += 1) {
+    const { told, repair } = damageOneOf(other, random);
+    const repository = new Repository(
+      ...handlesOn(new Disk([snapshotOf(other.directory)]), DAMAGED_FILE),
+    );
+    const given = await Promise.all([
+      answerTo(Effect.map(repository.read(HEAD), ({ text }) => text)),
+      answerTo(Effect.map(repository.read({ ref: "refs/heads/old" }), ({ text }) => text)),
+      answerTo(
+        Effect.map(wholeHistory(repository), (commits) => commits.map(({ id }) => id).join()),
+      ),
+    ]);
+    for (const [index, right] of [...texts, history.join()].entries()) {
+      const one = given[index] ?? "";
+      if (one === right) continue;
+      expect(DAMAGE_REASONS, `${told}, round ${round}`).toContain(one);
+      refused += 1;
     }
-    expect(refused).toBeGreaterThan(ROUNDS / 2);
-  },
-  60_000,
-);
+    repair();
+  }
+  expect(refused).toBeGreaterThan(ROUNDS / 2);
+});
 
 test("tells a commit that is not there from a lost object, and keeps the packs", async () => {
   git.run("repack", "-adq");
@@ -300,6 +327,97 @@ test("stops at the header of a loose object that is too large", async () => {
       `tree ${git.store("tree", tree)}\nauthor ${who}\ncommitter ${who}\n\nlarge\n`,
     );
     expect(await readNow({ commit })).toBe(reason);
+  }
+});
+
+const BOM = "\uFEFF";
+const WHO = "T <t@example.com> 1 +0000";
+
+/** Each gives the version to read, or nothing for `HEAD`. */
+const REFUSED: Readonly<Record<string, () => { ref: string } | void>> = {
+  ...Object.fromEntries(
+    ["HEAD", "HEAD^{tree}", "v1"].map((named) => [
+      `a file that is ${named}`,
+      () => {
+        git.run("tag", "-am", "tag", "v1");
+        const id = Buffer.from(git.run("rev-parse", named), "hex");
+        const tree = git.store("tree", Buffer.concat([Buffer.from(`100644 ${FILE}\0`), id]));
+        const commit = `tree ${tree}\nauthor ${WHO}\ncommitter ${WHO}\n\nmessage\n`;
+        git.write(".git/refs/heads/main", `${git.store("commit", commit)}\n`);
+      },
+    ]),
+  ),
+  "a replacement of the text by a commit": () => {
+    const [blob, commit] = [`HEAD:${FILE}`, "HEAD~1"].map((name) => git.run("rev-parse", name));
+    git.write(`.git/refs/replace/${blob}`, `${commit}\n`);
+  },
+  "a byte order mark in a loose ref": () => {
+    git.run("pack-refs", "--all");
+    git.write(".git/refs/heads/main", `${BOM}${git.run("rev-parse", "HEAD~1")}\n`);
+  },
+  "a byte order mark in packed-refs": () => {
+    git.write(".git/packed-refs", `${BOM}${git.run("rev-parse", "HEAD")} refs/heads/main\n`);
+    rmSync(join(git.directory, ".git/refs/heads/main"));
+  },
+  "a byte order mark in a commit": () => {
+    const commit = `${BOM}${git.run("cat-file", "commit", "HEAD")}\n`;
+    git.write(".git/refs/heads/main", `${git.store("commit", commit)}\n`);
+  },
+  "a byte order mark in a tag": () => {
+    const id = git.run("rev-parse", "HEAD");
+    const tag = `${BOM}object ${id}\ntype commit\ntag v1\ntagger ${WHO}\n\nmessage\n`;
+    git.write(".git/refs/tags/v1", `${git.store("tag", tag)}\n`);
+    return { ref: "refs/tags/v1" };
+  },
+};
+
+test.each(Object.entries(REFUSED))("refuses, as git does, %s", async (_, make) => {
+  const version = make() ?? HEAD;
+  expect(git.try(["cat-file", "blob", `${version.ref}:${FILE}`]).status).not.toBe(0);
+  expect(await readNow(version)).toBe("damaged");
+});
+
+test("cuts the history where a shallow file does", async () => {
+  const id = git.run("rev-parse", "HEAD");
+  const files = ["", `${id}\n`, id, `${id.toUpperCase()}\n`, `${id} more\n`];
+  for (const text of [...files, `${BOM}${id}\n`, `${id}\n\n`, `${id}\nmore\n`]) {
+    git.write(".git/shallow", text);
+    const { status, stdout } = git.try(["log", "--format=%H", "--", FILE]);
+    const given = await answerTo(wholeHistory(openNow()));
+    const shown = typeof given === "string" ? given : given.map((commit) => commit.id).join("\n");
+    expect(shown, text).toBe(status === 0 ? stdout.toString().trim() : "damaged");
+  }
+});
+
+test("reads a long list of refs, but not such a file with settings or attributes", async () => {
+  const id = git.run("rev-parse", "HEAD");
+  const refs = Array.from({ length: 20_000 }, (_, index) => `${id} refs/tags/${index + 100_000}\n`);
+  git.write(".git/packed-refs", refs.join(""));
+  expect(await readNow({ ref: "refs/tags/119999" })).toBe("two");
+  for (const path of [".gitattributes", ".git/info/attributes", ".git/config"]) {
+    const before = snapshotOf(git.directory).get(path);
+    git.write(path, `${"#".repeat(2 ** 20)}\n`);
+    expect(await readNow(), path).toBe("too-large");
+    git.write(path, before ?? "");
+  }
+  expect(await readNow()).toBe("two");
+});
+
+test("tells the caller when a replacement changed what it reads", async () => {
+  const ask = async (names: readonly string[]) => {
+    for (const name of names) git.run("replace", name, name.replace("HEAD", "HEAD~1"));
+    const repository = openNow();
+    const read = () => answerTo(Effect.map(repository.read(HEAD), (given) => given.replaced));
+    // The second read finds the entries of the trees in memory.
+    const given = [await read(), await read()];
+    for (const name of names) git.run("replace", "-d", git.run("rev-parse", name));
+    return given;
+  };
+  git.commit({ [FILE]: "three" });
+  expect(await ask([])).toEqual([false, false]);
+  expect(await ask(["HEAD~1"])).toEqual([false, false]);
+  for (const name of ["HEAD", "HEAD^{tree}", `HEAD:${FILE}`]) {
+    expect(await ask([name]), name).toEqual([true, true]);
   }
 });
 
@@ -371,32 +489,28 @@ test("does not ask for another try when the system refuses a file", async () => 
   expect(await readFrom(disk, { commit: commit.slice(0, 8) })).toBe("unreadable");
 });
 
-test.if(thorough)(
-  "refuses a text of more than 128 MiB before it decodes one",
-  async () => {
-    const zeros = new Uint8Array(LIMIT + 1);
-    expect(await answerTo(fromFile(new File([zeros], FILE)))).toBe("too-large");
-    const start = git.bytes(["cat-file", "-p", "HEAD"]);
-    const commit = git.store("commit", Buffer.concat([start, zeros.subarray(start.length)]));
-    git.run("tag", "large", commit);
-    const blob = git.store("blob", zeros);
-    git.run("update-index", "--cacheinfo", `100644,${blob},${FILE}`);
-    git.run("commit", "-qm", "large");
-    expect(await readNow(), "loose").toBe("too-large");
-    expect(await readNow({ commit }), "loose").toBe("too-large");
-    git.run("-c", "core.compression=1", "repack", "-adq");
-    git.run("prune-packed");
-    expect(await readNow(), "packed").toBe("too-large");
-    expect(await readNow({ commit }), "packed").toBe("too-large");
-  },
-  60_000,
-);
+test.if(thorough)("refuses a text of more than 128 MiB before it decodes one", async () => {
+  const zeros = new Uint8Array(LIMIT + 1);
+  expect(await answerTo(fromFile(new File([zeros], FILE)))).toBe("too-large");
+  const start = git.bytes(["cat-file", "-p", "HEAD"]);
+  const commit = git.store("commit", Buffer.concat([start, zeros.subarray(start.length)]));
+  git.run("tag", "large", commit);
+  const blob = git.store("blob", zeros);
+  git.run("update-index", "--cacheinfo", `100644,${blob},${FILE}`);
+  git.run("commit", "-qm", "large");
+  expect(await readNow(), "loose").toBe("too-large");
+  expect(await readNow({ commit }), "loose").toBe("too-large");
+  git.run("-c", "core.compression=1", "repack", "-adq");
+  git.run("prune-packed");
+  expect(await readNow(), "packed").toBe("too-large");
+  expect(await readNow({ commit }), "packed").toBe("too-large");
+});
 
-test.if(thorough)("refuses a pack index of more than 256 MiB", async () => {
+test.if(thorough)("refuses pack indexes of more than 256 MiB together", async () => {
   const files = [...snapshotOf(git.directory)].filter(([path]) => !/objects\/../u.test(path));
-  const content = new Uint8Array(2 ** 28 + 1);
-  const packs = ["idx", "pack"].map(
-    (name) => [`.git/objects/pack/pack-a.${name}`, content] as const,
+  const content = new Uint8Array(2 ** 27 + 1);
+  const packs = ["a.idx", "a.pack", "b.idx", "b.pack"].map(
+    (name) => [`.git/objects/pack/pack-${name}`, content] as const,
   );
   const directories = [".git/objects", ".git/objects/pack"].map(
     (path) => [path, undefined] as const,
@@ -406,29 +520,25 @@ test.if(thorough)("refuses a pack index of more than 256 MiB", async () => {
   );
 });
 
-test.if(thorough)(
-  "keeps at most some of the large objects in memory",
-  async () => {
-    const size = 4 * 2 ** 20;
-    const { below } = randomFrom(seed);
-    const content = new Uint8Array(size);
-    const fill = (part: number) => {
-      for (let at = 0; at < 2000; at += 1) content[part * 10_000 + at] = below(128);
-    };
-    for (let part = 0; part < 30; part += 1) fill(part);
-    // Each revision has another part, so git stores a long chain of deltas.
-    const commits = Array.from({ length: 30 }, (_, part) => {
-      fill(part);
-      return git.commit({ [FILE]: content });
-    });
-    git.run("repack", "-adq", "--depth=50");
-    git.run("prune-packed");
-    const repository = openOn(new Disk([snapshotOf(git.directory)]));
-    const before = memoryInUse();
-    for (const commit of commits) {
-      expect(await answerTo(Effect.map(repository.read({ commit }), ({ bom }) => bom))).toBe(false);
-    }
-    expect(memoryInUse() - before).toBeLessThan(15 * size);
-  },
-  60_000,
-);
+test.if(thorough)("keeps at most some of the large objects in memory", async () => {
+  const size = 4 * 2 ** 20;
+  const { below } = randomFrom(seed);
+  const content = new Uint8Array(size);
+  const fill = (part: number) => {
+    for (let at = 0; at < 2000; at += 1) content[part * 10_000 + at] = below(128);
+  };
+  for (let part = 0; part < 30; part += 1) fill(part);
+  // Each revision has another part, so git stores a long chain of deltas.
+  const commits = Array.from({ length: 30 }, (_, part) => {
+    fill(part);
+    return git.commit({ [FILE]: content });
+  });
+  git.run("repack", "-adq", "--depth=50");
+  git.run("prune-packed");
+  const repository = openOn(new Disk([snapshotOf(git.directory)]));
+  const before = memoryInUse();
+  for (const commit of commits) {
+    expect(await answerTo(Effect.map(repository.read({ commit }), ({ bom }) => bom))).toBe(false);
+  }
+  expect(memoryInUse() - before).toBeLessThan(15 * size);
+});

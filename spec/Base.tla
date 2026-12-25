@@ -256,7 +256,7 @@ ReadPack(r) ==
        IN IF needsDisk /\ permission # "granted"
           THEN asked' = Answer(r, permission) /\ UNCHANGED loaded
           ELSE IF needsDisk /\ p \notin OnDisk
-          THEN asked' = Retried(r) /\ UNCHANGED loaded
+          THEN asked' = [asked EXCEPT ![r].listed = @ \ {p}] /\ UNCHANGED loaded
           ELSE /\ loaded' = (p :> [holds |-> holds, whole |-> q.revision \in holds
                                     \/ (inMemory /\ loaded[p].whole)]) @@ loaded
                /\ asked' = IF q.revision \in holds THEN Answer(r, "text")
@@ -285,7 +285,8 @@ SameLook(before, look) ==
     THEN before[1] = look[1] /\ {p[1] : p \in before[2]} = {p[1] : p \in look[2]}
     ELSE before = look
 \* A failure is real if the look before the try and the look after it are the same.
-\* pack.ts: update keeps what is in memory only for the packs that did not change.
+\* pack.ts: update keeps what is in memory only for the packs that did not change. The model leaves
+\* out the limit of that memory: a pack that has to go is read again from the same file.
 StatPacks(r) ==
     /\ Reads(r, "stat")
     /\ LET q == [asked[r] EXCEPT !.attempt = @ + 1]

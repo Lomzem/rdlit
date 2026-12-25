@@ -13,12 +13,11 @@ import { isTrue, parseConfig, settingsOf, type Settings } from "./config.ts";
 import { sha1 } from "./files.ts";
 import { Graph, type CommitNode, type Entries, type Replacements } from "./graph.ts";
 import { History } from "./history.ts";
-import { conversionsOf } from "./conversions.ts";
-import { lineEndsOf } from "./line-ends.ts";
+import { conversionsOf, lineEndsOf } from "./line-ends.ts";
 import { locate, type Location } from "./locate.ts";
 import { Objects } from "./objects.ts";
 import { Packs } from "./pack.ts";
-import { readFile, Refs } from "./refs.ts";
+import { readFile, readShallow, Refs } from "./refs.ts";
 
 const PREFIX = /^[0-9a-f]{4,40}$/u;
 const MAX_HISTORIES = 4;
@@ -202,12 +201,21 @@ const readFrom = Effect.fnUntraced(function* (opened: Opened, id: ObjectId) {
   const commit = yield* commitOf(opened, id);
   const { entry } = (yield* fileIn(opened, commit)) ?? (yield* noBase("not-in-version"));
   if (entry.kind !== "file") return yield* noBase("not-a-file");
-  const { content } = yield* opened.graph.read(entry.id);
+  const { type, content } = yield* opened.graph.read(entry.id);
+  if (type !== "blob") return yield* noBase("damaged");
   const { text, bom } = yield* decode(content);
   const attributes = yield* attributesFor(opened);
   const lineEnds = lineEndsOf(text, attributes, opened.settings);
   const conversions = conversionsOf(text, attributes);
-  return { text, bom, lineEnds, conversions, commit: yield* commit.described, named: id };
+  return {
+    text,
+    bom,
+    lineEnds,
+    conversions,
+    replaced: opened.graph.replaced,
+    commit: yield* commit.described,
+    named: id,
+  };
 });
 
 const attributesFor = Effect.fnUntraced(function* ({ directories, path, git, settings }: Opened) {
@@ -227,15 +235,15 @@ function digest(parts: readonly string[]) {
 
 const historyFrom = Effect.fnUntraced(function* (opened: Opened, start: CommitNode) {
   const { histories, git, path } = opened;
-  const cut = (yield* readFile(git, "shallow")) ?? "";
-  const key = yield* digest([opened.key, start.id, cut]);
+  const cut = yield* readShallow(git);
+  const key = yield* digest([opened.key, start.id, ...cut]);
   const known = histories.get(key);
   if (known) return known;
   const inStart = yield* fileIn(opened, start);
   const history = new History(start, {
     key,
     path: inStart?.path ?? path,
-    shallow: new Set(cut.split("\n")),
+    shallow: new Set(cut),
   });
   const [oldest] = histories.keys();
   if (histories.size >= MAX_HISTORIES && oldest !== undefined) histories.delete(oldest);

@@ -35,6 +35,8 @@ export class Graph {
   readonly #objects: Objects;
   readonly #replacements: Replacements;
   readonly #entries: Entries;
+  /** Whether a replacement changed something that was read here. */
+  replaced = false;
 
   constructor(objects: Objects, replacements: Replacements, entries: Entries) {
     this.#objects = objects;
@@ -48,6 +50,7 @@ export class Graph {
       const next = this.#replacements.byId.get(shown);
       if (next === undefined) return this.#objects.read(shown);
       if (this.#replacements.used === undefined) return unsettled;
+      this.replaced = true;
       shown = next;
     }
     return damaged;
@@ -75,6 +78,7 @@ export class Graph {
     { self: this },
     function* (this: Graph, tree: ObjectId, name: string) {
       const key = `${tree} ${name}`;
+      this.replaced ||= this.#replacements.byId.has(tree);
       if (this.#entries.has(key)) return this.#entries.get(key);
       const { type, content } = yield* this.read(tree);
       const found = type === "tree" ? findInTree(content, name) : undefined;
