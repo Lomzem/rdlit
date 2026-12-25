@@ -16,6 +16,8 @@ import {
 import { textFrom, type Page, type Text } from "./text.ts";
 
 const STEPS_IN_BLOCK = 1024;
+/** Other documents open at a whole number of milliseconds. */
+const JUST_BEFORE = 0.5;
 const ALL: StoreName[] = ["documents", "files", "snapshots", "steps", "pages", "journal"];
 
 export type DocumentId = typeof DocumentId.Type;
@@ -27,7 +29,8 @@ const Handle = Schema.declare(
 );
 
 const Rows = Schema.Array(Schema.Unknown);
-const Pages = Schema.Array(Schema.Number);
+const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+const Pages = Schema.Array(Count);
 
 const DocumentRow = Schema.Struct({
   id: DocumentId,
@@ -44,6 +47,7 @@ const VersionRow = Schema.Struct({
 const FileRow = Schema.Struct({
   document: DocumentId,
   file: Schema.Number,
+  version: Schema.Number,
   name: Schema.String,
   bom: Schema.Boolean,
   handle: Schema.optional(Handle),
@@ -53,11 +57,11 @@ const FileRow = Schema.Struct({
 
 const SnapshotRow = Schema.Struct({
   document: DocumentId,
-  seq: Schema.Number,
+  seq: Count,
   /** With all steps counted, a lost one cannot go unnoticed. */
-  steps: Schema.Number,
-  done: Schema.Number,
-  floor: Schema.Number,
+  steps: Count,
+  done: Count,
+  floor: Count,
   group: Schema.optional(Schema.String),
   files: Schema.Array(Schema.Struct({ file: Schema.Number, pages: Pages })),
 });
@@ -102,6 +106,8 @@ export interface Version {
 }
 
 export interface FileState {
+  /** Grows with each change, so that a reading tab sees that something changed. */
+  readonly version: number;
   readonly name: string;
   readonly bom: boolean;
   readonly handle?: FileSystemFileHandle | undefined;
@@ -179,7 +185,7 @@ export const load = Effect.fnUntraced(function* (database: IDBDatabase, id: Docu
       answer(from("journal").getAll(every)),
     ]);
   });
-  if (rows[1] === undefined) return undefined;
+  if (rows[0] === undefined && rows[1] === undefined) return undefined;
   const file = yield* read(FileRow, rows[0]);
   const snapshot = yield* read(SnapshotRow, rows[1]);
   const stepRows = yield* read(Schema.Array(StepsRow), rows[2]);
@@ -190,7 +196,8 @@ export const load = Effect.fnUntraced(function* (database: IDBDatabase, id: Docu
   const main = snapshot.files.find((entry) => entry.file === MAIN_FILE)?.pages;
   const needed = [main, file.base?.pages, file.writing?.pages].flatMap((pages) => pages ?? []);
   const count = stepRows.reduce((sum, { steps }) => sum + steps.length, 0);
-  if (!main || count !== snapshot.steps || needed.some((page) => !numbered.has(page))) {
+  const { steps: total, done } = snapshot;
+  if (!main || count !== total || done > total || needed.some((page) => !numbered.has(page))) {
     return yield* DAMAGED;
   }
   const textOfPages = (pages: readonly number[]) =>
@@ -210,7 +217,7 @@ export const load = Effect.fnUntraced(function* (database: IDBDatabase, id: Docu
       revision: snapshot.seq,
       floor: snapshot.floor,
       group: snapshot.group,
-      ...stacksOf(steps, snapshot.done),
+      ...stacksOf(steps, done),
     },
     journal.map(entryOf),
   );
@@ -225,16 +232,6 @@ export const load = Effect.fnUntraced(function* (database: IDBDatabase, id: Docu
     },
   } satisfies Loaded;
 });
-
-function isStored(file: FileState, row: typeof FileRow.Type | undefined) {
-  return (
-    row !== undefined &&
-    row.name === file.name &&
-    (row.handle === undefined) === (file.handle === undefined) &&
-    row.base?.hash === file.base?.hash &&
-    row.base?.position === file.base?.position
-  );
-}
 
 /** The entries after those in memory, or nothing when only a full load can show what changed. */
 export const loadAfter = Effect.fnUntraced(function* (
@@ -253,9 +250,14 @@ export const loadAfter = Effect.fnUntraced(function* (
   const row = yield* read(Schema.UndefinedOr(FileRow), rows[0]);
   const snapshot = yield* read(Schema.UndefinedOr(SnapshotRow), rows[1]);
   const journal = yield* read(Schema.Array(JournalRow), rows[2]);
-  if (snapshot === undefined || snapshot.seq > revision || !isStored(file, row)) return undefined;
+  if (!snapshot || snapshot.seq > revision || row?.version !== file.version) return undefined;
   return journal.map(entryOf);
 });
+
+/** The clock keeps a document that storage lost from using a number again. */
+export function versionAfter(version: number) {
+  return Math.max(version + 1, Date.now());
+}
 
 export interface Unsaved {
   readonly id: DocumentId;
@@ -306,16 +308,16 @@ export function store(database: IDBDatabase, unsaved: Unsaved, stored: Stored) {
       const document = await answer(into("documents").get(other));
       const row = await answer(into("files").get([other, MAIN_FILE]));
       if (!Schema.is(DocumentRow)(document) || !Schema.is(FileRow)(row)) continue;
-      const opened = Math.max(document.opened, unsaved.opened - 1);
-      into("documents").put({ ...document, opened });
+      into("documents").put({ ...document, opened: unsaved.opened - JUST_BEFORE });
       const { handle: _handle, writing: _writing, ...rest } = row;
-      into("files").put(rest);
+      into("files").put({ ...rest, version: versionAfter(row.version) });
     }
     if (unsaved.fileChanged || !known) {
       into("documents").put({ id, main: MAIN_FILE, opened: unsaved.opened });
       into("files").put({
         document: id,
         file: MAIN_FILE,
+        version: file.version,
         name: file.name,
         bom: file.bom,
         ...(file.handle && { handle: file.handle }),

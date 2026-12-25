@@ -118,7 +118,7 @@ export const lockClosed = Effect.fnUntraced(function* (id: DocumentId) {
 });
 
 function hasWriterLock(id: DocumentId, state: keyof LockManagerSnapshot) {
-  return Effect.promise(async () => {
+  return askForLock(async () => {
     const { [state]: locks = [] } = await navigator.locks.query();
     return locks.some(({ name }) => name === writerLock(id));
   });

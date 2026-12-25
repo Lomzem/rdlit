@@ -303,10 +303,20 @@ function changeStorage(change: (database: IDBDatabase) => void) {
 export function deleteRow(store: string, id: string) {
   return changeStorage((database) => {
     const rows = database.transaction(store, "readwrite").objectStore(store);
-    const first = rows.getAllKeys(IDBKeyRange.bound([id], [id, []]), 1);
+    const range = store === "snapshots" ? id : IDBKeyRange.bound([id], [id, []]);
+    const first = rows.getAllKeys(range, 1);
     first.addEventListener("success", () => {
       for (const key of first.result) rows.delete(key);
     });
+  });
+}
+
+/** Stores a wrong number of steps that are done. */
+export function damageSnapshot(document: string, done: number) {
+  return changeStorage((database) => {
+    const rows = database.transaction("snapshots", "readwrite").objectStore("snapshots");
+    const row = rows.get(document);
+    row.addEventListener("success", () => rows.put({ ...row.result, done }));
   });
 }
 

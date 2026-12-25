@@ -358,6 +358,59 @@ test("a tab that took a free document over never shows it as free again", async 
   expect(seen).toEqual({ access: "read", wasFree: false });
 });
 
+test("a reading tab sees that its document is free after the browser refused to tell", async ({
+  page,
+}) => {
+  const { reader } = await openTwice(page);
+  await reader.evaluate(async () => {
+    const query = navigator.locks.query.bind(navigator.locks);
+    await new Promise<void>((resolve) => {
+      navigator.locks.query = () => {
+        navigator.locks.query = query;
+        resolve();
+        return Promise.reject(new DOMException("Refused by the test", "InvalidStateError"));
+      };
+    });
+  });
+  await page.evaluate(() => shared.close());
+  await expect.poll(() => reader.evaluate(() => shared.view().access)).toBe("free");
+});
+
+test("a reading tab follows a save to a file of the same name and text", async ({ page }) => {
+  const reader = await ready(await page.context().newPage());
+  const names = ["one/same.rdl", "two/same.rdl"] as const;
+  const id = await page.evaluate(async ([first]) => {
+    globalThis.shared = await rdlit.open(await rdlit.fileOnDisk(first, "text"));
+    return shared.view().id;
+  }, names);
+  await reader.evaluate(async (known) => {
+    globalThis.shared = await rdlit.open(known);
+  }, id);
+  const outcome = await page.evaluate(async ([, second]) => {
+    rdlit.gate.chooseInDialog(await rdlit.fileOnDisk(second, "old"));
+    const saved = await shared.save("elsewhere");
+    await shared.flush();
+    return saved.outcome;
+  }, names);
+  expect(outcome).toBe("written");
+  // Without storage only the memory of the reading tab knows the file.
+  await page.waitForTimeout(200);
+  await page.evaluate(() => shared.close());
+  const disk = await reader.evaluate(async ([first, second]) => {
+    await new Promise((resolve) => {
+      indexedDB.deleteDatabase("rdlit").addEventListener("success", resolve);
+    });
+    await rdlit.until(shared, ({ storage }) => storage.state === "stale");
+    await shared.takeOver();
+    shared.insert(0, "new ");
+    await shared.save();
+    return Promise.all(
+      [first, second].map(async (name) => rdlit.textOf(await rdlit.fileOnDisk(name))),
+    );
+  }, names);
+  expect(disk).toEqual(["text", "new text"]);
+});
+
 test("after a refusal the tab does not wait for the document any more", async ({ page }) => {
   const { reader, id } = await openTwice(page);
   await page.evaluate(() => {

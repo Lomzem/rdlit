@@ -194,7 +194,7 @@ test("a tab that reads shows that the storage is gone, and can store the documen
   );
 });
 
-for (const store of ["pages", "steps", "journal"]) {
+for (const store of ["pages", "steps", "journal", "snapshots"]) {
   test(`a document that lost a part of its ${store} does not open with a shorter text`, async ({
     page,
   }) => {
@@ -216,6 +216,37 @@ for (const store of ["pages", "steps", "journal"]) {
       };
     }, store);
     expect(result).toEqual({ opened: "StorageError:damaged", known: 2, other: "ok" });
+  });
+}
+
+for (const done of [-1, 99_999, NaN]) {
+  test(`a document with ${done} steps to undo is damaged, but its file opens`, async ({ page }) => {
+    const result = await page.evaluate(async (wrong) => {
+      const file = await rdlit.fileOnDisk("steps.rdl", "text");
+      const document = await rdlit.open(file);
+      document.insert(0, "my ");
+      await document.close();
+      const { id } = document.view();
+      const again = await rdlit.open(id);
+      await again.close();
+      await rdlit.gate.damageSnapshot(id, wrong);
+      const start = performance.now();
+      const fresh = await rdlit.open(file);
+      const took = performance.now() - start;
+      const { savesTo } = fresh.view();
+      return {
+        opened: await rdlit.openOutcome(id),
+        text: fresh.text(),
+        savesTo,
+        isFast: took < 2000,
+      };
+    }, done);
+    expect(result).toEqual({
+      opened: "StorageError:damaged",
+      text: "text",
+      savesTo: "file",
+      isFast: true,
+    });
   });
 }
 

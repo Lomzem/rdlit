@@ -68,7 +68,11 @@ const openCopy = Effect.fnUntraced(function* (links: Links, source: DiskSource) 
   const handle = source instanceof File ? undefined : source;
   const text = textOf(disk.content);
   const base = { hash: disk.hash, position: 0, text };
-  const document = yield* openNew(links, { name: source.name, bom: disk.bom, handle, base }, text);
+  const document = yield* openNew(
+    links,
+    { version: 0, name: source.name, bom: disk.bom, handle, base },
+    text,
+  );
   document.identifyLater();
   return document;
 });
@@ -152,7 +156,7 @@ export function open(
     );
   }
   if ("newFile" in source) {
-    const file = { name: source.newFile, bom: false };
+    const file = { version: 0, name: source.newFile, bom: false };
     return start((links) =>
       Effect.map(openNew(links, file, textOf("")), (document) => ({
         document,

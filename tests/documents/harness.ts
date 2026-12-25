@@ -55,8 +55,12 @@ export async function outcome<A, E extends { _tag: string }>(effect: Effect.Effe
 
 /** A real handle in the private file system, which no picker has to grant. */
 export async function fileOnDisk(name: string, content?: string | Uint8Array<ArrayBuffer>) {
-  const root = await navigator.storage.getDirectory();
-  const handle = await root.getFileHandle(name, { create: true });
+  const path = name.split("/");
+  let directory = await navigator.storage.getDirectory();
+  for (const part of path.slice(0, -1)) {
+    directory = await directory.getDirectoryHandle(part, { create: true });
+  }
+  const handle = await directory.getFileHandle(path.at(-1) ?? name, { create: true });
   if (content !== undefined) await writeOutside(handle, content);
   return handle;
 }

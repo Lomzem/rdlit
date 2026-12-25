@@ -477,6 +477,28 @@ test("the newest document comes first, and a removed one is gone", async ({ page
   });
 });
 
+test("a document that lost its file comes right after the one that took it", async ({ page }) => {
+  const names = await page.evaluate(async () => {
+    const taking = await rdlit.open(await rdlit.fileOnDisk("taking.rdl", "A"));
+    const file = await rdlit.fileOnDisk("taken.rdl", "B");
+    for (const source of [{ newFile: "between.rdl" }, file, { newFile: "newest.rdl" }]) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      const document = await rdlit.open(source);
+      await document.close();
+    }
+    const [newest, losing] = await rdlit.recent();
+    rdlit.gate.chooseInDialog(file);
+    await taking.save("elsewhere");
+    await taking.flush();
+    const after = (await rdlit.recent()).map(({ id }) => id);
+    return {
+      isNewestFirst: after[0] === newest?.id,
+      distance: after.indexOf(losing?.id ?? taking.view().id) - after.indexOf(taking.view().id),
+    };
+  });
+  expect(names).toEqual({ isNewestFirst: true, distance: 1 });
+});
+
 test("a browser without file handles picks with an input and saves a download", async ({
   page,
 }) => {

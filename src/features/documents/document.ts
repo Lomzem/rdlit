@@ -26,6 +26,7 @@ import { allOrNothing, attachKnown, claimFile, findKnown, type Attached } from "
 import {
   load,
   loadAfter,
+  versionAfter,
   type DocumentId,
   type FileState,
   type Loaded,
@@ -343,7 +344,7 @@ export class LiveDocument implements Document {
   readonly watchWriter = Effect.forever(
     Effect.andThen(
       Effect.sleep(LOOK_AGAIN),
-      Effect.suspend(() => (this.#writer ? Effect.void : this.#look)),
+      Effect.suspend(() => (this.#writer ? Effect.void : Effect.ignore(this.#look))),
     ),
   );
 
@@ -527,7 +528,8 @@ export class LiveDocument implements Document {
   }
 
   #changeFile(change: Partial<FileState>) {
-    this.#writer?.changeFile({ ...this.#now.file, ...change });
+    const { file } = this.#now;
+    this.#writer?.changeFile({ ...file, ...change, version: versionAfter(file.version) });
     this.#publish();
   }
 
