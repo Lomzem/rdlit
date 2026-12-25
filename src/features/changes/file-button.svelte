@@ -21,4 +21,4 @@
   hidden
   onchange={choose}
 />
-<button onclick={() => input?.click()}>{@render children()}</button>
+<button data-version onclick={() => input?.click()}>{@render children()}</button>

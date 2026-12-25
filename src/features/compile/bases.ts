@@ -28,6 +28,11 @@ interface Entry {
   reviewed: Reviewed | undefined;
 }
 
+function comparisonOf({ id, sheet }: Entry, compared: readonly Compared[], shown?: Sheet) {
+  const found = compared.find(({ base }) => base === id);
+  return found && sheet && shown && new Comparison(sheet, shown, found.comparison);
+}
+
 const MOST_FAILURES = 2;
 const STOPPED: Issue = { from: 0, to: 0, message: "Compiler stopped", repair: undefined };
 
@@ -101,17 +106,14 @@ export class Bases {
     if (!entry) return;
     entry.failures = 0;
     entry.sheet = columns && new Sheet(columns);
-    entry.reviewed = { issues, comparison: undefined };
-    if (shown) this.compare(compared, shown);
+    entry.reviewed = { issues, comparison: comparisonOf(entry, compared, shown) };
   }
 
   /** The comparisons of a new map. Those of the map before it do not hold for it. */
   compare(compared: readonly Compared[], shown: Sheet) {
     for (const entry of this.#entries) {
-      const found = compared.find(({ base }) => base === entry.id);
-      if (!entry.sheet || !entry.reviewed) continue;
-      const comparison = found && new Comparison(entry.sheet, shown, found.comparison);
-      entry.reviewed = { ...entry.reviewed, comparison };
+      if (!entry.reviewed) continue;
+      entry.reviewed = { ...entry.reviewed, comparison: comparisonOf(entry, compared, shown) };
     }
   }
 

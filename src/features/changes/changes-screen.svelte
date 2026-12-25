@@ -25,7 +25,7 @@
     {:else}
       <div class="sides" bind:clientWidth={review.nameWidth}>
         <button aria-label="Compare with" onclick={() => changes.open("versions")}>
-          {choice.current?.name ?? "—"}<span class="fold" aria-hidden="true">⌄</span>
+          {choice.current?.name ?? changes.baseName}<span class="fold" aria-hidden="true">⌄</span>
         </button>
         <span>{comparison?.isPartial ? "?" : "→"}</span>
         <span class="file">{changes.name}</span>
@@ -62,6 +62,7 @@
   }
   .axis {
     display: grid;
+    grid-template-rows: 42px;
     grid-template-columns: var(--name) minmax(0, 1fr);
     align-items: center;
     color: var(--quiet);
@@ -92,6 +93,11 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  @media (width <= 1160px) {
+    .sides {
+      padding-left: 18px;
+    }
+  }
   @media (width < 720px) {
     .screen {
       --axis: 66px;
@@ -102,7 +108,6 @@
     .axis {
       grid-template-rows: 38px 28px;
       grid-template-columns: minmax(0, 1fr);
-      align-items: start;
     }
     .versions .axis {
       grid-template-rows: 28px;

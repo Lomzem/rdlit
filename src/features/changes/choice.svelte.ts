@@ -6,27 +6,14 @@ import {
   HEAD,
   knownRepository,
   type Cancelled,
-  type CommittedBase,
   type NoBase,
   type Reason,
   type Repository,
-  type Version,
-  type Versions,
 } from "#features/base";
 import type { Base, Comparison, Issue, Reviewed } from "#features/compile";
+import { Offers, type Many, type Named } from "./offers.svelte.ts";
+import { readOlder, type Kind, type Older } from "./older.ts";
 import { factOf } from "./reasons.ts";
-
-/** An older text that the user can compare with. */
-export interface Older {
-  readonly kind: "saved" | "head" | "branch" | "tag" | "commit" | "file" | "paste";
-  /** `HEAD`, `release/1.8`, or the start of a commit. */
-  readonly name: string;
-  /** The commit, or the name of the file. */
-  readonly detail: string;
-  readonly base: Base;
-  /** For a version of the repository. */
-  readonly committed?: CommittedBase;
-}
 
 export interface ChoiceHost {
   readonly name: () => string;
@@ -40,13 +27,10 @@ export interface ChoiceHost {
 
 /** Why the page cannot compare with a version. */
 export interface Trouble {
-  readonly name: string;
-  readonly fact: string;
+  /** Its name, and what is wrong. */
+  readonly words: readonly string[];
   /** The text, if the page has it, and the place of its first error. */
   readonly older?: Older;
-  /** Where its first error is, such as `83:61`. */
-  readonly place?: string;
-  /** The place in the text. */
   readonly at?: number;
   /** Whether the browser asks again. */
   readonly canAllow: boolean;
@@ -58,48 +42,23 @@ interface Reading {
   readonly fiber: Fiber.Fiber<void> | undefined;
 }
 
-/** The first digits, as Git shows them. */
-const SHORT = 7;
-
-function olderOf(kind: Older["kind"], name: string, committed: CommittedBase): Older {
-  const { commit, conversions } = committed;
-  const detail = [commit.id.slice(0, SHORT), ...conversions].join(" · ");
-  return { kind, name, detail, base: { name, text: committed.text }, committed };
-}
+const DOT = "·";
+const KINDS: readonly Kind[] = ["saved", "head", "branch", "tag", "commit", "file", "paste"];
 
 function troubleIn(older: Older, { message, from }: Issue): Trouble {
   const lines = older.base.text.slice(0, from).split("\n");
-  return {
-    name: older.name,
-    fact: message,
-    older,
-    place: `${lines.length}:${(lines.at(-1)?.length ?? 0) + 1}`,
-    at: from,
-    canAllow: false,
-  };
+  const place = `${lines.length}:${(lines.at(-1)?.length ?? 0) + 1}`;
+  return { words: [older.name, DOT, place, message], older, at: from, canAllow: false };
 }
 
-/** A branch that the user did not name: the main one, or else the first. */
-function likelyBranch({ branch, branches, remoteBranches }: Versions) {
-  const others = [...branches, ...remoteBranches].filter((name) => name !== branch);
-  return others.find((name) => /\/(?:main|master)$/u.test(name)) ?? others[0];
-}
-
-const BY_NUMBER = new Intl.Collator("en", { numeric: true });
-
-/** The tag with the highest number. */
-function lastTag({ tags }: Versions) {
-  return tags.toSorted((one, other) => BY_NUMBER.compare(one, other)).at(-1);
-}
-
-/** `release/1.8` for `refs/heads/release/1.8`. */
-export function shortRef(ref: string) {
-  return ref.replace(/^refs\/(?:heads|remotes|tags)\//u, "");
+function isSame(one: Older, other: Older) {
+  return one.kind === other.kind && one.base.text === other.base.text;
 }
 
 /** The version that the screen compares with, and the way to another one. */
 export class Choice {
   readonly #host: ChoiceHost;
+  readonly offers = new Offers(() => this.#tell());
   /** Its comparison shows until the next one is there. */
   current = $state.raw<Older>();
   #wanted = $state.raw<Older>();
@@ -107,29 +66,33 @@ export class Choice {
   reading = $state.raw<Reading>();
   trouble = $state.raw<Trouble>();
   repository = $state.raw<Repository>();
-  /** The versions that the list offers, once it has them. */
-  offered = $state.raw<readonly Older[]>([]);
   #saved = $state.raw<Older>();
+  #file: FileSystemFileHandle | undefined;
+  #finding: Fiber.Fiber<void> | undefined;
   /** The user chose the version, so the page does not. */
   #isChosen = false;
+  #isRefreshing = false;
 
   constructor(host: ChoiceHost) {
     this.#host = host;
   }
 
-  /** Chooses the first version to compare with. */
-  start() {
-    this.follow();
-    this.#run(this.#findRepository);
-  }
-
-  /** The last save, or nothing for a text without a file. */
-  get saved() {
-    return this.#saved;
-  }
+  /** The versions with a text: one of each kind, and of its kind the compared one. */
+  readonly versions = $derived.by(() => {
+    const all = [this.current, this.#saved, ...this.offers.read].filter(
+      (older) => older !== undefined,
+    );
+    return KINDS.flatMap((kind) => all.find((older) => older.kind === kind) ?? []);
+  });
 
   comparisonOf(older: Older | undefined): Comparison | undefined {
     return older && this.#host.reviewed().get(older.base)?.comparison;
+  }
+
+  /** The first error of a version that nothing can compare with. */
+  issueOf(older: Older | undefined): string | undefined {
+    const [issue] = (older && this.#host.reviewed().get(older.base)?.issues) ?? [];
+    return issue && older && troubleIn(older, issue).words.slice(2).join(" ");
   }
 
   #run<A>(effect: Effect.Effect<A, never, Scope.Scope>) {
@@ -137,24 +100,28 @@ export class Choice {
     return Effect.runSync(effect.pipe(Scope.provide(scope), Effect.asVoid, Effect.forkIn(scope)));
   }
 
-  /** Follows the file: each save gives another text to compare with. */
+  /** Follows the file. Each save gives another text, and the first one can give it a folder. */
   follow() {
-    const text = this.#host.saved();
-    if (text === undefined || text === this.#saved?.base.text) return;
+    const [text, file] = [this.#host.saved(), this.#host.file()];
+    if (text !== undefined && text !== this.#saved?.base.text) this.#follow(text);
+    if (!file || file === this.#file) return;
+    this.#file = file;
+    this.#run(this.#findRepository(file));
+  }
+
+  #follow(text: string) {
     const name = "Last save";
-    const saved: Older = { kind: "saved", name, detail: this.#host.name(), base: { name, text } };
-    const isCurrent = (this.#wanted ?? this.current)?.kind === "saved";
-    this.#saved = saved;
-    if (isCurrent || (!this.current && !this.#wanted)) this.#wanted = saved;
+    this.#saved = { kind: "saved", name, detail: this.#host.name(), base: { name, text } };
+    const compared = this.#wanted ?? this.current;
+    if (!compared || compared.kind === "saved") this.#wanted = this.#saved;
     this.#tell();
   }
 
   /** Tells the compiler which texts the page needs. */
   #tell() {
-    const all = [this.current, this.#wanted, ...this.offered].filter(
-      (older) => older !== undefined,
-    );
-    this.#host.compareWith(all.map(({ base }) => base));
+    const listed = this.offers.read.length > 0 ? this.versions : [this.current];
+    const all = [this.#wanted, ...listed].filter((older) => older !== undefined);
+    this.#host.compareWith([...new Set(all.map(({ base }) => base))]);
     this.update();
   }
 
@@ -168,29 +135,56 @@ export class Choice {
     this.#wanted = undefined;
     this.reading = undefined;
     if (!issue) this.current = wanted;
-    else if (this.#isChosen || !this.current) {
-      this.trouble = troubleIn(wanted, issue);
-    }
+    else this.#blame(wanted, issue);
     this.#tell();
   }
 
-  /** The folder of an earlier visit gives HEAD. Without it, the last save is good enough. */
-  readonly #findRepository = Effect.gen({ self: this }, function* () {
-    const file = this.#host.file();
-    const repository = file && (yield* knownRepository(file));
-    if (!repository) return;
-    this.repository = repository;
-    if ((yield* repository.permission) !== "granted") return;
-    const head = yield* this.#read(repository, "head", "HEAD", HEAD);
-    if (!this.#isChosen) this.#want(head);
-  }).pipe(Effect.ignore);
+  /** The page keeps what it compares with, unless that now has another text. */
+  #blame(wanted: Older, issue: Issue) {
+    const isNewer = this.current?.kind === wanted.kind && this.current.name === wanted.name;
+    if (!this.#isChosen && !isNewer && this.current) return;
+    if (isNewer) this.current = undefined;
+    this.trouble = troubleIn(wanted, issue);
+  }
 
-  #read(repository: Repository, kind: Older["kind"], name: string, version: Version) {
-    return Effect.map(repository.read(version), (committed) => olderOf(kind, name, committed));
+  /** The folder of an earlier visit gives HEAD. Without it, the last save is good enough. */
+  readonly #findRepository = Effect.fnUntraced(
+    { self: this },
+    function* (file: FileSystemFileHandle) {
+      const repository = yield* knownRepository(file);
+      if (!repository) return;
+      this.repository = repository;
+      if ((yield* repository.permission) !== "granted") return;
+      const head = yield* readOlder(repository, "head", "HEAD", HEAD);
+      if (!this.#isChosen) this.#want(head);
+    },
+    (found) => Effect.ignore(found),
+  );
+
+  /** Reads the compared version again if it is not what its name means now. */
+  refresh() {
+    const { current, repository } = this;
+    if (!current?.committed || !repository || this.#isRefreshing) return;
+    const { kind, name, committed } = current;
+    this.#isRefreshing = true;
+    this.#run(
+      Effect.gen({ self: this }, function* () {
+        if (yield* repository.isCurrent(committed)) return;
+        const older = yield* readOlder(repository, kind, name, committed.version);
+        if (this.current === current && !this.#wanted) this.#want(older);
+      }).pipe(
+        Effect.catchTag("NoBase", ({ reason }) => Effect.sync(() => this.#refuse(name, reason))),
+        Effect.ensuring(Effect.sync(() => (this.#isRefreshing = false))),
+      ),
+    );
   }
 
   #want(older: Older) {
-    this.#wanted = older;
+    const { current } = this;
+    if (current && isSame(current, older)) {
+      this.current = { ...older, base: current.base };
+      this.reading = undefined;
+    } else this.#wanted = older;
     this.#tell();
   }
 
@@ -213,48 +207,36 @@ export class Choice {
   #refuse(name: string, reason: Reason) {
     this.reading = undefined;
     const isFolder = reason.startsWith("permission");
+    const folder = this.repository ? [DOT, `${this.repository.name}/`] : [];
+    const fact = factOf(reason);
     this.trouble = {
-      name: isFolder ? (this.repository?.name ?? name) : name,
-      fact: factOf(reason),
-      canAllow: reason === "permission-prompt",
+      words: isFolder ? [fact, ...folder] : [name, DOT, fact],
+      canAllow: reason === "permission-prompt" && this.repository !== undefined,
     };
   }
 
-  /** Finds the versions for the list, one after the other. */
+  /** Finds the versions for the list. */
   offer() {
     const { repository } = this;
-    if (repository) this.#run(Effect.ignore(this.#offerFrom(repository)));
-  }
-
-  #add(older: Older) {
-    if (this.offered.some(({ kind, detail }) => kind === older.kind && detail === older.detail))
-      return;
-    this.offered = [...this.offered, older];
-    this.#tell();
+    if (repository && !this.#finding) this.#finding = this.#run(this.offers.find(repository));
   }
 
   /** The list is gone, and its comparisons with it. */
   endOffer() {
-    this.offered = [];
+    if (this.#finding) Effect.runFork(Fiber.interrupt(this.#finding));
+    this.#finding = undefined;
+    this.offers.clear();
     this.#tell();
   }
 
-  readonly #offerFrom = Effect.fnUntraced({ self: this }, function* (repository: Repository) {
-    if ((yield* repository.permission) !== "granted") return;
-    const versions = yield* repository.versions;
-    const add = (kind: Older["kind"], name: string, version: Version) =>
-      this.#read(repository, kind, name, version).pipe(
-        Effect.map((older) => this.#add(older)),
-        Effect.ignore,
-      );
-    yield* add("head", "HEAD", HEAD);
-    const [branch, tag] = [likelyBranch(versions), lastTag(versions)];
-    if (branch !== undefined) yield* add("branch", shortRef(branch), { ref: branch });
-    if (tag !== undefined) yield* add("tag", shortRef(tag), { ref: tag });
-    // The newest commit of the file has the text of HEAD.
-    const [, before] = (yield* repository.history(HEAD)).commits;
-    if (before) yield* add("commit", before.id.slice(0, SHORT), { commit: before.id });
-  });
+  showMore() {
+    this.#run(this.offers.showMore);
+  }
+
+  chooseNamed(kind: Many, { name, version }: Named) {
+    const { repository } = this;
+    if (repository) this.#readFor(name, readOlder(repository, kind, name, version));
+  }
 
   /** Asks the browser again for the folder. Call it in a click. */
   allow() {
@@ -262,7 +244,7 @@ export class Choice {
     if (!repository) return;
     this.#readFor(
       "HEAD",
-      Effect.andThen(repository.allow, this.#read(repository, "head", "HEAD", HEAD)),
+      Effect.andThen(repository.allow, readOlder(repository, "head", "HEAD", HEAD)),
     );
   }
 
@@ -280,27 +262,17 @@ export class Choice {
   }
 
   chooseFile(file: File) {
-    this.#readFor(
-      file.name,
-      Effect.map(fromFile(file), ({ text }) => ({
-        kind: "file",
-        name: file.name,
-        detail: "",
-        base: { name: file.name, text },
-      })),
-    );
+    this.#chooseText("file", file.name, fromFile(file));
   }
 
   choosePaste(pasted: string) {
-    const name = "Paste";
+    this.#chooseText("paste", "Paste", fromPaste(pasted));
+  }
+
+  #chooseText(kind: Kind, name: string, reading: ReturnType<typeof fromFile>) {
     this.#readFor(
       name,
-      Effect.map(fromPaste(pasted), ({ text }) => ({
-        kind: "paste",
-        name,
-        detail: "",
-        base: { name, text },
-      })),
+      Effect.map(reading, ({ text }) => ({ kind, name, detail: "", base: { name, text } })),
     );
   }
 
@@ -312,7 +284,7 @@ export class Choice {
       "HEAD",
       Effect.flatMap(chooseRepository(file), (repository) => {
         this.repository = repository;
-        return this.#read(repository, "head", "HEAD", HEAD);
+        return readOlder(repository, "head", "HEAD", HEAD);
       }),
     );
   }

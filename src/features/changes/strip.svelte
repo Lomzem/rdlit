@@ -8,16 +8,18 @@
   const trouble = $derived(choice.trouble);
 </script>
 
+{#snippet words(all: readonly string[])}
+  <span class="fact">
+    {#each all as word, index (index)}<span>{word}</span>{/each}
+  </span>
+{/snippet}
+
 <div class={["strip", { trouble: trouble && !choice.reading }]} role="status">
   {#if choice.reading}
-    <span class="fact">◷ <b>{choice.reading.name}</b> <span>Reading…</span></span>
+    {@render words(["◷", choice.reading.name, "·", "Reading…"])}
     <button onclick={() => choice.cancel()}>Cancel</button>
   {:else if trouble}
-    <span class="fact">
-      <b>{trouble.name}</b>
-      {#if trouble.place}<span class="place">{trouble.place}</span>{/if}
-      <span>{trouble.fact}</span>
-    </span>
+    {@render words(trouble.words)}
     {#if trouble.canAllow}<button onclick={() => choice.allow()}>Allow…</button>{/if}
     {#if trouble.older && changes.screen !== "older"}
       <button onclick={() => changes.open("older")}>View source</button>
@@ -56,13 +58,6 @@
   }
   .trouble .fact {
     color: var(--bad);
-  }
-  b {
-    font-weight: 400;
-  }
-  .place {
-    font-family: var(--font-number);
-    font-size: 14px;
   }
   .strip :global(button) {
     flex: none;

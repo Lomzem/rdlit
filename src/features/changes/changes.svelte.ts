@@ -1,7 +1,9 @@
 import type { Scope } from "effect";
 import type { Base, Reviewed } from "#features/compile";
 import { canChooseRepository } from "#features/base";
-import { Choice, type Older } from "./choice.svelte.ts";
+import { Choice } from "./choice.svelte.ts";
+import type { Many, Named } from "./offers.svelte.ts";
+import type { Kind, Older } from "./older.ts";
 import { Review } from "./review.svelte.ts";
 
 export interface ChangesHost {
@@ -29,22 +31,14 @@ export type Screen = "closed" | "changes" | "versions" | "older" | "paste";
 
 /** A row of the list of versions. */
 export interface Offer {
-  readonly label: string;
+  readonly kind: Kind;
   readonly detail: string;
   /** The text, once the page has it. */
   readonly older: Older | undefined;
   readonly choose: () => void;
+  /** Shows the other versions of its kind, if there are any. */
+  readonly toggle: (() => void) | undefined;
 }
-
-const LABELS: Readonly<Record<Older["kind"], string>> = {
-  saved: "Last save",
-  head: "HEAD",
-  branch: "Branch",
-  tag: "Tag",
-  commit: "Commit",
-  file: "File",
-  paste: "Paste",
-};
 
 /** The comparison of the open file with an older text. */
 export class Changes {
@@ -59,8 +53,14 @@ export class Changes {
     this.review = new Review(() => this.comparison);
   }
 
-  start() {
-    this.choice.start();
+  /** Follows the file, for example after a save. */
+  follow() {
+    this.choice.follow();
+  }
+
+  /** Follows the repository, which can change while the user is elsewhere. */
+  refresh() {
+    this.choice.refresh();
   }
 
   readonly comparison = $derived.by(() => this.choice.comparisonOf(this.choice.current));
@@ -83,46 +83,53 @@ export class Changes {
   }
 
   #show(screen: Screen) {
+    if (screen !== "closed") this.choice.refresh();
     if (screen === "versions") this.choice.offer();
     else if (this.screen === "versions") this.choice.endOffer();
     this.screen = screen;
   }
 
-  /** The versions that the user can choose. One without a text yet gets it in the click. */
+  /** The versions that the user can choose. HEAD without a text yet gets it in the click. */
   readonly versions = $derived.by((): readonly Offer[] => {
-    const { saved, current, offered, repository } = this.choice;
-    const known = [saved, ...offered, ...(current && !offered.includes(current) ? [current] : [])];
-    const shown = [...new Set(known)].filter((older) => older !== undefined);
-    const offers = shown.map((older) => ({
-      label: LABELS[older.kind],
-      detail: older.kind === "head" || older.kind === "saved" ? older.detail : older.name,
-      older,
-      choose: () => this.#choose(older),
-    }));
-    if (!this.#host.file() || !canChooseRepository || shown.some(({ kind }) => kind === "head")) {
-      return offers;
-    }
-    const choose = () => {
-      if (repository) this.choice.allow();
-      else this.choice.openRepository();
-      this.#show("changes");
-    };
-    return [...offers, { label: "HEAD", detail: "Folder…", older: undefined, choose }];
+    const { versions, repository, offers } = this.choice;
+    const listed = versions.map((older): Offer => {
+      const { kind, name, detail } = older;
+      return {
+        kind,
+        detail: kind === "head" || kind === "saved" ? detail : name,
+        older,
+        choose: () => this.#choose(() => this.choice.choose(older)),
+        toggle: offers.isLong(kind) ? () => offers.toggle(kind) : undefined,
+      };
+    });
+    const hasHead = versions.some(({ kind }) => kind === "head");
+    if (!this.#host.file() || !canChooseRepository || hasHead) return listed;
+    const choose = () =>
+      this.#choose(() => (repository ? this.choice.allow() : this.choice.openRepository()));
+    const detail = repository ? "Allow…" : "Folder…";
+    return [...listed, { kind: "head", detail, older: undefined, choose, toggle: undefined }];
   });
 
-  #choose(older: Older) {
-    this.choice.choose(older);
+  #choose(run: () => void) {
+    run();
     this.#show("changes");
+  }
+
+  chooseNamed(kind: Many, named: Named) {
+    this.#choose(() => this.choice.chooseNamed(kind, named));
   }
 
   compareWithFile(file: File) {
-    this.choice.chooseFile(file);
-    this.#show("changes");
+    this.#choose(() => this.choice.chooseFile(file));
   }
 
   compareWithPaste(text: string) {
-    this.choice.choosePaste(text);
-    this.#show("changes");
+    this.#choose(() => this.choice.choosePaste(text));
+  }
+
+  /** What the page compares with, or tried to. */
+  get baseName() {
+    return this.shownText?.name ?? "—";
   }
 
   /** The older text that the page shows: the one with an error, or else the compared one. */

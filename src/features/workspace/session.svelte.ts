@@ -150,11 +150,11 @@ export class Session implements MapHost {
       comeBack: () => void this.#leaveChanges(),
       scope: this.#scope,
     });
-    this.changes.start();
+    this.changes.follow();
     this.document.subscribe(({ view, changes }) => {
       if (view.id !== this.view.id) remember(view.id);
       this.view = view;
-      this.changes.choice.follow();
+      this.changes.follow();
       this.takeFree();
       if (changes.length === 0) return;
       this.#update();

@@ -27,7 +27,7 @@
   }
 </script>
 
-<svelte:window onkeydown={keydown} />
+<svelte:window onkeydown={keydown} onfocus={() => changes.refresh()} />
 <svelte:document onvisibilitychange={() => session.takeFree()} />
 
 <header>
@@ -114,20 +114,17 @@
     place-items: center;
   }
   .actions .next {
+    display: flex;
+    justify-content: center;
     width: 86px;
     color: var(--bad);
     font-size: 14px;
   }
   .actions .next[hidden] {
-    display: grid;
     visibility: hidden;
   }
   .actions .next:disabled {
     color: inherit;
-  }
-  .next,
-  .changes {
-    white-space: pre;
   }
   .actions .changes {
     width: 76px;
