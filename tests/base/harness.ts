@@ -1,4 +1,4 @@
-import { Effect, Exit, Result, Scope } from "effect";
+import { Effect, Exit, Fiber, Result, Scope } from "effect";
 import * as base from "#features/base";
 
 type Failure = base.NoBase | base.Cancelled;
@@ -24,9 +24,11 @@ function calls(repository: base.Repository, close: () => Promise<void>) {
     isCurrent: (read: base.CommittedBase) => outcome(repository.isCurrent(read)),
     history: (version: base.Version = base.HEAD, count = Infinity) =>
       outcome(commitsOf(repository.history(version), count)),
-    /** Asks for the history and gives up after some time. */
-    historyFor: (time: number) =>
-      Effect.runPromise(Effect.timeoutOption(repository.history(base.HEAD), time)),
+    /** Asks for the history, and gives a function that gives up. */
+    startHistory: () => {
+      const asked = Effect.runFork(repository.history(base.HEAD));
+      return () => Effect.runPromise(Fiber.interrupt(asked));
+    },
   };
 }
 export type Repository = ReturnType<typeof calls>;
@@ -80,6 +82,7 @@ declare global {
   var last: base.CommittedBase;
   /** Lets the page go on after it waits for another one. */
   var start: () => void;
+  var giveUp: () => Promise<void>;
   /** The Worker of the feature. */
   var started: Worker;
   /** How many objects the Worker checked. */
