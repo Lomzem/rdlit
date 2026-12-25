@@ -121,6 +121,30 @@ export function refuseTransactions(refuse: boolean) {
   refusing = refuse;
 }
 
+/** Each write transaction takes at least this long, so that something else can happen meanwhile. */
+export function slowTransactions(milliseconds: number) {
+  wrap(
+    IDBDatabase.prototype,
+    "transaction",
+    (begin) =>
+      function (this: IDBDatabase, stores, mode, options) {
+        const transaction = begin.call(this, stores, mode, options);
+        if (mode !== "readwrite") return transaction;
+        const commit = transaction.commit.bind(transaction);
+        const [name = ""] = transaction.objectStoreNames;
+        transaction.commit = () => {
+          const start = performance.now();
+          const keepOpen = () => {
+            if (performance.now() - start >= milliseconds) commit();
+            else transaction.objectStore(name).count().addEventListener("success", keepOpen);
+          };
+          keepOpen();
+        };
+        return transaction;
+      },
+  );
+}
+
 let away = false;
 
 /** The storage answers nothing, neither to reads nor to writes. */
@@ -281,6 +305,15 @@ export function failFileWrite() {
  */
 export function chooseInDialog(handle: FileSystemFileHandle) {
   Object.assign(globalThis, { showSaveFilePicker: () => Promise.resolve(handle) });
+}
+
+function dismiss() {
+  return Promise.reject(new DOMException("Dismissed by the test", "AbortError"));
+}
+
+/** The user dismisses every save dialog from now on. */
+export function dismissDialog() {
+  Object.assign(globalThis, { showSaveFilePicker: dismiss });
 }
 
 function changeStorage(change: (database: IDBDatabase) => void) {

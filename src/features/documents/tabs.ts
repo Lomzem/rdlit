@@ -124,7 +124,6 @@ function hasWriterLock(id: DocumentId, state: keyof LockManagerSnapshot) {
   });
 }
 
-/** Whether a tab still waits to become the writer. */
 export function isAwaited(id: DocumentId) {
   return hasWriterLock(id, "pending");
 }

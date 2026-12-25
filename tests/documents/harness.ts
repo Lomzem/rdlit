@@ -96,6 +96,19 @@ export function until(session: Session, reached: (view: documents.View) => boole
   });
 }
 
+/** Types into the documents and stores them. Returns the edits that a successful flush left out. */
+export async function typeAndFlush(sessions: readonly Session[]) {
+  const problems = sessions.map(async (session) => {
+    if (session.insert(0, "<typed>") !== "ok") return [];
+    const { id, revision } = session.view();
+    const flushed = await session.flush();
+    const { id: now, storedRevision } = session.view();
+    const isLost = flushed === "ok" && now === id && storedRevision < revision;
+    return isLost ? [`flushed ${revision}, stored ${storedRevision}`] : [];
+  });
+  return (await Promise.all(problems)).flat();
+}
+
 /** The same whole numbers below a limit for the same seed. */
 function randomFrom(seed: number) {
   let state = seed;
@@ -116,6 +129,7 @@ const harness = {
   textOf,
   openFrame,
   until,
+  typeAndFlush,
   randomFrom,
   pick: () => Effect.runPromise(documents.pick),
   recent: () => Effect.runPromise(documents.recent),
@@ -128,6 +142,7 @@ declare global {
   var shared: Session;
   var opened: readonly Session[];
   var running: unknown[];
+  var typing: Promise<string[]>[];
   var followed: string;
 }
 globalThis.rdlit = harness;

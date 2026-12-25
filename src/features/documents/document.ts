@@ -2,14 +2,14 @@ import { Deferred, Duration, Effect, Exit, Latch, Queue, Schedule, Scope, Semaph
 import type { Connection } from "./database.ts";
 import * as Disk from "./disk.ts";
 import {
-  Conflict,
-  FileError,
-  InUse,
   OutOfRange,
   ReadOnly,
   StorageError,
   TakeOverRefused,
   type Cancelled,
+  type Conflict,
+  type FileError,
+  type InUse,
   type StorageReason,
 } from "./errors.ts";
 import {
@@ -22,19 +22,11 @@ import {
   type History,
   type Move,
 } from "./history.ts";
-import { allOrNothing, attachKnown, claimFile, findKnown, type Attached } from "./identity.ts";
+import { attachKnown, findKnown, type Attached } from "./identity.ts";
+import { load, loadAfter, type DocumentId, type Loaded, type Version } from "./journal.ts";
+import { Keeper, KNOWN, LOOSE, type Identity, type StorageState } from "./keeper.ts";
+import { adopt, capture, choose, replaceChosen, replaceOwn } from "./saving.ts";
 import {
-  load,
-  loadAfter,
-  versionAfter,
-  type DocumentId,
-  type FileState,
-  type Loaded,
-  type Version,
-} from "./journal.ts";
-import { Keeper, type StorageState } from "./keeper.ts";
-import {
-  identifying,
   isAwaited,
   isWritten,
   queueForLock,
@@ -44,10 +36,9 @@ import {
   type Lock,
   type Message,
 } from "./tabs.ts";
-import { contentOf, difference, textOf, type Change } from "./text.ts";
+import { contentOf, difference, type Change } from "./text.ts";
 import { Updates } from "./updates.ts";
 
-const NOWHERE = -1;
 const ASK_AGAIN = "250 millis";
 const LOOK_AGAIN = "1 second";
 const ANSWER_LIMIT = "5 seconds";
@@ -144,17 +135,6 @@ const askToPersist = Effect.suspend(() => {
   );
 });
 
-function versionOnDisk({ content, hash }: Pick<Disk.DiskText, "content" | "hash">): Version {
-  return { hash, position: NOWHERE, text: textOf(content) };
-}
-
-/** The version with the hash of the disk, if only a byte order mark can differ. */
-function matching(version: Version | undefined, { content, hash }: Disk.DiskText) {
-  if (version === undefined) return undefined;
-  const same = version.hash === hash || contentOf(version.text) === content;
-  return same ? { ...version, hash } : undefined;
-}
-
 function replayAll(history: History, entries: readonly Entry[]) {
   const moves: Move[] = [];
   for (const entry of entries) {
@@ -172,24 +152,34 @@ export interface Links {
   readonly scope: Scope.Scope;
 }
 
-interface Idle {
-  readonly storage: StorageState;
-  readonly storedRevision?: number;
+interface Last extends Pick<Keeper, "loaded" | "storage" | "storedRevision" | "diskChanged"> {}
+
+/** What this tab does with the document, with what only that needs. */
+type Mode =
+  | { readonly is: "writing" | "handing" | "closing"; readonly keeper: Keeper }
+  | {
+      readonly is: "reading";
+      readonly loaded: Loaded;
+      readonly storage: StorageState;
+      readonly isFree: boolean;
+    }
+  | { readonly is: "closed"; readonly last: Last };
+
+function closed({ loaded, storage, storedRevision, diskChanged }: Last): Mode {
+  return { is: "closed", last: { loaded, storage, storedRevision, diskChanged } };
+}
+
+function reading(loaded: Loaded): Mode {
+  return { is: "reading", loaded, storage: { state: "saved" }, isFree: false };
 }
 
 export class LiveDocument implements Document {
   readonly #sender = crypto.randomUUID();
-  #id: DocumentId;
   readonly #connection: Connection;
-  #channel: Channel;
   readonly #inbox: Queue.Queue<Message>;
-  /** Closes after this document. */
   readonly #links: Scope.Scope;
-  /** Held while the writer changes or while a save runs. */
-  readonly #owning = Semaphore.makeUnsafe(1);
-  /** Held while the file on disk changes, which closing waits for. */
-  readonly #replacing = Semaphore.makeUnsafe(1);
-  readonly #identifying = Semaphore.makeUnsafe(1);
+  /** Held while the writer or the file on disk changes, but not while the user answers. */
+  readonly #changing = Semaphore.makeUnsafe(1);
   readonly #taking = Semaphore.makeUnsafe(1);
   readonly #unstored = Latch.makeUnsafe();
   readonly #news = Latch.makeUnsafe();
@@ -197,38 +187,25 @@ export class LiveDocument implements Document {
   readonly #updates = new Updates<Update>();
   /** The attempts of other tabs to take over that this tab has not answered. */
   readonly #asked = new Set<string>();
-  #loaded: Loaded;
-  #writer: Keeper | undefined;
-  /** What the view shows while this tab does not write. */
-  #idle: Idle = { storage: { state: "saved" } };
-  #handingOver = false;
-  #closing = false;
-  #saving = false;
-  #isFree = false;
-  /** Set until storage knows that no other document has the file. */
-  #isUnidentified = false;
-  /** The file of a document that opened before it was identified. */
-  #original: FileState | undefined;
-  #edited = false;
-  #diskChanged = false;
   #attempt: { id: string; refusal: Deferred.Deferred<never, TakeOverRefused> } | undefined;
+  #id: DocumentId;
+  #channel: Channel;
+  #mode: Mode;
 
-  constructor(
-    { id, loaded, channel }: Omit<Attached, "lock">,
-    { connection, inbox, scope }: Links,
-  ) {
-    this.#id = id;
-    this.#loaded = loaded;
-    this.#channel = channel;
-    this.#connection = connection;
-    this.#inbox = inbox;
-    this.#links = scope;
+  /** Writes a document that has an identity, and reads any other. */
+  constructor(attached: Attached, identity: Identity | undefined, links: Links) {
+    this.#connection = links.connection;
+    this.#inbox = links.inbox;
+    this.#links = links.scope;
+    this.#id = attached.id;
+    this.#channel = attached.channel;
+    this.#mode = identity ? this.#writing(attached, identity) : reading(attached.loaded);
   }
 
   readonly view = (): View => {
-    const { history, file } = this.#now;
-    const access = this.#access;
-    const { storage, storedRevision = history.revision } = this.#writer ?? this.#idle;
+    const { loaded, storage, storedRevision, diskChanged } = this.#shown;
+    const { history, file } = loaded;
+    const { access } = this;
     return {
       id: this.#id,
       name: file.name,
@@ -237,17 +214,17 @@ export class LiveDocument implements Document {
       access,
       storage,
       edited: positionOf(history) !== (file.base?.position ?? 0),
-      diskChanged: access === "write" && this.#diskChanged,
+      diskChanged,
       savesTo: file.handle ? "file" : Disk.saveTarget(),
       canUndo: access === "write" && history.undo !== undefined,
       canRedo: access === "write" && history.redo !== undefined,
     };
   };
 
-  readonly text = () => contentOf(this.#now.history.text);
+  readonly text = () => contentOf(this.#shown.loaded.history.text);
 
   readonly base = () => {
-    const { base } = this.#now.file;
+    const { base } = this.#shown.loaded.file;
     return base && contentOf(base.text);
   };
 
@@ -256,10 +233,11 @@ export class LiveDocument implements Document {
   readonly edit = Effect.fnUntraced(
     { self: this },
     function* (changes: readonly Change[], group?: string) {
-      if (!this.#accepting) yield* new ReadOnly();
-      const move = edit(this.#now.history, changes, group);
-      if (move) this.#record(move);
-      else yield* new OutOfRange();
+      const keeper = yield* this.#writer;
+      const move = edit(keeper.loaded.history, changes, group);
+      if (!move) yield* new OutOfRange();
+      else keeper.record(move);
+      yield* askToPersist;
     },
   );
 
@@ -267,13 +245,15 @@ export class LiveDocument implements Document {
   readonly redo = this.#travel(redoLast);
 
   readonly flush: Effect.Effect<void, StorageError> = Effect.suspend(() => {
-    const { storage } = this.#idle;
-    if (this.#writer) return this.#isUnidentified ? this.#identified : this.#writer.flush;
-    return storage.state === "unsaved" ? Effect.fail(new StorageError(storage)) : Effect.void;
+    const mode = this.#mode;
+    const again = Effect.suspend(() => (this.#mode === mode ? Effect.void : this.#store));
+    return Effect.andThen(this.#store, again);
   });
 
   readonly takeOver = this.#taking
-    .withPermit(Effect.suspend(() => (this.#writer ? Effect.void : this.#becomeWriter)))
+    .withPermit(
+      Effect.suspend(() => (this.#mode.is === "writing" ? Effect.void : this.#becomeWriter)),
+    )
     .pipe(
       Effect.timeoutOrElse({
         duration: ANSWER_LIMIT,
@@ -290,33 +270,28 @@ export class LiveDocument implements Document {
     );
 
   readonly save = (choice?: Conflict | "elsewhere") =>
-    this.#owning.withPermit(
-      Effect.suspend(() => {
-        this.#saving = true;
-        return this.#save(choice);
-      }).pipe(
-        Effect.ensuring(
-          Effect.sync(() => {
-            this.#saving = false;
-          }),
-        ),
-      ),
-    );
+    Effect.suspend((): ReturnType<Document["save"]> => {
+      const { handle } = this.#shown.loaded.file;
+      return handle && choice !== "elsewhere" ? this.#saveOwn(handle, choice) : this.#saveElsewhere;
+    });
 
-  /** Adopts a version that another program wrote, unless the text has edits. */
-  readonly refresh = Effect.suspend(() => {
-    const { handle } = this.#now.file;
-    if (!handle || !this.#accepting) return Effect.void;
-    const adopt = Effect.map(Disk.readHandle(handle), (disk) => this.#adopt(disk));
-    return Effect.when(Effect.ignore(adopt), Disk.mayRead(handle));
-  });
+  readonly refresh = this.#changing.withPermit(
+    Effect.gen({ self: this }, function* () {
+      const mode = this.#mode;
+      if (mode.is !== "writing") return;
+      const { handle } = mode.keeper.loaded.file;
+      const disk = handle && (yield* Disk.readGranted(handle));
+      const isSame = this.#mode === mode && mode.keeper.loaded.file.handle === handle;
+      if (disk && isSame) adopt(mode.keeper, disk);
+    }),
+  );
 
   readonly keepStoring = Effect.forever(
     Effect.andThen(
       this.#unstored.await,
-      Effect.suspend(() => this.flush).pipe(
-        Effect.retry(RETRY),
-        Effect.andThen(Effect.suspend(() => (this.#edited ? askToPersist : Effect.void))),
+      Effect.retry(
+        Effect.suspend(() => this.flush),
+        RETRY,
       ),
     ),
   );
@@ -334,102 +309,102 @@ export class LiveDocument implements Document {
         this.#news.closeUnsafe();
         return this.#follow;
       }).pipe(
-        Effect.tapError(({ reason }) => Effect.sync(() => this.#rest({ state: "stale", reason }))),
+        Effect.tapError(({ reason }) =>
+          Effect.sync(() => this.#showReading({ storage: { state: "stale", reason } })),
+        ),
         Effect.retry(RETRY),
       ),
     ),
   );
 
   /** The browser sends no event when a writer goes away. */
-  readonly watchWriter = Effect.forever(
-    Effect.andThen(
-      Effect.sleep(LOOK_AGAIN),
-      Effect.suspend(() => (this.#writer ? Effect.void : Effect.ignore(this.#look))),
-    ),
+  readonly watchWriter = Effect.sleep(LOOK_AGAIN).pipe(
+    Effect.andThen(Effect.suspend(() => isWritten(this.#id))),
+    Effect.tap((written) => Effect.sync(() => this.#showReading({ isFree: !written }))),
+    Effect.ignore,
+    Effect.forever,
   );
 
   /** No edit comes in any more, while the last ones are still on their way to storage. */
   stop() {
-    this.#closing = true;
-    this.#isFree = false;
+    const mode = this.#mode;
+    if (mode.is === "closing" || mode.is === "closed") return;
+    this.#mode = "keeper" in mode ? { ...mode, is: "closing" } : closed(this.#shown);
     this.#closed.openUnsafe();
     this.#publish();
   }
 
+  /** Waits for a file that changes. After that, no file changes. */
   readonly close = Effect.suspend(() => {
-    if (!this.#closing) this.stop();
-    return this.#replacing.withPermit(
-      Effect.andThen(
-        Effect.ignore(this.flush),
-        Effect.sync(() => this.#end()),
-      ),
-    );
+    this.stop();
+    return Effect.gen({ self: this }, function* () {
+      yield* this.#changing.withPermit(Effect.void);
+      const mode = this.#mode;
+      if (mode.is !== "closing") return;
+      yield* Effect.ignore(mode.keeper.flush);
+      yield* mode.keeper.whileIdle(Effect.sync(() => this.#leave(closed(this.#shown))));
+    });
   });
-
-  /** Stores a new document while this tab still holds the lock for identifying. */
-  readonly introduce = Effect.suspend(() => this.#writer?.flush ?? Effect.void).pipe(
-    Effect.tap(() =>
-      Effect.sync(() => {
-        this.#isUnidentified = false;
-      }),
-    ),
-  );
 
   /** Shows that storage does not work before the first attempt to store. */
   fail(reason: StorageReason) {
-    this.#writer?.fail(reason);
+    if ("keeper" in this.#mode) this.#mode.keeper.fail(reason);
   }
 
   lose() {
-    this.#writer?.doubt();
+    if ("keeper" in this.#mode) this.#mode.keeper.doubt();
     this.#news.openUnsafe();
     this.#publish();
   }
 
-  get #now() {
-    return this.#writer?.loaded ?? this.#loaded;
+  get access() {
+    if (this.#mode.is === "writing") return "write";
+    return this.#mode.is === "reading" && this.#mode.isFree ? "free" : "read";
   }
 
-  get #access() {
-    if (this.#accepting) return "write";
-    return this.#isFree ? "free" : "read";
+  get #shown(): Last {
+    const mode = this.#mode;
+    if ("keeper" in mode) return mode.keeper;
+    if (mode.is === "closed") return mode.last;
+    const { loaded, storage } = mode;
+    const storedRevision = storage.state === "saved" ? loaded.history.revision : 0;
+    return { loaded, storage, storedRevision, diskChanged: false };
   }
 
-  get #accepting() {
-    return this.#writer !== undefined && !this.#handingOver && !this.#closing;
-  }
+  readonly #writer = Effect.suspend(() =>
+    this.#mode.is === "writing" ? Effect.succeed(this.#mode.keeper) : Effect.fail(new ReadOnly()),
+  );
 
-  /** Until `introduce` or a flush succeeds, another document can turn out to have the file. */
-  identifyLater() {
-    this.#isUnidentified = true;
-    this.#original = this.#now.file;
-  }
+  readonly #store = Effect.suspend(() => {
+    if ("keeper" in this.#mode) return this.#mode.keeper.flush;
+    const { storage } = this.#shown;
+    return storage.state === "unsaved" ? Effect.fail(new StorageError(storage)) : Effect.void;
+  });
 
-  /** Makes this tab the writer. A new document has no lock yet. */
-  own(lock?: Lock) {
-    this.#writer = new Keeper(this.#id, this.#loaded, lock, this.#connection, {
-      changed: () => this.#publish(),
+  #writing(attached: Omit<Attached, "channel">, identity: Identity): Mode {
+    const keeper: Keeper = new Keeper(attached, identity, this.#connection, {
+      changed: (changes) => this.#publish(changes),
       stored: () => this.#channel.send({ type: "stored" }),
+      join: Effect.suspend(() => this.#join(keeper)),
     });
-    this.#isFree = false;
-    this.#unstored.openUnsafe();
+    return { is: "writing", keeper };
   }
 
-  #end() {
-    const writer = this.#writer;
-    if (writer) {
-      this.#loaded = writer.loaded;
-      this.#idle = { storage: writer.storage, storedRevision: writer.storedRevision };
-      this.#writer = undefined;
-      writer.release();
-    }
-    this.#publish();
+  #leave(mode: Mode, changes?: readonly Change[]) {
+    const before = this.#mode;
+    this.#mode = mode;
+    if ("keeper" in before) before.keeper.release();
+    this.#publish(changes);
   }
 
-  #rest(storage: StorageState) {
-    const { storage: before } = this.#idle;
-    this.#idle = { storage };
-    if (!this.#writer && before.state !== storage.state) this.#publish();
+  #showReading(change: { readonly storage: StorageState } | { readonly isFree: boolean }) {
+    const mode = this.#mode;
+    if (mode.is !== "reading") return;
+    const next = { ...mode, ...change };
+    this.#mode = next;
+    const isSame =
+      next.isFree === mode.isFree && JSON.stringify(next.storage) === JSON.stringify(mode.storage);
+    if (!isSame) this.#publish();
   }
 
   /** Each document has its own listener, so that one cannot remove the question of another. */
@@ -437,7 +412,7 @@ export class LiveDocument implements Document {
 
   #publish(changes: readonly Change[] = []) {
     const view = this.view();
-    if (this.#writer && view.storage.state !== "saved") {
+    if ("keeper" in this.#mode && view.storage.state !== "saved") {
       this.#unstored.openUnsafe();
       addEventListener("beforeunload", this.#askBeforeClosing);
     } else {
@@ -447,48 +422,20 @@ export class LiveDocument implements Document {
     this.#updates.publish({ view, changes });
   }
 
-  readonly #look = Effect.gen({ self: this }, function* () {
-    const isFree = !(yield* isWritten(this.#id));
-    if (this.#writer || this.#closing || isFree === this.#isFree) return;
-    this.#isFree = isFree;
-    this.#publish();
-  });
-
-  /** Finds out which document has the file, which was not possible before. */
-  readonly #identified = this.#identifying.withPermit(
-    Effect.gen({ self: this }, function* () {
-      yield* identifying;
-      if (!this.#isUnidentified || !this.#writer) return;
-      if (yield* this.#findOlder()) return;
-      const { file } = this.#now;
-      this.#writer?.dropClaim();
-      yield* claimFile(this.#connection, this.#id, file).pipe(
-        Effect.map((claim) => (this.#writer ? this.#writer.claim(claim) : claim.release())),
-        Effect.catchTag("InUse", () =>
-          Effect.sync(() => {
-            if (this.#now.file.handle === file.handle) this.#changeFile({ handle: undefined });
-          }),
-        ),
-        Effect.uninterruptible,
-      );
-      yield* this.introduce;
-    }).pipe(
-      Effect.scoped,
-      Effect.tapError(({ reason }) => Effect.sync(() => this.fail(reason))),
-    ),
-  );
-
-  get #isUntouched() {
-    const { history, file } = this.#now;
-    return history.revision === 0 && file === this.#original && !this.#saving;
+  #travel(move: typeof undoLast) {
+    return Effect.suspend(() =>
+      Effect.flatMap(this.#writer, (keeper) => {
+        const moved = move(keeper.loaded.history);
+        if (moved) keeper.record(moved);
+        return Effect.void;
+      }),
+    );
   }
 
-  /** Without edits this document gives way to an older one. Returns whether it did. */
-  readonly #findOlder = Effect.fnUntraced({ self: this }, function* () {
-    if (!this.#isUntouched) return false;
-    const [older] = yield* findKnown(this.#connection, this.#now.file);
-    if (older === undefined || older === this.#id) return false;
-    if (this.#closing) return true;
+  /** A document without a change gives way to an older one of the same file. */
+  readonly #join = Effect.fnUntraced({ self: this }, function* (keeper: Keeper) {
+    const [older] = yield* findKnown(this.#connection, keeper.loaded.file);
+    if (older === undefined) return false;
     const links = yield* Scope.fork(this.#links);
     const attached = yield* attachKnown(this.#connection, older, this.#inbox).pipe(
       Scope.provide(links),
@@ -498,245 +445,91 @@ export class LiveDocument implements Document {
           error.reason === "damaged" ? Effect.succeed(undefined) : Effect.fail(error),
       }),
     );
-    if (attached && this.#isUntouched && !this.#closing) {
-      this.#become(attached);
-      yield* Effect.forkIn(this.refresh, links);
+    const handle = attached?.lock && attached.loaded.file.handle;
+    const disk = handle && (yield* Disk.readGranted(handle));
+    if (attached && keeper.isFresh && this.#mode.is === "writing") {
+      const { id, channel, loaded, lock } = attached;
+      const mode = lock ? this.#writing(attached, KNOWN) : reading(loaded);
+      this.#id = id;
+      this.#channel = channel;
+      this.#news.openUnsafe();
+      this.#leave(mode, difference(this.text(), contentOf(loaded.history.text)));
+      if (disk && "keeper" in mode) adopt(mode.keeper, disk);
       return true;
     }
     yield* Scope.close(links, Exit.void);
-    return this.#closing;
+    return this.#mode.is === "closing";
   });
 
-  #become({ id, channel, loaded, lock }: Attached) {
-    const before = this.text();
-    this.#writer?.release();
-    this.#writer = undefined;
-    this.#isUnidentified = false;
-    this.#id = id;
-    this.#channel = channel;
-    this.#loaded = loaded;
-    if (lock) this.own(lock);
-    this.#news.openUnsafe();
-    this.#publish(difference(before, this.text()));
-  }
+  readonly #saveOwn = Effect.fnUntraced(
+    { self: this },
+    function* (handle: FileSystemFileHandle, accepted: Conflict | undefined) {
+      const { isLoose } = yield* this.#writer;
+      yield* Disk.requireWrite(handle);
+      // Another document can turn out to have the file.
+      if (isLoose) yield* Effect.ignore(this.flush);
+      return yield* this.#changing.withPermit(
+        Effect.flatMap(this.#writer, (keeper) => replaceOwn(keeper, accepted)),
+      );
+    },
+  );
 
-  #record(move: Move) {
-    if (move.changes.length === 0) return;
-    this.#writer?.record(move);
-    this.#edited = true;
-    this.#publish(move.changes);
-  }
-
-  #changeFile(change: Partial<FileState>) {
-    const { file } = this.#now;
-    this.#writer?.changeFile({ ...file, ...change, version: versionAfter(file.version) });
-    this.#publish();
-  }
-
-  #travel(move: typeof undoLast) {
-    return Effect.suspend(() => {
-      if (!this.#accepting) return Effect.fail(new ReadOnly());
-      const moved = move(this.#now.history);
-      if (moved) this.#record(moved);
-      return Effect.void;
-    });
-  }
-
-  /** A crash can leave either version of a save on disk. The first read of the file tells which. */
-  #settle(disk: Disk.DiskText) {
-    const { file } = this.#now;
-    if (file.writing === undefined) return;
-    const base = matching(file.writing, disk) ?? file.base;
-    this.#changeFile({ base, writing: undefined });
-  }
-
-  /** An empty file has no text to lose, so the text of the document only counts as unsaved. */
-  #recognize(disk: Disk.DiskText) {
-    this.#settle(disk);
-    const { history, file } = this.#now;
-    const isEmpty = disk.content === "";
-    const known = matching(file.base, disk) ?? (isEmpty ? versionOnDisk(disk) : undefined);
-    const diskChanged = !known && disk.content !== contentOf(history.text);
-    if (diskChanged !== this.#diskChanged) {
-      this.#diskChanged = diskChanged;
-      this.#publish();
-    }
-    return { known, bom: disk.bom || (isEmpty && file.bom) };
-  }
-
-  #adopt(disk: Disk.DiskText) {
-    if (!this.#accepting || this.#saving) return;
-    const { known, bom } = this.#recognize(disk);
-    const { history, file } = this.#now;
-    const { hash } = disk;
-    if (known) {
-      if (hash !== file.base?.hash) this.#changeFile({ bom, base: known });
-      return;
-    }
-    if (this.view().edited) return;
-    const move = edit(history, difference(contentOf(history.text), disk.content), undefined);
-    this.#diskChanged = false;
-    if (move) this.#record(move);
-    const { text } = this.#now.history;
-    const base = { hash, position: positionOf(this.#now.history), text };
-    this.#changeFile({ bom, base });
-  }
-
-  readonly #save = Effect.fnUntraced({ self: this }, function* (choice?: Conflict | "elsewhere") {
-    if (!this.#accepting) return yield* new ReadOnly();
-    const { file, history } = this.#now;
-    const mine = { position: positionOf(history), text: history.text };
-    if (file.handle && choice !== "elsewhere") {
-      yield* Disk.requireWrite(file.handle);
-      yield* this.#onDisk(this.#replaceOwn(file.handle, mine, choice));
-      return "written";
-    }
+  readonly #saveElsewhere = Effect.gen({ self: this }, function* () {
+    const keeper = yield* this.#writer;
+    const { name, bom } = keeper.loaded.file;
+    const mine = capture(keeper);
     // The save dialog empties the file that the user chooses, so the text must be ready before.
-    const { bytes, hash } = yield* Disk.encode(contentOf(mine.text), file.bom);
+    const { bytes, hash } = yield* Disk.encode(contentOf(mine.text), bom);
     const next = { ...mine, hash };
-    const saved = yield* Effect.uninterruptible(
+    return yield* Effect.uninterruptible(
       Effect.gen({ self: this }, function* () {
-        const chosen = yield* Disk.pickTarget(file.name);
-        return chosen && (yield* this.#saveChosen(chosen, next, bytes));
+        const handle = yield* Disk.pickTarget(name);
+        if (handle) return yield* this.#saveChosen(keeper, handle, next, bytes);
+        const download = Effect.map(Disk.download(bytes, name), () => {
+          keeper.changeFile({ handle: undefined, base: next, writing: undefined });
+          return "downloaded" as const;
+        });
+        return yield* this.#changeFileOf(keeper, download);
       }),
     );
-    if (saved) return saved;
-    if (!this.#accepting) return yield* new ReadOnly();
-    yield* Disk.download(bytes, file.name);
-    this.#changeFile({ handle: undefined, base: next, writing: undefined });
-    return "downloaded";
   });
 
-  /** The save dialog of Chromium emptied the file, so a refusal would leave it without a text. */
-  readonly #saveChosen = Effect.fnUntraced(
-    { self: this },
-    function* (chosen: FileSystemFileHandle, next: Version, bytes: Uint8Array<ArrayBuffer>) {
-      const stamp = yield* Disk.readStamp(chosen);
-      const isEmpty = stamp.size === 0;
-      if (isEmpty && (yield* Disk.isSameFile(chosen, this.#now.file.handle))) {
-        const { hash } = yield* Disk.encode("", false);
-        this.#changeFile({ base: versionOnDisk({ content: "", hash }) });
-      }
-      const replace = Disk.replaceFile(chosen, bytes, stamp).pipe(
-        Effect.mapError(({ reason }) => new FileError({ reason, emptied: isEmpty })),
-        Effect.filterOrFail(Boolean, () => new FileError({ reason: "changed" })),
-      );
-      const refusal = yield* this.#onDisk(this.#replaceChosen(chosen, next, replace)).pipe(
-        Effect.as(undefined),
-        Effect.catchTag(["InUse", "ReadOnly"], Effect.succeed),
-      );
-      if (!refusal) return "written" as const;
-      if (!isEmpty) return yield* refusal;
-      yield* replace;
-      return "copied" as const;
-    },
-    Effect.ensuring(tellEveryone({ type: "disk", from: this.#sender })),
-  );
-
-  readonly #replace = Effect.fnUntraced(
-    { self: this },
-    function* (
-      handle: FileSystemFileHandle,
-      mine: Omit<Version, "hash">,
-      accepted: Conflict | undefined,
-    ) {
-      const disk = yield* Disk.readHandle(handle);
-      const { known, bom } = this.#recognize(disk);
-      const { content, stamp } = disk;
-      const text = contentOf(mine.text);
-      if (content === text) {
-        this.#changeFile({ bom: disk.bom, base: { ...mine, hash: disk.hash } });
-        return true;
-      }
-      const base = known ?? (accepted?.theirHash === disk.hash && versionOnDisk(disk));
-      if (!base) return yield* new Conflict({ mine: text, theirs: content, theirHash: disk.hash });
-      const { bytes, hash } = yield* Disk.encode(text, bom);
-      const next = { ...mine, hash };
-      const intention = { bom, base, writing: next };
-      const done = yield* this.#write(intention, Disk.replaceFile(handle, bytes, stamp));
-      if (!done) return false;
-      this.#diskChanged = false;
-      this.#changeFile({ bom, base: next, writing: undefined });
-      return true;
-    },
-    Effect.uninterruptible,
-  );
-
-  /** Closing waits for a file that changes. After the document closed, no file changes. */
-  #onDisk<E>(change: Effect.Effect<void, E>): Effect.Effect<void, E | ReadOnly> {
-    return this.#replacing.withPermit(
-      Effect.suspend((): Effect.Effect<void, E | ReadOnly> =>
-        this.#accepting ? change : Effect.fail(new ReadOnly()),
+  /** After a dialog, another document or another tab can have the text that the user saves. */
+  #changeFileOf<A, E>(keeper: Keeper, change: Effect.Effect<A, E>) {
+    return this.#changing.withPermit(
+      Effect.flatMap(this.#writer, (now): Effect.Effect<A, E | ReadOnly> =>
+        now === keeper ? change : Effect.fail(new ReadOnly()),
       ),
     );
   }
 
-  readonly #replaceOwn = Effect.fnUntraced(
+  /** The dialog emptied the file, so a refusal would leave it without a text. */
+  readonly #saveChosen = Effect.fnUntraced(
     { self: this },
     function* (
+      keeper: Keeper,
       handle: FileSystemFileHandle,
-      mine: Omit<Version, "hash">,
-      accepted: Conflict | undefined,
-    ) {
-      if (this.#isUnidentified) yield* Effect.ignore(this.flush);
-      if (this.#now.file.handle !== handle) yield* new InUse();
-      while (!(yield* this.#replace(handle, mine, accepted)));
-    },
-  );
-
-  /** The choice in the dialog covers what the file holds then, but no later version. */
-  readonly #replaceChosen = Effect.fnUntraced(
-    { self: this },
-    function* (
-      chosen: FileSystemFileHandle,
       next: Version,
-      replace: Effect.Effect<boolean, FileError>,
+      bytes: Uint8Array<ArrayBuffer>,
     ) {
-      if (this.#isUnidentified) yield* Effect.ignore(this.flush);
-      yield* Effect.scoped(
-        Effect.gen({ self: this }, function* () {
-          const claim = yield* this.#claimChosen(chosen);
-          const release = Effect.sync(() => claim?.release());
-          yield* this.#write({ writing: next }, replace).pipe(Effect.onError(() => release));
-          this.#isUnidentified = true;
-          if (claim) this.#writer?.claim(claim);
-          this.#diskChanged = false;
-          this.#changeFile({ name: chosen.name, handle: chosen, base: next, writing: undefined });
-          if (claim) yield* Effect.ignore(this.introduce);
+      const chosen = yield* choose(handle, next, bytes);
+      const copy = <E>(refusal: E) =>
+        chosen.isEmpty ? Effect.as(chosen.replace, "copied" as const) : Effect.fail(refusal);
+      return yield* this.#changeFileOf(keeper, replaceChosen(keeper, chosen)).pipe(
+        Effect.catchTags({
+          InUse: (refusal) => copy(refusal),
+          ReadOnly: (refusal) => copy(refusal),
         }),
       );
-      yield* Effect.ignore(this.flush);
     },
-    Effect.uninterruptible,
+    Effect.ensuring(tellEveryone({ type: "disk", from: this.#sender })),
   );
-
-  /** Without storage nobody knows the other documents, so the claim comes with the first store. */
-  #claimChosen(handle: FileSystemFileHandle) {
-    const claim = claimFile(this.#connection, this.#id, { name: handle.name, handle });
-    return allOrNothing(Effect.andThen(identifying, claim)).pipe(
-      Effect.catchTag("StorageError", () => Effect.succeed(undefined)),
-    );
-  }
-
-  /** Stores the intention first, so that a reopened document knows the file after a crash. */
-  #write(intention: Partial<FileState>, replace: Effect.Effect<boolean, FileError>) {
-    const { bom, base, writing } = this.#now.file;
-    const forget = Effect.sync(() => this.#changeFile({ bom, base, writing }));
-    this.#changeFile(intention);
-    return Effect.suspend(() => (this.#isUnidentified ? Effect.void : this.flush)).pipe(
-      Effect.ignore,
-      Effect.andThen(replace),
-      Effect.tap((done) => (done ? Effect.void : forget)),
-      Effect.onError(() => forget),
-    );
-  }
 
   readonly #receive = Effect.fnUntraced({ self: this }, function* (message: Message) {
     if (message.type === "stored") {
       this.#news.openUnsafe();
     } else if (message.type === "disk") {
-      if (message.from === this.#sender) return;
-      yield* Effect.forkScoped(this.#owning.withPermit(this.refresh));
+      if (message.from !== this.#sender) yield* Effect.forkScoped(this.refresh);
     } else if (message.type === "ask") {
       const isAnswering = this.#asked.size > 0;
       this.#asked.add(message.attempt);
@@ -746,53 +539,65 @@ export class LiveDocument implements Document {
     }
   });
 
-  readonly #follow = this.#owning.withPermit(
-    Effect.suspend(() => (this.#writer ? Effect.void : this.#catchUp)),
+  readonly #follow = this.#changing.withPermit(
+    Effect.gen({ self: this }, function* () {
+      const mode = this.#mode;
+      if (mode.is !== "reading") return;
+      const entries = yield* this.#connection.use((database) =>
+        loadAfter(database, this.#id, mode.loaded),
+      );
+      const moves = entries && replayAll(mode.loaded.history, entries);
+      if (moves) {
+        for (const { history, changes } of moves)
+          this.#showLoaded({ ...mode.loaded, history }, changes);
+      } else if (!(yield* this.#reload)) yield* new StorageError({ reason: "gone" });
+      this.#showReading({ storage: { state: "saved" } });
+    }),
   );
 
-  readonly #catchUp = Effect.gen({ self: this }, function* () {
-    const { history } = this.#loaded;
-    const entries = yield* this.#connection.use((database) =>
-      loadAfter(database, this.#id, this.#loaded),
-    );
-    const moves = entries && replayAll(history, entries);
-    if (moves) this.#showAll(moves);
-    else if (!(yield* this.#reload)) yield* new StorageError({ reason: "gone" });
-    this.#rest({ state: "saved" });
-  });
-
-  #showAll(moves: readonly Move[]) {
-    for (const move of moves) {
-      this.#loaded = { ...this.#loaded, history: move.history };
-      this.#publish(move.changes);
-    }
+  #showLoaded(loaded: Loaded, changes: readonly Change[]) {
+    if (this.#mode.is !== "reading") return;
+    this.#mode = { ...this.#mode, loaded };
+    this.#publish(changes);
   }
 
   /** Returns whether storage has the document. */
   readonly #reload = Effect.gen({ self: this }, function* () {
     const loaded = yield* this.#connection.use((database) => load(database, this.#id));
     if (loaded === undefined) return false;
-    const before = this.#loaded.history;
-    this.#loaded = loaded;
+    const before = this.#shown.loaded.history;
     const same = before.revision === loaded.history.revision;
-    this.#publish(same ? [] : difference(contentOf(before.text), contentOf(loaded.history.text)));
+    const now = contentOf(loaded.history.text);
+    this.#showLoaded(loaded, same ? [] : difference(contentOf(before.text), now));
     return true;
   });
 
   /** Lets go only while a tab still waits, so an attempt that ended changes nothing. */
-  readonly #handOver = this.#owning.withPermit(
+  readonly #handOver = this.#changing.withPermit(
     Effect.gen({ self: this }, function* () {
-      const isAsked = yield* isAwaited(this.#id);
-      const writer = this.#writer;
-      if (writer === undefined || !isAsked) return;
-      this.#handingOver = true;
+      const mode = this.#mode;
+      if (mode.is !== "writing" || !(yield* isAwaited(this.#id))) return;
+      const { keeper } = mode;
+      const handing: Mode = { is: "handing", keeper };
+      this.#mode = handing;
       this.#publish();
-      yield* this.flush;
-      if (!(yield* isAwaited(this.#id))) return;
-      this.#loaded = writer.loaded;
-      this.#idle = { storage: { state: "saved" } };
-      this.#writer = undefined;
-      writer.release();
+      yield* Effect.gen({ self: this }, function* () {
+        yield* keeper.flush;
+        if (!(yield* isAwaited(this.#id))) return;
+        yield* keeper.whileIdle(
+          Effect.sync(() => {
+            if (this.#mode === handing) this.#leave(reading(keeper.loaded));
+          }),
+        );
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (this.#mode !== handing) return;
+            this.#mode = mode;
+            this.#publish();
+          }),
+        ),
+      );
     }).pipe(
       Effect.catch(({ reason }) =>
         Effect.sync(() => {
@@ -800,13 +605,7 @@ export class LiveDocument implements Document {
             this.#channel.send({ type: "refuse", attempt, reason });
         }),
       ),
-      Effect.ensuring(
-        Effect.sync(() => {
-          this.#asked.clear();
-          this.#handingOver = false;
-          this.#publish();
-        }),
-      ),
+      Effect.ensuring(Effect.sync(() => this.#asked.clear())),
     ),
   );
 
@@ -819,17 +618,23 @@ export class LiveDocument implements Document {
     yield* lock.granted.pipe(
       Effect.raceFirst(Deferred.await(refusal)),
       Effect.raceFirst(Effect.andThen(ask, Effect.sleep(ASK_AGAIN)).pipe(Effect.forever)),
-      Effect.andThen(this.#owning.withPermit(this.#ownWith(lock))),
+      Effect.andThen(this.#changing.withPermit(this.#writeWith(lock))),
       // The time limit can end this attempt just after it succeeded.
-      Effect.onError(() => Effect.sync(() => this.#writer ?? lock.release())),
+      Effect.onError(() =>
+        Effect.sync(() => {
+          if (!("keeper" in this.#mode)) lock.release();
+        }),
+      ),
     );
   });
 
-  /** If storage lost the document, this tab has the last copy and stores it again. */
-  #ownWith(lock: Lock) {
-    return Effect.flatMap(this.#reload, () => {
-      if (this.#closing) return Effect.fail(new TakeOverRefused({ reason: "closed" }));
-      this.own(lock);
+  /** If storage lost the document, this tab has the last copy, and another one can have the file. */
+  #writeWith(lock: Lock) {
+    return Effect.flatMap(this.#reload, (isStored) => {
+      const mode = this.#mode;
+      if (mode.is !== "reading") return Effect.fail(new TakeOverRefused({ reason: "closed" }));
+      const attached = { id: this.#id, loaded: mode.loaded, lock };
+      this.#mode = this.#writing(attached, isStored ? KNOWN : LOOSE);
       this.#publish();
       return Effect.void;
     });

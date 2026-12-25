@@ -38,6 +38,9 @@ export interface Claim extends Lock {
   readonly displaced: readonly DocumentId[];
 }
 
+/** The claim to a file that no other document has. */
+export const UNCLAIMED: Claim = { displaced: [], release: () => undefined };
+
 /** One file has one document, so a document takes a file only from closed ones. */
 export const claimFile = Effect.fnUntraced(function* (
   connection: Connection,

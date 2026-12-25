@@ -131,23 +131,53 @@ test("an old refusal does not end a new attempt to take over", async ({ page }) 
   expect(await reader.evaluate(() => shared.text())).toBe("a text");
 });
 
-test("a writer does not let go for a tab that stopped waiting", async ({ page }) => {
-  const { reader } = await openTwice(page);
-  const busy = page.evaluate(() => {
-    const end = performance.now() + 1000;
-    while (performance.now() < end);
+for (const busy of ["saves", "stores"]) {
+  test(`a writer that ${busy} does not let go for a tab that stopped waiting`, async ({ page }) => {
+    const reader = await ready(await page.context().newPage());
+    const id = await page.evaluate(async () => {
+      globalThis.shared = await rdlit.open(await rdlit.fileOnDisk("busy.rdl", "text"));
+      shared.insert(0, "a ");
+      await shared.flush();
+      return shared.view().id;
+    });
+    await reader.evaluate(async (known) => {
+      globalThis.shared = await rdlit.open(known);
+    }, id);
+    await page.evaluate(async (what) => {
+      if (what === "stores") {
+        rdlit.gate.holdTransactions();
+        shared.insert(0, "b ");
+        await rdlit.gate.nextTransaction();
+      } else {
+        rdlit.gate.holdFileWrites();
+        running = [shared.save()];
+        await rdlit.gate.fileStepAt("opening");
+      }
+    }, busy);
+    const isAwaited = () =>
+      page.evaluate(
+        async (known) => (await rdlit.gate.awaitedLocks()).includes(`rdlit:write:${known}`),
+        id,
+      );
+    void reader.evaluate(() => shared.takeOver()).catch(() => undefined);
+    await expect.poll(isAwaited).toBe(true);
+    if (busy === "stores") {
+      await expect.poll(() => page.evaluate(() => shared.view().access)).toBe("read");
+    }
+    await reader.close();
+    await expect.poll(isAwaited).toBe(false);
+    await page.evaluate(async (what) => {
+      if (what === "stores") rdlit.gate.commitAll();
+      else {
+        rdlit.gate.heldFileStep()?.go();
+        (await rdlit.gate.fileStepAt("closed")).go();
+        await Promise.all(running);
+      }
+    }, busy);
+    await expect.poll(() => page.evaluate(() => shared.view().access)).toBe("write");
+    expect(await page.evaluate(() => shared.insert(0, "c "))).toBe("ok");
   });
-  await reader.waitForTimeout(100);
-  void reader.evaluate(() => shared.takeOver()).catch(() => undefined);
-  await reader.waitForTimeout(400);
-  await reader.close();
-  await busy;
-  await page.waitForTimeout(300);
-  expect(await page.evaluate(() => [shared.view().access, shared.insert(0, "a ")])).toEqual([
-    "write",
-    "ok",
-  ]);
-});
+}
 
 test("a hand-over includes the edits that are not stored yet", async ({ page }) => {
   const { reader } = await openTwice(page);
@@ -281,6 +311,31 @@ test("a reading tab shows that it cannot follow any more", async ({ page }) => {
   await expect
     .poll(() => reader.evaluate(() => shared.view().storage))
     .toEqual({ state: "stale", reason: "blocked" });
+});
+
+test("a reading tab follows again when storage is back", async ({ page }) => {
+  const { reader } = await openTwice(page);
+  await page.evaluate(() => shared.insert(0, "old "));
+  await expect.poll(() => reader.evaluate(() => shared.view().storedRevision)).toBe(1);
+  await reader.evaluate(() => rdlit.gate.loseStorage(true));
+  await page.evaluate(() => shared.insert(0, "new "));
+  const seen = () => reader.evaluate(() => [shared.view().storage.state, shared.text()]);
+  await expect.poll(seen).toEqual(["stale", "old text"]);
+  // Nothing tells whether storage still holds what this tab read.
+  expect(await reader.evaluate(() => shared.view().storedRevision)).toBe(0);
+  await reader.evaluate(() => rdlit.gate.loseStorage(false));
+  await expect.poll(seen).toEqual(["saved", "new old text"]);
+});
+
+test("a closed reading tab does not count as free", async ({ page }) => {
+  const { reader } = await openTwice(page);
+  await page.evaluate(() => shared.close());
+  await expect.poll(() => reader.evaluate(() => shared.view().access)).toBe("free");
+  const access = await reader.evaluate(async () => {
+    await shared.close();
+    return shared.view().access;
+  });
+  expect(access).toBe("read");
 });
 
 test("a closed document cannot take over", async ({ page }) => {

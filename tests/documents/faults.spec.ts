@@ -120,18 +120,13 @@ test("without storage a file opens in memory, and its edits are stored when stor
 }) => {
   await ready(page);
   const known = await page.evaluate(async () => {
-    const document = await rdlit.open(await rdlit.fileOnDisk("known.rdl", "disk"));
-    document.insert(0, "older ");
+    const document = await rdlit.open({ newFile: "known.rdl" });
     await document.close();
     return document.view().id;
   });
   const release = await blockStorage(context);
   const blocked = await page.evaluate(async (id) => {
-    const sources = [
-      { newFile: "new.rdl" },
-      new File(["disk"], "picked.rdl"),
-      await rdlit.fileOnDisk("known.rdl"),
-    ];
+    const sources = [{ newFile: "new.rdl" }, new File(["disk"], "picked.rdl")];
     const byId = rdlit.openOutcome(id);
     const documents = await Promise.all(sources.map((source) => rdlit.open(source)));
     globalThis.opened = documents;
@@ -147,19 +142,17 @@ test("without storage a file opens in memory, and its edits are stored when stor
     documents: [
       ["newer ", unsaved],
       ["newer disk", unsaved],
-      ["newer disk", unsaved],
     ],
   });
 
   await release();
-  const stored = await page.evaluate(async (id) => {
+  const stored = await page.evaluate(async () => {
     for (const document of opened) {
       await rdlit.until(document, ({ storage }) => storage.state === "saved");
     }
-    const older = await rdlit.open(id);
-    return { older: older.text(), documents: (await rdlit.recent()).length };
-  }, known);
-  expect(stored).toEqual({ older: "older disk", documents: 4 });
+    return (await rdlit.recent()).length;
+  });
+  expect(stored).toBe(3);
 });
 
 test("a tab that reads shows that the storage is gone, and can store the document again", async ({

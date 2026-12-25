@@ -270,3 +270,213 @@ test("no document takes a file while the document of the file opens", async ({ p
   const disk = await page.evaluate(async () => rdlit.textOf(await rdlit.fileOnDisk("known.rdl")));
   expect(disk).toBe("disk");
 });
+
+for (const then of ["flush", "close"] as const) {
+  test(`${then} covers an edit made while the document stores for the first time`, async ({
+    page,
+  }) => {
+    const result = await page.evaluate(async (last) => {
+      const { gate } = rdlit;
+      const file = await rdlit.fileOnDisk("typing.rdl", "disk");
+      gate.loseStorage(true);
+      const document = await rdlit.open(file);
+      document.insert(0, "one ");
+      gate.holdTransactions();
+      gate.loseStorage(false);
+      const first = document.flush();
+      const transaction = await gate.nextTransaction();
+      document.insert(0, "two ");
+      const ending = document[last]();
+      await transaction.commit();
+      transaction.acknowledge();
+      gate.commitAll();
+      await ending;
+      const { revision, storedRevision } = document.view();
+      await first;
+      await document.close();
+      const again = await rdlit.open(document.view().id);
+      return { revision, storedRevision, again: again.text() };
+    }, then);
+    expect(result).toEqual({ revision: 2, storedRevision: 2, again: "two one disk" });
+  });
+}
+
+test("a writer keeps an edit that the quota refuses during the hand-over", async ({ page }) => {
+  const reader = await ready(await page.context().newPage());
+  const id = await page.evaluate(async () => {
+    globalThis.shared = await rdlit.open(await rdlit.fileOnDisk("first.rdl", "disk"));
+    await shared.flush();
+    return shared.view().id;
+  });
+  await reader.evaluate(async (known) => {
+    globalThis.shared = await rdlit.open(known);
+  }, id);
+  await page.evaluate(async () => {
+    const { gate } = rdlit;
+    gate.chooseInDialog(await rdlit.fileOnDisk("second.rdl"));
+    gate.loseStorage(true);
+    await shared.save("elsewhere");
+    gate.holdTransactions();
+    gate.loseStorage(false);
+    void shared.flush();
+    await gate.nextTransaction();
+    shared.insert(0, "typed ");
+  });
+  const taking = reader.evaluate(() => shared.takeOver());
+  await expect.poll(() => page.evaluate(() => shared.view().access)).toBe("read");
+  await page.evaluate(async () => {
+    const { gate } = rdlit;
+    const transaction = await gate.nextTransaction();
+    await transaction.commit();
+    transaction.acknowledge();
+    await (await gate.nextTransaction()).refuse();
+  });
+  expect(await taking).toBe("TakeOverRefused:quota");
+  await expect
+    .poll(() => page.evaluate(() => [shared.view().access, shared.text()]))
+    .toEqual(["write", "typed disk"]);
+});
+
+test("a document that storage lost does not get its file back from the new owner", async ({
+  page,
+}) => {
+  const reader = await ready(await page.context().newPage());
+  const id = await page.evaluate(async () => {
+    globalThis.shared = await rdlit.open(await rdlit.fileOnDisk("lost.rdl", "disk"));
+    shared.insert(0, "first ");
+    await shared.flush();
+    return shared.view().id;
+  });
+  await reader.evaluate(async (known) => {
+    globalThis.shared = await rdlit.open(known);
+  }, id);
+  await page.evaluate(async () => {
+    await shared.close();
+    await new Promise((resolve) => {
+      indexedDB.deleteDatabase("rdlit").addEventListener("success", resolve);
+    });
+    globalThis.shared = await rdlit.open(await rdlit.fileOnDisk("lost.rdl"));
+    await shared.flush();
+  });
+  const again = await reader.evaluate(async () => {
+    const taken = await shared.takeOver();
+    const flushed = await shared.flush();
+    return { taken, flushed, text: shared.text(), savesTo: shared.view().savesTo };
+  });
+  expect(again).toEqual({ taken: "ok", flushed: "ok", text: "first disk", savesTo: "dialog" });
+  expect(await page.evaluate(() => rdlit.gate.ownersOf(["lost.rdl"]))).toEqual([1]);
+});
+
+for (const action of ["save", "flush", "close"] as const) {
+  test(`${action} continues the older document of a file without edits`, async ({ page }) => {
+    await leaveOlder(page);
+    const result = await page.evaluate(async (what) => {
+      const { gate } = rdlit;
+      const file = await rdlit.fileOnDisk("known.rdl");
+      gate.loseStorage(true);
+      const document = await rdlit.open(file);
+      gate.loseStorage(false);
+      await document[what]();
+      const text = document.text();
+      await document.flush();
+      const { storage } = document.view();
+      await document.close();
+      const again = await rdlit.open(file);
+      const known = (await rdlit.recent()).length;
+      return { text, storage: storage.state, again: again.text(), known };
+    }, action);
+    expect(result).toEqual({
+      // A document that closes has nothing to continue.
+      text: action === "close" ? "disk" : "older disk",
+      storage: "saved",
+      again: "older disk",
+      known: 2,
+    });
+  });
+}
+
+test("flush covers an edit that is stored while a save moves the document", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { gate } = rdlit;
+    const document = await rdlit.open(await rdlit.fileOnDisk("from.rdl", "disk"));
+    gate.chooseInDialog(await rdlit.fileOnDisk("to.rdl"));
+    gate.holdFileWrites();
+    const saving = document.save("elsewhere");
+    const opening = await gate.fileStepAt("opening");
+    gate.holdTransactions();
+    document.insert(0, "typed ");
+    // The next attempt of the document itself comes later than this flush.
+    await (await gate.nextTransaction()).refuse();
+    const flushing = document.flush();
+    await gate.nextTransaction();
+    opening.go();
+    (await gate.fileStepAt("closed")).go();
+    await rdlit.until(document, ({ name }) => name === "to.rdl");
+    gate.commitAll();
+    const flushed = await flushing;
+    const { storedRevision } = document.view();
+    const { outcome } = await saving;
+    return { flushed, storedRevision, outcome };
+  });
+  expect(result).toEqual({ flushed: "ok", storedRevision: 1, outcome: "written" });
+});
+
+test("a joined document has the newest text of the disk after the first flush", async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
+    const { gate } = rdlit;
+    const file = await rdlit.fileOnDisk("changed.rdl", "old");
+    const older = await rdlit.open(file);
+    await older.close();
+    await rdlit.writeOutside(file, "new");
+    gate.loseStorage(true);
+    const document = await rdlit.open(file);
+    gate.loseStorage(false);
+    await document.flush();
+    const { id, storage } = document.view();
+    return { isOlder: id === older.view().id, storage: storage.state, text: document.text() };
+  });
+  expect(result).toEqual({ isOlder: true, storage: "saved", text: "new" });
+});
+
+test("a save reads along with another tab that writes the older document", async ({ page }) => {
+  const other = await ready(await page.context().newPage());
+  const older = await leaveOlder(page);
+  await page.evaluate(async () => {
+    rdlit.gate.loseStorage(true);
+    globalThis.shared = await rdlit.open(await rdlit.fileOnDisk("known.rdl"));
+  });
+  await other.evaluate(async (known) => {
+    globalThis.shared = await rdlit.open(known);
+  }, older);
+  const result = await page.evaluate(async () => {
+    rdlit.gate.loseStorage(false);
+    const { outcome } = await shared.save();
+    const { id, access, savesTo } = shared.view();
+    return { outcome, id, access, savesTo, text: shared.text() };
+  });
+  expect(result).toEqual({
+    outcome: "ReadOnly",
+    id: older,
+    access: "read",
+    savesTo: "file",
+    text: "older disk",
+  });
+});
+
+test("a file whose dialog is dismissed still continues its older document", async ({ page }) => {
+  const older = await leaveOlder(page);
+  const result = await page.evaluate(async () => {
+    const { gate } = rdlit;
+    const file = await rdlit.fileOnDisk("known.rdl");
+    gate.loseStorage(true);
+    const document = await rdlit.open(file);
+    gate.dismissDialog();
+    const { outcome } = await document.save("elsewhere");
+    gate.loseStorage(false);
+    await document.flush();
+    return { outcome, id: document.view().id, text: document.text() };
+  });
+  expect(result).toEqual({ outcome: "Cancelled", id: older, text: "older disk" });
+});

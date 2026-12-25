@@ -79,10 +79,17 @@ export function isSameFile(handle: FileSystemFileHandle, other: FileSystemFileHa
   );
 }
 
-export function mayRead(handle: FileSystemFileHandle) {
+function mayRead(handle: FileSystemFileHandle) {
   return attempt(async () => (await handle.queryPermission?.({ mode: "read" })) ?? "granted").pipe(
     Effect.map((state) => state === "granted"),
     Effect.orElseSucceed(() => false),
+  );
+}
+
+/** What the file holds, or nothing if the browser would have to ask the user. */
+export function readGranted(handle: FileSystemFileHandle) {
+  return Effect.flatMap(mayRead(handle), (granted) =>
+    granted ? Effect.orElseSucceed(readHandle(handle), () => undefined) : Effect.succeed(undefined),
   );
 }
 
