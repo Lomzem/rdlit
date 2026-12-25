@@ -15,6 +15,7 @@ function shortcuts(session: Session): Readonly<Record<string, () => unknown>> {
     Escape: () => {
       if (session.arranging.isAsking || session.arranging.isBusy)
         return session.map.cancelCommand();
+      if (session.changes.isOpen) return session.changes.escape();
       if (session.source !== "closed") return session.hideSource();
       return session.open ? session.map.close() : undefined;
     },
@@ -59,11 +60,33 @@ function mapKeys(session: Session): Readonly<Record<string, () => unknown>> {
     ArrowUp: () => session.map.step("previous"),
     Home: () => session.map.step("first"),
     End: () => session.map.step("last"),
+    b: () => session.map.nextBreak(),
+    c: () => session.toggleChanges(),
+  };
+}
+
+/** What a key does while the changes have the place of the map. */
+function changesKeys(session: Session): Readonly<Record<string, () => unknown>> {
+  const { changes } = session;
+  const { review, undoing } = changes;
+  return {
+    "/": () => session.find?.focus(),
+    c: () => session.toggleChanges(),
+    ...(changes.screen === "changes" && {
+      ArrowDown: () => review.step("next"),
+      ArrowUp: () => review.step("previous"),
+      Home: () => review.step("first"),
+      End: () => review.step("last"),
+      Enter: () => changes.openFocused(),
+      b: () => changes.nextBreak(),
+      "alt+r": () => undoing.revertFirst(),
+    }),
   };
 }
 
 function nameOf(event: KeyboardEvent) {
-  if (event.altKey) return "";
+  // With Alt, a Mac gives another letter.
+  if (event.altKey) return event.code === "KeyR" ? "alt+r" : "";
   if (!event.ctrlKey && !event.metaKey) {
     if (event.shiftKey && event.key.startsWith("Arrow")) return `shift+${event.key}`;
     return event.key.length === 1 ? event.key.toLowerCase() : event.key;
@@ -83,6 +106,10 @@ export function keysOf(session: Session) {
   const onMap = mapKeys(session);
   const commandFor = (event: KeyboardEvent, name: string) => {
     // A button takes these keys itself.
+    if (session.changes.isOpen) {
+      if (name === "Enter" && !isIn(event, "[id^=change-]")) return undefined;
+      return changesKeys(session)[name];
+    }
     if (session.arranging.hasQuestion || (name === " " && !isIn(event, "[id^=register-]")))
       return undefined;
     return onMap[name] ?? formKeys(session)[name] ?? editKeys(session)[name];
@@ -100,7 +127,7 @@ export function keysOf(session: Session) {
       isIn(event, "input:not([data-key])") &&
       !session.arranging.isBusy &&
       /^mod\+(?:shift\+)?[zy]$/u.test(name);
-    const isText = isIn(event, "input, [aria-label=Source], [aria-label=Declaration]");
+    const isText = isIn(event, "input, textarea, [aria-label=Source], [aria-label=Declaration]");
     const run = isNative
       ? undefined
       : (anywhere[name] ?? (isText ? undefined : commandFor(event, name)));

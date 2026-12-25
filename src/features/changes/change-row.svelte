@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Comparison } from "#features/compile";
+  import { SIGNS } from "#features/map";
   import type { Changes } from "./changes.svelte.ts";
   import Details from "./details.svelte";
   import LayoutPair from "./layout-pair.svelte";
@@ -24,11 +25,7 @@
   const fact = $derived.by(() => {
     if (!lead) return "";
     const isLone = lead.before < 0 !== lead.after < 0;
-    if (isLone) {
-      return lead.after < 0
-        ? comparison.before.field(changed.before, lead.before).name
-        : comparison.after.field(changed.after, lead.after).name;
-    }
+    if (isLone) return comparison.fieldOf(changed, lead)?.name ?? "";
     if (lead.label === "Added") return lead.now;
     return lead.label === "Removed" ? lead.old : `${lead.old} → ${lead.now}`;
   });
@@ -36,22 +33,15 @@
   const name = $derived(
     middleShort(changed.name, review.nameWidth - (review.phone ? 130 : 152), review.measureName),
   );
-  const sign = $derived.by(() => {
-    if (lead?.severity === "breaking") return "◆";
-    return lead?.severity === "unknown" ? "?" : "▲";
-  });
+  const sign = $derived(SIGNS[lead?.severity ?? "ordinary"]);
   const kind = $derived.by(() => {
     const more = changed.differences.length - 1;
     return `${lead ? kindOf(lead) : ""}${more > 0 ? ` +${more}` : ""}`;
   });
   const label = $derived.by(() => {
     const kinds = changed.differences.map((difference) => {
-      const field =
-        difference.after >= 0
-          ? comparison.after.field(changed.after, difference.after)
-          : comparison.before.field(changed.before, difference.before);
-      const hasField = difference.after >= 0 || difference.before >= 0;
-      return hasField ? `${kindOf(difference)} ${field.name}` : kindOf(difference);
+      const field = comparison.fieldOf(changed, difference);
+      return field ? `${kindOf(difference)} ${field.name}` : kindOf(difference);
     });
     const bits = regions.map(
       ({ msb, lsb, isGone }) => `${isGone ? "former " : ""}bits ${msb}:${lsb}`,

@@ -31,11 +31,16 @@
     const numbers = map.otherNumbersOf(node, { first: 0, last: sheet.count(node) - 1 });
     return [...numbers, ...sheet.notes(node)].map(otherFact);
   });
+  const change = $derived(map.marks?.of(node));
+  const changed = $derived(change ? map.marks?.under(node) : undefined);
+  const title = $derived([change?.text, ...others].filter(Boolean).join("\n"));
   const label = $derived(
     [
       fullName,
       address.join(""),
       fields.map((field) => `${field.name} [${field.bits}]`).join(", "),
+      ...(change ? [change.severity === "ordinary" ? "changed" : change.severity] : []),
+      ...(change ? [change.text] : []),
       ...others,
     ].join(", "),
   );
@@ -115,7 +120,7 @@
       aria-label={label}
       onclick={click}
     >
-      <Bars {map} {sheet} {node} {fields} active={activeField} broken={isBroken} />
+      <Bars {map} {sheet} {node} {fields} {changed} active={activeField} broken={isBroken} />
     </button>
   </div>
   <OpenRegister {map} {sheet} {node} {fields} {isBroken} />
@@ -143,7 +148,8 @@
       {#if isBroken}
         <span class="sign">!</span>
       {:else}
-        <span class="other" title={others.join("\n") || undefined}>
+        <span class="signs" title={title || undefined}>
+          {#if change}<span class={["change", change.severity]}>{change.sign}</span>{/if}
           {others.length > 0 ? "≠" : ""}
         </span>
       {/if}
@@ -158,7 +164,7 @@
         </span>
       {/if}
     </span>
-    <Bars {map} {sheet} {node} {fields} active={activeField} broken={isBroken} />
+    <Bars {map} {sheet} {node} {fields} {changed} active={activeField} broken={isBroken} />
   </button>
 {/if}
 
@@ -244,9 +250,24 @@
     font-size: 18px;
     font-weight: 600;
   }
-  .other {
+  .signs {
+    display: flex;
+    gap: 1px;
+    align-items: baseline;
     color: var(--quiet);
     font-size: 15px;
+  }
+  .change {
+    color: var(--change);
+    font-size: 12px;
+  }
+  .breaking,
+  .unknown {
+    color: var(--bad);
+    font-size: 14px;
+  }
+  .target.row:not(:focus, .selected) :global(.changed) {
+    display: none;
   }
   .heading {
     display: grid;

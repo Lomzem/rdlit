@@ -1,7 +1,7 @@
 import type { ComparisonColumns } from "./compare.ts";
 import { SEVERITIES, type Severity } from "./drafts.ts";
 import type { Revert } from "./edits.ts";
-import type { Bits, Declaration, Sheet } from "./sheet.ts";
+import type { Bits, Declaration, Field, Sheet } from "./sheet.ts";
 import { textAt } from "./strings.ts";
 
 /** One value that differs, for example the reset of a field. The first one of a row leads it. */
@@ -70,6 +70,11 @@ export class Comparison {
     return !this.#columns.isWhole;
   }
 
+  /** The node of a row in the current map, or -1. */
+  node(row: number) {
+    return this.#columns.rowAfter[row] ?? -1;
+  }
+
   /** The row of a node of the current map, or -1. */
   rowOf(node: number) {
     return node < 0 ? -1 : (this.#rows.get(node) ?? -1);
@@ -109,6 +114,12 @@ export class Comparison {
         this.#difference(start + index),
       ),
     };
+  }
+
+  /** The field that a difference belongs to, unless it is one of the register. */
+  fieldOf(changed: ChangedRow, { before, after }: Difference): Field | undefined {
+    if (after >= 0) return this.after.field(changed.after, after);
+    return before < 0 ? undefined : this.before.field(changed.before, before);
   }
 
   #difference(at: number): Difference {

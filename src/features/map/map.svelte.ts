@@ -1,7 +1,14 @@
 import { tick } from "svelte";
-import { addressParts, timesText, type Declaration, type Sheet } from "#features/compile";
+import {
+  addressParts,
+  timesText,
+  type Comparison,
+  type Declaration,
+  type Sheet,
+} from "#features/compile";
 import type { Arranging } from "#features/arrange";
 import { propertyOf, type Box, type Editing } from "#features/edit";
+import { ChangeMarks } from "./change-marks.ts";
 import { find, queryOf, type Hits } from "./find.ts";
 import { focusControl } from "./cells.ts";
 import { formHeight, frameOf, PANEL_ROWS, phoneDeclaration } from "./frame.ts";
@@ -24,6 +31,8 @@ export type Step = "next" | "previous" | "first" | "last";
 /** What the map needs from the screen around it. The selection belongs to the map and the source. */
 export interface MapHost {
   readonly sheet: Sheet | undefined;
+  /** What changed since an older text. */
+  readonly comparison: Comparison | undefined;
   readonly selected: Declaration | undefined;
   /** Whether the selected register shows its fields. */
   readonly open: boolean;
@@ -164,6 +173,11 @@ export class MapState {
     const lines = this.declaration.length;
     const hasPanel = this.properties !== undefined;
     return formHeight(this.frame, { fields, words, lines, hasPanel });
+  });
+
+  readonly marks = $derived.by(() => {
+    const { sheet, comparison } = this.host;
+    return sheet && new ChangeMarks(sheet, comparison);
   });
 
   readonly #list = $derived.by(() => {
@@ -579,6 +593,17 @@ export class MapState {
     const fits = Math.min(top, this.rows.bottom(row) - this.usableHeight);
     await this.#scrollTo(isSearch ? top - this.frame.heights.folder : Math.max(keep, fits));
     await this.#focus(node, field);
+  }
+
+  async goTo({ node, field }: Declaration) {
+    const { sheet, source } = this.host;
+    if (sheet?.isRegister(node) && source !== "below") await this.open(node, field);
+    else await this.show(node);
+  }
+
+  async nextBreak() {
+    const next = this.marks?.breakAfter(this.host.selected?.node ?? -1);
+    if (next) await this.goTo(next);
   }
 
   async close() {

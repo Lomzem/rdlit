@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Sheet } from "#features/compile";
+  import { SIGNS } from "./change-marks.ts";
   import type { MapState } from "./map.svelte.ts";
   import type { Rows } from "./rows.ts";
   import { blocksOf, wordsOf } from "./strip.ts";
@@ -8,6 +9,7 @@
 
   const PIXELS_PER_SAMPLE = 5;
   const PIXELS_PER_SIGN = 14;
+  const PIXELS_PER_SIGN_PHONE = 24;
 
   const samples = $derived.by(() => {
     const count = Math.min(
@@ -25,17 +27,13 @@
     return { top: first / rows.length, height: (last - first + 1) / rows.length };
   });
 
-  /** The first of the registers near each place that another compiler has in another way. */
+  /** The changed registers, and those that another compiler has in another way. */
   const signs = $derived.by(() => {
-    const places = new Map<number, number>();
-    for (const node of sheet.different) {
-      const row = rows.of(node);
-      const top = row / rows.length;
-      const place = Math.floor((top * map.viewHeight) / PIXELS_PER_SIGN);
-      if (row < 0 || places.has(place)) continue;
-      if ((map.otherAddressOf(node) ?? sheet.notes(node)[0]) !== undefined) places.set(place, top);
-    }
-    return [...places.values()];
+    const different = sheet.different.filter(
+      (node) => (map.otherAddressOf(node) ?? sheet.notes(node)[0]) !== undefined,
+    );
+    const distance = map.frame.phone ? PIXELS_PER_SIGN_PHONE : PIXELS_PER_SIGN;
+    return map.marks?.overview(rows, map.viewHeight, distance, different) ?? [];
   });
 
   /** The registers that change with the value that has the focus. */
@@ -78,8 +76,24 @@
     <path class="read" d={paths.read} />
     <path class="use" d={uses} />
   </svg>
-  {#each signs as top (top)}<span class="other" style:--top={top}>≠</span>{/each}
   <span class="view" style:--top={view.top} style:--height={view.height}></span>
+  {#each signs as { node, sign, top } (node)}
+    <button
+      class={[
+        "mark",
+        {
+          change: sign === SIGNS.ordinary,
+          strict: sign === SIGNS.breaking || sign === SIGNS.unknown,
+        },
+      ]}
+      style:--top="{top}px"
+      tabindex="-1"
+      title={[sheet.path(node), map.marks?.of(node)?.text].filter(Boolean).join(" · ")}
+      onclick={() => map.goTo({ node, field: -1 })}
+    >
+      {sign}
+    </button>
+  {/each}
 </div>
 
 <style>
@@ -113,13 +127,25 @@
     --stroke: var(--focus);
     opacity: 0.7;
   }
-  .other {
+  .mark {
     position: absolute;
-    top: calc(var(--top) * 100%);
-    right: calc(100% + 3px);
+    top: var(--top);
+    left: -20px;
+    width: calc(100% + 22px);
+    height: 14px;
     color: var(--quiet);
     font-size: 13px;
-    line-height: 4px;
+    line-height: 14px;
+    text-align: left;
+    transform: translateY(-50%);
+  }
+  .change {
+    color: var(--change);
+    font-size: 12px;
+  }
+  .strict {
+    color: var(--bad);
+    font-size: 14px;
   }
   .view {
     position: absolute;
@@ -127,5 +153,12 @@
     height: calc(var(--height) * 100%);
     min-height: 4px;
     outline: 1px solid var(--quiet);
+  }
+  @media (width < 720px) {
+    .mark {
+      left: -16px;
+      width: 31px;
+      font-size: 11px;
+    }
   }
 </style>

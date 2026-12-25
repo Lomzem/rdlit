@@ -310,6 +310,13 @@
     border-top: 1px solid var(--line);
     background: var(--bg);
   }
+  /* The rows reach further to the left than the strip. */
+  .foot::before {
+    position: absolute;
+    inset: -1px 100% 0 calc(-1 * var(--margin));
+    background: var(--bg);
+    content: "";
+  }
   .command {
     z-index: 10;
   }

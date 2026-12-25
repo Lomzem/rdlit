@@ -1,0 +1,170 @@
+import { rmSync } from "node:fs";
+import { expect, type Page } from "@playwright/test";
+import { Git, scratch } from "./base/git.ts";
+import { box, editor, open, registerIn, start, strip, test, textOf } from "./chip.ts";
+import { chooseHead, dropFrom } from "./support/repository.ts";
+
+function register(name: string, address: number, { sw = "rw", reset = 0, bits = "7:0" } = {}) {
+  return `reg {\n    field { sw = ${sw}; hw = r; } A[${bits}] = ${reset};\n    field { sw = rw; hw = r; } B[31:31] = 0;\n  } ${name} @ 0x${address.toString(16)};`;
+}
+
+function map(...registers: readonly string[]) {
+  return `addrmap top {\n  ${registers.join("\n  ")}\n};\n`;
+}
+
+const OLD = map(register("R0", 0), register("R1", 4), register("R2", 8), register("R3", 12));
+const NOW = map(
+  register("R0", 0, { reset: 1 }),
+  register("R1", 4, { sw: "r" }),
+  register("R2", 8, { bits: "8:1" }),
+  register("R3", 12),
+);
+
+/** Replaces the whole text as a user does it. */
+async function replaceText(page: Page, text: string) {
+  await page.keyboard.press("Control+e");
+  await editor(page).click();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.insertText(text);
+  await page.keyboard.press("Control+e");
+  await expect(editor(page)).toHaveCount(0);
+}
+
+/** A changed register in the list. Its name comes first, and then what changed. */
+function change(page: Page, name: string) {
+  return page.locator("[id^=change-]").filter({ hasText: name });
+}
+
+function changes(page: Page) {
+  return page
+    .locator("[id^=change-]")
+    .evaluateAll((rows) => rows.map((row) => row.getAttribute("aria-label") ?? row.textContent));
+}
+
+async function openChanged(page: Page) {
+  await open(page, OLD);
+  await replaceText(page, NOW);
+  await expect(registerIn(page, "R1")).toContainText("◆");
+}
+
+test("the keys go through the changes, and each one goes back where it came from", async ({
+  page,
+}) => {
+  await openChanged(page);
+  await registerIn(page, "R3").focus();
+  await page.keyboard.press("c");
+  await expect(change(page, "R1")).toBeVisible();
+  expect(await changes(page)).toEqual([
+    "R1, breaking, Access A, bits 7:0, rw → r",
+    "R2, breaking, Bits A, former bits 0:0, bits 8:1, 7:0 → 8:1",
+    "Other changes, 1",
+  ]);
+
+  await page.keyboard.press("b");
+  await expect(change(page, "R1")).toBeFocused();
+  await expect(change(page, "R1")).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("b");
+  await expect(change(page, "R2")).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("Space");
+  await expect(change(page, "R2")).toHaveAttribute("aria-expanded", "false");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("ArrowDown");
+  await expect(change(page, "R0")).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(change(page, "R0")).toHaveAttribute("aria-expanded", "true");
+
+  await page.keyboard.press("Escape");
+  await expect(change(page, "R0")).toHaveAttribute("aria-expanded", "false");
+  await page.keyboard.press("Escape");
+  await expect(registerIn(page, "R3")).toBeFocused();
+
+  await page.keyboard.press("c");
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Enter");
+  await expect(box(page, "Register name")).toHaveValue("R1");
+});
+
+test("the marks in the map name the change, and B goes to the next breaking one", async ({
+  page,
+}) => {
+  await openChanged(page);
+  await expect(registerIn(page, "R0")).toContainText("▲");
+  await expect(registerIn(page, "R3")).not.toContainText(/[▲◆]/u);
+  await registerIn(page, "R0").focus();
+  await expect(strip(page)).toContainText("▲ Reset 0x0 → 0x1");
+  await page.keyboard.press("b");
+  await expect(box(page, "Register name")).toHaveValue("R1");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("b");
+  await expect(box(page, "Register name")).toHaveValue("R2");
+});
+
+test("a revert is one step of undo, and the last one leaves no change", async ({ page }) => {
+  await openChanged(page);
+  await page.keyboard.press("c");
+  await page.keyboard.press("b");
+  await page.keyboard.press("Alt+r");
+  await expect(change(page, "R1")).toHaveCount(0);
+  await expect(change(page, "R2")).toBeFocused();
+  await page.keyboard.press("Control+z");
+  await expect(change(page, "R1")).toHaveCount(1);
+  await page.keyboard.press("Control+y");
+  await expect(change(page, "R1")).toHaveCount(0);
+
+  await page.keyboard.press("Space");
+  await page.getByRole("button", { name: "Revert A Bits" }).click();
+  await expect(change(page, "R0")).toBeFocused();
+  await page.keyboard.press("Space");
+  await page.keyboard.press("Alt+r");
+  await expect(page.getByText("Last save = chip.rdl")).toBeVisible();
+  await page.keyboard.press("Escape");
+  expect(await textOf(page)).toBe(OLD);
+});
+
+test("a revert that is not possible tells why, and changes nothing", async ({ page }) => {
+  await open(page, map(register("R0", 0), register("R1", 4)));
+  await replaceText(page, map(register("R0", 8), register("NEW", 0), register("R1", 4)));
+  await expect(registerIn(page, "R0")).toContainText("◆");
+  await page.keyboard.press("c");
+  await page.keyboard.press("b");
+  await page.keyboard.press("Alt+r");
+  const status = page.getByRole("status").filter({ hasText: "Revert R0 Address" });
+  await expect(status).toContainText("Overlaps NEW");
+  await page.keyboard.press("Escape");
+  await expect(status).toHaveCount(0);
+  await expect(change(page, "R0")).toHaveAttribute("aria-expanded", "true");
+});
+
+test("HEAD of a repository stays the base after a new commit, with its new text", async ({
+  page,
+}) => {
+  const disk = scratch("changes");
+  const git = Git.init(disk);
+  git.commit({ "chip.rdl": OLD });
+  await start(page);
+  await dropFrom(page, disk, "chip.rdl");
+  await registerIn(page, "R0").waitFor();
+  await replaceText(page, NOW);
+  await page.keyboard.press("c");
+  await page.getByRole("button", { name: "Compare with" }).click();
+  await chooseHead(page, disk);
+  await expect(change(page, "R1")).toBeVisible();
+
+  git.commit({ "chip.rdl": map(register("R0", 0), register("R1", 4, { sw: "r" })) });
+  await page.evaluate(() => dispatchEvent(new Event("focus")));
+  await expect(change(page, "R1")).toHaveCount(0);
+  await expect(change(page, "R2")).toContainText("Added");
+  rmSync(disk, { recursive: true });
+});
+
+test("an older text with an error shows where it is, and compares nothing", async ({ page }) => {
+  await openChanged(page);
+  await page.keyboard.press("c");
+  await page.getByRole("button", { name: "Compare with" }).click();
+  await page.getByRole("button", { name: "Paste…" }).click();
+  await page.getByRole("textbox", { name: "Previous version" }).fill(OLD.replace("0x0;", "0x0"));
+  await page.getByRole("button", { name: "Compare", exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Missing ;" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Compare with" })).toContainText("Last save");
+});

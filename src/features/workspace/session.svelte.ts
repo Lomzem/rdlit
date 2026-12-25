@@ -254,6 +254,7 @@ export class Session implements MapHost {
   readonly hasUnsaved = $derived.by(() => this.hasPending || this.editing.hasTyped);
   readonly canUndo = $derived.by(() => this.hasPending || this.view.canUndo);
   readonly sheet = $derived(this.#compiled.sheet);
+  readonly comparison = $derived.by(() => this.changes.comparison);
   readonly source = $derived.by(() => {
     if (!this.#showsSource) return "closed";
     return this.map.width >= SOURCE_BESIDE_MAP ? "beside" : "below";
@@ -413,22 +414,39 @@ export class Session implements MapHost {
   async #openChanged(node: number) {
     this.#beforeChanges = undefined;
     await tick();
-    if (this.sheet?.isRegister(node)) await this.map.open(node);
-    else await this.map.show(node);
+    await this.map.goTo({ node, field: -1 });
+  }
+
+  /** Another view takes the place of the changes. Gives the place where the user was before them. */
+  #hideChanges() {
+    if (!this.changes.isOpen) return undefined;
+    const before = this.#beforeChanges;
+    this.#beforeChanges = undefined;
+    this.changes.hide();
+    return before;
+  }
+
+  #makeRoomForChanges() {
+    if (this.changes.isOpen) return;
+    this.editing.leave();
+    this.arranging.forget();
+    this.map.query = "";
+    this.#showsSource = false;
   }
 
   toggleChanges() {
-    if (!this.changes.isOpen) {
-      this.editing.leave();
-      this.arranging.forget();
-      this.map.query = "";
-      this.#showsSource = false;
-    }
+    this.#makeRoomForChanges();
     this.changes.toggle();
+  }
+
+  compareWith() {
+    this.#makeRoomForChanges();
+    this.changes.open("versions");
   }
 
   /** The strip with the question has its place below the map. */
   async askRegister() {
+    this.changes.close();
     await this.hideSource();
     this.arranging.askRegister();
   }
@@ -436,9 +454,10 @@ export class Session implements MapHost {
   /** Shows the source at the selected register, or at the marked hit, or at the first in view. */
   async showSource() {
     if (this.#showsSource) return;
-    this.#beforeSource = this.#before();
+    const changed = this.changes.isOpen ? this.changes.node : -1;
+    this.#beforeSource = this.#hideChanges() ?? this.#before();
     this.#cursor.keep();
-    const { target } = this.map;
+    const target = changed >= 0 ? changed : this.map.target;
     const node = target >= 0 ? target : (this.selected?.node ?? this.map.firstVisibleNode);
     if (node !== undefined && node !== this.selected?.node) {
       this.#cursor.select({ node, field: -1 });
@@ -464,7 +483,7 @@ export class Session implements MapHost {
   }
 
   beginSearch() {
-    if (!this.map.searching) this.#beforeSearch = this.#before();
+    if (!this.map.searching) this.#beforeSearch = this.#hideChanges() ?? this.#before();
   }
 
   async endSearch() {

@@ -24,6 +24,12 @@
       onselect: () => session.askRegister(),
     },
     {
+      value: "compare",
+      label: "Compare with…",
+      disabled: !session.sheet,
+      onselect: () => session.compareWith(),
+    },
+    {
       value: "theme",
       label: workbench.isDark ? "Light" : "Dark",
       startsGroup: true,

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import { addressParts, type Sheet } from "#features/compile";
+  import { SIGNS } from "./change-marks.ts";
   import type { Container, MapState } from "./map.svelte.ts";
   import { hexOf } from "#lib/hex.ts";
   import { elementOf, otherFact } from "./numbers.ts";
@@ -32,6 +33,15 @@
   const others = $derived.by(() => {
     const notes = elements.first === 0 ? sheet.notes(node) : [];
     return [...map.otherNumbersOf(node, elements), ...notes].map(otherFact);
+  });
+  const change = $derived.by(() => {
+    if (elements.first !== 0) return undefined;
+    const own = map.marks?.of(node);
+    if (own || elements.open || count === 1) return own;
+    // A closed container hides the marks of its registers.
+    const isHidden = map.openElement(node) < 0;
+    const severity = isHidden ? map.marks?.inside(node) : undefined;
+    return severity && { sign: SIGNS[severity], severity, text: "" };
   });
   /** One register file has nothing to choose from, so it is only a heading. */
   const isStatic = $derived(count === 1);
@@ -84,6 +94,16 @@
     <i aria-hidden="true">{sign}</i>
     <span class="name">{name}</span>
     <span class="address">
+      {#if change}
+        <span
+          class={["change", change.severity]}
+          role="img"
+          aria-label={change.text || change.severity}
+          title={change.text || undefined}
+        >
+          {change.sign}
+        </span>
+      {/if}
       {#if others.length > 0}
         {const fact = $derived(others.join(", "))}
         <span class="other" role="img" aria-label={fact} title={fact}>≠</span>
@@ -155,6 +175,16 @@
   .other {
     margin-right: 6px;
     font: 15px var(--font-label);
+  }
+  .change {
+    margin-right: 6px;
+    color: var(--change);
+    font: 12px var(--font-label);
+  }
+  .breaking,
+  .unknown {
+    color: var(--bad);
+    font-size: 14px;
   }
   .facts {
     display: flex;

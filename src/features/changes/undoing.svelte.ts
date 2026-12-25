@@ -44,15 +44,24 @@ export class Undoing {
     this.#refusal = undefined;
   }
 
-  /** `label` names the difference, for example `ready Bits`. */
-  revert(row: number, index: number, label: string) {
+  /** Takes back the first difference of the open row that has a way back. */
+  revertFirst() {
+    const row = this.#host.review.openRow;
+    const { length = 0 } = this.#host.comparison()?.row(row).differences ?? {};
+    const index = Array.from({ length }, (_, at) => at).find((at) => this.has(row, at));
+    if (row >= 0 && index !== undefined) this.revert(row, index);
+  }
+
+  revert(row: number, index: number) {
     const { comparison, review } = this.#host;
     const before = comparison();
     const reverting = before?.revertOf(row, index);
     if (!before || !reverting || this.isBusy || !this.#host.canRevert()) return;
     const [key, changed] = [before.key(row), before.row(row)];
-    const refuse = (reason: string) =>
-      (this.#refusal = { key, words: [`Revert ${label}`, "·", reason] });
+    const difference = changed.differences[index];
+    const field = difference && before.fieldOf(changed, difference);
+    const label = `Revert ${field?.name ?? changed.name} ${difference?.label}`;
+    const refuse = (reason: string) => (this.#refusal = { key, words: [label, "·", reason] });
     this.forget();
     this.isBusy = true;
     const isAsked = this.#host.revert(reverting, (ending) => {

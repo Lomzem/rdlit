@@ -163,6 +163,18 @@ export class Changes {
     else this.open(this.choice.current || this.choice.trouble ? "changes" : "versions");
   }
 
+  /** Goes away for another view, which has its own place. */
+  hide() {
+    this.#show("closed");
+  }
+
+  /** The register in the current map with the focus or with its details, or -1. */
+  get node() {
+    const { focusedPlace, list, openRow } = this.review;
+    const row = focusedPlace < 0 ? openRow : list.rowAt(focusedPlace);
+    return this.comparison?.node(row) ?? -1;
+  }
+
   close() {
     if (!this.isOpen) return;
     this.#show("closed");
@@ -178,6 +190,14 @@ export class Changes {
     } else if (this.review.openRow >= 0)
       void this.review.toggle(this.review.list.placeOf(this.review.openRow));
     else this.close();
+  }
+
+  /** Goes to the register of the row with the focus. One that is gone shows its details. */
+  openFocused() {
+    const { focusedPlace } = this.review;
+    if (focusedPlace < 0) return;
+    if (this.node < 0) void this.review.toggle(focusedPlace);
+    else this.openRegister(this.review.list.rowAt(focusedPlace));
   }
 
   openRegister(row: number) {

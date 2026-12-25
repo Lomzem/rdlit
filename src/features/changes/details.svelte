@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { ChangedRow, Comparison, Difference } from "#features/compile";
+  import type { ChangedRow, Comparison } from "#features/compile";
   import type { Changes } from "./changes.svelte.ts";
 
   interface Props {
@@ -12,16 +12,10 @@
   let { changes, comparison, changed, row }: Props = $props();
 
   const { undoing } = $derived(changes);
-
-  function fieldOf({ before, after }: Difference) {
-    if (after >= 0) return comparison.after.field(changed.after, after).name;
-    return before < 0 ? undefined : comparison.before.field(changed.before, before).name;
-  }
 </script>
 
 {#each changed.differences as difference, index (index)}
-  {const field = $derived(fieldOf(difference))}
-  {const name = $derived(`${field ?? changed.name} ${difference.label}`)}
+  {const field = $derived(comparison.fieldOf(changed, difference)?.name)}
   <div class="difference">
     <span class="what">
       {#if field !== undefined}<span class="field">{field}</span>{/if}
@@ -35,9 +29,9 @@
     {#if undoing.has(row, index)}
       <button
         class="revert"
-        aria-label="Revert {name}"
+        aria-label="Revert {field ?? changed.name} {difference.label}"
         aria-disabled={undoing.isBusy}
-        onclick={() => undoing.revert(row, index, name)}
+        onclick={() => undoing.revert(row, index)}
       >
         Revert
       </button>
