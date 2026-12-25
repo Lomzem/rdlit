@@ -47,7 +47,9 @@ export interface Shared {
 /** `queue_t × 12`, if a change has more than one effect. */
 export function sharedText(shared: Shared | undefined) {
   if (!shared || shared.uses.length < 2) return undefined;
-  return `${shared.type} × ${shared.uses.length.toLocaleString("en-US")}`.trim();
+  // `toLocaleString` needs 20 ms for its first number.
+  const count = `${shared.uses.length}`.replaceAll(/\B(?=(?:\d{3})+$)/gu, ",");
+  return `${shared.type} × ${count}`.trim();
 }
 
 /** They belong to an instance. The other values belong to its type. */
@@ -400,43 +402,68 @@ export class Sheet {
     return field >= 0 && (this.#ownPlace(fieldOwnId, place, property)?.includes("@") ?? false);
   }
 
-  /** What else a change of this value changes. */
-  sharedBy({ node, field }: Declaration, property: string): Shared {
+  #placesOf(field: number): Places {
     const columns = this.#columns;
     if (field < 0) {
       const { nodeFrom, typeFrom, typeNameId, nameId, nodeOwnId } = columns;
-      const from = { own: nodeFrom, type: typeFrom, typeName: typeNameId, name: nameId };
-      const { isOwn, uses } = this.#usesWith(property, node, { ...from, owns: nodeOwnId });
-      return {
-        type: this.#typeAround(isOwn ? this.parent(node) : node),
-        uses: uses.map((use) => ({ node: use, field: -1 })),
-      };
+      return { own: nodeFrom, type: typeFrom, typeName: typeNameId, name: nameId, owns: nodeOwnId };
     }
-    const { fieldStart, fieldFrom, fieldTypeFrom, fieldTypeNameId, fieldNameId } = columns;
-    const place = (fieldStart[node] ?? 0) + field;
-    const { isOwn, uses } = this.#usesWith(property, place, {
+    const { fieldFrom, fieldTypeFrom, fieldTypeNameId, fieldNameId, fieldOwnId } = columns;
+    return {
       own: fieldFrom,
       type: fieldTypeFrom,
       typeName: fieldTypeNameId,
       name: fieldNameId,
-      owns: columns.fieldOwnId,
-    });
-    return {
-      type: isOwn ? this.#typeAround(node) : this.#string(fieldTypeNameId[place]),
-      uses: uses.map((use) => this.#fieldAt(use)),
+      owns: fieldOwnId,
     };
   }
 
   /** The places that get a value together: those of one instance, or all uses of its type. */
-  #usesWith(property: string, place: number, { own, type, typeName, name, owns }: Places) {
+  #sharing({ node, field }: Declaration, property: string) {
+    const { own, type, typeName, name, owns } = this.#placesOf(field);
+    const place = field < 0 ? node : (this.#columns.fieldStart[node] ?? 0) + field;
     const from = this.#ownPlace(owns, place, property);
-    const hasSame = (use: number) => this.#ownPlace(owns, use, property) === from;
-    if (OF_INSTANCE.has(property) || from !== undefined) {
+    /** Most uses have the same text, so each text is read once. */
+    const isSame = new Map<number, boolean>();
+    const hasSame = (use: number) => {
+      const text = owns[use] ?? 0;
+      const known = isSame.get(text) ?? this.#ownPlace(owns, use, property) === from;
+      isSame.set(text, known);
+      return known;
+    };
+    const isOwn = OF_INSTANCE.has(property) || from !== undefined;
+    const column = isOwn ? own : type;
+    return {
+      type: isOwn ? 0 : (typeName[place] ?? 0),
+      uses: () => sameAs(column, place).filter((use) => has(use)),
+      has,
+    };
+
+    function has(use: number) {
       // One statement can make more than one instance.
-      const isInstance = (use: number) => name[use] === name[place] && hasSame(use);
-      return { isOwn: true, uses: sameAs(own, place).filter(isInstance) };
+      if (column[use] !== column[place] || (isOwn && name[use] !== name[place])) return false;
+      return hasSame(use);
     }
-    return { isOwn: typeName[place] === 0, uses: sameAs(type, place).filter(hasSame) };
+  }
+
+  /** What else a change of this value changes. */
+  sharedBy(from: Declaration, property: string): Shared {
+    const { type, uses } = this.#sharing(from, property);
+    const around = from.field < 0 && type === 0 ? this.parent(from.node) : from.node;
+    const isField = from.field >= 0;
+    return {
+      type: type === 0 ? this.#typeAround(around) : this.#string(type),
+      uses: uses().map((use) => (isField ? this.#fieldAt(use) : { node: use, field: -1 })),
+    };
+  }
+
+  /** The fields of a register that a change of this value changes. */
+  sharedFields(from: Declaration, property: string, node: number): readonly number[] {
+    const { has } = this.#sharing(from, property);
+    const start = this.#columns.fieldStart[node] ?? 0;
+    return Array.from({ length: this.fieldCount(node) }, (_, field) => field).filter((field) =>
+      has(start + field),
+    );
   }
 
   /** All registers that a declaration makes or describes, for example all uses of a type. */

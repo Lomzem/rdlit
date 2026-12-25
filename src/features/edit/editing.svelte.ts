@@ -127,23 +127,6 @@ export class Editing {
     const boxes = [...sent, ...(this.#draft && this.#trial?.assignment ? [this.#draft] : [])];
     return boxes.map(({ box }) => box).filter(({ field }) => field >= 0);
   });
-  /** The other fields that get those values too, because they have the same type. */
-  readonly #uses = $derived.by(() => {
-    const sheet = this.#host.sheet();
-    const uses = new Map<number, { readonly field: number; readonly from: Box }[]>();
-    if (!sheet) return uses;
-    for (const from of this.#pending) {
-      const place = { node: this.#node, field: from.field };
-      for (const use of sheet.sharedBy(place, propertyOf(from.key) ?? "").uses) {
-        if (use.node === this.#node && use.field === from.field) continue;
-        const known = uses.get(use.node);
-        const entry = { field: use.field, from };
-        if (known) known.push(entry);
-        else uses.set(use.node, [entry]);
-      }
-    }
-    return uses;
-  });
   readonly error = $derived(this.#draft?.refusal ?? this.#trial?.error);
   readonly note = $derived(this.#trial?.note);
   readonly takenAddress = $derived(this.#trial?.takenAddress);
@@ -155,12 +138,18 @@ export class Editing {
   /** The fields of any register, with the values that they get from the open one. */
   fieldsOf(node: number): readonly Field[] {
     const { register } = this;
-    let fields = register?.node === node ? register.fields : this.#host.sheet()?.fields(node);
-    for (const { field, from } of this.#uses.get(node) ?? []) {
-      const [before, after] = [fields?.[field], register?.fields[from.field]];
-      if (before && after) fields = fields?.with(field, { ...before, ...partOf(after, from.key) });
+    const sheet = this.#host.sheet();
+    if (!sheet) return [];
+    let fields = register?.node === node ? register.fields : sheet.fields(node);
+    for (const { field, key } of this.#pending) {
+      const after = register?.fields[field];
+      const places = sheet.sharedFields({ node: this.#node, field }, propertyOf(key) ?? "", node);
+      for (const place of places) {
+        const before = fields[place];
+        if (before && after) fields = fields.with(place, { ...before, ...partOf(after, key) });
+      }
     }
-    return fields ?? [];
+    return fields;
   }
 
   /** The text of a box with a draft. */

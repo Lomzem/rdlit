@@ -46,7 +46,7 @@
       [...nodes]
         .map((node) => rows.of(node))
         .filter((row) => row >= 0)
-        .map((row) => ((row / rows.length) * map.viewHeight).toFixed(0)),
+        .map((row) => Math.round((row / rows.length) * map.viewHeight)),
     );
     return [...lines].map((y) => `M0 ${y}h32v3h-32z`).join("");
   });
