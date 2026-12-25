@@ -31,7 +31,7 @@
     "measure:format": "bun run build:format && bun tests/format/measure.ts",
     "test:documents": "playwright test -c tests/documents/playwright.config.ts --project=chromium documents.spec dialog faults identity",
     "test:tabs": "playwright test -c tests/documents/playwright.config.ts --project=chromium answers lane mixed saving tabs",
-    "verify:formal": "bun run --sequential --no-exit-on-error verify:journal verify:close verify:progress verify:disk verify:save verify:owner verify:flush verify:known verify:moves verify:takes verify:returns verify:base verify:compile verify:settles replay:journal:1 replay:journal:2 replay:disk replay:flush replay:compile",
+    "verify:formal": "bun run --sequential --no-exit-on-error verify:journal verify:close verify:progress verify:disk verify:save verify:owner verify:flush verify:known verify:moves verify:takes verify:returns verify:base verify:compile verify:settles verify:edits replay:journal:1 replay:journal:2 replay:disk replay:flush replay:compile",
     "verify:journal": "bun scripts/verify-formal.ts Journal",
     "verify:close": "bun scripts/verify-formal.ts JournalClose",
     "verify:progress": "bun scripts/verify-formal.ts JournalProgress",
@@ -55,6 +55,7 @@
     "measure:base": "bun run build:base && bun tests/base/measure.ts",
     "verify:compile": "bun scripts/verify-formal.ts Compile",
     "verify:settles": "bun scripts/verify-formal.ts CompileProgress",
+    "verify:edits": "bun scripts/verify-formal.ts Edits EditsProgress",
     "replay:compile": "bun test tests/compile",
     "browser": "playwright install chromium firefox --no-shell",
     "deploy:check": "wrangler deploy --dry-run && bun scripts/check-workers.ts build"

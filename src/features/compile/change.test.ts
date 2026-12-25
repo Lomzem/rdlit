@@ -41,6 +41,7 @@ function declared(sheet: Sheet, path: string) {
   const { node, field } = found;
   const isField = field >= 0;
   return {
+    user: sheet.span(node),
     own: isField ? sheet.fieldSpan(node, field) : sheet.span(node),
     type: isField ? sheet.fieldTypeSpan(node, field) : sheet.typeSpan(node),
     name: path.split(".").at(-1) ?? "",

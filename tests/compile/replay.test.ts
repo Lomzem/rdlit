@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Effect, Schema } from "effect";
 import { TestClock } from "effect/testing";
-import { startCompiler, type Sheet } from "#features/compile";
+import { startCompiler, type Compiler, type Sheet } from "#features/compile";
 import { Cursor } from "#features/selection";
 import { documentOf } from "../support/document.ts";
 import { HeldWorker } from "../support/held-worker.ts";
@@ -50,8 +50,8 @@ function registersOf(sheet: Sheet | undefined) {
 /** The real loop, document and selection. Only the Worker and the clock are held. */
 const startReplay = Effect.gen(function* () {
   const document = yield* documentOf(textOf([1, 2], ""));
-  const compiler = yield* startCompiler(document, () => undefined);
-  const cursor = new Cursor(document, compiler);
+  const cursor = new Cursor(document, () => compiler);
+  const compiler: Compiler = yield* startCompiler(document, () => undefined);
 
   function replace(old: string, next: string) {
     const from = document.text().indexOf(old);

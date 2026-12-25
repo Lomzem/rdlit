@@ -100,12 +100,12 @@ export class Session implements MapHost {
     this.document = editableOf(document);
     this.view = $state.raw(document.view());
     remember(this.view.id);
+    this.#cursor = new Cursor(this.document, () => this.#compiler);
     this.#compiler = Effect.runSync(
       startCompiler(this.document, (compiled) => this.#receive(compiled)).pipe(
         Scope.provide(this.#scope),
       ),
     );
-    this.#cursor = new Cursor(this.document, this.#compiler);
     this.#preview = Effect.runSync(Scope.provide(startPreview, this.#scope));
     this.editing = new Editing({
       sheet: () => this.sheet,
@@ -185,7 +185,7 @@ export class Session implements MapHost {
     const before = this.selected;
     this.#cursor.renew();
     const after = this.#cursor.selected;
-    if (before && after) this.editing.follow(before, after);
+    if (before) this.editing.follow(before, after);
     this.#chosen = this.#cursor.chosen;
   }
 
@@ -210,6 +210,7 @@ export class Session implements MapHost {
     const { selected } = this.#cursor;
     const isSame =
       selected?.node === this.selected?.node && selected?.field === this.selected?.field;
+    if (this.selected && !selected) this.editing.follow(this.selected, undefined);
     if (!isSame) this.selected = selected;
   }
 

@@ -231,8 +231,15 @@ export class Editing {
     });
   }
 
-  /** A new map can give the selected register and its field other numbers. */
-  follow(before: Declaration, after: Declaration) {
+  /**
+   * A new map can give the selected register and its field other numbers. If the text has lost the
+   * register, its draft goes too.
+   */
+  follow(before: Declaration, after: Declaration | undefined) {
+    if (!after) {
+      if (this.#draft?.node === before.node) this.endDecode();
+      return;
+    }
     const renumber = <T extends { readonly node: number; readonly box: Box }>(one: T): T => {
       if (one.node !== before.node) return one;
       const field = one.box.field === before.field ? after.field : one.box.field;

@@ -14,7 +14,8 @@ function follow(edit: MapEdit, changes: readonly Change[]): MapEdit | undefined 
   if (!edit.at) return edit;
   const own = moved(edit.at.own, changes);
   const type = moved(edit.at.type, changes);
-  return own && type && { ...edit, at: { ...edit.at, own, type } };
+  const user = moved(edit.at.user, changes);
+  return own && type && user && { ...edit, at: { ...edit.at, own, type, user } };
 }
 
 /** The edits of the map that the text does not have yet, in the order of the user. */

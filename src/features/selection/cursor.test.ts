@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Effect, Exit, Scope } from "effect";
-import { startCompiler } from "#features/compile";
+import { startCompiler, type Compiler } from "#features/compile";
 import { documentOf } from "../../../tests/support/document.ts";
 import { nodeNamed, nodesOf } from "../../../tests/support/sheet.ts";
 import { HeldWorker } from "../../../tests/support/held-worker.ts";
@@ -17,11 +17,11 @@ const BODY = "{ field { sw = rw; } low[4]; field { sw = rw; } high[4]; }";
 
 async function openText(text: string) {
   const document = await Effect.runPromise(documentOf(text).pipe(Scope.provide(scope)));
-  const compiler = Effect.runSync(
+  const cursor = new Cursor(document, () => compiler);
+  const compiler: Compiler = Effect.runSync(
     startCompiler(document, () => undefined).pipe(Scope.provide(scope)),
   );
   const worker = HeldWorker.current;
-  const cursor = new Cursor(document, compiler);
   const compile = async (): Promise<void> => {
     await worker?.answer();
     await Bun.sleep(0);

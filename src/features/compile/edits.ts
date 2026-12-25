@@ -18,6 +18,8 @@ export interface Declared {
   readonly own: Span;
   /** The same place as `own`, or the named type. */
   readonly type: Span;
+  /** The register or container with it. A field of a named type stays when that goes away. */
+  readonly user: Span;
   readonly name: string;
   /** The path of what is around it. Two uses of a type have the same text, but not the same path. */
   readonly around: string;
@@ -132,25 +134,31 @@ function hexOf(value: bigint) {
 function numberLike(before: string, value: bigint) {
   if (/^\d+$/u.test(before)) return value.toString();
   const [, prefix = "", digits = ""] = /^(0x|\d+'h)([\da-f_]+)$/iu.exec(before) ?? [];
-  if (!prefix) return hexOf(value);
+  const width = /^\d+/u.exec(prefix)?.[0];
+  const isTooWide = width !== undefined && prefix !== "0x" && value >> BigInt(width) > 0n;
+  if (!prefix || isTooWide) return hexOf(value);
   const written = value.toString(16);
   const cased = /[a-f]/u.test(digits) ? written : written.toUpperCase();
   return prefix + (digits.startsWith("0") ? cased.padStart(digits.length, "0") : cased);
 }
 
-function expressionOf(value: PropertyValue) {
+function expressionOf(value: PropertyValue, before = "") {
   if (value === true) return undefined;
-  if (typeof value === "bigint") return hexOf(value);
+  if (typeof value === "bigint") return numberLike(before, value);
   return "text" in value ? literal(value.text) : value.word;
+}
+
+function ownOf({ body }: ComponentNode, name: string) {
+  return body.find(
+    (node): node is AssignmentNode =>
+      node.kind === "assignment" && !node.default && node.property === name,
+  );
 }
 
 function property(target: ComponentNode, name: string, value: PropertyValue | undefined) {
   if (value === undefined) return { kind: "removeProperty", target, property: name } as const;
-  return { kind: "setProperty", target, property: name, expression: expressionOf(value) } as const;
-}
-
-function hasOwn({ body }: ComponentNode, name: string) {
-  return body.some((node) => node.kind === "assignment" && !node.default && node.property === name);
+  const expression = expressionOf(value, ownOf(target, name)?.expression?.text);
+  return { kind: "setProperty", target, property: name, expression } as const;
 }
 
 function bitCommands(target: InstanceNode, from: Bits, to: Bits): Translated {
@@ -183,7 +191,7 @@ function propertyCommands(
   const override = overrideOf(nodes, shown, name);
   if (!override) return component ? [property(component, name, value)] : NOT_WRITTEN;
   if (value === undefined) return [{ kind: "delete", target: override }];
-  const expression = expressionOf(value) ?? "true";
+  const expression = expressionOf(value, override.expression?.text) ?? "true";
   return [{ kind: "replaceExpression", target: override, expression }];
 }
 
@@ -204,7 +212,7 @@ function softwareCommands(target: Target, from: string, to: string): Translated 
   const { component } = target;
   const [before, after] = [softwareOf(from), softwareOf(to)];
   const isWritten = (name: string) =>
-    (component !== undefined && hasOwn(component, name)) ||
+    (component !== undefined && ownOf(component, name) !== undefined) ||
     overrideOf(target.nodes, target.shown, name) !== undefined;
   const effectCommands = (name: "onwrite" | "onread") => {
     if (before[name] === after[name]) return [];
@@ -258,7 +266,7 @@ function folderCommands({ component, shown }: Target, path: readonly string[]): 
         { kind: "setProperty", target: component, property: FOLDER, expression: literal(path) },
       ];
     }
-    return hasOwn(component, FOLDER) ? [property(component, FOLDER, undefined)] : [];
+    return ownOf(component, FOLDER) ? [property(component, FOLDER, undefined)] : [];
   }
   if (!shown) return STALE;
   return path.length > 0

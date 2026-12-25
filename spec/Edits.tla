@@ -14,8 +14,9 @@ VARIABLES
     draft,    \* the value in a box, and whether it came back with a refusal
     sel,      \* the register with the boxes
     queue,    \* the values that the text does not have yet
-    asked,    \* the request in work: its revision, its text, and the value that it puts there
-    map,      \* the revision and the values of the shown map
+    asked,    \* the request in work: its revision and text, the value that it puts there, and the
+              \* registers of its text that the current one still has
+    map,      \* the revision and the values of the shown map, and its registers that the text still has
     progress, \* what the page shows: "reading", "ready" or "stopped"
     work,     \* whether the Worker has something to do
     failures, \* how often a Worker failed since the last answer or edit
@@ -28,7 +29,8 @@ None == -100
 Registers == 1..2
 MostFailures == 3
 NoDraft == [reg |-> None, value |-> 0, refused |-> FALSE]
-NoRequest == [rev |-> None, text |-> <<>>, reg |-> None, value |-> 0]
+NoRequest == [rev |-> None, text |-> <<>>, live |-> {}, reg |-> None, value |-> 0]
+In(values) == {reg \in Registers : values[reg] # None}
 Did(name, reg) == step' = IF Replay THEN <<name, reg>> ELSE <<"", None>>
 
 Init ==
@@ -39,7 +41,7 @@ Init ==
     /\ sel = None
     /\ queue = <<>>
     /\ asked = NoRequest
-    /\ map = [rev |-> 0, text |-> text]
+    /\ map = [rev |-> 0, text |-> text, live |-> In(text)]
     /\ progress = "ready"
     /\ work = FALSE
     /\ failures = 0
@@ -54,15 +56,18 @@ Others == ~(Replay /\ CanSend)
 End(entries, how) == [index \in 1..Len(entries) |-> [value |-> entries[index].value, how |-> how]]
 \* The first refused value goes back into its box, unless the user types in another one.
 Returned(entries) ==
-    IF entries # <<>> /\ draft = NoDraft /\ entries[1].reg = sel
-    THEN [reg |-> sel, value |-> entries[1].value, refused |-> TRUE]
+    LET isHere(entry) == entry.reg = sel
+        here == SelectSeq(entries, isHere) IN
+    IF here # <<>> /\ draft = NoDraft
+    THEN [reg |-> sel, value |-> here[1].value, refused |-> TRUE]
     ELSE draft
 
 ----
-\* editing.svelte.ts: type. A box shows only what the map and the text have.
+\* editing.svelte.ts: type. A box shows only what the map and the text have. A register that comes
+\* back after it was removed is a new one, which the old map does not have.
 Type(reg) ==
     /\ Others
-    /\ map.text[reg] # None /\ text[reg] # None
+    /\ reg \in map.live
     /\ draft = NoDraft \/ (draft.refused /\ draft.reg = reg)
     /\ used.drafts < MaxDrafts
     /\ used' = [used EXCEPT !.drafts = @ + 1]
@@ -97,7 +102,8 @@ Change(next, typed) ==
     /\ work' = TRUE
     /\ failures' = 0
     /\ used' = typed
-    /\ UNCHANGED <<asked, map>>
+    /\ map' = [map EXCEPT !.live = @ \cap In(next)]
+    /\ asked' = [asked EXCEPT !.live = @ \cap In(next)]
 
 Source(next) ==
     /\ Others
@@ -138,7 +144,7 @@ Send ==
     /\ CanSend
     /\ LET isEdit == queue # <<>>
            entry == queue[IF Mutant = "InOrder" THEN Len(queue) ELSE 1] IN
-       asked' = [rev |-> rev, text |-> text,
+       asked' = [rev |-> rev, text |-> text, live |-> In(text),
                  reg |-> IF isEdit THEN entry.reg ELSE None,
                  value |-> IF isEdit THEN entry.value ELSE 0]
     /\ Did("Send", None)
@@ -148,7 +154,7 @@ Rest(isReady, waiting) == work' = (~(isReady /\ waiting = <<>>) \/ Mutant = "Set
 
 \* compiler.ts: receive
 Read ==
-    /\ map' = [rev |-> asked.rev, text |-> asked.text]
+    /\ map' = [rev |-> asked.rev, text |-> asked.text, live |-> asked.live]
     /\ progress' = IF asked.rev = rev THEN "ready" ELSE "reading"
     /\ Rest(asked.rev = rev, queue)
     /\ UNCHANGED <<text, rev, undo, draft, queue, ended>>
@@ -163,7 +169,7 @@ Take(entry) ==
     /\ undo' = IF Mutant = "OneStep" THEN undo ELSE <<text>> \o undo
     /\ queue' = waiting
     /\ ended' = ended \o End(<<entry>>, "done")
-    /\ map' = IF Mutant = "ReadyIsCurrent" THEN map ELSE [rev |-> rev + 1, text |-> text']
+    /\ map' = IF Mutant = "ReadyIsCurrent" THEN map ELSE [rev |-> rev + 1, text |-> text', live |-> In(text')]
     /\ draft' = IF Mutant = "DraftStays" THEN NoDraft ELSE draft
     /\ progress' = "ready"
     /\ Rest(TRUE, waiting)
@@ -215,7 +221,7 @@ EndsOnce ==
     /\ Cardinality(Values(ended)) = Len(ended)
     /\ Values(ended) \cap Values(queue) = {}
 \* "ready" means that the page shows the current text.
-ReadyIsCurrent == progress = "ready" => map = [rev |-> rev, text |-> text]
+ReadyIsCurrent == progress = "ready" => map = [rev |-> rev, text |-> text, live |-> In(text)]
 \* The text takes the values in the order of the user.
 InOrder ==
     \A one, other \in 1..Len(ended) :
@@ -232,7 +238,7 @@ OnlyItsValue ==
 \* One step of undo takes it back.
 OneStep == [][IsTaken => undo' # <<>> /\ Head(undo') = text /\ Tail(undo') = undo]_vars
 \* What the Worker does never changes what stands in a box.
-DraftStays == [][asked' # asked /\ draft # NoDraft => draft' = draft]_vars
+DraftStays == [][asked'.rev # asked.rev /\ draft # NoDraft => draft' = draft]_vars
 \* When the user stops, no value waits.
 Settles == <>[](queue = <<>> /\ asked = NoRequest)
 ====

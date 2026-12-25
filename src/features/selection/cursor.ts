@@ -27,9 +27,13 @@ export class Cursor {
   #kept: Place | undefined;
   /** The registers that the user chose for one command. */
   #chosen: readonly Place[] = [];
-  readonly #compiler: Positions;
+  readonly #compiler: () => Positions;
 
-  constructor(document: Pick<Editable, "subscribe">, compiler: Positions) {
+  /**
+   * Make it before the compiler, which tells its listener at once about an edit. The selection must
+   * have followed the edit by then.
+   */
+  constructor(document: Pick<Editable, "subscribe">, compiler: () => Positions) {
     this.#compiler = compiler;
     document.subscribe(({ changes }) => {
       this.#place = follow(this.#place, changes);
@@ -40,28 +44,28 @@ export class Cursor {
 
   /** The selected register and field in the shown map. */
   get selected(): Declaration | undefined {
-    const { sheet } = this.#compiler.compiled();
+    const { sheet } = this.#compiler().compiled();
     if (!sheet) return undefined;
     const node = this.#nodeAt(sheet, this.#place);
     return node === undefined ? undefined : { node, field: this.#fieldOf(sheet, node) };
   }
 
   #nodeAt(sheet: Sheet, place: Place | undefined) {
-    const found = place && this.#compiler.declarationAt(place.node.from);
+    const found = place && this.#compiler().declarationAt(place.node.from);
     if (!found || !sheet.isRegister(found.node)) return undefined;
     return sheet.instancesOf(found.node)[place.instance] ?? found.node;
   }
 
   /** The chosen registers in the shown map, from the first one in the text to the last one. */
   get chosen(): readonly number[] {
-    const { sheet } = this.#compiler.compiled();
+    const { sheet } = this.#compiler().compiled();
     if (!sheet) return [];
     const nodes = this.#chosen.flatMap((place) => this.#nodeAt(sheet, place) ?? []);
     return [...new Set(nodes)].toSorted((one, other) => one - other);
   }
 
   choose(nodes: readonly number[]) {
-    const { sheet } = this.#compiler.compiled();
+    const { sheet } = this.#compiler().compiled();
     this.#chosen = sheet
       ? nodes.flatMap((node) => this.#placeOf(sheet, { node, field: -1 }) ?? [])
       : [];
@@ -72,38 +76,38 @@ export class Cursor {
     if (start === undefined) return -1;
     const fields = Array.from({ length: sheet.fieldCount(node) }, (_, index) => index);
     return fields.findIndex((index) => {
-      const span = this.#compiler.spanInText(sheet.fieldSpan(node, index));
+      const span = this.#compiler().spanInText(sheet.fieldSpan(node, index));
       return span !== undefined && span.from <= start && start < span.to;
     });
   }
 
   #placeOf(sheet: Sheet, { node, field }: Declaration): Place | undefined {
-    const place = this.#compiler.spanInText(sheet.span(node));
+    const place = this.#compiler().spanInText(sheet.span(node));
     return (
       place && {
         node: place,
         instance: sheet.instancesOf(node).indexOf(node),
-        field: field < 0 ? undefined : this.#compiler.spanInText(sheet.fieldSpan(node, field)),
+        field: field < 0 ? undefined : this.#compiler().spanInText(sheet.fieldSpan(node, field)),
       }
     );
   }
 
   /** Selects in the map. */
   select(declaration: Declaration) {
-    const { sheet } = this.#compiler.compiled();
+    const { sheet } = this.#compiler().compiled();
     this.#place = (sheet && this.#placeOf(sheet, declaration)) ?? this.#place;
   }
 
   /** Selects the register around a place in the text. Without one there, the selection stays. */
   selectAt(position: number) {
-    const { sheet } = this.#compiler.compiled();
-    const found = this.#compiler.declarationAt(position);
+    const { sheet } = this.#compiler().compiled();
+    const found = this.#compiler().declarationAt(position);
     if (!sheet || !found || !sheet.isRegister(found.node)) return;
     const current = this.selected;
     const isShared =
       current !== undefined &&
       sheet.typeSpan(current.node).from === sheet.typeSpan(found.node).from &&
-      position !== this.#compiler.spanInText(sheet.span(found.node))?.from;
+      position !== this.#compiler().spanInText(sheet.span(found.node))?.from;
     this.select(isShared ? { node: current.node, field: found.field } : found);
   }
 

@@ -45,6 +45,7 @@ jobs:
           - replay:compile
           - verify:compile
           - verify:settles
+          - verify:edits
     env:
       BROWSER: ${{ !startsWith(matrix.check, 'verify:') && matrix.check != 'replay:compile' && matrix.check != 'test:git' }}
     runs-on: ubuntu-24.04
