@@ -184,8 +184,8 @@ export class Keeper {
   }
 
   /**
-   * Stores everything that memory holds at the call. A save or a loss of the storage in the
-   * meantime can need another turn.
+   * Stores everything that memory holds at the call. If storage loses it in the meantime, another
+   * turn stores it again.
    */
   readonly flush = Effect.suspend(() => {
     const now = this.#loaded;
