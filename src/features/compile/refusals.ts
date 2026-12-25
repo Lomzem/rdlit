@@ -31,7 +31,7 @@ const COMMANDS: Readonly<Record<string, string>> = {
 /** The errors that an edit can cause in the text, by the code of the library. */
 const ERRORS: Readonly<Record<string, string>> = {
   "address.alignment": NOT_ALIGNED,
-  "address.conflict": NOT_ALIGNED,
+  "address.conflict": "Has %=",
   "address.range": "Max 64 bits",
   "alias.fields": "Differs from alias",
   "alias.property": "Differs from alias",

@@ -1,11 +1,11 @@
 import { createMap, openSource, type Project } from "@lomzem/rdl";
-import type { Change } from "#features/documents";
+import { withChanges, type Change } from "#features/documents";
 import { change, preview } from "./change.ts";
 import type { Columns } from "./columns.ts";
-import { withChanges } from "./drift.ts";
 import type { MapEdit, Revert } from "./edits.ts";
 import { issuesOf, refusalOf, type Issue } from "./issues.ts";
 import { packedBlank, packedOf, type Packed } from "./pack.ts";
+import { withoutComments } from "./strings.ts";
 import { Versions, type Compared, type Shown } from "./versions.ts";
 
 /** What the page has, so that the Worker forgets the rest. */
@@ -62,10 +62,8 @@ export interface PreviewRequest {
   readonly edits: readonly MapEdit[];
 }
 
-const COMMENTS = /\/\*.*?\*\/|\/\/[^\n]*/gsu;
-
 function isBlank(text: string) {
-  return text.replaceAll(COMMENTS, "").trim() === "";
+  return withoutComments(text).trim() === "";
 }
 
 /** A text without a statement has no top, and so no map of the library. */

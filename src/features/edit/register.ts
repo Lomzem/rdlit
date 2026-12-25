@@ -1,13 +1,20 @@
 import {
   accessOf,
+  bitsAfter,
   bitsText,
+  fieldMovesIn,
+  Layout,
+  movesIn,
   type Bits,
+  type ElementOf,
   type Field,
   type MapEdit,
+  type Part,
   type Sheet,
 } from "#features/compile";
 import { hexOf } from "#lib/hex.ts";
 import { addressText, largest, parseBits, parseName, parseNumber } from "./numbers.ts";
+import { distanceFor, conflictIn, obstacleIn } from "./reach.ts";
 
 /** A register as the form shows it. With a draft, it has the values that a commit would give it. */
 export interface Register {
@@ -15,6 +22,7 @@ export interface Register {
   readonly name: string;
   /** With the elements of the containers that are open. */
   readonly address: bigint;
+  readonly elementOf: ElementOf;
   readonly fields: readonly Field[];
 }
 
@@ -73,6 +81,10 @@ export interface Trial {
   readonly note?: string;
   /** The address if something else has it. */
   readonly takenAddress?: bigint;
+  /** What moves with it, because its place follows from this one. */
+  readonly also?: readonly Part[];
+  /** The fields that do that. */
+  readonly movedFields?: readonly number[];
   /** Nothing if the text means the value that is there. */
   readonly assignment?: Assignment;
   /** The decoded value with this one in it. It never reaches the text. */
@@ -88,17 +100,6 @@ function siblingsOf(sheet: Sheet, node: number) {
   return sheet.membersOf(sheet.parent(node)).filter((other) => other !== node);
 }
 
-/** The register or container that has one of these bytes, except `node`. */
-function ownerOf(sheet: Sheet, node: number, address: bigint) {
-  const size = sheet.extent(node);
-  const overlaps = (other: number, start: bigint) =>
-    sheet.address(other) < start + size && start < sheet.address(other) + sheet.extent(other);
-  // Two registers may share an address in the source, for example one to read and one to write.
-  return siblingsOf(sheet, node).find(
-    (other) => overlaps(other, address) && !overlaps(other, sheet.address(node)),
-  );
-}
-
 function nameTrial(sheet: Sheet, register: Register, text: string): Trial {
   const parsed = parseName(text);
   if ("error" in parsed) return unset(register, parsed.error);
@@ -109,22 +110,55 @@ function nameTrial(sheet: Sheet, register: Register, text: string): Trial {
   return { register: { ...register, name }, assignment: { kind: "name", name } };
 }
 
+/** The register with the new offset, or `undefined` for the one that follows from the text. */
+function placed(sheet: Sheet, register: Register, given: bigint | undefined): Trial {
+  const { node, elementOf } = register;
+  const own = offsetsWith(sheet, node, given);
+  const layout = new Layout(sheet, { offsets: own });
+  const obstacle = obstacleIn(sheet, layout);
+  if (obstacle !== undefined) return unset(register, obstacle);
+  const address = layout.address(node, elementOf);
+  if (address + sheet.extent(node) > 1n << 64n) return unset(register, "Max 64 bits");
+  const [one] = layout.clashIn(sheet.parent(node)) ?? [];
+  if (one === node) {
+    return { register, error: "In use", ...(given !== undefined && { takenAddress: address }) };
+  }
+  const conflict = conflictIn(sheet, layout, [node]);
+  if (conflict !== undefined) return unset(register, conflict);
+  const { label, told } = movesIn(sheet, layout, own);
+  const follows = given === undefined ? { follows: layout.offset(node) } : {};
+  return {
+    register: { ...register, address },
+    note: addressText(address),
+    also: label,
+    assignment: { kind: "offset", offset: given, ...follows, also: told },
+  };
+}
+
+/** The same offset in all uses of the text of a register. */
+function offsetsWith(sheet: Sheet, node: number, offset: bigint | undefined) {
+  const { uses } = sheet.sharedBy({ node, field: -1 }, "address");
+  return new Map(uses.map((use) => [use.node, offset]));
+}
+
 function addressTrial(sheet: Sheet, register: Register, text: string): Trial {
-  const { node } = register;
+  const { node, elementOf } = register;
+  if (text.trim() === "") {
+    return sheet.isPlaced(node) ? placed(sheet, register, undefined) : { register };
+  }
   const parsed = parseNumber(text, "hex");
   if ("error" in parsed) return unset(register, parsed.error);
   const address = parsed.value;
   if (address === register.address) return { register };
-  const bytes = BigInt(sheet.width(node) / 8);
-  if (address % bytes !== 0n) return unset(register, `Align to ${bytes} bytes`);
-  const absolute = sheet.address(node) + address - register.address;
-  const offset = absolute - sheet.address(sheet.parent(node));
-  if (offset < 0n) return unset(register, `Min ${addressText(address - offset)}`);
-  if (absolute + sheet.extent(node) > 1n << 64n) return unset(register, "Max 64 bits");
-  const note = addressText(address);
-  const owner = ownerOf(sheet, node, absolute);
-  if (owner !== undefined) return { register, error: "In use", takenAddress: address };
-  return { register: { ...register, address }, note, assignment: { kind: "offset", offset } };
+  const offset = sheet.offset(node);
+  const { uses } = sheet.sharedBy({ node, field: -1 }, "address");
+  const distance = distanceFor(sheet, [node], { address, elementOf }, (by) => {
+    const offsets = new Map(uses.map((use) => [use.node, offset + by]));
+    return new Layout(sheet, { offsets }, node);
+  });
+  return typeof distance === "string"
+    ? unset(register, distance)
+    : placed(sheet, register, offset + distance);
 }
 
 function isShared(one: Field, other: Field) {
@@ -132,27 +166,58 @@ function isShared(one: Field, other: Field) {
   return (first === "r" && second === "w") || (first === "w" && second === "r");
 }
 
-/** The bits with their numbers in the text, and counted from the least significant one. */
-function bitsTrial(
-  { sheet, node }: { sheet: Sheet; node: number },
-  field: Field,
-  others: readonly Field[],
-  text: string,
-): { readonly error: string } | { readonly written: Bits; readonly place: Bits } {
+function meet(one: Bits, other: Bits) {
+  return one.lsb <= other.msb && other.lsb <= one.msb;
+}
+
+function bitsTrial(sheet: Sheet, register: Register, index: number, text: string): Trial {
+  const { node, fields } = register;
+  const field = fields[index];
+  if (!field) return { register };
   const parsed = parseBits(text, sheet.isMsb0(node));
-  if ("error" in parsed) return parsed;
+  if ("error" in parsed) return unset(register, parsed.error);
   const width = sheet.width(node);
   const place = sheet.numbered(node, parsed.value);
   const { msb, lsb } = place;
-  if (Math.max(parsed.value.msb, parsed.value.lsb) >= width)
-    return { error: `Max bit ${width - 1}` };
-  const other = others.find((one) => one.lsb <= msb && lsb <= one.msb && !isShared(one, field));
-  if (other) return { error: `Overlaps ${other.name}` };
+  if (Math.max(parsed.value.msb, parsed.value.lsb) >= width) {
+    return unset(register, `Max bit ${width - 1}`);
+  }
+  if (msb === field.msb && lsb === field.lsb) return { register };
   const most = largest(msb - lsb + 1);
   if (field.reset !== undefined && field.reset > most) {
-    return { error: `Reset exceeds ${hexOf(most)}` };
+    return unset(register, `Reset exceeds ${hexOf(most)}`);
   }
-  return { written: parsed.value, place };
+
+  // The numbers of the fields are those of the sheet.
+  const behind = bitsAfter(sheet, { node, field: index }, msb + 1);
+  const unseen = [...behind.keys()].find((at) => sheet.isBehindUnseen({ node, field: at }));
+  if (unseen !== undefined) return unset(register, `Hidden before ${fields[unseen]?.name}`);
+  const moved = new Map([[index, place], ...behind]);
+  const next = fields.map((one, at) => {
+    const bits = moved.get(at);
+    return bits ? { ...one, ...bits, bits: bitsText(sheet.numbered(node, bits)) } : one;
+  });
+  for (const [at, one] of next.entries()) {
+    if (!moved.has(at)) continue;
+    if (one.msb >= width) return unset(register, `${one.name} exceeds bit ${width - 1}`);
+    const other = next.find((its) => its !== one && meet(its, one) && !isShared(its, one));
+    if (!other) continue;
+    const error = `Overlaps ${other.name}`;
+    return unset(register, at === index ? error : `${one.name} ${error.toLowerCase()}`);
+  }
+  const uses = sheet.sharedBy({ node, field: index }, "bits").uses.map((use) => use.node);
+  const { label, told } = fieldMovesIn(sheet, behind, uses);
+  return {
+    register: { ...register, fields: next },
+    also: label,
+    movedFields: [...behind.keys()],
+    assignment: {
+      kind: "bits",
+      from: sheet.numbered(node, field),
+      to: parsed.value,
+      also: told,
+    },
+  };
 }
 
 /** The number in the notation that the user did not type. */
@@ -183,16 +248,7 @@ function fieldTrial(
     if (others.some((one) => one.name === name)) return unset(register, "Name in use");
     return withField({ name }, { kind: "name", name });
   }
-  if (key === "bits") {
-    const trial = bitsTrial({ sheet, node: register.node }, field, others, text);
-    if ("error" in trial) return unset(register, trial.error);
-    const { written, place } = trial;
-    if (place.msb === field.msb && place.lsb === field.lsb) return { register };
-    return withField(
-      { ...place, bits: bitsText(written) },
-      { kind: "bits", from: sheet.numbered(register.node, field), to: written },
-    );
-  }
+  if (key === "bits") return bitsTrial(sheet, register, index, text);
   if (key === "reset") {
     if (text.trim() === "") {
       if (field.reset === undefined && field.resetSource === "") return { register };

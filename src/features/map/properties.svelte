@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ValueBox } from "#features/edit";
+  import { Others, ValueBox } from "#features/edit";
   import type { Sheet } from "#features/compile";
   import type { MapState } from "./map.svelte.ts";
 
@@ -18,6 +18,8 @@
     $props();
 
   const { editing } = $derived(map.host);
+  const moves = $derived(map.panelMoves);
+  const { phone } = $derived(map.frame);
   const settings = $derived(sheet.settings({ node, field }));
   const choices = $derived(field < 0 ? ofRegister : ofField);
 
@@ -72,10 +74,19 @@
         <button class="remove" onclick={() => map.host.arranging.removeField(field)}>
           Remove field
         </button>
+        {#if moves.length > 0 && !phone}
+          <span class="others"><Others parts={moves} measure={map.measureOthers} /></span>
+        {/if}
       {/if}
       <button class="close" onclick={() => map.hideProperties()}>Close</button>
     </div>
   </div>
+  {#if moves.length > 0 && phone}
+    <div class="line">
+      <span></span>
+      <span class="others"><Others parts={moves} measure={map.measureOthers} /></span>
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -105,10 +116,13 @@
   .actions {
     display: flex;
     gap: 19px;
+    align-items: center;
     height: 100%;
     color: var(--fg);
   }
   button {
+    flex: none;
+    height: 100%;
     white-space: nowrap;
   }
   button:hover {
@@ -126,7 +140,14 @@
   .set {
     margin-left: 12px;
   }
+  .others {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    font-size: 13px;
+  }
   .close {
+    margin-left: auto;
     color: var(--quiet);
   }
   .remove {

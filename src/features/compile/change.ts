@@ -90,7 +90,9 @@ function hasEffect(edit: MapEdit, sheet: Sheet, changes: readonly Change[]) {
   if (edit.kind === "name") {
     return sheet.nameOf(found) === edit.name;
   }
-  if (edit.kind === "offset") return sheet.offset(node) === edit.offset;
+  if (edit.kind === "offset") {
+    return edit.offset === undefined ? !sheet.isPlaced(node) : sheet.offset(node) === edit.offset;
+  }
   if (edit.kind === "bits") {
     const bits = field && sheet.numbered(node, field);
     return bits?.msb === edit.to.msb && bits.lsb === edit.to.lsb;
@@ -149,7 +151,7 @@ export function change(
   const packed = packedOf(step.project, analysis, previous);
   if (isRevert) return { project: step.project, analysis, changes, packed };
   const stray = before.value.status !== "failed" && strayOf(before.value.map, analysis.map, edits);
-  if (stray) return `Also moves ${stray}`;
+  if (stray) return stray;
   const sheet = new Sheet(packed.columns);
   if (!edits.every((edit) => hasEffect(edit, sheet, changes))) return "Set elsewhere";
   return { project: step.project, analysis, changes, packed };

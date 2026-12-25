@@ -137,7 +137,7 @@ export class Session implements MapHost {
     this.editing = new Editing({
       sheet: () => this.sheet,
       selected: () => this.selected,
-      addressOf: (node) => this.map.addressOf(node),
+      elementOf: (container) => this.map.elementOf(container),
       isOpen: () => this.open,
       canEdit: () => this.canEdit,
       declared: (declaration) => this.#compiler.declared(declaration),
@@ -158,7 +158,7 @@ export class Session implements MapHost {
         this.#cursor.choose(nodes);
         this.#chosen = this.#cursor.chosen;
       },
-      addressOf: (node) => this.map.addressOf(node),
+      elementOf: (container) => this.map.elementOf(container),
       declared: (declaration) => this.#compiler.declared(declaration),
       change: (edits, settle) => this.#compiler.change(edits, settle),
       select: (node) => this.select({ node, field: -1 }, false),

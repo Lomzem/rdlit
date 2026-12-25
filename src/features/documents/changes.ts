@@ -43,6 +43,24 @@ export function changeSetOf(changes: readonly Change[], length: number) {
   return set;
 }
 
+/** The text after changes that come one after the other. All that happen at once take one copy. */
+export function withChanges(text: string, changes: readonly Change[]) {
+  let before = text;
+  let done = 0;
+  while (done < changes.length) {
+    const { atOnce } = nextRun(changes, done);
+    const parts: string[] = [];
+    let end = 0;
+    for (const { from, to, insert } of atOnce) {
+      parts.push(before.slice(end, from), insert);
+      end = to;
+    }
+    before = parts.join("") + before.slice(end);
+    done += atOnce.length;
+  }
+  return before;
+}
+
 /** The last change in the text comes first, so its offsets hold after each earlier one. */
 export function changesOf(set: ChangeSet): readonly Change[] {
   const changes: Change[] = [];

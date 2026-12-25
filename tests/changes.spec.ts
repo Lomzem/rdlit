@@ -314,7 +314,9 @@ for (const width of [390, 1440]) {
     await page.keyboard.press("c");
     await change(page, "C0").click();
     expect(await isShown(page, "× 4")).toBe(true);
-    await expect(page.getByTitle(`${type} × 4`)).toBeVisible();
+    // A pointer gets the names only if the line does not have all of them.
+    const isWhole = await isShown(page, `${type} × 4`);
+    await expect(page.getByTitle(`${type} × 4`)).toHaveCount(isWhole ? 0 : 1);
     await expect(page.getByRole("button", { name: `Revert A Reset, ${type} × 4` })).toBeVisible();
   });
 

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { textOf, type ChangedRow, type Comparison } from "#features/compile";
+  import { Others } from "#features/edit";
   import type { Changes } from "./changes.svelte.ts";
-  import { oneLine } from "./plot.ts";
 
   const MOST_ROOM = 420;
 
@@ -39,8 +39,8 @@
       {const name = $derived(`Revert ${field ?? changed.name} ${difference.label}`)}
       <span class="way">
         {#if also}
-          <span class="also" title={also} aria-hidden="true">
-            {oneLine(reverting.also, room, review.measureFact)}
+          <span class="also" aria-hidden="true">
+            <Others parts={reverting.also} {room} measure={review.measureFact} />
           </span>
         {/if}
         <button

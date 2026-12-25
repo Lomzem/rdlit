@@ -1,5 +1,6 @@
 import type { Instance, RegisterMap } from "@lomzem/rdl";
 import type { MapEdit } from "./edits.ts";
+import { addressParts } from "./sheet.ts";
 
 /** Names an instance by the place that makes it. One macro can make several at one place. */
 function placeOf(start: number, name: string) {
@@ -10,76 +11,150 @@ type Placed = Pick<RegisterMap, "roots" | "source" | "definition">;
 
 /** What the edits change on purpose, by its place in the old text. */
 interface Meant {
-  readonly moved: ReadonlySet<string>;
+  /** With the offset where it has to be. */
+  readonly moved: ReadonlyMap<string, bigint | undefined>;
   readonly deleted: ReadonlySet<string>;
   readonly added: ReadonlySet<string>;
+  /** What moves with an edit, as the user knows: how many and how far, by the path of the first. */
+  readonly also: ReadonlyMap<string, { readonly count: number; readonly distance: bigint }>;
+  /** The new distances of the elements of arrays, by their paths. */
+  readonly strides: ReadonlyMap<string, bigint>;
 }
 
 function meantBy(edits: readonly MapEdit[]): Meant {
-  const placesOf = (kinds: readonly MapEdit["kind"][]) =>
-    new Set(
-      edits.flatMap(({ kind, at }) =>
-        at && kinds.includes(kind) ? [placeOf(at.own.from, at.name)] : [],
-      ),
-    );
+  const told = edits.flatMap((edit) => ("also" in edit && edit.also) || []);
   return {
-    moved: placesOf(["offset", "bits"]),
-    deleted: placesOf(["delete"]),
+    moved: new Map(
+      edits.flatMap((edit) => {
+        if (edit.kind !== "offset" && edit.kind !== "bits") return [];
+        const { from } = edit.at.own;
+        const to = edit.kind === "offset" ? (edit.offset ?? edit.follows) : undefined;
+        return [[placeOf(from, edit.at.name), to] as const];
+      }),
+    ),
+    deleted: new Set(
+      edits.flatMap(({ kind, at }) =>
+        at && kind === "delete" ? [placeOf(at.own.from, at.name)] : [],
+      ),
+    ),
     added: new Set(
       edits.flatMap((edit) =>
         edit.kind === "addField" || edit.kind === "addRegister" ? [edit.name] : [],
       ),
     ),
+    also: new Map(told.flatMap((one) => ("count" in one ? [[one.path, one] as const] : []))),
+    strides: new Map(
+      told.flatMap((one) => ("stride" in one ? [[one.path, one.stride] as const] : [])),
+    ),
   };
 }
 
 /** The declaration starts at the instance, or at its type if that is inline. */
-function isAt(places: ReadonlySet<string>, map: Placed, instance: Instance) {
+function placeIn(map: Placed, instance: Instance) {
   const { name } = instance;
   const [source, definition] = [map.source(instance), map.definition(instance)];
   const [start = -1, from = -1] = [source?.range.start, definition?.range.start];
   const isInline = from <= start && start < (definition?.range.end ?? 0);
-  return places.has(placeOf(isInline ? from : start, name));
+  return placeOf(isInline ? from : start, name);
 }
 
-function isMoved(before: Instance, after: Instance) {
-  if (before.kind === "signal" || after.kind === "signal") return false;
+/** The offsets of an instance in two maps, or the bits of a field. */
+interface Pair {
+  readonly from: bigint;
+  readonly to: bigint;
+}
+
+function placesOf(before: Instance, after: Instance, around: Pair): Pair | undefined {
   if (before.kind === "field" && after.kind === "field") {
-    return before.msb !== after.msb || before.lsb !== after.lsb;
+    return { from: BigInt(before.lsb), to: BigInt(after.lsb) };
   }
-  if (before.kind === "field" || after.kind === "field") return true;
-  if (before.address !== after.address) return true;
-  return before.dimensions.length > 0 && before.stride !== after.stride;
+  const isAddressed = "address" in before && "address" in after;
+  if (!isAddressed) return undefined;
+  return { from: before.address - around.from, to: after.address - around.to };
+}
+
+function size(distance: bigint) {
+  return distance < 0n ? -distance : distance;
+}
+
+/** The distance of the elements of an array, or the bits of a field. */
+function strideOf(instance: Instance) {
+  if (instance.kind === "field") return BigInt(instance.width);
+  return "stride" in instance && instance.dimensions.length > 0 ? instance.stride : undefined;
+}
+
+function reasonFor(after: Instance, isTold: boolean) {
+  if (!isTold) return `Also moves ${after.name}`;
+  const place = "address" in after ? addressParts(after.address).join("") : `bit ${lsbOf(after)}`;
+  return `Moves ${after.name} to ${place}`;
+}
+
+function lsbOf(instance: Instance) {
+  return instance.kind === "field" ? instance.lsb : 0;
+}
+
+interface Level {
+  readonly map: Placed;
+  readonly meant: Meant;
+  /** The addresses of what is around. */
+  readonly around: Pair;
 }
 
 function strayIn(
-  map: Placed,
   before: readonly Instance[],
   after: readonly Instance[],
-  meant: Meant,
+  { map, meant, around }: Level,
 ): string | undefined {
   if (before === after) return undefined;
-  const kept = before.filter((one) => !isAt(meant.deleted, map, one));
+  const hasEdits = meant.deleted.size > 0 || meant.moved.size > 0;
+  const places = hasEdits ? before.map((one) => placeIn(map, one)) : [];
+  const kept = before.filter((_, index) => !meant.deleted.has(places[index] ?? ""));
+  const keptPlaces = places.filter((place) => !meant.deleted.has(place));
   const names = new Set(kept.map(({ name }) => name));
   const same = after.filter(({ name }) => !meant.added.has(name) || names.has(name));
+  /** How many of the next ones the user knows, and how far they go. */
+  let run = { count: 0, distance: 0n };
   for (const [index, one] of kept.entries()) {
     const other = same[index];
-    if (one === other || isAt(meant.moved, map, one)) continue;
-    if (!other || isMoved(one, other)) return one.name;
-    const stray = strayIn(map, one.children, other.children, meant);
-    if (stray !== undefined) return stray;
+    if (one.kind !== "signal") run = { ...run, count: run.count - 1 };
+    if (one === other) continue;
+    if (!other) return `Also moves ${one.name}`;
+    const pair = placesOf(one, other, around);
+    if (!pair) continue;
+    const place = keptPlaces[index] ?? "";
+    if (meant.moved.has(place)) {
+      const to = meant.moved.get(place);
+      if (to === undefined || to === pair.to) continue;
+      return reasonFor(other, true);
+    }
+    const path = one.path.slice(one.path.indexOf(".") + 1);
+    const distance = size(pair.to - pair.from);
+    const isStretched = strideOf(one) !== strideOf(other);
+    // The library starts a path with the file's own map.
+    if ((distance > 0n || isStretched) && run.count <= 0) run = meant.also.get(path) ?? run;
+    if (distance > 0n && (run.count <= 0 || size(run.distance) !== distance)) {
+      return reasonFor(other, run.count > 0);
+    }
+    if (isStretched && meant.strides.get(path) !== strideOf(other)) {
+      return reasonFor(other, false);
+    }
+    const inner = "address" in one &&
+      "address" in other && { from: one.address, to: other.address };
+    const stray = inner && strayIn(one.children, other.children, { map, meant, around: inner });
+    if (stray) return stray;
   }
   return undefined;
 }
 
 /**
- * The name of something that the edits move by accident, or `undefined`. An address or a bit range
- * that the text leaves out follows from what stands before it.
+ * Why something moves that the user does not know, or goes to another place than the page told, or
+ * `undefined`. An address or a bit range that the text leaves out follows from what stands before it.
  */
 export function strayOf(
   before: Placed,
   after: Pick<RegisterMap, "roots">,
   edits: readonly MapEdit[],
 ) {
-  return strayIn(before, before.roots, after.roots, meantBy(edits));
+  const around = { from: 0n, to: 0n };
+  return strayIn(before.roots, after.roots, { map: before, meant: meantBy(edits), around });
 }

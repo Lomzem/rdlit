@@ -79,7 +79,8 @@ interface Form {
   readonly words: number;
   /** The lines of the declaration. */
   readonly lines: number;
-  readonly hasPanel: boolean;
+  /** The rows for properties, if they show. */
+  readonly panel: number;
 }
 
 /** The height of the declaration below the fields on a phone. */
@@ -88,8 +89,8 @@ export function phoneDeclaration(lines: number) {
 }
 
 /** The height of the open register below its bar. */
-export function formHeight(frame: Frame, { fields, words, lines, hasPanel }: Form) {
-  const panel = hasPanel ? PANEL_ROWS * frame.fieldRow : 0;
+export function formHeight(frame: Frame, { fields, words, lines, panel: panelRows }: Form) {
+  const panel = panelRows * frame.fieldRow;
   if (frame.phone) {
     return 8 + 30 + frame.fieldRow * fields + panel + 44 + phoneDeclaration(lines);
   }

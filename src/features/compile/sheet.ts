@@ -1,5 +1,6 @@
 import { ACCESSES, EFFECT_PROPERTIES, softwareOf, type Access } from "./access.ts";
 import { digitsOf, KINDS, SEPARATOR, type Columns, type Kind } from "./columns.ts";
+import { FITS, PLACED, type Rule } from "./layout.ts";
 import { textAt } from "./strings.ts";
 
 export interface EnumMember {
@@ -38,6 +39,9 @@ export interface Declaration {
   readonly node: number;
   readonly field: number;
 }
+
+/** The element of a container that is open. */
+export type ElementOf = (container: number) => number;
 
 /** What changes together with a value, and the name of the type that holds it. */
 export interface Shared {
@@ -161,12 +165,30 @@ export class Sheet {
     return members;
   }
 
+  /** The node before one in the same container, or -1. */
+  before(node: number) {
+    const around = this.parent(node);
+    let before = node - 1;
+    if (before === around) return -1;
+    while (this.parent(before) !== around) before = this.parent(before);
+    return before;
+  }
+
   isFlat(node: number) {
     return this.#columns.flat[node] === 1;
   }
 
   name(node: number) {
-    return this.#string(this.#columns.nameId[node]);
+    return this.nameWith(this.nameId(node));
+  }
+
+  /** Equal numbers mean equal names. */
+  nameId(node: number) {
+    return this.#columns.nameId[node] ?? 0;
+  }
+
+  nameWith(id: number) {
+    return this.#string(id);
   }
 
   dimensions(node: number) {
@@ -195,12 +217,78 @@ export class Sheet {
     return this.#columns.address[node] ?? 0n;
   }
 
+  /** The address in the open elements around a node. */
+  addressIn(node: number, elementOf: ElementOf) {
+    let address = this.address(node);
+    for (let around = this.parent(node); around >= 0; around = this.parent(around)) {
+      address += this.stride(around) * BigInt(elementOf(around));
+    }
+    return address;
+  }
+
+  /** Whether the text gives the address. */
+  isPlaced(node: number) {
+    return this.#columns.level[node] === PLACED;
+  }
+
+  /** How exact the place of a node without one is, or what `PLACED` says. */
+  level(node: number) {
+    return this.#columns.level[node] ?? PLACED;
+  }
+
+  /** Whether the size of a container follows from something that the map does not have. */
+  hasUnseenEnd(container: number) {
+    return this.#columns.unseenEnd.includes(container);
+  }
+
+  /** Whether something that the map does not have stands before a field that follows from it. */
+  isBehindUnseen({ node, field }: Declaration) {
+    const { fieldStart, isRanged } = this.#columns;
+    const isPlaced = isRanged[(fieldStart[node] ?? 0) + field] === 1;
+    return !isPlaced && this.startOf({ node, field }) !== this.field(node, field).lsb;
+  }
+
+  /** What all offsets in a container are a multiple of. */
+  alignment(container: number) {
+    const { alignment, topAlignment } = this.#columns;
+    return BigInt(container < 0 ? topAlignment : (alignment[container] ?? 1));
+  }
+
+  /** What the offset of a register in its container is a multiple of. */
+  registerStep(container: number, width: number) {
+    const [bytes, alignment] = [BigInt(width / 8), this.alignment(container)];
+    return bytes > alignment ? bytes : alignment;
+  }
+
+  /** Whether only maps can be at the top. */
+  get isBridge() {
+    return this.#columns.isBridge;
+  }
+
+  /** The bits of a new register in a container, and whether its text has to say so. */
+  newRegister(container: number) {
+    const width = this.#columns.newWidth[container + 1] ?? 32;
+    const isInMemory = container >= 0 && this.kind(container) === "mem";
+    const most = isInMemory ? this.width(container) : width;
+    return most < width ? { width: most, isWritten: true } : { width, isWritten: false };
+  }
+
+  /** Whether the text gives the stride. */
+  isStrided(node: number) {
+    return this.#columns.isStrided[node] === 1;
+  }
+
+  /** How the library finds the address if the text has none. */
+  rule(node: number): Rule {
+    const { unit, fit } = this.#columns;
+    return { unit: BigInt(unit[node] ?? 1), fit: FITS[fit[node] ?? 0] ?? "unit" };
+  }
+
   /** The nodes after this one whose addresses follow from it, because the text gives them none. */
   followersOf(node: number): readonly number[] {
-    const { isPlaced } = this.#columns;
     const after: number[] = [];
     const end = this.parent(node) < 0 ? this.size : this.end(this.parent(node));
-    for (let next = this.end(node); next < end && isPlaced[next] === 0; next = this.end(next)) {
+    for (let next = this.end(node); next < end && !this.isPlaced(next); next = this.end(next)) {
       after.push(next);
     }
     return after;
@@ -210,23 +298,65 @@ export class Sheet {
   fieldsBehind({ node, field }: Declaration): readonly number[] {
     const { fieldStart, isRanged } = this.#columns;
     const start = fieldStart[node] ?? 0;
-    const inText = Array.from({ length: this.fieldCount(node) }, (_, index) => index).toSorted(
-      (a, b) => this.fieldSpan(node, a).from - this.fieldSpan(node, b).from,
-    );
+    const inText = this.#fieldsInText(node);
     const after = inText.slice(inText.indexOf(field) + 1);
     const end = after.findIndex((index) => isRanged[start + index] === 1);
     return end < 0 ? after : after.slice(0, end);
   }
 
-  /** The nodes that start at an address. */
-  atAddress(address: bigint): readonly number[] {
-    const { address: addresses } = this.#columns;
-    return [...addresses.keys()].filter((node) => addresses[node] === address);
+  /** The first bit that is free for a field, or for the one after it if this one goes away. */
+  startOf({ node, field }: Declaration) {
+    const inText = this.#fieldsInText(node);
+    const before = inText[inText.indexOf(field) - 1];
+    return before === undefined ? 0 : this.field(node, before).msb + 1;
+  }
+
+  #fieldsInText(node: number) {
+    return Array.from({ length: this.fieldCount(node) }, (_, index) => index).toSorted(
+      // One statement can make several fields.
+      (a, b) =>
+        this.fieldSpan(node, a).from - this.fieldSpan(node, b).from ||
+        this.field(node, a).lsb - this.field(node, b).lsb,
+    );
+  }
+
+  /** The node with a path, or -1. */
+  nodeAt(path: string) {
+    let found = -1;
+    for (const name of path.split(".")) {
+      found = this.membersOf(found).find((node) => this.name(node) === name) ?? -1;
+      if (found < 0) break;
+    }
+    return found;
   }
 
   /** The address inside the container. */
   offset(node: number) {
     return this.address(node) - this.address(this.parent(node));
+  }
+
+  /** Where the last element ends inside the container. */
+  endOffset(node: number) {
+    return node < 0 ? 0n : this.offset(node) + this.extent(node);
+  }
+
+  /** The largest end of some nodes of one container. */
+  largestEnd(from: number, until: number) {
+    let largest = 0n;
+    const most = this.bytes(this.parent(from));
+    // The last node is nearly always the one at the end.
+    let node = from >= until ? -1 : this.#lastBefore(from, until);
+    for (; node >= from && largest !== most; node = this.before(node)) {
+      const end = this.endOffset(node);
+      if (end > largest) largest = end;
+    }
+    return largest;
+  }
+
+  #lastBefore(from: number, until: number) {
+    let last = until - 1;
+    while (this.parent(last) !== this.parent(from)) last = this.parent(last);
+    return last;
   }
 
   /** The digits before the last four. Equal numbers mean equal digits. */
@@ -239,20 +369,14 @@ export class Sheet {
     return this.#columns.stride[node] ?? 0n;
   }
 
+  /** The bytes of one element. */
+  bytes(node: number) {
+    return this.#columns.bytes[node] ?? 0n;
+  }
+
   /** The bytes from its start to the end of its last element. */
-  extent(node: number): bigint {
-    const [count, stride] = [BigInt(this.count(node)), this.stride(node)];
-    if (this.isRegister(node)) return stride * (count - 1n) + BigInt(this.width(node)) / 8n;
-    // In an array without a row, `stride` is the one of that array.
-    if (count > 1n || this.parent(node) < 0 || !this.isFlat(this.parent(node))) {
-      return stride * count;
-    }
-    let extent = 0n;
-    for (let child = node + 1; child < this.end(node); child = this.end(child)) {
-      const end = this.offset(child) + this.extent(child);
-      if (end > extent) extent = end;
-    }
-    return extent;
+  extent(node: number) {
+    return this.stride(node) * BigInt(this.count(node) - 1) + this.bytes(node);
   }
 
   /** What `systemrdl-compiler` adds to the address. */
@@ -323,6 +447,7 @@ export class Sheet {
     return this.#columns.count[node] ?? 1;
   }
 
+  /** The bits of a register, or of an entry of a memory. */
   width(node: number) {
     return this.#columns.width[node] ?? 32;
   }

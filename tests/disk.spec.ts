@@ -156,7 +156,8 @@ test("a copy leaves the conflict and the edits, and a new version starts Compare
   await look(page);
   dialogs.choose(join(disk, "copy.rdl"));
   await page.getByRole("button", { name: "Save copy" }).click();
-  await expect.poll(() => readFile(join(disk, "copy.rdl"), "utf8")).toBe(`// mine\n${TEXT}`);
+  const readCopy = () => readFile(join(disk, "copy.rdl"), "utf8").catch(() => "");
+  await expect.poll(readCopy).toBe(`// mine\n${TEXT}`);
   await expectStrip(page, /Changed on disk/u, ["Compare", "Reload", "Save copy"]);
   await page.getByRole("button", { name: "Compare" }).click();
   await expect(page.getByRole("button", { name: "Current mine" })).toBeFocused();

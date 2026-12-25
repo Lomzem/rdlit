@@ -137,7 +137,7 @@
       {/if}
     </div>
   {/if}
-  <DraftLabel {editing} />
+  <DraftLabel {editing} measure={map.measureOthers} />
 </div>
 
 <style>

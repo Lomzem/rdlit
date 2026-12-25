@@ -1,7 +1,13 @@
 <script lang="ts">
   import type { Editing } from "./editing.svelte.ts";
+  import Others from "./others.svelte";
 
-  let { editing }: { editing: Editing } = $props();
+  interface Props {
+    editing: Editing;
+    measure: (text: string) => number;
+  }
+
+  let { editing, measure }: Props = $props();
 
   const key = $derived(editing.box?.key);
   const isNumber = $derived(key === "reset");
@@ -15,9 +21,17 @@
     </div>
   {/if}
 </div>
-{#if editing.addressNote !== undefined}
-  <div class="label address">{editing.addressNote}</div>
-{/if}
+<div role="status" class="alert">
+  {#if editing.addressNote !== undefined || editing.also.length > 0}
+    {const moves = $derived(editing.also.length > 0)}
+    <div class={["label note", { band: moves && key === "address", bits: key === "bits" }]}>
+      {#if editing.addressNote !== undefined}
+        <span class="address">{editing.addressNote}</span>
+      {/if}
+      {#if moves}<Others parts={editing.also} {measure} />{/if}
+    </div>
+  {/if}
+</div>
 
 <style>
   .alert {
@@ -43,9 +57,21 @@
   .wrong {
     color: var(--bad);
   }
-  .address {
+  .note {
     color: var(--quiet);
+    white-space: nowrap;
+  }
+  .address {
     font-family: var(--font-number);
+  }
+  /* The names need the width of the row above, so they cover its whole text. */
+  .band {
+    left: anchor(--open-row left);
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    width: auto;
+    height: 36px;
   }
   .start {
     right: auto;
@@ -61,12 +87,20 @@
     background: var(--track);
     line-height: 15px;
   }
+  .note.bits {
+    right: anchor(--covered right);
+    width: auto;
+    max-width: none;
+  }
   /* A label that would cover the overview goes to the left of it. */
   @position-try --beside-overview {
     left: 8px;
     justify-self: end;
   }
   @media (width < 720px) {
+    .band {
+      right: anchor(--open-row right);
+    }
     .number {
       right: 22px;
       left: anchor(left);

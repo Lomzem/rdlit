@@ -1,26 +1,43 @@
-import type { Sheet } from "#features/compile";
-import { addressText, parseName, parseNumber } from "#features/edit";
+import { Layout, movesIn, type ElementOf, type Moves, type Sheet } from "#features/compile";
+import {
+  distanceFor,
+  parseName,
+  parseNumber,
+  placeFor,
+  conflictIn,
+  obstacleIn,
+} from "#features/edit";
 import { hexOf } from "#lib/hex.ts";
 
 /** New places for registers. The numbers are offsets in their containers. */
 export interface Plan {
   readonly offsets: ReadonlyMap<number, bigint>;
-  /** The first register that has to leave its place, with its old and its new address. */
+  /** The first register that has to leave its place, with its old and its new address on the page. */
   readonly pushed:
     | { readonly node: number; readonly from: bigint; readonly to: bigint }
     | undefined;
   readonly count: number;
   /** How far all of the pushed ones move, or `undefined` if they move by different distances. */
   readonly distance: bigint | undefined;
+  /** What follows one of these registers, because the text gives it no address. */
+  readonly also: Moves;
+}
+
+/** The nodes in the other uses of the same text. A use has the same nodes in the same order. */
+function inAllUses(sheet: Sheet, parent: number, nodes: readonly number[]) {
+  const [first] = nodes;
+  if (parent < 0 || first === undefined) return [nodes];
+  const { uses } = sheet.sharedBy({ node: first, field: -1 }, "address");
+  return uses.map((use) => nodes.map((node) => node + use.node - first));
+}
+
+function byParent(sheet: Sheet, nodes: readonly number[]) {
+  return Map.groupBy(nodes, (node) => sheet.parent(node));
 }
 
 interface Range {
   readonly from: bigint;
   readonly to: bigint;
-}
-
-function bytesOf(sheet: Sheet, node: number) {
-  return BigInt(Math.max(8, sheet.width(node)) / 8);
 }
 
 function rangeAt(sheet: Sheet, node: number, from: bigint): Range {
@@ -37,16 +54,19 @@ export interface Deletion {
   readonly containers: readonly number[];
   /** How many assignments go with them. */
   readonly assignments: number;
+  /** What moves into their place. */
+  readonly also: Moves;
 }
 
 /**
  * A container cannot be empty, so it goes with its last register. Gives the name of one that has to
- * stay, because other registers have the same type, or `undefined` for the file.
+ * stay, because other registers have the same type, or `undefined` for the file. A text is a reason
+ * against the deletion.
  */
 export function planDeletion(
   sheet: Sheet,
   registers: readonly number[],
-): Deletion | { readonly last: string | undefined } {
+): Deletion | { readonly last: string | undefined } | string {
   let nodes = new Set(registers);
   const open = [...new Set(registers.map((node) => sheet.parent(node)))];
   for (let parent = open.pop(); parent !== undefined; parent = open.pop()) {
@@ -60,7 +80,14 @@ export function planDeletion(
     open.push(sheet.parent(parent));
   }
   const all = [...nodes];
+  const gone = new Set(
+    [...byParent(sheet, all)].flatMap(([parent, own]) => inAllUses(sheet, parent, own).flat()),
+  );
+  const layout = new Layout(sheet, { gone });
+  const obstacle = obstacleIn(sheet, layout) ?? conflictIn(sheet, layout, all);
+  if (obstacle !== undefined) return obstacle;
   return {
+    also: movesIn(sheet, layout),
     nodes: all,
     containers: all.filter((node) => !sheet.isRegister(node)),
     assignments: sheet.assignmentsTo(all.map((node) => ({ node, field: -1 }))),
@@ -95,118 +122,272 @@ class Taken {
   }
 }
 
+/** The register with the lowest address, which the others follow in a move. */
+export function firstOf(sheet: Sheet, nodes: readonly number[]) {
+  return nodes.reduce(
+    (low, node) => (low < 0 || sheet.address(node) < sheet.address(low) ? node : low),
+    -1,
+  );
+}
+
+/** Nodes with their new offsets, and the same in the other uses of their text. */
+function inUses(sheet: Sheet, offsets: ReadonlyMap<number, bigint>) {
+  return new Map(
+    [...byParent(sheet, [...offsets.keys()])].flatMap(([parent, own]) =>
+      inAllUses(sheet, parent, own).flatMap((use) =>
+        use.map((node, index) => [node, offsets.get(own[index] ?? -1)] as const),
+      ),
+    ),
+  );
+}
+
+/** Where a move goes: the address of the first register, as the user sees it. */
+export interface Target {
+  readonly address: bigint;
+  readonly elementOf: ElementOf;
+}
+
 /**
  * Moves registers by the same distance. A register at one of the new places goes up in steps to the
  * next free one, and pushes the ones there. Gives a short reason if that is not possible.
  */
-export function planMove(sheet: Sheet, nodes: readonly number[], distance: bigint): Plan | string {
+export function planMove(sheet: Sheet, nodes: readonly number[], target: Target): Plan | string {
+  const first = firstOf(sheet, nodes);
   const moved = new Set(nodes);
+  const offsetsAt = (distance: bigint) =>
+    new Map(nodes.map((node) => [node, sheet.offset(node) + distance]));
+  const distance = distanceFor(
+    sheet,
+    [first, ...nodes],
+    target,
+    (by) => new Layout(sheet, { offsets: inUses(sheet, offsetsAt(by)) }, first),
+  );
+  if (typeof distance === "string") return distance;
+  const stepOf = (node: number) => sheet.registerStep(sheet.parent(node), sheet.width(node));
+  const odd = nodes.find((node) => (sheet.offset(node) + distance) % stepOf(node) !== 0n);
+  if (odd !== undefined) return `Align to ${stepOf(odd)} bytes`;
   const step = nodes.reduce((most, node) => {
-    const bytes = bytesOf(sheet, node);
-    return bytes > most ? bytes : most;
+    const own = stepOf(node);
+    return own > most ? own : most;
   }, 1n);
-  const offsets = new Map<number, bigint>();
-  let pushed: Plan["pushed"];
-  const distances = new Set<bigint>();
-  let count = 0;
+  const offsets = offsetsAt(distance);
+  const pushed: Pushed[] = [];
 
   for (const parent of new Set(nodes.map((node) => sheet.parent(node)))) {
-    const base = sheet.address(parent);
     const own = nodes.filter((node) => sheet.parent(node) === parent);
-    for (const node of own) {
-      const address = sheet.address(node) + distance;
-      if (address % bytesOf(sheet, node) !== 0n) return `Align to ${bytesOf(sheet, node)} bytes`;
-      if (address < base) return `Min ${addressText(base)}`;
-      offsets.set(node, address - base);
-    }
-    const taken = new Taken(
-      own.map((node) => rangeAt(sheet, node, sheet.address(node) + distance)),
-    );
+    const taken = new Taken(own.map((node) => rangeAt(sheet, node, sheet.offset(node) + distance)));
+    /** They go away with the ones before them. */
+    const behind = new Set(own.flatMap((node) => sheet.followersOf(node)));
     const others = sheet
       .membersOf(parent)
-      .filter((node) => !moved.has(node))
+      .filter((node) => !moved.has(node) && !behind.has(node))
       .toSorted((one, other) => (sheet.address(one) < sheet.address(other) ? -1 : 1));
     for (const node of others) {
-      const from = sheet.address(node);
-      const range = rangeAt(sheet, node, from);
-      if (!taken.has(range)) continue;
-      if (!sheet.isRegister(node) || sheet.count(node) > 1 || bytesOf(sheet, node) > step) {
+      const from = sheet.offset(node);
+      if (!taken.has(rangeAt(sheet, node, from))) continue;
+      if (!sheet.isRegister(node) || sheet.count(node) > 1 || stepOf(node) > step) {
         return `In use by ${sheet.name(node)}`;
       }
       let to = from + step;
       while (taken.has(rangeAt(sheet, node, to))) to += step;
       taken.add(rangeAt(sheet, node, to));
-      offsets.set(node, to - base);
-      pushed ??= { node, from, to };
-      distances.add(to - from);
-      count += 1;
+      offsets.set(node, to);
+      pushed.push({ node, distance: to - from });
     }
   }
-  const isTooHigh = [...offsets].some(
-    ([node, offset]) =>
-      rangeAt(sheet, node, sheet.address(sheet.parent(node)) + offset).to > 1n << 64n,
+  const all = inUses(sheet, offsets);
+  const layout = new Layout(sheet, { offsets: all });
+  const obstacle = obstacleIn(sheet, layout);
+  if (obstacle !== undefined) return obstacle;
+  const { address, elementOf } = target;
+  const isTooHigh = [...offsets.keys()].some(
+    (node) => layout.address(node, elementOf) + sheet.extent(node) > 1n << 64n,
   );
   if (isTooHigh) return "Max 64 bits";
-  const [first, ...others] = distances;
-  return { offsets, pushed, count, distance: others.length === 0 ? first : undefined };
+  const conflict = conflictIn(sheet, layout, nodes);
+  if (conflict !== undefined) return conflict;
+  const also = movesIn(sheet, layout, all);
+  const [next] = pushed;
+  if (!next) return { offsets, pushed: undefined, count: 0, distance: undefined, also };
+  // What a register pushes can make the containers around it larger, and move it with them.
+  if (layout.address(first, elementOf) !== address) return `In use by ${sheet.name(next.node)}`;
+  const { node } = next;
+  const [from, to] = [sheet.addressIn(node, elementOf), layout.address(node, elementOf)];
+  const isSame = pushed.every((one) => one.distance === to - from);
+  return {
+    offsets,
+    pushed: { node, from, to },
+    count: pushed.length,
+    distance: isSame ? to - from : undefined,
+    also,
+  };
 }
 
-/** The address after a register, or after the ones that follow it without a gap. */
-export function freeAddress(sheet: Sheet, after: number) {
+interface Pushed {
+  readonly node: number;
+  /** How far it moves inside its container. */
+  readonly distance: bigint;
+}
+
+/**
+ * The bytes of a node with those after its last element. Other tools count them too, so a new
+ * register cannot be there.
+ */
+function wholeRange(sheet: Sheet, node: number): Range {
+  const from = sheet.offset(node);
+  const { to } = rangeAt(sheet, node, from);
+  const end = sheet.count(node) > 1 ? from + sheet.stride(node) * BigInt(sheet.count(node)) : to;
+  return { from, to: end > to ? end : to };
+}
+
+/**
+ * The nodes around a new register, and those that have another place in another use of the same
+ * text, for example because of a parameter.
+ */
+function neighborsOf(sheet: Sheet, after: number) {
+  const own = sheet.membersOf(after < 0 ? -1 : sheet.parent(after));
+  const isElsewhere = (node: number, index: number) => {
+    const twin = own[index] ?? -1;
+    if (twin < 0) return true;
+    return sheet.offset(node) !== sheet.offset(twin) || sheet.extent(node) !== sheet.extent(twin);
+  };
+  const others = inAllUses(sheet, after < 0 ? -1 : sheet.parent(after), [after])
+    .flat()
+    .filter((node) => node !== after)
+    .flatMap((node) => sheet.membersOf(sheet.parent(node)).filter(isElsewhere));
+  return [...own, ...others];
+}
+
+/** What the container of a new register asks of it. */
+interface Room {
+  /** The container, or -1 for the file. */
+  readonly parent: number;
+  readonly width: number;
+  readonly bytes: bigint;
+  readonly step: bigint;
+  /** Where it ends, if it cannot grow. */
+  readonly end: bigint | undefined;
+}
+
+function roomAt(sheet: Sheet, after: number): Room {
+  const parent = after < 0 ? -1 : sheet.parent(after);
+  const { width } = sheet.newRegister(parent);
+  const isFixed = parent >= 0 && sheet.kind(parent) === "mem";
+  return {
+    parent,
+    width,
+    bytes: BigInt(width / 8),
+    step: sheet.registerStep(parent, width),
+    end: isFixed ? sheet.bytes(parent) : undefined,
+  };
+}
+
+/** What a new register stands behind: a node, or the last one of the file for -1. */
+export function placeAfter(sheet: Sheet, node: number) {
+  const lastIn = (parent: number) => sheet.membersOf(parent).at(-1) ?? -1;
+  const place = node < 0 ? lastIn(-1) : node;
+  return sheet.isBridge && sheet.parent(place) < 0 ? lastIn(place) : place;
+}
+
+/**
+ * The offset after a register, or after the ones that follow it without a gap, if there is room. Or
+ * the first one from the start of its container.
+ */
+export function freeOffset(sheet: Sheet, after: number, isFromStart = false) {
   if (after < 0) return 0n;
-  const taken = new Taken(
-    sheet.membersOf(sheet.parent(after)).map((node) => rangeAt(sheet, node, sheet.address(node))),
-  );
-  let address = rangeAt(sheet, after, sheet.address(after)).to;
-  address += (4n - (address % 4n)) % 4n;
-  while (taken.has({ from: address, to: address + 4n })) address += 4n;
-  return address;
+  const { bytes, step, end } = roomAt(sheet, after);
+  const aligned = (offset: bigint) => ((offset + step - 1n) / step) * step;
+  const free = neighborsOf(sheet, after)
+    .map((node) => wholeRange(sheet, node))
+    .toSorted((one, other) => (one.from < other.from ? -1 : 1))
+    .reduce(
+      (from, range) => (overlaps(range, { from, to: from + bytes }) ? aligned(range.to) : from),
+      isFromStart ? 0n : aligned(wholeRange(sheet, after).to),
+    );
+  return end !== undefined && free + bytes > end ? undefined : free;
+}
+
+/** The map with a new register at an offset in the container of `after`. */
+function layoutWith(sheet: Sheet, after: number, offset: bigint, only?: number) {
+  const { parent, bytes } = roomAt(sheet, after);
+  if (parent < 0) return new Layout(sheet, {});
+  const { uses } = sheet.sharedBy({ node: after, field: -1 }, "address");
+  const ends = new Map(uses.map(({ node }) => [sheet.parent(node), offset + bytes]));
+  return new Layout(sheet, { ends }, only);
+}
+
+/** The map with a new register, and its address as the user sees it there. */
+function landingAt(sheet: Sheet, after: number, offset: bigint, elementOf: ElementOf) {
+  const layout = layoutWith(sheet, after, offset, after);
+  const parent = after < 0 ? -1 : sheet.parent(after);
+  return { layout, address: layout.start(parent, elementOf) + offset };
+}
+
+/** The first address for a new register, or a short reason if there is none. */
+export function firstAddress(sheet: Sheet, after: number, elementOf: ElementOf): bigint | string {
+  for (const isFromStart of [false, true]) {
+    const offset = freeOffset(sheet, after, isFromStart);
+    if (offset === undefined) continue;
+    const { address } = landingAt(sheet, after, offset, elementOf);
+    const layout = layoutWith(sheet, after, offset);
+    const obstacle = obstacleIn(sheet, layout);
+    if (obstacle !== undefined) return obstacle;
+    // A larger container can come onto what stands behind it.
+    if (conflictIn(sheet, layout, []) === undefined) return address;
+  }
+  return `Full · ${sheet.name(sheet.parent(after))}`;
 }
 
 export interface NewRegister {
   readonly name: string;
-  readonly address: bigint;
+  readonly offset: bigint;
+  /** Its bits, if the text has to say them. */
+  readonly width: number | undefined;
+  /** What it moves, because the containers around it get larger. */
+  readonly also: Moves;
 }
 
-/**
- * Reads a new register for the container of `after`, or finds the box with a wrong value. In an open
- * element of an array, the user sees all addresses with `shift`.
- */
+/** Reads a new register for the container of `after`, or finds the box with a wrong value. */
 export function parseRegister(
   sheet: Sheet,
   after: number,
-  typed: { readonly name: string; readonly address: string; readonly shift: bigint },
+  typed: { readonly name: string; readonly address: string; readonly elementOf: ElementOf },
 ): NewRegister | { readonly wrong: "name" | "address"; readonly error: string } {
   const parent = after < 0 ? -1 : sheet.parent(after);
-  const members = sheet.membersOf(parent);
   const name = parseName(typed.name);
   if ("error" in name) return { wrong: "name", error: name.error };
-  if (members.some((node) => sheet.name(node) === name.value)) {
+  if (sheet.membersOf(parent).some((node) => sheet.name(node) === name.value)) {
     return { wrong: "name", error: "Name in use" };
   }
   const address = parseNumber(typed.address, "hex");
   if ("error" in address) return { wrong: "address", error: address.error };
-  const error = placeError(sheet, { parent, members, shift: typed.shift }, address.value);
-  if (error !== undefined) return { wrong: "address", error };
-  return { name: name.value, address: address.value };
+  const offset = offsetFor(sheet, after, { address: address.value, elementOf: typed.elementOf });
+  if (typeof offset === "string") return { wrong: "address", error: offset };
+  const layout = layoutWith(sheet, after, offset);
+  const { width, isWritten } = sheet.newRegister(parent);
+  return {
+    name: name.value,
+    offset,
+    width: isWritten ? width : undefined,
+    also: movesIn(sheet, layout),
+  };
 }
 
-interface Container {
-  readonly parent: number;
-  readonly members: readonly number[];
-  readonly shift: bigint;
-}
-
-function placeError(sheet: Sheet, { parent, members, shift }: Container, address: bigint) {
-  const from = address - shift;
-  const least = sheet.address(parent);
-  if (address % 4n !== 0n) return "Align to 4 bytes";
-  if (from < least) return `Min ${addressText(least + shift)}`;
-  if (address + 4n > 1n << 64n) return "Max 64 bits";
-  const owner = members.find((node) =>
-    overlaps(rangeAt(sheet, node, sheet.address(node)), { from, to: from + 4n }),
-  );
-  return owner === undefined ? undefined : `In use by ${sheet.name(owner)}`;
+/** The offset for a new register with a typed address, or what is wrong with it. */
+function offsetFor(sheet: Sheet, after: number, { address, elementOf }: Target): bigint | string {
+  const { parent, bytes, step } = roomAt(sheet, after);
+  const start = new Layout(sheet, {}).start(parent, elementOf);
+  const search = { address, direct: address - start, least: 0n, step };
+  const offset = placeFor(sheet, search, (place) => landingAt(sheet, after, place, elementOf));
+  if (typeof offset === "string") return offset;
+  if (address + bytes > 1n << 64n) return "Max 64 bits";
+  const range = { from: offset, to: offset + bytes };
+  const owner = sheet
+    .membersOf(parent)
+    .find((node) => overlaps(rangeAt(sheet, node, sheet.offset(node)), range));
+  if (owner !== undefined) return `In use by ${sheet.name(owner)}`;
+  const layout = layoutWith(sheet, after, offset);
+  return obstacleIn(sheet, layout) ?? conflictIn(sheet, layout, []) ?? offset;
 }
 
 /** The lowest bit that no field has, or `undefined`. */

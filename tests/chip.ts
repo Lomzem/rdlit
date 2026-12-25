@@ -237,3 +237,13 @@ export function box(page: Page, name: string) {
 export function strip(page: Page) {
   return page.locator(".foot");
 }
+
+/** Holds a finger on a register until the strip has it. */
+export async function hold(page: Page, name: string) {
+  const place = await registerIn(page, name).boundingBox();
+  const touch = { x: (place?.x ?? 0) + 40, y: (place?.y ?? 0) + 20 };
+  const client = await page.context().newCDPSession(page);
+  await client.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [touch] });
+  await expect(strip(page)).toContainText("1 register");
+  await client.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+}
