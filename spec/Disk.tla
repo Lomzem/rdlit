@@ -14,8 +14,9 @@
 \* - What a file that is gone does to a save, an edit or storage. The model has only the news about
 \*   it: a look that failed, and what the disk told before that look ends.
 \* - A write that ends after its limit and replaces the file late, and a download.
-\* - The parts of a look that finds a text. It reads outside the lane and then compares the size and time of the file
-\*   in the lane, so here it is one step.
+\* - The parts of a look that finds a text. It reads outside the lane, twice if the file is empty and
+\*   nothing is edited, and then compares the size and time of the file in the lane. Only the last
+\*   read counts, so here it is one step.
 \* - The parts of a choice. The code edits the text first and settles the conflict when it has the
 \*   lane, so a save can come between. Here both are one step, and only while no save runs.
 \* - Choices together with two files, another document, or a fault, except in the replay.
