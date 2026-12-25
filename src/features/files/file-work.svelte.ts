@@ -77,7 +77,7 @@ export class FileWork {
   /** A reading tab shows why it saves nothing, and a conflict needs a choice first. */
   save() {
     if (this.#view.access !== "write") this.refuse();
-    else if (this.#view.conflict) this.#isComparing = true;
+    else if (this.#view.conflict) this.compare();
     else void this.#run(() => this.#document.save());
   }
 
@@ -102,13 +102,18 @@ export class FileWork {
     const acts: Readonly<Record<Act, () => unknown>> = {
       retry: this.#retry,
       "take-over": () => this.#write(),
-      compare: () => (this.#isComparing = true),
+      compare: () => this.compare(),
       reload: () => this.#goOnWith(this.#view.conflict?.theirs),
       copy: () => this.#run(() => Effect.as(this.#document.saveCopy, "downloaded" as const)),
       discard: () => this.#goOnWith(this.#document.base()),
       keep: () => (this.#isRecovered = false),
     };
     acts[act]();
+  }
+
+  /** Shows the other version of the file beside the text. */
+  compare() {
+    this.#isComparing = true;
   }
 
   /** Takes what the user chose from the disk. The rest stays an edit of that version. */
