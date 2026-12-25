@@ -27,6 +27,8 @@ jobs:
           - test:app:4
           - test:app:5
           - test:app:6
+          - test:app:7
+          - test:app:8
           - test:app:firefox:1
           - test:app:firefox:2
           - test:app:firefox:3

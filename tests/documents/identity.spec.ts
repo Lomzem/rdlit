@@ -171,8 +171,12 @@ test("a slow tab that identifies a file does not hide the stored edits", async (
   const other = await ready(await context.newPage());
   const older = await leaveOlder(page);
   await other.evaluate(() => {
-    void rdlit.gate.whileIdentifying(() => new Promise((resolve) => setTimeout(resolve, 6000)));
+    void rdlit.gate.whileIdentifying(() => {
+      document.title = "waiting";
+      return new Promise((resolve) => setTimeout(resolve, 6000));
+    });
   });
+  await expect(other).toHaveTitle("waiting");
   expect(await openBlocked(page)).toEqual(BLOCKED);
   await untilStored(page);
   expect(await page.evaluate(() => [shared.view().id, shared.text(), followed])).toEqual([
