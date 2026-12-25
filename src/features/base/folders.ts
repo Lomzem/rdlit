@@ -8,7 +8,7 @@ const TIME_LIMIT = "2 seconds";
 const Rows = Schema.Array(Schema.instanceOf(FileSystemDirectoryHandle));
 
 /** Where the granted folders stay between visits. Without storage, nothing is remembered. */
-export interface Folders {
+interface Folders {
   /** The newest first. */
   readonly all: Effect.Effect<readonly FileSystemDirectoryHandle[]>;
   readonly keep: (folder: FileSystemDirectoryHandle) => Effect.Effect<void>;

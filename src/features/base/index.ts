@@ -1,5 +1,5 @@
 export { Cancelled, NoBase, type Reason } from "./errors.ts";
-export { fromFile, fromPaste, type Base, type LineEnds } from "./text.ts";
+export { fromFile, fromPaste, type Base, type Conversion, type LineEnds } from "./text.ts";
 export type { Commit, Version, Versions } from "./protocol.ts";
 export {
   canChooseRepository,

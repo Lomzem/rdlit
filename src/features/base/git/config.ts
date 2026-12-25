@@ -1,10 +1,11 @@
 import type { Reason } from "../errors.ts";
 
 /** The last value of each setting, by `section.name` or `section.subsection.name`. */
-export type Config = ReadonlyMap<string, string>;
+type Config = ReadonlyMap<string, string>;
 
 export interface Settings {
-  readonly replaceRefs: boolean;
+  /** Undefined when only an included file can tell. The browser cannot read that one. */
+  readonly replaceRefs: boolean | undefined;
   readonly ignoreCase: boolean;
   readonly precomposeUnicode: boolean;
   /** Undefined when only the settings of the user can tell. */
@@ -16,7 +17,11 @@ export interface Settings {
 /** https://git-scm.com/docs/repository-version#_version_1 */
 const KNOWN_EXTENSIONS =
   /^extensions\.(?:noop|noop-v1|partialclone|preciousobjects|worktreeconfig|relativeworktrees|objectformat|refstorage)$/u;
-const ELSEWHERE = /^(?:include\.path|includeif\..*\.path|core\.attributesfile)$/su;
+/** Git refuses these in version 0, and ignores there what it does not know. */
+const VERSION_1_EXTENSIONS =
+  /^extensions\.(?:noop-v1|objectformat|compatobjectformat|refstorage|relativeworktrees|submodulepathconfig)$/u;
+/** Git does not look into an included file for the format or for `core.worktree`. */
+const INCLUDE = /^include(?:if\..*)?\.path$/su;
 const BOOLEANS = [
   "extensions.worktreeconfig",
   "core.usereplacerefs",
@@ -128,16 +133,18 @@ function booleanOf(value: string) {
 }
 
 function formatRefusal(config: Config): Reason | undefined {
-  if ((config.get("extensions.objectformat") ?? "sha1").toLowerCase() !== "sha1") return "sha256";
-  if ((config.get("extensions.refstorage") ?? "files").toLowerCase() !== "files") return "reftable";
   const version = config.get("core.repositoryformatversion") ?? "0";
   if (!/^\d+$/u.test(version)) return "damaged";
-  const unknown = [...config.keys()].some(
-    (key) => key.startsWith("extensions.") && !KNOWN_EXTENSIONS.test(key),
+  const extensions = [...config.keys()].filter((key) => key.startsWith("extensions."));
+  const refused = extensions.some((key) =>
+    Number(version) === 0 ? VERSION_1_EXTENSIONS.test(key) : !KNOWN_EXTENSIONS.test(key),
   );
-  return Number(version) > 1 || (Number(version) === 1 && unknown)
-    ? "unsupported-format"
-    : undefined;
+  if (Number(version) > 1 || refused) return "unsupported-format";
+  const objects = config.get("extensions.objectformat") ?? "sha1";
+  if (objects !== "sha1") return objects === "sha256" ? "sha256" : "unsupported-format";
+  const refs = config.get("extensions.refstorage") ?? "files";
+  if (refs !== "files") return refs === "reftable" ? "reftable" : "unsupported-format";
+  return undefined;
 }
 
 /** What the settings mean here, or the reason to refuse the repository. */
@@ -150,12 +157,14 @@ export function settingsOf(config: Config): Settings | Reason {
   const refused = BOOLEANS.some((name) => booleanOf(config.get(name) ?? "") === undefined);
   if (refused || (autoCrlf !== "input" && booleanOf(autoCrlf ?? "") === undefined))
     return "damaged";
+  const includes = [...config.keys()].some((key) => INCLUDE.test(key));
+  const replaceRefs = !config.has("core.usereplacerefs") || isTrue(config, "core.usereplacerefs");
   return {
-    replaceRefs: !config.has("core.usereplacerefs") || isTrue(config, "core.usereplacerefs"),
+    replaceRefs: includes ? undefined : replaceRefs,
     ignoreCase: isTrue(config, "core.ignorecase"),
     precomposeUnicode: isTrue(config, "core.precomposeunicode"),
     autoCrlf: autoCrlf === undefined ? undefined : converts,
-    elsewhere: [...config.keys()].some((key) => ELSEWHERE.test(key)),
+    elsewhere: includes || config.has("core.attributesfile"),
   };
 }
 

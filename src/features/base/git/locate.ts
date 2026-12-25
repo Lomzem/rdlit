@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import { NoBase, type Reason } from "../errors.ts";
-import { noBaseOf } from "./files.ts";
+import { checkAccess, noBaseOf } from "./files.ts";
 
 export interface Location {
   readonly git: FileSystemDirectoryHandle;
@@ -23,7 +23,11 @@ function folderFailure(cause: unknown) {
 async function gitOf(directory: FileSystemDirectoryHandle) {
   const git = await directory.getDirectoryHandle(".git");
   // Git also passes over a `.git` directory without these.
-  await Promise.all([git.getFileHandle("HEAD"), git.getDirectoryHandle("objects")]);
+  const parts = [git.getFileHandle("HEAD"), git.getDirectoryHandle("objects")];
+  await Promise.all(parts).catch(async (cause: unknown) => {
+    await checkAccess(git);
+    return Promise.reject(cause);
+  });
   return git;
 }
 
@@ -40,7 +44,7 @@ async function directoriesTo(folder: FileSystemDirectoryHandle, names: readonly 
   const all = [folder];
   for (const name of names) all.push(await (all.at(-1) ?? folder).getDirectoryHandle(name));
   // A deleted folder still has a handle, and only a look into it tells.
-  await folder.keys().next();
+  await checkAccess(folder);
   return all;
 }
 

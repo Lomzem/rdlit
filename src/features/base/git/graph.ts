@@ -1,7 +1,8 @@
 import { Effect } from "effect";
 import { NoBase } from "../errors.ts";
 import type { Commit, ObjectId } from "../protocol.ts";
-import type { GitObject, Objects } from "./objects.ts";
+import type { GitObject } from "./inflate.ts";
+import type { Objects } from "./objects.ts";
 import { findInTree, messageOf, parseCommit, parseTag, type TreeEntry } from "./parse.ts";
 
 /** Git gives up at the fifth link of a chain. */
@@ -9,6 +10,7 @@ const MAX_REPLACEMENTS = 4;
 const MAX_TAGS = 64;
 
 const damaged = Effect.fail(new NoBase({ reason: "damaged" }));
+const unsettled = Effect.fail(new NoBase({ reason: "included-settings" }));
 
 interface Peeled {
   readonly id: ObjectId;
@@ -20,22 +22,32 @@ export interface CommitNode extends NonNullable<ReturnType<typeof parseCommit>> 
   readonly described: Effect.Effect<Commit>;
 }
 
+export interface Replacements {
+  readonly byId: ReadonlyMap<ObjectId, ObjectId>;
+  /** Whether git uses them. Undefined if nothing here tells. */
+  readonly used: boolean | undefined;
+}
+
+export type Entries = Map<string, TreeEntry | undefined>;
+
 /** Commits and trees as git shows them, with the replacements of `git replace`. */
 export class Graph {
   readonly #objects: Objects;
-  readonly #replacements: ReadonlyMap<ObjectId, ObjectId>;
-  readonly #entries = new Map<string, TreeEntry | undefined>();
+  readonly #replacements: Replacements;
+  readonly #entries: Entries;
 
-  constructor(objects: Objects, replacements: ReadonlyMap<ObjectId, ObjectId>) {
+  constructor(objects: Objects, replacements: Replacements, entries: Entries) {
     this.#objects = objects;
     this.#replacements = replacements;
+    this.#entries = entries;
   }
 
   read(id: ObjectId): Effect.Effect<GitObject, NoBase> {
     let shown = id;
     for (let link = 0; link <= MAX_REPLACEMENTS; link += 1) {
-      const next = this.#replacements.get(shown);
+      const next = this.#replacements.byId.get(shown);
       if (next === undefined) return this.#objects.read(shown);
+      if (this.#replacements.used === undefined) return unsettled;
       shown = next;
     }
     return damaged;

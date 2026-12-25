@@ -11,23 +11,30 @@ import { decode } from "../text.ts";
 import { attributesOf } from "./attributes.ts";
 import { isTrue, parseConfig, settingsOf, type Settings } from "./config.ts";
 import { sha1 } from "./files.ts";
-import { Graph, type CommitNode } from "./graph.ts";
+import { Graph, type CommitNode, type Entries, type Replacements } from "./graph.ts";
 import { History } from "./history.ts";
+import { conversionsOf } from "./conversions.ts";
 import { lineEndsOf } from "./line-ends.ts";
 import { locate, type Location } from "./locate.ts";
 import { Objects } from "./objects.ts";
+import { Packs } from "./pack.ts";
 import { readFile, Refs } from "./refs.ts";
 
 const PREFIX = /^[0-9a-f]{4,40}$/u;
 const MAX_HISTORIES = 4;
 
-interface Opened extends Location {
+/** What stays right while the path of the file and the replacements stay the same. */
+interface Known {
   readonly key: string;
+  readonly entries: Entries;
+  readonly histories: Map<string, History>;
+}
+
+interface Opened extends Location, Known {
   readonly settings: Settings;
   readonly refs: Refs;
   readonly objects: Objects;
   readonly graph: Graph;
-  readonly histories: Map<string, History>;
 }
 
 type After = Extract<Request, { kind: "history" }>["after"];
@@ -49,9 +56,20 @@ const readSettings = Effect.fnUntraced(function* (git: FileSystemDirectoryHandle
   return typeof settings === "string" ? yield* noBase(settings) : settings;
 });
 
-const replacementsOf = Effect.fnUntraced(function* (refs: Refs, settings: Settings) {
-  const replacements = new Map<ObjectId, ObjectId>();
-  if (!settings.replaceRefs) return replacements;
+/** Whether a file has a line that is neither empty nor a comment. */
+const hasLines = Effect.fnUntraced(function* (git: FileSystemDirectoryHandle, name: string) {
+  return /^[^#\n]/mu.test((yield* readFile(git, name)) ?? "");
+});
+
+const isElsewhere = Effect.fnUntraced(function* (git: FileSystemDirectoryHandle) {
+  const shared = yield* readFile(git, "commondir");
+  return shared !== undefined || (yield* hasLines(git, "objects/info/alternates"));
+});
+
+const replacementsOf = Effect.fnUntraced(function* (refs: Refs, { replaceRefs: used }: Settings) {
+  const byId = new Map<ObjectId, ObjectId>();
+  const replacements: Replacements = { byId, used };
+  if (used === false) return replacements;
   for (const name of yield* refs.list("refs/replace")) {
     // Git reads this much of the last name and ignores the rest.
     const replaced = name
@@ -60,7 +78,7 @@ const replacementsOf = Effect.fnUntraced(function* (refs: Refs, settings: Settin
       .toLowerCase();
     if (!isObjectId(replaced)) continue;
     const id = yield* refs.resolve(name);
-    if (id !== undefined) replacements.set(replaced, id);
+    if (id !== undefined) byId.set(replaced, id);
   }
   return replacements;
 });
@@ -69,7 +87,8 @@ const replacementsOf = Effect.fnUntraced(function* (refs: Refs, settings: Settin
 export class Repository {
   readonly #folder: FileSystemDirectoryHandle;
   readonly #file: FileSystemFileHandle;
-  #opened: Opened | undefined;
+  readonly #packs = new Packs();
+  #known: Known | undefined;
 
   constructor(folder: FileSystemDirectoryHandle, file: FileSystemFileHandle) {
     this.#folder = folder;
@@ -105,26 +124,28 @@ export class Repository {
       const opened = yield* this.#open;
       const id = yield* named(opened, version);
       const start = yield* commitOf(opened, id).pipe(whileNamed(opened, version, id));
+      if (yield* hasLines(opened.git, "info/grafts")) return yield* noBase("grafts");
       const history = yield* historyFrom(opened, start);
       if (after && after.key !== history.key) return yield* noBase("changed");
-      return { start: start.id, ...(yield* history.partAfter(after?.skip ?? 0)) };
+      return { start: start.id, ...(yield* history.partAfter(opened.graph, after?.skip ?? 0)) };
     },
   );
 
   get #open(): Effect.Effect<Opened, NoBase> {
     return Effect.gen({ self: this }, function* () {
       const location = yield* locate(this.#folder, this.#file);
+      if (yield* isElsewhere(location.git)) return yield* noBase("linked");
       const settings = yield* readSettings(location.git);
       const refs = new Refs(location.git);
       const replacements = yield* replacementsOf(refs, settings);
-      const key = JSON.stringify([location.path, [...replacements]]);
-      const known = this.#opened;
-      if (known?.key === key) return { ...known, ...location, settings, refs };
-      const objects = new Objects(location.git);
-      const graph = new Graph(objects, replacements);
-      const opened = { ...location, key, settings, refs, objects, graph, histories: new Map() };
-      this.#opened = opened;
-      return opened;
+      const key = JSON.stringify([location.path, [...replacements.byId], replacements.used]);
+      if (this.#known?.key !== key) {
+        this.#known = { key, entries: new Map(), histories: new Map() };
+      }
+      const known = this.#known;
+      const objects = new Objects(location.git, this.#packs);
+      const graph = new Graph(objects, replacements, known.entries);
+      return { ...location, ...known, settings, refs, objects, graph };
     });
   }
 }
@@ -185,7 +206,8 @@ const readFrom = Effect.fnUntraced(function* (opened: Opened, id: ObjectId) {
   const { text, bom } = yield* decode(content);
   const attributes = yield* attributesFor(opened);
   const lineEnds = lineEndsOf(text, attributes, opened.settings);
-  return { text, bom, lineEnds, commit: yield* commit.described, named: id };
+  const conversions = conversionsOf(text, attributes);
+  return { text, bom, lineEnds, conversions, commit: yield* commit.described, named: id };
 });
 
 const attributesFor = Effect.fnUntraced(function* ({ directories, path, git, settings }: Opened) {
@@ -204,7 +226,7 @@ function digest(parts: readonly string[]) {
 }
 
 const historyFrom = Effect.fnUntraced(function* (opened: Opened, start: CommitNode) {
-  const { graph, histories, git, path } = opened;
+  const { histories, git, path } = opened;
   const cut = (yield* readFile(git, "shallow")) ?? "";
   const key = yield* digest([opened.key, start.id, cut]);
   const known = histories.get(key);
@@ -212,7 +234,6 @@ const historyFrom = Effect.fnUntraced(function* (opened: Opened, start: CommitNo
   const inStart = yield* fileIn(opened, start);
   const history = new History(start, {
     key,
-    graph,
     path: inStart?.path ?? path,
     shallow: new Set(cut.split("\n")),
   });

@@ -6,28 +6,11 @@ import { build } from "vite";
 const ROOT = join(import.meta.dirname, "..");
 const WORKER = join(ROOT, "src/features/base/worker.ts");
 const PACKAGE = /^.*\/node_modules\/((?:@[^/]+\/)?[^/]+)\//u;
-const COMMENT = /^(?:\/\/.*\n)+|^\/\*[^]*?\*\//u;
-const APACHE_TERMS = /^[^]*?END OF TERMS AND CONDITIONS/u;
 const Package = Schema.Struct({ version: Schema.String });
 
 function read(...path: string[]) {
   return Bun.file(join(ROOT, "node_modules", ...path)).text();
 }
-
-async function headerOf(...path: string[]) {
-  const [comment = ""] = COMMENT.exec(await read(...path)) ?? [];
-  return comment.replaceAll(/^(?:\/\*|\/\/| \*\/?) ?/gmu, "");
-}
-
-/** The terms of the packages that do not have them all in one file for the license. */
-const TERMS: Readonly<Record<string, () => Promise<readonly string[]>>> = {
-  "clean-git-ref": async () => {
-    const [terms = ""] = APACHE_TERMS.exec(await read("crc-32/LICENSE")) ?? [];
-    return ["Copyright Eli White", terms];
-  },
-  diff3: () => Promise.all(["diff3.js", "onp.js"].map((file) => headerOf("diff3", file))),
-  pako: () => Promise.all(["LICENSE", "lib/zlib/README"].map((file) => read("pako", file))),
-};
 
 /** The packages whose code is in the Worker for git, as Vite builds it. */
 async function packagesOf(worker: string) {
@@ -46,9 +29,7 @@ async function packagesOf(worker: string) {
 }
 
 async function licenseOf(name: string) {
-  const own = await TERMS[name]?.();
-  if (own) return own.map((text) => text.trim()).join("\n\n");
-  const files = new Glob("{LICENSE,license}{,.md,-MIT}").scan(join(ROOT, "node_modules", name));
+  const files = new Glob("LICENSE*").scan(join(ROOT, "node_modules", name));
   for await (const file of files) return read(name, file);
   throw new Error(`No license of ${name}`);
 }

@@ -31,7 +31,7 @@
     "test:git": "THOROUGH=1 bun test --parallel=4 src/features/base",
     "test:base": "bun run build:base && playwright test -c tests/base/playwright.config.ts",
     "build:base": "vite build -c tests/base/vite.config.ts && bun scripts/check-workers.ts .svelte-kit/base/build",
-    "verify:base": "bun scripts/verify-formal.ts Base BaseProgress BaseRepacks",
+    "verify:base": "bun scripts/verify-formal.ts Base BaseProgress BaseRepacks BaseTogether",
     "measure:base": "bun run build:base && bun tests/base/measure.ts",
     "browser": "playwright install chromium firefox --no-shell",
     "deploy:check": "wrangler deploy --dry-run && bun scripts/check-workers.ts build"
@@ -39,10 +39,9 @@
   "dependencies": {
     "@ui-sdk/core": "0.1.0-beta.26",
     "@ui-sdk/svelte": "0.1.0-beta.26",
-    "buffer": "6.0.3",
     "cn": "0.5.2",
     "effect": "4.2.2",
-    "isomorphic-git": "1.45.16"
+    "fflate": "0.8.4"
   },
   "devDependencies": {
     "@antithesishq/bombadil": "0.9.0",
@@ -74,8 +73,5 @@
     "wrangler": "4.177.0"
   },
   "packageManager": "bun@1.5.0",
-  "patchedDependencies": {
-    "isomorphic-git@1.45.16": "patches/isomorphic-git@1.45.16.patch"
-  },
   "trustedDependencies": []
 }

@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 import { Reason } from "./errors.ts";
-import { LineEnds, Text } from "./text.ts";
+import { Conversion, LineEnds, Text } from "./text.ts";
 
 /** The full hash of an object. */
 export const ObjectId = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/u)).pipe(
@@ -37,6 +37,7 @@ export type Commit = typeof Commit.Type;
 export const Committed = Schema.Struct({
   ...Text.fields,
   lineEnds: LineEnds,
+  conversions: Schema.Array(Conversion),
   commit: Commit,
   /** The object that the version named: an annotated tag, or else the commit. */
   named: ObjectId,

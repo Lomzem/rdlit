@@ -3,7 +3,7 @@ import { foldCase, matchesGlob } from "./pattern.ts";
 type Value = string | boolean | undefined;
 type Setting = readonly [name: string, value: Value];
 
-export interface AttributesFile {
+interface AttributesFile {
   /** From the repository root to the file, for example `rtl/regs`. Empty for the root. */
   readonly directory: string;
   readonly text: string;

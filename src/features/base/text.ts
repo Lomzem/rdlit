@@ -3,7 +3,7 @@ import { NoBase } from "./errors.ts";
 
 const BOM = "\uFEFF";
 /** Above about 512 MiB, Chromium decodes to an empty text without an error. */
-const MAX_BYTES = 128 * 2 ** 20;
+export const MAX_BYTES = 128 * 2 ** 20;
 /** https://github.com/git-lfs/git-lfs/blob/main/docs/spec.md */
 const LFS_POINTER = /^version https:\/\/(?:git-lfs|hawser)\.github\.com\/spec\/v1\r?\n/u;
 
@@ -16,6 +16,15 @@ const LFS_POINTER = /^version https:\/\/(?:git-lfs|hawser)\.github\.com\/spec\/v
  */
 export const LineEnds = Schema.Literals(["ignored", "compared", "unsettled"]);
 export type LineEnds = typeof LineEnds.Type;
+
+/**
+ * What git changes in the text when it writes the working file, so the two differ without an edit:
+ * - `encoding`: `working-tree-encoding` names another encoding than UTF-8.
+ * - `ident`: git fills in `$Id$`.
+ * - `filter`: a program changes the text. Only the settings of the user tell which one, if any.
+ */
+export const Conversion = Schema.Literals(["encoding", "ident", "filter"]);
+export type Conversion = typeof Conversion.Type;
 
 export const Text = Schema.Struct({
   /** The exact text without a byte order mark. */
@@ -38,20 +47,11 @@ const withoutBom = Effect.fnUntraced(function* (whole: string) {
   return { text, bom } satisfies typeof Text.Type;
 });
 
-function limited(size: number) {
-  return size > MAX_BYTES ? Effect.fail(new NoBase({ reason: "too-large" })) : Effect.void;
-}
-
 export function decode(bytes: BufferSource) {
-  return limited(bytes.byteLength).pipe(
-    Effect.andThen(
-      Effect.try({
-        try: () => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
-        catch: () => new NoBase({ reason: "not-utf8" }),
-      }),
-    ),
-    Effect.flatMap(withoutBom),
-  );
+  return Effect.try({
+    try: () => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
+    catch: () => new NoBase({ reason: "not-utf8" }),
+  }).pipe(Effect.flatMap(withoutBom));
 }
 
 function outsideGit(text: Effect.Effect<typeof Text.Type, NoBase>): Effect.Effect<Base, NoBase> {
@@ -60,16 +60,11 @@ function outsideGit(text: Effect.Effect<typeof Text.Type, NoBase>): Effect.Effec
 
 /** A file that the user picked or dropped. */
 export function fromFile(file: File) {
-  return limited(file.size).pipe(
-    Effect.andThen(
-      Effect.tryPromise({
-        try: () => file.arrayBuffer(),
-        catch: () => new NoBase({ reason: "failed" }),
-      }),
-    ),
-    Effect.flatMap(decode),
-    outsideGit,
-  );
+  if (file.size > MAX_BYTES) return Effect.fail(new NoBase({ reason: "too-large" }));
+  return Effect.tryPromise({
+    try: () => file.arrayBuffer(),
+    catch: () => new NoBase({ reason: "failed" }),
+  }).pipe(Effect.flatMap(decode), outsideGit);
 }
 
 /** Text that the user pasted, for example from `git show HEAD:path`. */

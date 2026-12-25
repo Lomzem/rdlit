@@ -12,7 +12,6 @@ const PART_MS = 200;
  */
 export class History {
   readonly key: string;
-  readonly #graph: Graph;
   readonly #path: readonly string[];
   readonly #shallow: ReadonlySet<string>;
   readonly #found: Commit[] = [];
@@ -26,13 +25,11 @@ export class History {
     start: CommitNode,
     options: {
       key: string;
-      graph: Graph;
       path: readonly string[];
       shallow: ReadonlySet<string>;
     },
   ) {
     this.key = options.key;
-    this.#graph = options.graph;
     this.#path = options.path;
     this.#shallow = options.shallow;
     this.#queue = [start];
@@ -42,10 +39,10 @@ export class History {
   /** Stops after 20 commits or 200 ms, so a part can have fewer commits, or none. */
   readonly partAfter = Effect.fnUntraced(
     { self: this },
-    function* (this: History, skip: number) {
+    function* (this: History, graph: Graph, skip: number) {
       const until = performance.now() + PART_MS;
       while (this.#queue.length > 0 && this.#found.length < skip + PART) {
-        const step = yield* Effect.result(this.#step);
+        const step = yield* Effect.result(this.#step(graph));
         if (Result.isFailure(step)) {
           if (this.#found.length <= skip) return yield* step.failure;
           break;
@@ -62,17 +59,17 @@ export class History {
   );
 
   /** Changes this object only after all reads, so a failed step can run again. */
-  get #step(): Effect.Effect<void, NoBase> {
+  #step(graph: Graph): Effect.Effect<void, NoBase> {
     return Effect.gen({ self: this }, function* () {
       const commit = this.#queue.at(-1);
       if (!commit) return undefined;
-      const entry = yield* this.#graph.entryAt(commit.tree, this.#path);
+      const entry = yield* graph.entryAt(commit.tree, this.#path);
       const parents: CommitNode[] = [];
       let changed = true;
       for (const id of this.#shallow.has(commit.id) ? [] : commit.parents) {
-        const parent = yield* this.#graph.commitOf(id);
+        const parent = yield* graph.commitOf(id);
         if (!parent) return yield* new NoBase({ reason: "damaged" });
-        const before = yield* this.#graph.entryAt(parent.tree, this.#path);
+        const before = yield* graph.entryAt(parent.tree, this.#path);
         if (before?.identity === entry?.identity) {
           changed = false;
           parents.splice(0, parents.length, parent);

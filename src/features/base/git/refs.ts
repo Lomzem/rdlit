@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { NoBase } from "../errors.ts";
 import { ObjectId } from "../protocol.ts";
-import { contentOf, isMissing, noBaseOf } from "./files.ts";
+import { checkAccess, contentAt, isMissing, noBaseOf, orMissing } from "./files.ts";
 
 const MAX_DEPTH = 5;
 const MAX_TEXT = 128 * 2 ** 20;
@@ -13,6 +13,9 @@ const LOOSE = /^(?:ref:[ \t\r\n]*(.*[^ \t\r\n])|([0-9a-fA-F]{40})(?:[ \t\r\n].*)
 /** https://git-scm.com/docs/git-check-ref-format */
 const REF_NAME =
   /^refs\/(?!.*(?:\.\.|@\{|\/\/|\/\.|\.lock(?:\/|$)))(?![.\/])[^[\p{Cc}&&\p{ASCII}] ~^:?*\[\\]+(?<![.\/])$/sv;
+
+/** The decoder writes this for a name that is not UTF-8. Two such names can then look the same. */
+const NOT_UTF_8 = "\uFFFD";
 
 /** Git refuses a damaged file too, although another place can still hold an older value. */
 function accepted<A>(parsed: A | undefined) {
@@ -30,15 +33,11 @@ async function textAt(directory: FileSystemDirectoryHandle, path: string) {
   let parent = directory;
   const read = async () => {
     for (const name of names.slice(0, -1)) parent = await parent.getDirectoryHandle(name);
-    return contentOf(parent, names.at(-1) ?? "", MAX_TEXT);
+    return contentAt(parent, names.at(-1) ?? "", MAX_TEXT);
   };
   const content = await read().catch(async (cause: unknown) => {
     if (!isMissing(cause)) return Promise.reject(cause);
-    // Chromium also says "not found" in a directory that it cannot read. Only a look into it tells.
-    await parent
-      .keys()
-      .next()
-      .catch((other: unknown) => (isMissing(other) ? undefined : Promise.reject(other)));
+    await checkAccess(parent).catch(orMissing);
     return undefined;
   });
   return content && new TextDecoder().decode(content);
@@ -62,13 +61,13 @@ async function looseNames(parent: FileSystemDirectoryHandle, path: string): Prom
 
 /** Git deletes a directory that has no more loose refs. */
 function looseOrNone(parent: FileSystemDirectoryHandle, path: string) {
-  return looseNames(parent, path).catch((cause: unknown) =>
-    isMissing(cause) ? [] : Promise.reject(cause),
-  );
+  return looseNames(parent, path)
+    .catch(orMissing)
+    .then((names = []) => names);
 }
 
 /** The objects by ref, or undefined for a file that git refuses. */
-export function parsePackedRefs(text: string): ReadonlyMap<string, ObjectId> | undefined {
+function parsePackedRefs(text: string): ReadonlyMap<string, ObjectId> | undefined {
   const refs = new Map<string, ObjectId>();
   const lines = text.split("\n");
   // Each line has an end, so a cut line is the last one here.
@@ -81,15 +80,16 @@ export function parsePackedRefs(text: string): ReadonlyMap<string, ObjectId> | u
       continue;
     }
     const [, id = "", name = ""] = PACKED.exec(line) ?? [];
+    const known = !name.includes(NOT_UTF_8);
     if (!REF_NAME.test(name) || refs.has(name)) return undefined;
-    refs.set(name, ObjectId.make(id.toLowerCase()));
+    if (known) refs.set(name, ObjectId.make(id.toLowerCase()));
     peelable = true;
   }
   return refs;
 }
 
 /** The object or the other ref that a loose ref names, or undefined for text that git refuses. */
-export function parseLooseRef(text: string) {
+function parseLooseRef(text: string) {
   const [, target, id] = (text.length <= MAX_LOOSE && LOOSE.exec(text)) || [];
   if (id !== undefined) return { id: ObjectId.make(id.toLowerCase()) };
   return target !== undefined && REF_NAME.test(target) ? { target } : undefined;
@@ -109,7 +109,9 @@ export class Refs {
       try: () => looseOrNone(this.#git, prefix),
       catch: refFailure,
     });
-    const names = loose.map((name) => `${prefix}/${name}`).filter((name) => REF_NAME.test(name));
+    const names = loose
+      .map((name) => `${prefix}/${name}`)
+      .filter((name) => REF_NAME.test(name) && !name.includes(NOT_UTF_8));
     const packed = [...(yield* this.#packed).keys()].filter((name) =>
       name.startsWith(`${prefix}/`),
     );
@@ -125,6 +127,7 @@ export class Refs {
       if (loose === undefined) return (yield* this.#packed).get(ref);
       const { id, target } = yield* accepted(parseLooseRef(loose));
       if (target === undefined) return id;
+      if (target.includes(NOT_UTF_8)) return yield* new NoBase({ reason: "unsupported-format" });
       ref = target;
     }
     return yield* new NoBase({ reason: "damaged" });
