@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { NoBase } from "../errors.ts";
 import { isObjectId, ObjectId } from "../protocol.ts";
-import { checkAccess, contentAt, isMissing, noBaseOf, orMissing } from "./files.ts";
+import { checkAccess, contentAt, isMissing, lookUp, noBaseOf, orMissing } from "./files.ts";
 
 const MAX_DEPTH = 5;
 /** Real settings and attributes are far smaller, and their parsers are slow for more. */
@@ -35,7 +35,10 @@ async function textAt(directory: FileSystemDirectoryHandle, path: string, limit:
   const names = path.split("/");
   let parent = directory;
   const read = async () => {
-    for (const name of names.slice(0, -1)) parent = await parent.getDirectoryHandle(name);
+    for (const name of names.slice(0, -1)) {
+      const outer = parent;
+      parent = await lookUp(() => outer.getDirectoryHandle(name));
+    }
     return contentAt(parent, names.at(-1) ?? "", limit);
   };
   const content = await read().catch(async (cause: unknown) => {
@@ -65,7 +68,7 @@ export const readShallow = Effect.fnUntraced(function* (git: FileSystemDirectory
 
 async function looseNames(parent: FileSystemDirectoryHandle, path: string): Promise<string[]> {
   const [name = "", ...rest] = path.split("/");
-  const directory = await parent.getDirectoryHandle(name);
+  const directory = await lookUp(() => parent.getDirectoryHandle(name));
   if (rest.length > 0) return looseNames(directory, rest.join("/"));
   const names = await Array.fromAsync(directory.entries(), async ([child, { kind }]) => {
     if (kind === "file") return [child];
