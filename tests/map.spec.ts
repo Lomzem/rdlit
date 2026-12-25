@@ -209,6 +209,15 @@ test("a Worker that breaks at each text stops, and Retry starts it again", async
   await expect(registerIn(page, "FIRST")).toBeVisible();
 });
 
+test("in a low window, the selected register stays above its source", async ({ page }) => {
+  await page.setViewportSize({ width: 720, height: 450 });
+  await open(page, chip(40));
+  await registerIn(page, "DMA0_CTRL").focus();
+  await page.keyboard.press("Control+e");
+  await expect(editor(page)).toBeFocused();
+  await expect(registerIn(page, "DMA0_CTRL")).toBeInViewport({ ratio: 1 });
+});
+
 test("on a phone, the source opens below the selected register", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page, chip(40));

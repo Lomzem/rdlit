@@ -209,8 +209,10 @@ export class MapState {
     this.#uncover(node);
     await tick();
     const row = this.rows?.of(node) ?? -1;
-    if (!this.rows || row < 0) return;
-    const isSmall = this.viewHeight <= this.frame.heights.register;
+    if (!this.rows || !this.#viewport || row < 0) return;
+    // `viewHeight` is still the one from before the source opened.
+    const isSmall =
+      this.#viewport.clientHeight < this.frame.heights.register + this.frame.heights.folder;
     const top = this.rows.bodyTop(row);
     await this.#scrollTo(isSmall ? top : top - this.frame.heights.folder);
   }
