@@ -1,6 +1,6 @@
 <script lang="ts">
   import { ValueBox } from "#features/edit";
-  import { othersIn, textOf, type Sheet } from "#features/compile";
+  import { textOf, type Sheet } from "#features/compile";
   import type { MapState } from "./map.svelte.ts";
 
   type Choices = Readonly<Record<string, readonly string[]>>;
@@ -23,7 +23,7 @@
 
   /** What moves if the field goes away. */
   const also = $derived(
-    textOf(othersIn((field < 0 ? undefined : map.host.arranging.movesWithout(field)?.names) ?? [])),
+    textOf((field < 0 ? undefined : map.host.arranging.movesWithout(field)?.label) ?? []),
   );
 
   /** The first value, then the next ones, then none. */

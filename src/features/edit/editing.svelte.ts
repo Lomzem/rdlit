@@ -1,6 +1,5 @@
 import { Effect } from "effect";
 import {
-  othersIn,
   type Declaration,
   type Declared,
   type EditRefused,
@@ -156,7 +155,7 @@ export class Editing {
   readonly error = $derived(this.#draft?.refusal ?? this.#trial?.error);
   readonly #note = $derived(this.error === undefined ? this.#trial?.note : undefined);
   /** What moves with the draft, once Enter sends it. */
-  readonly also = $derived(this.error === undefined ? othersIn(this.#trial?.also ?? []) : []);
+  readonly also = $derived(this.error === undefined ? (this.#trial?.also ?? []) : []);
   /** An address has its note at the box, because the whole number shows how the input was read. */
   readonly addressNote = $derived(this.#draft?.box.key === "address" ? this.#note : undefined);
   /** The value in another notation, and whether it has room in the box. It is smaller than the text. */

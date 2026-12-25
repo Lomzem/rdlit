@@ -55,8 +55,8 @@ export interface Columns {
   readonly fieldAssigned: Uint32Array;
   /** The name of a type that stands alone. Empty for an inline one. */
   readonly typeNameId: Uint32Array;
-  /** 1 if the text gives the address. Else it follows from what stands before the node. */
-  readonly isPlaced: Uint8Array;
+  /** `PLACED` if the text gives the address. Else the level of what the address is a multiple of. */
+  readonly level: Uint8Array;
   /** 1 if the text gives the stride. Else it is the size of an element. */
   readonly isStrided: Uint8Array;
   /** What the address is a multiple of if the text does not give it: a number, and one of `FITS`. */

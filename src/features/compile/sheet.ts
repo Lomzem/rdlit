@@ -1,6 +1,6 @@
 import { ACCESSES, EFFECT_PROPERTIES, softwareOf, type Access } from "./access.ts";
 import { digitsOf, KINDS, SEPARATOR, type Columns, type Kind } from "./columns.ts";
-import { FITS, type Rule } from "./layout.ts";
+import { FITS, PLACED, type Rule } from "./layout.ts";
 import { textAt } from "./strings.ts";
 
 export interface EnumMember {
@@ -162,12 +162,30 @@ export class Sheet {
     return members;
   }
 
+  /** The node before one in the same container, or -1. */
+  before(node: number) {
+    const around = this.parent(node);
+    let before = node - 1;
+    if (before === around) return -1;
+    while (this.parent(before) !== around) before = this.parent(before);
+    return before;
+  }
+
   isFlat(node: number) {
     return this.#columns.flat[node] === 1;
   }
 
   name(node: number) {
-    return this.#string(this.#columns.nameId[node]);
+    return this.nameWith(this.nameId(node));
+  }
+
+  /** Equal numbers mean equal names. */
+  nameId(node: number) {
+    return this.#columns.nameId[node] ?? 0;
+  }
+
+  nameWith(id: number) {
+    return this.#string(id);
   }
 
   dimensions(node: number) {
@@ -198,7 +216,12 @@ export class Sheet {
 
   /** Whether the text gives the address. */
   isPlaced(node: number) {
-    return this.#columns.isPlaced[node] === 1;
+    return this.#columns.level[node] === PLACED;
+  }
+
+  /** How exact the place of a node without one is, or what `PLACED` says. */
+  level(node: number) {
+    return this.#columns.level[node] ?? PLACED;
   }
 
   /** Whether the text gives the stride. */
@@ -214,10 +237,9 @@ export class Sheet {
 
   /** The nodes after this one whose addresses follow from it, because the text gives them none. */
   followersOf(node: number): readonly number[] {
-    const { isPlaced } = this.#columns;
     const after: number[] = [];
     const end = this.parent(node) < 0 ? this.size : this.end(this.parent(node));
-    for (let next = this.end(node); next < end && isPlaced[next] === 0; next = this.end(next)) {
+    for (let next = this.end(node); next < end && !this.isPlaced(next); next = this.end(next)) {
       after.push(next);
     }
     return after;
@@ -262,6 +284,30 @@ export class Sheet {
   /** The address inside the container. */
   offset(node: number) {
     return this.address(node) - this.address(this.parent(node));
+  }
+
+  /** Where the last element ends inside the container. */
+  endOffset(node: number) {
+    return node < 0 ? 0n : this.offset(node) + this.extent(node);
+  }
+
+  /** The largest end of some nodes of one container. */
+  largestEnd(from: number, until: number) {
+    let largest = 0n;
+    const most = this.bytes(this.parent(from));
+    // The last node is nearly always the one at the end.
+    let node = from >= until ? -1 : this.#lastBefore(from, until);
+    for (; node >= from && largest !== most; node = this.before(node)) {
+      const end = this.endOffset(node);
+      if (end > largest) largest = end;
+    }
+    return largest;
+  }
+
+  #lastBefore(from: number, until: number) {
+    let last = until - 1;
+    while (this.parent(last) !== this.parent(from)) last = this.parent(last);
+    return last;
   }
 
   /** The digits before the last four. Equal numbers mean equal digits. */

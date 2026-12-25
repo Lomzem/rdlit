@@ -9,7 +9,7 @@ import {
   record,
   type Arbitrary,
 } from "fast-check";
-import { layoutAfter } from "./layout.ts";
+import { Layout } from "./layout.ts";
 import { startReader } from "./reader.ts";
 import { Sheet } from "./sheet.ts";
 
@@ -91,7 +91,7 @@ function sheetOf(text: string) {
 }
 
 test("the page puts each node where the library puts it after an edit", () => {
-  let [checked, moves] = [0, 0];
+  let [checked, moves, clashes] = [0, 0, 0];
   const compared = assert(
     property(maps, ({ mode, all, order, at, to }) => {
       const pool = [...all.registers, ...all.files, ...all.deep];
@@ -108,23 +108,28 @@ test("the page puts each node where the library puts it after an edit", () => {
       const node = at % before.size;
       const target = to === undefined ? undefined : Number(before.offset(node) & ~0xffn) + to * 16;
       const after = sheetOf(written(node, target));
-      if (!after) return;
-      const { offsets, stretched } = layoutAfter(before, {
+      const layout = new Layout(before, {
         offsets: new Map([[node, target === undefined ? undefined : BigInt(target)]]),
       });
+      // The library gives no map if two registers overlap.
+      const isClash = layout.clashIn(before.parent(node)) !== undefined;
+      clashes += Number(isClash);
+      expect([written(node, target), isClash && after !== undefined]).toContain(false);
+      if (!after) return;
       checked += 1;
-      moves += offsets.size;
+      moves += layout.runs.reduce((sum, { count }) => sum + count, 0);
       for (let one = 0; one < before.size; one += 1) {
         const name = `${before.path(one)} of ${written(-1, undefined)}\n${written(node, target)}`;
-        expect([name, offsets.get(one) ?? before.offset(one)]).toEqual([name, after.offset(one)]);
+        expect([name, layout.offset(one)]).toEqual([name, after.offset(one)]);
         const isStretched = before.count(one) > 1 && before.stride(one) !== after.stride(one);
-        expect([name, stretched.has(one)]).toEqual([name, isStretched]);
+        expect([name, layout.stretched.has(one)]).toEqual([name, isStretched]);
       }
     }),
     { numRuns: Number(process.env["RUNS"] ?? 200) },
   );
-  if (process.env["RUNS"]) console.log({ checked, moves });
+  if (process.env["RUNS"]) console.log({ checked, moves, clashes });
   expect(checked).toBeGreaterThan(80);
   expect(moves).toBeGreaterThan(checked / 2);
+  if (process.env["RUNS"]) expect(clashes).toBeGreaterThan(0);
   return compared;
 });

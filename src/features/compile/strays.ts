@@ -13,8 +13,8 @@ interface Meant {
   readonly moved: ReadonlySet<string>;
   readonly deleted: ReadonlySet<string>;
   readonly added: ReadonlySet<string>;
-  /** The paths of what moves with an edit, as the user knows. */
-  readonly also: ReadonlySet<string>;
+  /** What moves with an edit, as the user knows: how many, by the path of the first. */
+  readonly also: ReadonlyMap<string, number>;
 }
 
 function meantBy(edits: readonly MapEdit[]): Meant {
@@ -32,7 +32,11 @@ function meantBy(edits: readonly MapEdit[]): Meant {
         edit.kind === "addField" || edit.kind === "addRegister" ? [edit.name] : [],
       ),
     ),
-    also: new Set(edits.flatMap((edit) => ("also" in edit && edit.also) || [])),
+    also: new Map(
+      edits.flatMap((edit) =>
+        (("also" in edit && edit.also) || []).map(({ path, count }) => [path, count] as const),
+      ),
+    ),
   };
 }
 
@@ -65,13 +69,17 @@ function strayIn(
   const kept = before.filter((one) => !isAt(meant.deleted, map, one));
   const names = new Set(kept.map(({ name }) => name));
   const same = after.filter(({ name }) => !meant.added.has(name) || names.has(name));
+  /** How many of the next ones the user knows. */
+  let told = 0;
   for (const [index, one] of kept.entries()) {
     const other = same[index];
+    if (one.kind !== "signal") told -= 1;
     if (one === other || isAt(meant.moved, map, one)) continue;
     if (!other) return one.name;
     if (isMoved(one, other)) {
       // The library starts a path with the file's own map.
-      if (meant.also.has(one.path.slice(one.path.indexOf(".") + 1))) continue;
+      if (told <= 0) told = meant.also.get(one.path.slice(one.path.indexOf(".") + 1)) ?? 0;
+      if (told > 0) continue;
       return one.name;
     }
     const stray = strayIn(map, one.children, other.children, meant);

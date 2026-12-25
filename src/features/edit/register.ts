@@ -1,15 +1,14 @@
 import {
   accessOf,
-  addressIn,
   bitsAfter,
   bitsText,
-  clashIn,
   fieldMovesIn,
-  layoutAfter,
+  Layout,
   movesIn,
   type Bits,
   type Field,
   type MapEdit,
+  type Part,
   type Sheet,
 } from "#features/compile";
 import { hexOf } from "#lib/hex.ts";
@@ -81,8 +80,8 @@ export interface Trial {
   readonly note?: string;
   /** The address if something else has it. */
   readonly takenAddress?: bigint;
-  /** The names of what moves with it, because its place follows from this one. */
-  readonly also?: readonly string[];
+  /** What moves with it, because its place follows from this one. */
+  readonly also?: readonly Part[];
   /** The fields that do that. */
   readonly movedFields?: readonly number[];
   /** Nothing if the text means the value that is there. */
@@ -115,25 +114,24 @@ function placed(sheet: Sheet, register: Register, given: bigint | undefined): Tr
   const { node, shift } = register;
   const uses = sheet.sharedBy({ node, field: -1 }, "address").uses.map((use) => use.node);
   const own = new Map(uses.map((use) => [use, given]));
-  const layout = layoutAfter(sheet, { offsets: own });
-  const offset = layout.offsets.get(node) ?? sheet.offset(node);
-  const absolute = sheet.address(sheet.parent(node)) + offset;
+  const layout = new Layout(sheet, { offsets: own });
+  const absolute = sheet.address(sheet.parent(node)) + layout.offset(node);
   if (absolute + sheet.extent(node) > 1n << 64n) return unset(register, "Max 64 bits");
   const typed = absolute + shift;
-  const [one, other = -1] = clashIn(sheet, layout, [node, ...sheet.followersOf(node)]) ?? [];
+  const [one, other = -1] = layout.clashIn(sheet.parent(node)) ?? [];
   if (one === node) {
     return { register, error: "In use", ...(given !== undefined && { takenAddress: typed }) };
   }
   if (one !== undefined) {
     return unset(register, `${sheet.name(one)} overlaps ${sheet.name(other)}`);
   }
-  const { names, paths } = movesIn(sheet, layout, own);
-  const address = addressIn(sheet, layout, node) + shift;
+  const { label, told } = movesIn(sheet, layout, own);
+  const address = layout.address(node) + shift;
   return {
     register: { ...register, address },
     note: addressText(address),
-    also: names,
-    assignment: { kind: "offset", offset: given, also: paths },
+    also: label,
+    assignment: { kind: "offset", offset: given, also: told },
   };
 }
 
@@ -196,16 +194,16 @@ function bitsTrial(sheet: Sheet, register: Register, index: number, text: string
   }
   moved.delete(index);
   const uses = sheet.sharedBy({ node, field: index }, "bits").uses.map((use) => use.node);
-  const { names, paths } = fieldMovesIn(sheet, moved.keys(), uses);
+  const { label, told } = fieldMovesIn(sheet, moved.keys(), uses);
   return {
     register: { ...register, fields: next },
-    also: names,
+    also: label,
     movedFields: [...moved.keys()],
     assignment: {
       kind: "bits",
       from: sheet.numbered(node, field),
       to: parsed.value,
-      also: paths,
+      also: told,
     },
   };
 }

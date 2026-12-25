@@ -1,7 +1,7 @@
 import type { ComparisonColumns } from "./compare.ts";
 import { LABELS, LONE } from "./drafts.ts";
 import { FOLDER, type NamedField, type Revert } from "./edits.ts";
-import { addressIn, layoutAfter } from "./layout.ts";
+import { Layout, type Run } from "./layout.ts";
 import { timesText, type Declaration, type Shared, type Sheet } from "./sheet.ts";
 import { othersIn, textAt, type Part } from "./strings.ts";
 
@@ -149,15 +149,21 @@ export class Reverts {
     return this.#movedIn(this.#after.followersOf(node));
   }
 
+  #nodesOf({ first, last }: Run) {
+    const nodes: number[] = [];
+    for (let node = first; node <= last; node = this.#after.end(node)) nodes.push(node);
+    return nodes;
+  }
+
   /** What gets its older place back if a node and its other uses do. */
   #movedBack(node: number, uses: ReadonlySet<number>): readonly number[] {
     const older = this.#before.offset(this.#older(node));
     const offsets = new Map([...uses].map((use) => [use, older]));
-    const layout = layoutAfter(this.#after, { offsets });
+    const layout = new Layout(this.#after, { offsets });
     const isBack = (other: number) =>
-      addressIn(this.#after, layout, other) === this.#before.address(this.#older(other));
+      layout.address(other) === this.#before.address(this.#older(other));
     return [
-      ...this.#movedIn([...layout.offsets.keys()]).filter(isBack),
+      ...this.#movedIn(layout.runs.flatMap((run) => this.#nodesOf(run))).filter(isBack),
       ...[...layout.stretched].filter((array) => this.#has(array, LABELS.stride)),
     ];
   }

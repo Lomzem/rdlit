@@ -1,4 +1,4 @@
-import { clashIn, layoutAfter, movesIn, type Moves, type Sheet } from "#features/compile";
+import { Layout, movesIn, type Moves, type Sheet } from "#features/compile";
 import { addressText, parseName, parseNumber } from "#features/edit";
 import { hexOf } from "#lib/hex.ts";
 
@@ -80,7 +80,7 @@ export function planDeletion(
     [...byParent(sheet, all)].flatMap(([parent, own]) => inAllUses(sheet, parent, own).flat()),
   );
   return {
-    also: movesIn(sheet, layoutAfter(sheet, { gone })),
+    also: movesIn(sheet, new Layout(sheet, { gone })),
     nodes: all,
     containers: all.filter((node) => !sheet.isRegister(node)),
     assignments: sheet.assignmentsTo(all.map((node) => ({ node, field: -1 }))),
@@ -176,11 +176,12 @@ export function planMove(sheet: Sheet, nodes: readonly number[], distance: bigin
       ),
     ),
   );
-  const layout = layoutAfter(sheet, { offsets: all });
-  const followers = [...layout.offsets.keys()].filter((node) => !all.has(node));
-  const [one, other] = clashIn(sheet, layout, followers) ?? [];
-  if (one !== undefined && other !== undefined) {
-    return `${sheet.name(one)} overlaps ${sheet.name(other)}`;
+  const layout = new Layout(sheet, { offsets: all });
+  for (const parent of new Set(nodes.map((node) => sheet.parent(node)))) {
+    const [one, other] = layout.clashIn(parent) ?? [];
+    if (one !== undefined && other !== undefined) {
+      return `${sheet.name(one)} overlaps ${sheet.name(other)}`;
+    }
   }
   const [first, ...others] = distances;
   const distanceOfAll = others.length === 0 ? first : undefined;
@@ -220,11 +221,11 @@ export function freeAddress(sheet: Sheet, after: number) {
 
 /** What a new register moves, because the containers around it get larger. */
 export function movesFor(sheet: Sheet, after: number, address: bigint): Moves {
-  if (after < 0) return { names: [], paths: [] };
+  if (after < 0) return { label: [], told: [] };
   const from = address - sheet.address(sheet.parent(after));
   const { uses } = sheet.sharedBy({ node: after, field: -1 }, "address");
   const ends = new Map(uses.map(({ node }) => [sheet.parent(node), from + REGISTER_BYTES]));
-  return movesIn(sheet, layoutAfter(sheet, { ends }));
+  return movesIn(sheet, new Layout(sheet, { ends }));
 }
 
 export interface NewRegister {

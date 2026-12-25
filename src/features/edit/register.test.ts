@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { nodeNamed, sheetOf } from "../../../tests/support/sheet.ts";
+import { textOf } from "#features/compile";
 import { edited, movedBetween } from "../../../tests/support/edited.ts";
 import { trialOf, type BoxKey } from "./register.ts";
 
@@ -33,7 +34,7 @@ function top(...lines: readonly string[]) {
 
 /** Types a value into a box of the open register, and sends what the page makes of it. */
 async function typed(text: string, path: string, key: BoxKey, value: string) {
-  const announced: string[] = [];
+  let announced = "";
   const own: string[] = [];
   const result = await edited(text, (sheet, declared) => {
     const [name = "", ...around] = path.split(".").toReversed();
@@ -44,7 +45,7 @@ async function typed(text: string, path: string, key: BoxKey, value: string) {
     const register = { node, name, address: sheet.address(node), shift: 0n, fields };
     const { assignment, also } = trialOf(sheet, register, { field, key }, value);
     if (!assignment) return [];
-    announced.push(...(also ?? []));
+    announced = textOf(also ?? []);
     for (const use of sheet.sharedBy({ node, field }, key).uses) {
       own.push(isField ? `${sheet.path(use.node)}.${name}` : sheet.path(use.node));
     }
@@ -126,7 +127,7 @@ describe("a typed value writes only itself, and tells what moves with it", () =>
     const result = await typed(text, path, key, value);
     expect(result).toMatchObject({ refusal: "", text: after.replaceAll("\n", "\r\n") });
     expect(result.undone).toBe(text);
-    expect(result.announced).toEqual([...names]);
+    expect(result.announced).toBe(names.length > 0 ? `+ ${names.join(", ")}` : "");
     const moved = result.after ? movedBetween(result.before, result.after) : [];
     const others = moved.filter((one) => !result.own.includes(one));
     expect(new Set(others.map((one) => one.split(".").at(-1) ?? ""))).toEqual(new Set(names));
@@ -155,7 +156,7 @@ test("the address in the label counts what the edit adds to the containers befor
   const node = sheet.nodeAt("P1.B");
   const register = { node, name: "B", address: 0xcn, shift: 0n, fields: [] };
   const trial = trialOf(sheet, register, { field: -1, key: "address" }, "0x10");
-  expect(trial).toMatchObject({ note: "0x0000_0018", also: ["P1"] });
+  expect(trial).toMatchObject({ note: "0x0000_0018", also: [{ text: "+ " }, { text: "P1" }] });
   const { after } = await typed(top(...PORTS), "P1.B", "address", "0x10");
   expect(after?.address(after.nodeAt("P1.B"))).toBe(0x18n);
 });

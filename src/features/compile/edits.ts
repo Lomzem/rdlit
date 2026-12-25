@@ -14,6 +14,7 @@ import {
 import { hexOf } from "#lib/hex.ts";
 import { lineBreakAt } from "#lib/line-break.ts";
 import { EFFECT_PROPERTIES, softwareOf } from "./access.ts";
+import type { Told } from "./layout.ts";
 import type { Bits, Span } from "./sheet.ts";
 import { withoutComments } from "./strings.ts";
 
@@ -38,11 +39,8 @@ export type PropertyValue =
 
 /** An edit that can move other things. */
 interface Moving {
-  /**
-   * The paths of what else moves, as the page told the user. The Worker refuses an edit that moves
-   * something without its path here.
-   */
-  readonly also?: readonly string[];
+  /** What else moves, as the page told the user. The Worker refuses an edit that moves more. */
+  readonly also?: readonly Told[];
 }
 
 /** One change, in the terms of the map. The numbers in `at` are places in the current text. */

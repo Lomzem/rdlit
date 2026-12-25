@@ -1,7 +1,6 @@
 import {
   bitsAfter,
   fieldMovesIn,
-  othersIn,
   sharedText,
   textOf,
   type Declaration,
@@ -212,7 +211,7 @@ export class Arranging {
     const sheet = this.#host.sheet();
     const all = this.#written.map((node) => sheet?.sharedBy({ node, field: -1 }, "name"));
     const uses = sharedText(all.find((one) => (one?.uses.length ?? 0) > 1));
-    const also = textOf(othersIn(this.#also?.names ?? []));
+    const also = textOf(this.#also?.label ?? []);
     return [uses, also].filter(Boolean).join(" ") || undefined;
   });
 
@@ -450,7 +449,7 @@ export class Arranging {
   #sendPlan({ offsets, count, also }: Plan, nodes: readonly number[], address: bigint) {
     const edits = [...offsets].map(([node, offset]): MapEdit | undefined => {
       const at = this.#host.declared({ node, field: -1 });
-      return at && { kind: "offset", at, offset, also: also.paths };
+      return at && { kind: "offset", at, offset, also: also.told };
     });
     const label = `Move ${nodes.length} → ${addressText(address)}${count > 0 ? ` · Push ${count}` : ""}`;
     this.#sendAndShow(edits, label);
@@ -507,7 +506,7 @@ export class Arranging {
     if (neighbour >= 0) this.#host.select(neighbour);
     const edits = deletion.nodes.map((node): MapEdit | undefined => {
       const at = this.#host.declared({ node, field: -1 });
-      return at && { kind: "delete", at, also: deletion.also.paths };
+      return at && { kind: "delete", at, also: deletion.also.told };
     });
     this.#sendAndShow(edits, [`Delete ${plural(chosen.length)}`, ...this.losses].join(" · "));
   }
@@ -543,7 +542,7 @@ export class Arranging {
     const parent = after < 0 ? -1 : sheet.parent(after);
     const offset = address - sheet.address(parent);
     const path = parent < 0 ? name : `${sheet.path(parent)}.${name}`;
-    const also = this.#also?.paths ?? [];
+    const also = this.#also?.told ?? [];
     const edit: MapEdit = { kind: "addRegister", at, name, offset, also };
     this.#send([after >= 0 && !at ? undefined : edit], async () => {
       // Its container can have moved, so the address does not find it.
@@ -602,7 +601,7 @@ export class Arranging {
     const at = declared({ node, field });
     const assignments = map.assignmentsTo([{ node, field }]);
     const lost = assignments > 0 ? ` · ${plural(assignments, "assignment")}` : "";
-    const also = this.movesWithout(field)?.paths ?? [];
+    const also = this.movesWithout(field)?.told ?? [];
     this.#send([at && { kind: "delete", at, also }], async () => {
       const last = (this.#host.sheet()?.fieldCount(node) ?? 1) - 1;
       await this.#host.open(node, Math.min(field, last));

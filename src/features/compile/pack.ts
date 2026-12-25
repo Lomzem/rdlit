@@ -12,7 +12,7 @@ import { BREAK, digitsOf, KINDS, packed, type Columns } from "./columns.ts";
 import { assignedNames } from "./deletions.ts";
 import { notesOf } from "./differences.ts";
 import { hintsOf } from "./hints.ts";
-import { FITS } from "./layout.ts";
+import { FITS, levelOf, PLACED, stepOf } from "./layout.ts";
 import {
   declarationOf,
   dimensionsOf,
@@ -57,7 +57,7 @@ const NODE_COLUMNS = [
   "settingsId",
   "ownId",
   "typeNameId",
-  "isPlaced",
+  "level",
   "isStrided",
   "unit",
   "fit",
@@ -160,6 +160,15 @@ function allocationIn(node: Node, around: Allocation | undefined): Allocation {
   };
 }
 
+function countOf(node: Node) {
+  return node.dimensions.reduce((product, size) => product * Number(size), 1);
+}
+
+/** The bytes from its start to the end of its last element. */
+function spanOf(node: Node) {
+  return (node.stride ?? node.size) * BigInt(countOf(node) - 1) + node.size;
+}
+
 class Packer {
   readonly #map: PlacedMap;
   readonly #text: string;
@@ -188,11 +197,14 @@ class Packer {
     const isCompact = mode === "compact";
     const access = isCompact && node.kind === "reg" ? node.accessWidth / 8 : 1;
     const size = mode === "fullalign" && node.dimensions.length > 0 ? "span" : "size";
+    const unit = Math.max(alignment, access, alignmentIn(place));
+    const fit = isCompact ? "unit" : size;
+    const step = () => stepOf({ unit: BigInt(unit), fit }, { size: node.size, span: spanOf(node) });
     return {
-      isPlaced: Number(isBridge || place.includes("@")),
+      level: isBridge || place.includes("@") ? PLACED : levelOf(step()),
       isStrided: Number(place.includes("+=")),
-      unit: Math.max(alignment, access, alignmentIn(place)),
-      fit: FITS.indexOf(isCompact ? "unit" : size),
+      unit,
+      fit: FITS.indexOf(fit),
     };
   }
 
@@ -227,7 +239,7 @@ class Packer {
       parent: around.parent,
       end: this.#nodes.length + 1,
       nameId: words.text(name),
-      count: node.dimensions.reduce((product, size) => product * Number(size), 1),
+      count: countOf(node),
       // A container names its own elements, and a register all the elements around it.
       dimensionsId: words.text(isRegister ? dimensions : dimensionsOf(node)),
       width: isRegister ? node.regWidth : 0,
@@ -494,7 +506,7 @@ function columnsOf(packing: Packing, { toolPlaces, notes, assigned, diagnostics 
     nodeOwnId: new Uint32Array(nodes.get("ownId")),
     nodeAssigned: countIn(assigned, nodes.get("placeFrom"), nodes.get("placeTo")),
     typeNameId: new Uint32Array(nodes.get("typeNameId")),
-    isPlaced: new Uint8Array(nodes.get("isPlaced")),
+    level: new Uint8Array(nodes.get("level")),
     isStrided: new Uint8Array(nodes.get("isStrided")),
     unit: new Uint32Array(nodes.get("unit")),
     fit: new Uint8Array(nodes.get("fit")),

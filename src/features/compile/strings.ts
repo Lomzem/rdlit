@@ -39,9 +39,9 @@ export interface Part {
   readonly isName: boolean;
 }
 
-/** `Q0, Q1, 5 more`. */
-export function namesIn(names: readonly string[]): readonly Part[] {
-  const more = names.length - 2;
+/** `Q0, Q1, 5 more`. The first two of `count` names are enough. */
+export function namesIn(names: readonly string[], count = names.length): readonly Part[] {
+  const more = count - 2;
   const shown = names
     .slice(0, 2)
     .flatMap((text, index) => [
@@ -52,8 +52,8 @@ export function namesIn(names: readonly string[]): readonly Part[] {
 }
 
 /** `+ Q0, Q1, 5 more`, for what else an edit changes. */
-export function othersIn(names: readonly string[]): readonly Part[] {
-  return names.length === 0 ? [] : [{ text: "+ ", isName: false }, ...namesIn(names)];
+export function othersIn(names: readonly string[], count = names.length): readonly Part[] {
+  return count === 0 ? [] : [{ text: "+ ", isName: false }, ...namesIn(names, count)];
 }
 
 export function textOf(parts: readonly Part[]) {

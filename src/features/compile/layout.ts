@@ -1,4 +1,5 @@
 import type { Bits, Declaration, Sheet } from "./sheet.ts";
+import { othersIn, type Part } from "./strings.ts";
 
 /** What a place is a multiple of beside its unit: nothing, the size of an element, or that of all. */
 export const FITS = ["unit", "size", "span"] as const;
@@ -7,6 +8,35 @@ export const FITS = ["unit", "size", "span"] as const;
 export interface Rule {
   readonly unit: bigint;
   readonly fit: (typeof FITS)[number];
+}
+
+/** The bytes of one element, and those from the first to the end of the last. */
+interface Extent {
+  readonly size: bigint;
+  readonly span: bigint;
+}
+
+function largest(...values: readonly bigint[]) {
+  return values.reduce((most, value) => (value > most ? value : most), 0n);
+}
+
+function roundedUp(size: bigint) {
+  return size <= 1n ? 1n : 1n << BigInt((size - 1n).toString(2).length);
+}
+
+/** What the offset of a node is a multiple of if its text has none. */
+export function stepOf({ unit, fit }: Rule, { size, span }: Extent) {
+  return largest(unit, fit === "unit" ? 1n : roundedUp(fit === "size" ? size : span));
+}
+
+/** The level of a node whose text has a place. */
+export const PLACED = 255;
+/** The level of a step that is no power of two. */
+const ODD = 254;
+
+/** The exponent of a step. A node keeps to its step if it moves by a distance of at least its level. */
+export function levelOf(step: bigint) {
+  return (step & (step - 1n)) === 0n ? step.toString(2).length - 1 : ODD;
 }
 
 /** What an edit does to the nodes directly in containers. The offsets count from the container. */
@@ -18,112 +48,252 @@ export interface Placing {
   readonly ends?: ReadonlyMap<number, bigint>;
 }
 
-/** Where nodes are after an edit. */
-export interface Layout {
-  /** The nodes that get another offset. */
-  readonly offsets: ReadonlyMap<number, bigint>;
-  /** The arrays whose elements get another distance. */
-  readonly stretched: ReadonlySet<number>;
+/** Nodes of one container, one behind the other in the text, that move by the same distance. */
+export interface Run {
+  readonly first: number;
+  readonly last: number;
+  readonly count: number;
+  readonly distance: bigint;
 }
 
-function roundedUp(size: bigint) {
-  return size <= 1n ? 1n : 1n << BigInt((size - 1n).toString(2).length);
+function added(sets: Map<number, Set<number>>, key: number, value: number) {
+  const known = sets.get(key);
+  if (known) known.add(value);
+  else sets.set(key, new Set([value]));
 }
 
-function largest(...values: readonly bigint[]) {
-  return values.reduce((most, value) => (value > most ? value : most), 0n);
+function inOrder(numbers: Iterable<number>) {
+  return [...numbers].toSorted((one, other) => one - other);
 }
 
-/** Places the nodes as the library does it: each without a place stands behind the one before it. */
-class Allocator {
+/** The bytes of a run after an edit. */
+interface Range {
+  readonly run: Run;
+  readonly from: bigint;
+  readonly to: bigint;
+  /** Whether no other run gets some of them. */
+  readonly isAlone: boolean;
+}
+
+/** The place of the last range that starts before an end, or -1. */
+function lastBefore(ranges: readonly Range[], end: bigint) {
+  let [low, high] = [0, ranges.length];
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if ((ranges[middle]?.from ?? 0n) < end) low = middle + 1;
+    else high = middle;
+  }
+  return low - 1;
+}
+
+/**
+ * Where nodes are after an edit, by the rules of the library. The steps of nearly all nodes are
+ * powers of two, so also a long row of nodes moves in few runs.
+ */
+export class Layout {
   readonly #sheet: Sheet;
-  readonly #given: ReadonlyMap<number, bigint | undefined>;
   readonly #placing: Placing;
-  /** The containers that got another size. */
+  /** The nodes in each container that get another place or another size. */
+  readonly #changed = new Map<number, Set<number>>();
+  /** The containers with another size. */
   readonly #sizes = new Map<number, bigint>();
-  readonly offsets = new Map<number, bigint>();
+  /** What moves in each container, in the order of the text. */
+  readonly #runs = new Map<number, Run[]>();
+  /** The arrays whose elements get another distance. */
   readonly stretched = new Set<number>();
 
   constructor(sheet: Sheet, placing: Placing) {
     this.#sheet = sheet;
     this.#placing = placing;
-    this.#given = placing.offsets ?? new Map();
+    /** The containers to place, by their depth, because the inner ones have to be ready first. */
+    const open = new Map<number, Set<number>>();
+    for (const node of [...(placing.offsets?.keys() ?? []), ...(placing.gone ?? [])]) {
+      added(this.#changed, sheet.parent(node), node);
+    }
+    for (const container of [...this.#changed.keys(), ...(placing.ends?.keys() ?? [])]) {
+      added(open, this.#depth(container), container);
+    }
+    for (let depth = Math.max(0, ...open.keys()); depth >= 0; depth -= 1) {
+      for (const container of open.get(depth) ?? []) {
+        if (!this.#place(container)) continue;
+        added(this.#changed, sheet.parent(container), container);
+        added(open, depth - 1, sheet.parent(container));
+      }
+    }
   }
 
-  /** The bytes of one element, and those of all. */
-  #extentOf(node: number) {
-    const sheet = this.#sheet;
-    const known = this.#sizes.get(node);
-    if (known === undefined) return { size: sheet.bytes(node), span: sheet.extent(node) };
-    const stride = sheet.isStrided(node) ? sheet.stride(node) : known;
-    return { size: known, span: stride * BigInt(sheet.count(node) - 1) + known };
+  #depth(container: number) {
+    let depth = 0;
+    for (let node = container; node >= 0; node = this.#sheet.parent(node)) depth += 1;
+    return depth;
   }
 
-  #offsetOf(node: number, end: bigint) {
+  #extentOf(node: number): Extent {
     const sheet = this.#sheet;
-    const given = this.#given.get(node);
-    if (given !== undefined) return given;
-    if (sheet.isPlaced(node) && !this.#given.has(node)) return sheet.offset(node);
-    const { unit, fit } = sheet.rule(node);
-    const { size, span } = this.#extentOf(node);
-    const own = fit === "unit" ? 1n : roundedUp(fit === "size" ? size : span);
-    const step = largest(unit, own);
+    const size = this.#sizes.get(node);
+    if (size === undefined) return { size: sheet.bytes(node), span: sheet.extent(node) };
+    const stride = sheet.isStrided(node) ? sheet.stride(node) : size;
+    return { size, span: stride * BigInt(sheet.count(node) - 1) + size };
+  }
+
+  #offsetBehind(node: number, end: bigint) {
+    const step = stepOf(this.#sheet.rule(node), this.#extentOf(node));
     return ((end + step - 1n) / step) * step;
   }
 
-  /**
-   * Places the nodes of a container. The size of the file does not matter, so there the work starts
-   * at the first changed node, and ends at the next one with a place after the last.
-   */
-  place(container: number) {
+  /** Moves what follows a node, up to one with a place in the text or with a change of its own. */
+  #follow(after: number, until: number, end: bigint, runs: Run[]) {
     const sheet = this.#sheet;
-    const isFile = container < 0;
-    const members = sheet.membersOf(container);
-    const { ends, gone } = this.#placing;
-    const isChanged = (node: number) =>
-      this.#given.has(node) || this.#sizes.has(node) || gone?.has(node) === true;
-    const first = isFile ? Math.max(0, members.findIndex(isChanged)) : 0;
-    const last = isFile ? members.findLastIndex(isChanged) : members.length;
-    const before = members[first - 1];
-    let end = before === undefined ? 0n : sheet.offset(before) + sheet.extent(before);
+    let last = after;
+    let node = sheet.end(after);
+    let distance = end - sheet.endOffset(after);
+    while (node < until && distance !== 0n && !sheet.isPlaced(node)) {
+      const first = node;
+      const level = levelOf(distance & -distance);
+      let count = 1;
+      if (sheet.level(node) > level) {
+        const start = sheet.endOffset(last) + distance;
+        distance = this.#offsetBehind(node, start) - sheet.offset(node);
+        last = node;
+        node = sheet.end(node);
+      } else {
+        for (count = 0; node < until && sheet.level(node) <= level; count += 1) {
+          last = node;
+          node = sheet.end(node);
+        }
+      }
+      if (distance !== 0n) runs.push({ first, last, count, distance });
+    }
+    return { node, end: sheet.endOffset(last) + distance };
+  }
+
+  /** Places the nodes of a container, and tells whether that gives it another size. */
+  #place(container: number) {
+    const sheet = this.#sheet;
+    const { offsets, ends, gone } = this.#placing;
+    const changed = inOrder(this.#changed.get(container) ?? []);
+    const stop = container < 0 ? sheet.size : sheet.end(container);
+    const isFixed = container < 0 || sheet.kind(container) === "mem";
+    const runs: Run[] = [];
     let size = ends?.get(container) ?? 0n;
-    for (const [index, node] of members.slice(first).entries()) {
-      if (first + index > last && sheet.isPlaced(node)) break;
-      if (gone?.has(node)) continue;
-      const offset = this.#offsetOf(node, end);
-      if (offset !== sheet.offset(node)) this.offsets.set(node, offset);
-      end = offset + this.#extentOf(node).span;
+    let [node, end] = [container + 1, 0n];
+    for (const [index, one] of changed.entries()) {
+      if (node < one) {
+        if (!isFixed) size = largest(size, sheet.largestEnd(node, one));
+        end = sheet.endOffset(sheet.before(one));
+      }
+      if (gone?.has(one) !== true) {
+        const own = offsets?.has(one) || !sheet.isPlaced(one) ? undefined : sheet.offset(one);
+        const offset = own ?? offsets?.get(one) ?? this.#offsetBehind(one, end);
+        const distance = offset - sheet.offset(one);
+        if (distance !== 0n) runs.push({ first: one, last: one, count: 1, distance });
+        end = offset + this.#extentOf(one).span;
+        size = largest(size, end);
+      }
+      ({ node, end } = this.#follow(one, changed[index + 1] ?? stop, end, runs));
       size = largest(size, end);
     }
-    if (isFile || sheet.kind(container) === "mem" || size === sheet.bytes(container)) return false;
+    if (runs.length > 0) this.#runs.set(container, runs);
+    if (isFixed) return false;
+    if (node < stop) size = largest(size, sheet.largestEnd(node, stop));
+    if (size === sheet.bytes(container)) return false;
     this.#sizes.set(container, size);
     if (sheet.count(container) > 1 && !sheet.isStrided(container)) this.stretched.add(container);
     return true;
   }
-}
 
-/** The nodes that an edit moves, also in the containers around it. */
-export function layoutAfter(sheet: Sheet, placing: Placing): Layout {
-  const allocator = new Allocator(sheet, placing);
-  const changed = [...(placing.offsets?.keys() ?? []), ...(placing.gone ?? [])];
-  const around = changed.map((node) => sheet.parent(node));
-  const open = new Set([...around, ...(placing.ends?.keys() ?? [])]);
-  // A container has a larger number than what is around it, and has to be ready before it.
-  while (open.size > 0) {
-    const container = [...open].reduce((most, node) => Math.max(most, node), -1);
-    open.delete(container);
-    if (allocator.place(container)) open.add(sheet.parent(container));
+  /** What moves, in the order of the text for each container. */
+  get runs(): readonly Run[] {
+    return [...this.#runs.values()].flat();
   }
-  return allocator;
-}
 
-/** The address of a node after an edit, with what moves the containers around it. */
-export function addressIn(sheet: Sheet, { offsets }: Pick<Layout, "offsets">, node: number) {
-  let address = 0n;
-  for (let around = node; around >= 0; around = sheet.parent(around)) {
-    address += offsets.get(around) ?? sheet.offset(around);
+  #runOf(node: number) {
+    const runs = this.#runs.get(this.#sheet.parent(node)) ?? [];
+    const run = runs[runs.findLastIndex(({ first }) => first <= node)];
+    return run && node <= run.last ? run : undefined;
   }
-  return address;
+
+  offset(node: number) {
+    return this.#sheet.offset(node) + (this.#runOf(node)?.distance ?? 0n);
+  }
+
+  /** The address with what moves the containers around the node. */
+  address(node: number) {
+    let address = 0n;
+    for (let around = node; around >= 0; around = this.#sheet.parent(around)) {
+      address += this.offset(around);
+    }
+    return address;
+  }
+
+  /**
+   * The first node of a container that comes onto another one, and that one. Two that had bytes
+   * together before can keep them.
+   */
+  clashIn(container: number): readonly [node: number, other: number] | undefined {
+    const sheet = this.#sheet;
+    const runs = this.#runs.get(container) ?? [];
+    const ranges = this.#rangesOf(runs);
+    if (ranges.length === 0) return undefined;
+    const alone = new Set(ranges.flatMap(({ run, isAlone }) => (isAlone ? [run] : [])));
+    const last = ranges.reduce((most, { to }) => (to > most ? to : most), 0n);
+    const end = sheet.address(container) + last;
+    const stop = container < 0 ? sheet.size : sheet.end(container);
+    let next = 0;
+    for (let other = container + 1; other < stop; other = sheet.end(other)) {
+      while ((runs[next]?.last ?? stop) < other) next += 1;
+      const run = runs[next];
+      const own = run && run.first <= other ? run : undefined;
+      if (own && alone.has(own)) {
+        other = own.last;
+        continue;
+      }
+      // Most of the nodes are behind all that moves, and this is the fastest way to know it.
+      if (!own && sheet.address(other) >= end) continue;
+      if (this.#placing.gone?.has(other)) continue;
+      const from = sheet.offset(other) + (own?.distance ?? 0n);
+      const to = from + this.#extentOf(other).span;
+      const at = lastBefore(ranges, to);
+      const found = ranges[at]?.run === own ? ranges[at - 1] : ranges[at];
+      if (!found || found.to <= from) continue;
+      const node = this.#meeting(found.run, { other, from, to });
+      if (node !== undefined) return [node, other];
+    }
+    return undefined;
+  }
+
+  /** The bytes that each run gets, from the lowest up. */
+  #rangesOf(runs: readonly Run[]): readonly Range[] {
+    const sheet = this.#sheet;
+    const ranges = runs
+      .map((run) => ({
+        run,
+        from: sheet.offset(run.first) + run.distance,
+        to: sheet.offset(run.last) + run.distance + this.#extentOf(run.last).span,
+      }))
+      .toSorted((one, other) => (one.from < other.from ? -1 : 1));
+    let end = 0n;
+    return ranges.map((range, index) => {
+      const next = ranges[index + 1];
+      const isAlone = end <= range.from && (!next || range.to <= next.from);
+      end = largest(end, range.to);
+      return { ...range, isAlone };
+    });
+  }
+
+  /** The node of a run that has bytes in a range, and had none with the node there before. */
+  #meeting({ first, last, distance }: Run, range: { other: number; from: bigint; to: bigint }) {
+    const sheet = this.#sheet;
+    const { other } = range;
+    for (let node = first; node <= last; node = sheet.end(node)) {
+      const [from, to] = [sheet.offset(node), sheet.endOffset(node)];
+      const start = from + distance;
+      const isNow = start < range.to && range.from < start + this.#extentOf(node).span;
+      const wasThere = from < sheet.endOffset(other) && sheet.offset(other) < to;
+      if (isNow && !wasThere) return node;
+    }
+    return undefined;
+  }
 }
 
 /**
@@ -147,28 +317,44 @@ export function bitsAfter(
   return moved;
 }
 
-/** What moves with an edit: for the user by name, and for the Worker by path. */
-export interface Moves {
-  readonly names: readonly string[];
-  readonly paths: readonly string[];
+/** Some nodes or fields that stand one behind the other, from the one with this path. */
+export interface Told {
+  readonly path: string;
+  readonly count: number;
 }
 
-/** The registers of a container without a row stand for it. */
-function shownIn(sheet: Sheet, node: number): readonly number[] {
-  return sheet.isFlat(node) ? sheet.membersOf(node).flatMap((one) => shownIn(sheet, one)) : [node];
+/** What moves with an edit: for the user as `+ Q1, Q2, 5 more`, and for the Worker by path. */
+export interface Moves {
+  readonly label: readonly Part[];
+  readonly told: readonly Told[];
 }
 
 /** What moves beside the nodes that the edit is for. */
 export function movesIn(
   sheet: Sheet,
-  { offsets, stretched }: Layout,
+  layout: Layout,
   own: Pick<ReadonlySet<number>, "has"> = new Set(),
 ): Moves {
-  const others = [...new Set([...offsets.keys(), ...stretched])]
-    .filter((node) => !own.has(node))
-    .toSorted((one, other) => one - other);
-  const names = others.flatMap((node) => shownIn(sheet, node)).map((node) => sheet.name(node));
-  return { names: [...new Set(names)], paths: others.map((node) => sheet.path(node)) };
+  const arrays = [...layout.stretched].map((node) => ({ first: node, last: node, count: 1 }));
+  const runs = [...layout.runs, ...arrays]
+    .filter(({ first, count }) => count > 1 || !own.has(first))
+    .toSorted((one, other) => one.first - other.first);
+  const names = new Set<number>();
+  /** The registers of a container without a row stand for it. */
+  const show = (first: number, last: number) => {
+    for (let node = first; node <= last; node = sheet.end(node)) {
+      if (sheet.isFlat(node)) show(node + 1, sheet.end(node) - 1);
+      else names.add(sheet.nameId(node));
+    }
+  };
+  for (const { first, last } of runs) show(first, last);
+  return {
+    label: othersIn(
+      [...names.values().take(2)].map((id) => sheet.nameWith(id)),
+      names.size,
+    ),
+    told: runs.map(({ first, count }) => ({ path: sheet.path(first), count })),
+  };
 }
 
 /** The same for the fields of some registers. */
@@ -180,48 +366,9 @@ export function fieldMovesIn(
   const [first = -1] = nodes;
   const names = [...fields].map((field) => sheet.nameOf({ node: first, field }));
   return {
-    names,
-    paths: nodes.flatMap((node) => names.map((name) => `${sheet.path(node)}.${name}`)),
+    label: othersIn(names),
+    told: nodes.flatMap((node) =>
+      names.map((name) => ({ path: `${sheet.path(node)}.${name}`, count: 1 })),
+    ),
   };
-}
-
-/** Some nodes, each with the one before it, as they stand in the text. */
-function runsIn(sheet: Sheet, nodes: readonly number[]): readonly (readonly number[])[] {
-  const runs: number[][] = [];
-  for (const node of nodes) {
-    const run = runs.at(-1);
-    const before = run?.at(-1) ?? -1;
-    const isNext = sheet.end(before) === node && sheet.parent(before) === sheet.parent(node);
-    if (run && isNext) run.push(node);
-    else runs.push([node]);
-  }
-  return runs;
-}
-
-/**
- * The first of these nodes that comes onto another one, and that one. Two that had bytes together
- * before can keep them. Nodes that stand one behind the other take one range, so a long row of them
- * needs one search.
- */
-export function clashIn(
-  sheet: Sheet,
-  { offsets }: Pick<Layout, "offsets">,
-  nodes: readonly number[],
-): readonly [node: number, other: number] | undefined {
-  const old = (node: number) => sheet.offset(node);
-  const now = (node: number) => offsets.get(node) ?? sheet.offset(node);
-  const meets = (one: number, other: number, at: (node: number) => bigint) =>
-    at(one) < at(other) + sheet.extent(other) && at(other) < at(one) + sheet.extent(one);
-  for (const run of runsIn(sheet, nodes)) {
-    const [first = -1] = run;
-    const own = new Set(run);
-    const [from, to] = [now(first), largest(...run.map((node) => now(node) + sheet.extent(node)))];
-    for (const other of sheet.membersOf(sheet.parent(first))) {
-      const start = now(other);
-      if (own.has(other) || start >= to || start + sheet.extent(other) <= from) continue;
-      const node = run.find((one) => meets(one, other, now) && !meets(one, other, old));
-      if (node !== undefined) return [node, other];
-    }
-  }
-  return undefined;
 }

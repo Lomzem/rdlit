@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { Effect } from "effect";
 import { array, asyncProperty, assert, integer, nat, tuple, uniqueArray } from "fast-check";
-import type { Sheet } from "#features/compile";
+import { textOf as wordsOf, type Sheet } from "#features/compile";
 import { nodeNamed, nodesOf, sheetOf, startSheets } from "../../../tests/support/sheet.ts";
 import { edited, movedBetween } from "../../../tests/support/edited.ts";
 import { destinationsOf, freeAddress, movesFor, planDeletion, planMove } from "./plan.ts";
@@ -85,15 +85,15 @@ test("a register in an array without a row takes only its own bytes", async () =
 
 /** Adds a register at the address that the page suggests, and gives the rest with it. */
 async function addBehind(text: string, path: string) {
-  let announced: readonly string[] = [];
+  let announced = "";
   const result = await edited(text, (sheet, declared) => {
     const node = sheet.nodeAt(path);
     const address = freeAddress(sheet, node);
-    const { names, paths } = movesFor(sheet, node, address);
-    announced = names;
+    const { label, told } = movesFor(sheet, node, address);
+    announced = wordsOf(label);
     const offset = address - sheet.address(sheet.parent(node));
     const place = declared({ node, field: -1 });
-    return [{ kind: "addRegister", at: place, name: "NEW", offset, also: paths }];
+    return [{ kind: "addRegister", at: place, name: "NEW", offset, also: told }];
   });
   const moved = result.after ? movedBetween(result.before, result.after) : [];
   return { ...result, announced, moved };
@@ -111,7 +111,11 @@ test.each<[string, string, string, readonly string[]]>([
   expect(result.refusal).toBe("");
   expect(result.text.replaceAll("\r\n", "\n")).toContain(written);
   expect(result.text).not.toMatch(/(?<!\r)\n/u);
-  expect(result).toMatchObject({ undone: text, announced: names, moved: names });
+  expect(result).toMatchObject({
+    undone: text,
+    announced: names.map((name) => `+ ${name}`).join(),
+    moved: names,
+  });
 });
 
 test("a deletion tells what moves into the place", async () => {
@@ -119,9 +123,9 @@ test("a deletion tells what moves into the place", async () => {
   const result = await edited(text, (sheet, declared) => {
     const plan = planDeletion(sheet, [sheet.nodeAt("A")]);
     if ("last" in plan) return [];
-    expect(plan.also.names).toEqual(["B"]);
+    expect(wordsOf(plan.also.label)).toBe("+ B");
     const place = declared({ node: plan.nodes[0] ?? -1, field: -1 });
-    return [{ kind: "delete", at: place, also: plan.also.paths }];
+    return [{ kind: "delete", at: place, also: plan.also.told }];
   });
   expect(result).toMatchObject({ refusal: "", undone: text });
   expect(result.text).toBe(text.replace(`  ${REG} A;\n`, ""));
