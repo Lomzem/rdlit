@@ -196,6 +196,21 @@ test("a register that another compiler puts elsewhere has a sign and its other a
   await expect(page.getByRole("button", { name: "Next error" })).toHaveCount(0);
 });
 
+test("each element of an array has its own other address", async ({ page }) => {
+  // B ends an element at 0x1C here, and at 0x28 in the other compiler, so the distance grows by 0xC.
+  const inner = `regfile { ${REGISTER} X; } inner[2] += 0x10;`;
+  await open(
+    page,
+    `addrmap top { regfile { ${REGISTER} A; ${inner} ${REGISTER} B; } outer[3] @ 0x100; };`,
+  );
+  const other = (element: number) =>
+    page.getByRole("button", { name: `outer [${element}]` }).locator(".other");
+  await expect(page.getByRole("button", { name: "outer [0]" })).toBeVisible();
+  await expect(other(0)).toHaveCount(0);
+  await expect(other(1)).toHaveAttribute("title", "systemrdl-compiler 0x0000_0128");
+  await expect(other(2)).toHaveAttribute("title", "systemrdl-compiler 0x0000_0150");
+});
+
 test("the selected register stays in view when the window gets narrow", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await open(page, chip(400));

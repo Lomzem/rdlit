@@ -239,6 +239,35 @@ test("a map that is late moves nothing, and the selection and the edit are right
   await expect(page.getByRole("table")).toContainText("dma1_ctrl_value");
 });
 
+test("a document that another tab writes takes no typing", async ({ page }) => {
+  // No page can open such a document yet, so the test gives the app one.
+  let documents = 0;
+  await page.route("**/_app/immutable/nodes/*.js", async (route) => {
+    const response = await route.fetch();
+    const body = (await response.text()).replaceAll(/access:(["'`])write\1/gu, () => {
+      documents += 1;
+      return 'access:"read"';
+    });
+    await route.fulfill({ response, body });
+  });
+  await open(page, chip(3));
+  expect(documents).toBe(1);
+  await registerIn(page, "DMA0_CTRL").focus();
+  await page.keyboard.press("Control+e");
+  await expect(editor(page)).toBeFocused();
+  const text = await editor(page).innerText();
+  const place = page.getByRole("region", { name: "Source" }).locator(".place");
+  await page.keyboard.press("Home");
+  await expect(place).toHaveText("2:1");
+
+  await page.keyboard.type("typed");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Delete");
+  expect(await editor(page).innerText()).toBe(text);
+  await page.keyboard.press("ArrowDown");
+  await expect(place).toHaveText("3:1");
+});
+
 test("a crash of the Worker costs the user nothing", async ({ page }) => {
   await open(page, chip(40));
   await registerIn(page, "DMA0_STATUS").focus();
