@@ -45,7 +45,12 @@
   }
 </script>
 
-<svelte:window onresize={() => map.resize(innerWidth, innerHeight)} />
+<svelte:window
+  onresize={() => map.resize(innerWidth, innerHeight)}
+  onmousedown={() => (map.isPressed = true)}
+  onmouseup={() => (map.isPressed = false)}
+  ondragend={() => (map.isPressed = false)}
+/>
 
 <div
   class={["map", map.host.source]}
@@ -103,6 +108,7 @@
         {const [from, to] = $derived([map.focused.from, map.focused.to].map(addressText))}
         <div class="bytes">
           <span>{map.focused.name}</span><span class="interval">{from} – {to}</span>
+          {#each map.focused.others as fact (fact)}<span>{fact}</span>{/each}
         </div>
       {:else}
         <Strip {map} {sheet} node={selected} />

@@ -28,9 +28,8 @@
   const name = $derived(shortName(fullName, nameRoom, map.measureName));
   /** What another compiler does with it. */
   const others = $derived.by(() => {
-    const other = map.otherAddressOf(node);
-    const facts = other === undefined ? [] : [addressParts(other).join("")];
-    return [...facts, ...sheet.notes(node)].map(otherFact);
+    const numbers = map.otherNumbersOf(node, { first: 0, last: sheet.count(node) - 1 });
+    return [...numbers, ...sheet.notes(node)].map(otherFact);
   });
   const label = $derived(
     [
@@ -48,9 +47,8 @@
   const activeField = $derived(isSelected ? (map.host.selected?.field ?? -1) : -1);
 
   /** The page moves with a selection, so a press of the mouse waits for the click. */
-  function focus({ currentTarget }: FocusEvent & { currentTarget: HTMLElement }) {
-    if (isSelected || !currentTarget.matches(":focus-visible")) return;
-    map.host.select({ node, field: -1 }, false);
+  function focus() {
+    if (!isSelected && !map.isPressed) map.host.select({ node, field: -1 }, false);
   }
 
   function click(event: MouseEvent) {

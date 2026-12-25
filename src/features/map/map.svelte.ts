@@ -1,11 +1,12 @@
 import { tick } from "svelte";
-import type { Declaration, Sheet } from "#features/compile";
+import { addressParts, type Declaration, type Sheet } from "#features/compile";
 import type { Box, Editing } from "#features/edit";
 import { find, queryOf, type Hits } from "./find.ts";
 import { focusControl } from "./cells.ts";
 import { formHeight, frameOf, PANEL_ROWS } from "./frame.ts";
 import { loadFonts, measureIn, wrapLines, type Family } from "./measure.ts";
-import { RowList, Rows } from "./rows.ts";
+import { hex } from "./numbers.ts";
+import { elementsOf, RowList, Rows } from "./rows.ts";
 import { balancedName, wordsOf } from "./strip.ts";
 
 const ROWS_ABOVE = 4;
@@ -38,6 +39,8 @@ export interface Container {
   readonly name: string;
   readonly from: bigint;
   readonly to: bigint;
+  /** What another compiler does with it. */
+  readonly others: readonly string[];
 }
 
 export interface Place {
@@ -63,6 +66,8 @@ export class MapState {
   #moved = $state.raw<{ readonly hits: object; readonly at: number }>();
   #elements = $state.raw<ReadonlyMap<string, number>>(new Map());
   #viewport: HTMLElement | undefined;
+  /** A press of the mouse gives the focus before its click, and nothing may move between them. */
+  isPressed = false;
 
   constructor(host: MapHost) {
     this.host = host;
@@ -217,6 +222,15 @@ export class MapState {
     this.#elements = new Map(this.#elements).set(this.#path(node), open);
   }
 
+  /** Opens or closes an element. The focus goes to its row, or to the run that has it then. */
+  async chooseElement(node: number, element: number) {
+    this.toggleElement(node, element);
+    await tick();
+    const runs = elementsOf(this.host.sheet?.count(node) ?? 1, this.openElement(node));
+    const run = runs.find(({ first, last }) => first <= element && element <= last);
+    document.getElementById(`branch-${node}-${run?.first ?? 0}`)?.focus({ preventScroll: true });
+  }
+
   /** The distance to the open elements around a node, for one stride of each container. */
   #distance(node: number, strideOf: (around: number) => bigint) {
     const sheet = this.host.sheet;
@@ -246,6 +260,19 @@ export class MapState {
       this.#distance(node, (around) => sheet.strideShift(around));
     if (shift === 0n) return undefined;
     return this.addressOf(node) + sheet.stride(node) * BigInt(element) + shift;
+  }
+
+  /** What `systemrdl-compiler` gives instead of the numbers in the row of some elements. */
+  otherNumbersOf(node: number, { first, last }: { readonly first: number; readonly last: number }) {
+    const sheet = this.host.sheet;
+    if (!sheet) return [];
+    const address = this.otherAddressOf(node, first);
+    const shift = sheet.strideShift(node);
+    const showsStride = sheet.count(node) > 1 && (first === 0 || first < last);
+    return [
+      ...(address === undefined ? [] : [addressParts(address).join("")]),
+      ...(showsStride && shift !== 0n ? [`+= ${hex(sheet.stride(node) + shift)}`] : []),
+    ];
   }
 
   /** Opens the containers around a register, so that it has a row. */

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Effect, Exit, Scope } from "effect";
 import { startCompiler } from "#features/compile";
 import { editableOf, openDocument } from "#features/documents";
-import { nodeNamed } from "../../../tests/support/sheet.ts";
+import { nodeNamed, nodesOf } from "../../../tests/support/sheet.ts";
 import { HeldWorker } from "../../../tests/support/held-worker.ts";
 import { Cursor } from "./cursor.ts";
 
@@ -38,6 +38,10 @@ async function openText(text: string) {
     const { sheet } = compiler.compiled();
     return sheet ? nodeNamed(sheet, name) : -1;
   };
+  const nodes = (name: string) => {
+    const { sheet } = compiler.compiled();
+    return sheet ? nodesOf(sheet).filter((one) => sheet.name(one) === name) : [];
+  };
   const selected = () => {
     const { sheet } = compiler.compiled();
     const found = cursor.selected;
@@ -48,7 +52,7 @@ async function openText(text: string) {
   const cut = (from: string, to: string) => {
     document.edit([{ from: place(from), to: place(to), insert: "" }]);
   };
-  return { document, cursor, compile, insert, cut, place, node, selected };
+  return { document, cursor, compile, insert, cut, place, node, nodes, selected };
 }
 
 test("the selection stays on its field while its register gets a new name and a new place", async () => {
@@ -86,6 +90,17 @@ test("a caret in a shared type keeps the use that is selected, and a caret at a 
   expect(selected()).toBe("B.high");
   cursor.selectAt(place("shared A"));
   expect(selected()).toBe("A");
+});
+
+test("the use of a shared container that has the selection keeps it in each new map", async () => {
+  const { cursor, compile, insert, nodes } = await openText(
+    `regfile shared { reg ${BODY} A; }; addrmap top { shared first; shared second; };`,
+  );
+  const [, second = -1] = nodes("A");
+  cursor.select({ node: second, field: 1 });
+  insert("addrmap", `addrmap other { reg ${BODY} B; };\n`);
+  await compile();
+  expect(cursor.selected).toEqual({ node: nodes("A")[1] ?? -1, field: 1 });
 });
 
 test("a register stays selected while an edit cuts its start, and after undo", async () => {

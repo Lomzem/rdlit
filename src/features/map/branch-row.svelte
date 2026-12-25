@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, tick } from "svelte";
+  import { onDestroy } from "svelte";
   import { addressParts, type Sheet } from "#features/compile";
   import type { Container, MapState } from "./map.svelte.ts";
   import { elementOf, hex, otherFact } from "./numbers.ts";
@@ -28,7 +28,7 @@
     const parts = addressParts(start);
     return depth === 0 ? parts.join("") : parts[1];
   });
-  const other = $derived(map.otherAddressOf(node, elements.first));
+  const others = $derived(map.otherNumbersOf(node, elements).map(otherFact));
   /** One register file has nothing to choose from, so it is only a heading. */
   const isStatic = $derived(count === 1);
   const sign = $derived.by(() => {
@@ -50,6 +50,9 @@
     get to() {
       return end;
     },
+    get others() {
+      return others;
+    },
   };
 
   function leave() {
@@ -59,18 +62,16 @@
   onDestroy(leave);
 
   /** The strip of bytes covers rows, so a press of the mouse waits for the click. */
-  function focus({ currentTarget }: FocusEvent & { currentTarget: HTMLElement }) {
-    if (currentTarget.matches(":focus-visible")) map.focused = container;
+  function focus() {
+    if (!map.isPressed) map.focused = container;
   }
 
   /** A closed run opens at the element next to the open one, so its rows stay in place. */
   async function toggle({ currentTarget }: MouseEvent & { currentTarget: HTMLElement }) {
-    const open = map.openElement(node);
-    map.toggleElement(node, elements.last < open ? elements.last : elements.first);
-    await tick();
-    // The browser takes the focus from an element that moves in the page.
-    currentTarget.focus({ preventScroll: true });
-    map.focused = container;
+    const { first, last } = elements;
+    await map.chooseElement(node, last < map.openElement(node) ? last : first);
+    // A press of the mouse gave it the focus already, so there was no event for it.
+    if (document.activeElement === currentTarget) map.focused = container;
   }
 </script>
 
@@ -79,8 +80,9 @@
     <i aria-hidden="true">{sign}</i>
     <span class="name">{name}</span>
     <span class="address">
-      {#if other !== undefined}
-        <span class="other" title={otherFact(addressParts(other).join(""))}>≠</span>
+      {#if others.length > 0}
+        {const fact = $derived(others.join(", "))}
+        <span class="other" role="img" aria-label={fact} title={fact}>≠</span>
       {/if}
       {address}
     </span>

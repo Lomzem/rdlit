@@ -17,8 +17,8 @@
   const members = $derived(selected < 0 ? [] : sheet.members(node, selected));
   const width = $derived(sheet.width(node));
   const others = $derived.by(() => {
-    const other = map.otherAddressOf(node);
-    return [...(other === undefined ? [] : [addressParts(other).join("")]), ...sheet.notes(node)];
+    const numbers = map.otherNumbersOf(node, { first: 0, last: sheet.count(node) - 1 });
+    return [...numbers, ...sheet.notes(node)];
   });
   const line = $derived(map.frame.phone ? 24 : 22);
   const page = $derived(Math.max(line, Math.floor(listHeight / line) * line));
