@@ -2,7 +2,7 @@ import {
   bitsAfter,
   fieldMovesIn,
   sharedText,
-  textOf,
+  type Part,
   type Declaration,
   type Declared,
   type ElementOf,
@@ -209,12 +209,13 @@ export class Arranging {
     return register && !("wrong" in register) ? register.also : undefined;
   });
   /** What else a command changes: `port_t × 2 + Q1`. The text of a register can make several. */
-  readonly shared = $derived.by(() => {
+  readonly shared = $derived.by((): readonly Part[] => {
     const sheet = this.#host.sheet();
     const all = this.#written.map((node) => sheet?.sharedBy({ node, field: -1 }, "name"));
     const uses = sharedText(all.find((one) => (one?.uses.length ?? 0) > 1));
-    const also = textOf(this.#also?.label ?? []);
-    return [uses, also].filter(Boolean).join(" ") || undefined;
+    const also = this.#also?.label ?? [];
+    if (uses === undefined) return also;
+    return [{ text: also.length > 0 ? `${uses} ` : uses, isName: false }, ...also];
   });
 
   /** Whether the strip has something to show. */

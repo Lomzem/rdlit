@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Attachment } from "svelte/attachments";
+  import { Others } from "#features/edit";
   import type { Arranging } from "./arranging.svelte.ts";
 
   interface Props {
@@ -7,9 +8,10 @@
     nameOf: (node: number) => string;
     onundo: () => void;
     oncancel: () => void;
+    measure: (text: string) => number;
   }
 
-  let { arranging, nameOf, onundo, oncancel }: Props = $props();
+  let { arranging, nameOf, onundo, oncancel, measure }: Props = $props();
 
   let boxes = $state<Record<"name" | "address", HTMLInputElement | undefined>>({
     name: undefined,
@@ -119,8 +121,8 @@
     {:else if push}
       <span>{push.name}</span><span>{push.from} → {push.to}</span>
     {/if}
-    {#if arranging.shared !== undefined && prompt?.kind !== "said"}
-      <span class="shared">{arranging.shared}</span>
+    {#if arranging.shared.length > 0 && prompt?.kind !== "said"}
+      <Others parts={arranging.shared} {measure} />
     {/if}
   </div>
   <div class="actions">
@@ -192,9 +194,6 @@
   }
   b {
     font-weight: 600;
-  }
-  .shared {
-    color: var(--quiet);
   }
   .sign {
     margin-left: 11px;

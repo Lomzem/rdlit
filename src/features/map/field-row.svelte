@@ -22,7 +22,12 @@
   let nameWidth = $state(0);
 
   const { editing } = $derived(map.host);
-  const isWrong = $derived(editing.isWrong({ field: index, key: "bits" }));
+  /** The label of the draft takes the place of the name. */
+  const isCovered = $derived.by(() => {
+    const box = { field: index, key: "bits" } as const;
+    if (editing.textIn(box) === undefined) return false;
+    return editing.isWrong(box) || editing.also.length > 0;
+  });
   const reset = $derived(field.reset === undefined ? "" : hexOf(field.reset));
   /** A reset from a signal or another field has no number to edit. */
   const source = $derived(field.resetSource || "—");
@@ -53,7 +58,7 @@
     {disabled}
   />
 </span>
-<span class={["field small", { covered: isWrong }]} role="cell">
+<span class={["field small", { covered: isCovered }]} role="cell">
   <span class="name" bind:clientWidth={nameWidth}>
     <ValueBox
       {editing}
@@ -131,6 +136,7 @@
     white-space: nowrap;
   }
   .covered {
+    anchor-name: --covered;
     opacity: 0;
   }
   .name {

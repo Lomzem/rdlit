@@ -1,0 +1,185 @@
+import { expect, type Locator, type Page } from "@playwright/test";
+import { box, open, registerIn, strip, test, textOf } from "./chip.ts";
+
+const FIELD = "field { sw = rw; hw = r; }";
+const long = (name: string) => `VERY_LONG_${name}_IMPLICIT`;
+const NAMES = ["SECOND", "THIRD", "FOURTH"].map(long);
+/** Every field and register after the first one has its place from the one before. */
+const TEXT = `reg port_t {
+  ${FIELD} FIRST[4] = 0x1;
+  ${NAMES.map((name) => `${FIELD} ${name}[4];`).join("\n  ")}
+};
+addrmap top {
+  regfile { port_t CFG; port_t STAT; } PORT @ 0x0;
+  port_t CTRL;
+  ${NAMES.map((name) => `port_t ${name};`).join("\n  ")}
+};
+`;
+const ARRAY = `reg r_t { ${FIELD} F[8]; };
+addrmap top {
+  regfile { r_t A; r_t B; } G[4];
+  r_t Z;
+};
+`;
+
+async function edgesOf(element: Locator) {
+  const { x, y, width, height } = (await element.boundingBox()) ?? {
+    x: NaN,
+    y: NaN,
+    width: NaN,
+    height: NaN,
+  };
+  return { left: x, top: y, right: x + width, bottom: y + height };
+}
+
+/** The letters of a heading, without the space around them. */
+function lettersOf(element: Locator) {
+  return element.evaluate((heading) => {
+    const range = document.createRange();
+    range.selectNodeContents(heading);
+    const { left, top, right, bottom } = range.getBoundingClientRect();
+    return { left, top, right, bottom };
+  });
+}
+
+/** The line about the other things that change. It starts with a plus sign. */
+function others(page: Page, place: string) {
+  return page.locator(`${place} span[title]`, { hasText: /^\s*\+ / });
+}
+
+const SIZES = [
+  { width: 390, height: 844 },
+  { width: 1440, height: 900 },
+];
+
+for (const viewport of SIZES) {
+  const { width } = viewport;
+  test.describe(`names at ${width} pixels`, () => {
+    test.use({ viewport });
+
+    test("the names in the properties cover no button and move no Close", async ({ page }) => {
+      await open(page, TEXT);
+      await registerIn(page, "CFG").click();
+      const panel = page.getByRole("group", { name: "Field properties" });
+      const close = panel.getByRole("button", { name: "Close" });
+      const show = async (field: string) => {
+        await box(page, `${field} name`).focus();
+        await page.getByRole("button", { name: "Properties", exact: true }).click();
+        await expect(panel).toBeVisible();
+      };
+      // Nothing moves without the last field.
+      await show(NAMES[2] ?? "");
+      await expect(others(page, "[data-panel]")).toHaveCount(0);
+      const place = await edgesOf(close);
+      await close.click();
+
+      await show("FIRST");
+      const line = others(page, "[data-panel]");
+      await expect(line).toHaveAttribute("title", `+ ${NAMES[0]}, ${NAMES[1]}, 1 more`);
+      const [announced, all, last] = [
+        await edgesOf(line),
+        await edgesOf(panel),
+        await edgesOf(close),
+      ];
+      expect(last.right).toBe(place.right);
+      expect(last.right).toBeLessThanOrEqual(all.right);
+      expect(announced.right).toBeLessThanOrEqual(all.right);
+      expect(announced.bottom).toBeLessThanOrEqual(all.bottom);
+      for (const button of await panel.getByRole("button").all()) {
+        const { left, right, top, bottom } = await edgesOf(button);
+        const isBeside = right <= announced.left || left >= announced.right;
+        expect(isBeside || bottom <= announced.top || top >= announced.bottom).toBe(true);
+      }
+      await close.click();
+      await expect(panel).toHaveCount(0);
+    });
+
+    test("the names at a new address cover the whole heading above it", async ({ page }) => {
+      await open(page, TEXT);
+      await registerIn(page, "CTRL").click();
+      const row = await edgesOf(registerIn(page, "CTRL"));
+      await box(page, "Address").fill("40");
+      const line = page.locator(".band");
+      await expect(line).toContainText(/0x0000_0040\s+\+ VERY_/u);
+      const [band, heading] = [
+        await edgesOf(line),
+        await lettersOf(page.getByRole("heading", { name: "top" })),
+      ];
+      expect(await edgesOf(registerIn(page, "CTRL"))).toEqual(row);
+      expect(band.left).toBeLessThanOrEqual(heading.left);
+      expect(band.top).toBeLessThanOrEqual(heading.top);
+      expect(band.bottom).toBeGreaterThanOrEqual(heading.bottom);
+      expect(band.right).toBeLessThanOrEqual(width);
+    });
+
+    test("the names at new bits stand in the row of the field", async ({ page }) => {
+      await open(page, TEXT);
+      await registerIn(page, "CFG").click();
+      await box(page, "FIRST bits").fill("5:0");
+      const line = page.locator(".label.bits");
+      await expect(line).toContainText("+ ");
+      const [label, bits, name, access] = [
+        await edgesOf(line),
+        await edgesOf(box(page, "FIRST bits")),
+        await edgesOf(box(page, `${NAMES[0]} name`)),
+        await edgesOf(page.getByRole("combobox", { name: "FIRST sw" })),
+      ];
+      expect(label.left).toBeGreaterThanOrEqual(bits.right);
+      expect(label.right).toBeLessThanOrEqual(access.left);
+      expect(label.top).toBeGreaterThanOrEqual(name.bottom);
+    });
+  });
+
+  test.describe(`addresses at ${width} pixels`, () => {
+    test.use({ viewport });
+
+    test("a register in an open element gets the typed address, or a reason", async ({ page }) => {
+      await open(page, ARRAY);
+      await page.getByRole("button", { name: "G [2]" }).click();
+      await registerIn(page, "B").click();
+      await expect(box(page, "Address")).toHaveValue("0x0000_0014");
+      // Each more byte in B makes all elements longer.
+      await box(page, "Address").fill("0x1C");
+      await page.keyboard.press("Enter");
+      const reason = await page.getByText(/^\s*(Next|Min) 0x/u).textContent();
+      const next = /0x\S+/u.exec(reason ?? "")?.[0] ?? "";
+      expect(await textOf(page)).toBe(ARRAY);
+      await box(page, "Address").fill(next);
+      await page.keyboard.press("Enter");
+      await expect(registerIn(page, "B")).toHaveAccessibleName(new RegExp(`^B, ${next}`, "u"));
+      expect(await textOf(page)).toContain("r_t B @");
+    });
+
+    test("a new register has the address that its box offers in an open element", async ({
+      page,
+    }) => {
+      await open(page, ARRAY);
+      await page.getByRole("button", { name: "G [2]" }).click();
+      await registerIn(page, "B").focus();
+      await page.keyboard.press("n");
+      const offer = await box(page, "New address").inputValue();
+      await box(page, "Register name").fill("NEW");
+      await page.keyboard.press("Enter");
+      await expect(registerIn(page, "NEW")).toHaveAccessibleName(new RegExp(`^NEW, ${offer}`, "u"));
+    });
+
+    test("a new register at the end of a long map comes into view", async ({ page }) => {
+      const registers = Array.from(
+        { length: 60 },
+        (_, index) => `  reg { ${FIELD} f; } R${index};`,
+      );
+      await open(page, `addrmap top {\n${registers.join("\n")}\n};\n`);
+      await registerIn(page, "R0").focus();
+      if (width > 720) await page.getByRole("button", { name: "Add register after R0" }).click();
+      else await page.keyboard.press("n");
+      await expect(box(page, "Register name")).toBeFocused();
+      await page.keyboard.press("Enter");
+      const added = registerIn(page, "REG_60");
+      await expect(added).toBeInViewport({ ratio: 1 });
+      await expect(added).toHaveAttribute("aria-expanded", "true");
+      await expect(box(page, "Register name")).toHaveValue("REG_60");
+      const { bottom } = await edgesOf(added);
+      expect(bottom).toBeLessThanOrEqual((await edgesOf(strip(page))).top);
+    });
+  });
+}

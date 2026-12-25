@@ -184,6 +184,7 @@
           nameOf={(node) => sheet.name(node)}
           onundo={() => map.host.undo()}
           oncancel={() => map.cancelCommand()}
+          measure={map.measureFact}
         />
       {:else if map.focused}
         {const [from, to] = $derived([map.focused.from, map.focused.to].map(addressText))}

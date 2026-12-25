@@ -129,7 +129,17 @@ export class MapState {
   readonly properties = $derived.by(() =>
     this.#panel?.node === this.openNode ? this.#panel.field : undefined,
   );
-  readonly panelRows = PANEL_ROWS;
+  /** What moves if the field with the open properties goes away. */
+  readonly panelMoves = $derived.by(() => {
+    const field = this.properties ?? -1;
+    if (field < 0 || !this.host.canEdit) return [];
+    const moves = this.host.arranging.movesWithout(field);
+    return typeof moves === "object" ? moves.label : [];
+  });
+  /** A phone has no room for the names beside the buttons. */
+  readonly panelRows = $derived(
+    PANEL_ROWS + Number(this.frame.phone && this.panelMoves.length > 0),
+  );
   readonly openNode = $derived.by(() => (this.host.open ? (this.host.selected?.node ?? -1) : -1));
 
   /** What else the value with the focus changes. */
@@ -161,6 +171,10 @@ export class MapState {
   readonly measureName = $derived.by(() => this.#measure("label", this.frame.nameSize));
   readonly measureOpenName = $derived.by(() => this.#measure("active", this.frame.openSize));
   readonly measureField = $derived.by(() => this.#measure("label", this.frame.fieldSize));
+  /** What else moves with a value, beside its box and in the properties. */
+  readonly measureOthers = $derived.by(() => this.#measure("label", 13));
+  /** The lower strip has other letters. */
+  readonly measureFact = $derived.by(() => this.#measure("label", this.frame.phone ? 14 : 15));
   readonly measureLabel = $derived.by(() => this.#measure("label", this.frame.labelSize));
 
   /** The declaration of the open register. A phone breaks its lines here, so that the height is known. */
@@ -177,8 +191,8 @@ export class MapState {
     const words = wordsOf(sheet.width(this.openNode), sheet.isMsb0(this.openNode)).length;
     const fields = sheet.fieldCount(this.openNode);
     const lines = this.declaration.length;
-    const hasPanel = this.properties !== undefined;
-    return formHeight(this.frame, { fields, words, lines, hasPanel });
+    const panel = this.properties === undefined ? 0 : this.panelRows;
+    return formHeight(this.frame, { fields, words, lines, panel });
   });
 
   readonly marks = $derived.by(() => {

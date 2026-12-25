@@ -269,6 +269,7 @@
   .heading {
     display: grid;
     position: relative;
+    anchor-name: --open-row;
     align-self: stretch;
     grid-template-columns: var(--open-gutter, 21px) minmax(0, 1fr) var(--whole-address, 100px);
     align-items: center;
