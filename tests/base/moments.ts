@@ -16,7 +16,10 @@ export function snapshotOf(directory: string): Snapshot {
   );
 }
 
-/** Git writes an object before its ref, and a pack before its index. It deletes the index first. */
+/**
+ * Git writes an object before its ref, and a pack before its index. It deletes the index first, and
+ * the directory of a loose object last.
+ */
 const ORDER = [
   /\.pack$|\.rev$|objects\/..(?:\/|$)/u,
   /\.idx$/u,
@@ -24,7 +27,7 @@ const ORDER = [
   /packed-refs$/u,
   /./u,
 ];
-const DELETION = [/\.idx$/u, /\/pack\//u, /objects\/../u, /./u];
+const DELETION = [/\.idx$/u, /\/pack\//u, /objects\/..\//u, /objects\/../u, /./u];
 
 function rankIn(order: readonly RegExp[], path: string) {
   return order.findIndex((kind) => kind.test(path));

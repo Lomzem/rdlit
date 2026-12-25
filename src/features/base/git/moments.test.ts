@@ -222,6 +222,23 @@ test.each([
   60_000,
 );
 
+test("finds the text while git deletes the directory of a loose object with the same first digits", async () => {
+  const id = heads[states.indexOf(packedState())]?.id ?? "";
+  const empty = [`.git/objects/${id.slice(0, 2)}`, undefined] as const;
+  const [old, ...packed] = ["a", "b", "c"].map((name) => new Map([...repackedAs(name), empty]));
+  const disks = [old ?? new Map(), ...packed, repackedAs("c")];
+  const whole = new Disk(disks);
+  const text = await answerTo(textFrom(openOn(whole)));
+  for (let first = 1; first <= whole.operations; first += 1) {
+    for (let last = 0; last <= 8; last += 1) {
+      const disk = new Disk(disks);
+      disk.changes = [first, first + 5, first + 5 + last];
+      const given = await answerTo(textFrom(openOn(disk)));
+      expect(given, `at ${first}, then ${last}`).toBe(text);
+    }
+  }
+});
+
 test("finds the text when another pack takes the place of one with the same name", async () => {
   const copy = Git.init(scratch("repacked"));
   for (const [path, content] of packedState()) if (content) copy.write(path, content);

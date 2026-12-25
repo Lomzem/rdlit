@@ -89,7 +89,10 @@ export async function placesOf(git: FileSystemDirectoryHandle, id: string) {
   const sights: string[] = [];
   for (const name of [id.slice(0, 2), "pack"]) {
     const directory = await objects.getDirectoryHandle(name).catch(orMissing);
-    const handles = directory ? await Array.fromAsync(directory.values()) : [];
+    if (!directory) continue;
+    // Git also deletes the directory of its last loose object.
+    const handles = await Array.fromAsync(directory.values()).catch(orMissing);
+    if (!handles) return undefined;
     const seen = await Promise.all(handles.map(sightOf));
     for (const sight of seen) {
       if (sight === undefined) return undefined;
