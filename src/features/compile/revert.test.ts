@@ -286,6 +286,12 @@ describe("a register that moves back takes with it", () => {
       top(`regfile { ${one} A @ 0; ${one} B @ 12; } G[2]; ${one} Z;`),
       "+ G, Z",
     ],
+    [
+      "what moved by another distance, because of its alignment",
+      top(`${one} R0 @ 0; ${wide} R1; ${one} R2;`),
+      top(`${one} R0 @ 12; ${wide} R1; ${one} R2;`),
+      "+ R1, R2",
+    ],
   ])("%s", (_name, before, now, also) => {
     expect(revertOf(before, now, "Address")).toMatchObject({ also });
   });
@@ -299,6 +305,12 @@ describe("the bits of a field that follow the ones before it", () => {
       fields("A[4]", "B[4]", "C", "D[31:28]", "E[27:24]"),
       fields("A[8]", "B[4]", "C", "D[31:28]", "E[23:20]"),
       "+ B, C",
+    ],
+    [
+      "also with bit 0 at the left",
+      top(`msb0; ${inline(`${FIELD} A[4]; ${FIELD} B[4];`)}R;`),
+      top(`msb0; ${inline(`${FIELD} A[8]; ${FIELD} B[4];`)}R;`),
+      "+ B",
     ],
     ["but only behind it", fields("A[4]", "B[4]"), fields("A[4]", "B[8]"), ""],
     ["but not with a range", fields("A[3:0]", "B[15:8]"), fields("A[7:0]", "B[15:8]"), ""],
@@ -379,7 +391,11 @@ test("a revert takes its difference away, brings no other value, and changes wha
         expect(left.filter((one) => !told.includes(one))).toEqual([]);
       }
     }),
-    { numRuns: Number(process.env["RUNS"] ?? 8) },
+    {
+      numRuns: Number(process.env["RUNS"] ?? 8),
+      // Few random texts can have no revert at all.
+      examples: [[[], [{ step: "digit", at: 0, other: 6 }]]],
+    },
   );
   expect(done).toBeGreaterThan(0);
   return checked;

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { ValueBox } from "#features/edit";
-  import type { Sheet } from "#features/compile";
+  import { othersIn, textOf, type Sheet } from "#features/compile";
   import type { MapState } from "./map.svelte.ts";
 
   type Choices = Readonly<Record<string, readonly string[]>>;
@@ -20,6 +20,11 @@
   const { editing } = $derived(map.host);
   const settings = $derived(sheet.settings({ node, field }));
   const choices = $derived(field < 0 ? ofRegister : ofField);
+
+  /** What moves if the field goes away. */
+  const also = $derived(
+    textOf(othersIn((field < 0 ? undefined : map.host.arranging.movesWithout(field)?.names) ?? [])),
+  );
 
   /** The first value, then the next ones, then none. */
   function turn(name: string) {
@@ -72,6 +77,7 @@
         <button class="remove" onclick={() => map.host.arranging.removeField(field)}>
           Remove field
         </button>
+        {#if also}<span class="also">{also}</span>{/if}
       {/if}
       <button class="close" onclick={() => map.hideProperties()}>Close</button>
     </div>
@@ -131,6 +137,11 @@
   }
   .remove {
     color: var(--bad);
+  }
+  .also {
+    align-self: center;
+    color: var(--quiet);
+    white-space: nowrap;
   }
   @media (width <= 1100px) {
     .line {

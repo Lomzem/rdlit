@@ -13,6 +13,8 @@ interface Meant {
   readonly moved: ReadonlySet<string>;
   readonly deleted: ReadonlySet<string>;
   readonly added: ReadonlySet<string>;
+  /** The paths of what moves with an edit, as the user knows. */
+  readonly also: ReadonlySet<string>;
 }
 
 function meantBy(edits: readonly MapEdit[]): Meant {
@@ -30,6 +32,7 @@ function meantBy(edits: readonly MapEdit[]): Meant {
         edit.kind === "addField" || edit.kind === "addRegister" ? [edit.name] : [],
       ),
     ),
+    also: new Set(edits.flatMap((edit) => ("also" in edit && edit.also) || [])),
   };
 }
 
@@ -65,7 +68,12 @@ function strayIn(
   for (const [index, one] of kept.entries()) {
     const other = same[index];
     if (one === other || isAt(meant.moved, map, one)) continue;
-    if (!other || isMoved(one, other)) return one.name;
+    if (!other) return one.name;
+    if (isMoved(one, other)) {
+      // The library starts a path with the file's own map.
+      if (meant.also.has(one.path.slice(one.path.indexOf(".") + 1))) continue;
+      return one.name;
+    }
     const stray = strayIn(map, one.children, other.children, meant);
     if (stray !== undefined) return stray;
   }
@@ -73,8 +81,8 @@ function strayIn(
 }
 
 /**
- * The name of something that the edits move by accident, or `undefined`. An address or a bit range
- * that the text leaves out follows from what stands before it.
+ * The name of something that the edits move without a word to the user, or `undefined`. An address or
+ * a bit range that the text leaves out follows from what stands before it.
  */
 export function strayOf(
   before: Placed,

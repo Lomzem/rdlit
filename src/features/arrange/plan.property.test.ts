@@ -3,7 +3,8 @@ import { Effect } from "effect";
 import { array, asyncProperty, assert, integer, nat, tuple, uniqueArray } from "fast-check";
 import type { Sheet } from "#features/compile";
 import { nodeNamed, nodesOf, sheetOf, startSheets } from "../../../tests/support/sheet.ts";
-import { destinationsOf, freeAddress, planMove } from "./plan.ts";
+import { edited, movedBetween } from "../../../tests/support/edited.ts";
+import { destinationsOf, freeAddress, movesFor, planDeletion, planMove } from "./plan.ts";
 
 const REG = "reg { field { sw = rw; hw = r; } value[8] = 0x5; }";
 
@@ -31,8 +32,8 @@ function checkMove(sheet: Sheet, mask: number, shift: number) {
   const after = nodes.map((node) => plan.offsets.get(node) ?? sheet.address(node));
   expect(new Set(after).size).toBe(nodes.length);
   const isFree = chosen.every((node) => {
-    const [owner = node] = sheet.atAddress(sheet.address(node) + distance);
-    return chosen.includes(owner);
+    const to = sheet.address(node) + distance;
+    return chosen.includes(nodes.find((other) => sheet.address(other) === to) ?? node);
   });
   expect(plan.count === 0).toBe(isFree);
   expect(plan.offsets.size).toBe(chosen.length + plan.count);
@@ -61,6 +62,14 @@ test("a move cannot push an array or go below its container", async () => {
   expect(freeAddress(sheet, nodeNamed(sheet, "B"))).toBe(0x20n);
 });
 
+test("a new register stays clear of the bytes after the last element of an array", async () => {
+  const sheet = await sheetOf(`addrmap top {
+    reg { field { sw = rw; } a[8]; } A[2] @ 0x0 += 0x10;
+    reg { field { sw = rw; } a[8]; } B @ 0x40;
+  };`);
+  expect(freeAddress(sheet, nodeNamed(sheet, "A"))).toBe(0x20n);
+});
+
 test("a register in an array without a row takes only its own bytes", async () => {
   const group = 'doc_group = \'{"Timer"};';
   const sheet = await sheetOf(`property doc_group { type = string[]; component = reg; };
@@ -72,6 +81,50 @@ test("a register in an array without a row takes only its own bytes", async () =
   expect(sheet.extent(load)).toBe(4n);
   expect(planMove(sheet, [load], 4n)).toMatchObject({ count: 0 });
   expect(destinationsOf(sheet, [])).toMatchObject([{ path: "Timer", from: 0n, to: 0xebn }]);
+});
+
+/** Adds a register at the address that the page suggests, and gives the rest with it. */
+async function addBehind(text: string, path: string) {
+  let announced: readonly string[] = [];
+  const result = await edited(text, (sheet, declared) => {
+    const node = sheet.nodeAt(path);
+    const address = freeAddress(sheet, node);
+    const { names, paths } = movesFor(sheet, node, address);
+    announced = names;
+    const offset = address - sheet.address(sheet.parent(node));
+    const place = declared({ node, field: -1 });
+    return [{ kind: "addRegister", at: place, name: "NEW", offset, also: paths }];
+  });
+  const moved = result.after ? movedBetween(result.before, result.after) : [];
+  return { ...result, announced, moved };
+}
+
+test.each<[string, string, string, readonly string[]]>([
+  ["no addresses", `  ${REG} A;\n  ${REG} B;\n  ${REG} C;\n`, "NEW @ 0xC;\n};", []],
+  ["a gap", `  ${REG} A @ 0x0;\n  ${REG} B @ 0x10;\n`, "NEW @ 0x4;\n  reg {", []],
+  ["a list of registers", `  ${REG} A, B, C;\n`, "NEW @ 0xC;\n};", []],
+  ["a container that grows", `  regfile { ${REG} A; } P;\n  ${REG} Q;\n`, "NEW @ 0x4;", ["Q"]],
+])("a new register behind one in %s moves only what the page tells", async (...given) => {
+  const [, body, written, names] = given;
+  const text = `addrmap top {\n${body}};\n`.replaceAll("\n", "\r\n");
+  const result = await addBehind(text, body.includes("regfile") ? "P.A" : "A");
+  expect(result.refusal).toBe("");
+  expect(result.text.replaceAll("\r\n", "\n")).toContain(written);
+  expect(result.text).not.toMatch(/(?<!\r)\n/u);
+  expect(result).toMatchObject({ undone: text, announced: names, moved: names });
+});
+
+test("a deletion tells what moves into the place", async () => {
+  const text = `addrmap top {\n  ${REG} A;\n  ${REG} B;\n  ${REG} C @ 0x10;\n};\n`;
+  const result = await edited(text, (sheet, declared) => {
+    const plan = planDeletion(sheet, [sheet.nodeAt("A")]);
+    if ("last" in plan) return [];
+    expect(plan.also.names).toEqual(["B"]);
+    const place = declared({ node: plan.nodes[0] ?? -1, field: -1 });
+    return [{ kind: "delete", at: place, also: plan.also.paths }];
+  });
+  expect(result).toMatchObject({ refusal: "", undone: text });
+  expect(result.text).toBe(text.replace(`  ${REG} A;\n`, ""));
 });
 
 function at(folder: string, name: string, address: string) {

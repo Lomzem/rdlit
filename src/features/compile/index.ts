@@ -1,7 +1,17 @@
 export type { Base, Reviewed } from "./bases.ts";
 export { Comparison, type ChangedRow, type Difference, type Region } from "./comparison.ts";
 export type { Reverting } from "./reverts.ts";
-export { textOf, type Part } from "./strings.ts";
+export { oneLine, othersIn, textOf, type Part } from "./strings.ts";
+export {
+  addressIn,
+  bitsAfter,
+  clashIn,
+  fieldMovesIn,
+  layoutAfter,
+  movesIn,
+  type Layout,
+  type Moves,
+} from "./layout.ts";
 export { moved } from "./drift.ts";
 export { accessOf, type Access } from "./access.ts";
 export { digitsOf, packed, BREAK, type Kind } from "./columns.ts";

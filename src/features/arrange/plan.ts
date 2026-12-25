@@ -1,4 +1,4 @@
-import type { Sheet } from "#features/compile";
+import { clashIn, layoutAfter, movesIn, type Moves, type Sheet } from "#features/compile";
 import { addressText, parseName, parseNumber } from "#features/edit";
 import { hexOf } from "#lib/hex.ts";
 
@@ -12,6 +12,20 @@ export interface Plan {
   readonly count: number;
   /** How far all of the pushed ones move, or `undefined` if they move by different distances. */
   readonly distance: bigint | undefined;
+  /** What follows one of these registers, because the text gives it no address. */
+  readonly also: Moves;
+}
+
+/** The nodes in the other uses of the same text. A use has the same nodes in the same order. */
+function inAllUses(sheet: Sheet, parent: number, nodes: readonly number[]) {
+  const [first] = nodes;
+  if (parent < 0 || first === undefined) return [nodes];
+  const { uses } = sheet.sharedBy({ node: first, field: -1 }, "address");
+  return uses.map((use) => nodes.map((node) => node + use.node - first));
+}
+
+function byParent(sheet: Sheet, nodes: readonly number[]) {
+  return Map.groupBy(nodes, (node) => sheet.parent(node));
 }
 
 interface Range {
@@ -37,6 +51,8 @@ export interface Deletion {
   readonly containers: readonly number[];
   /** How many assignments go with them. */
   readonly assignments: number;
+  /** What moves into their place. */
+  readonly also: Moves;
 }
 
 /**
@@ -60,7 +76,11 @@ export function planDeletion(
     open.push(sheet.parent(parent));
   }
   const all = [...nodes];
+  const gone = new Set(
+    [...byParent(sheet, all)].flatMap(([parent, own]) => inAllUses(sheet, parent, own).flat()),
+  );
   return {
+    also: movesIn(sheet, layoutAfter(sheet, { gone })),
     nodes: all,
     containers: all.filter((node) => !sheet.isRegister(node)),
     assignments: sheet.assignmentsTo(all.map((node) => ({ node, field: -1 }))),
@@ -122,9 +142,11 @@ export function planMove(sheet: Sheet, nodes: readonly number[], distance: bigin
     const taken = new Taken(
       own.map((node) => rangeAt(sheet, node, sheet.address(node) + distance)),
     );
+    /** They go away with the ones before them. */
+    const behind = new Set(own.flatMap((node) => sheet.followersOf(node)));
     const others = sheet
       .membersOf(parent)
-      .filter((node) => !moved.has(node))
+      .filter((node) => !moved.has(node) && !behind.has(node))
       .toSorted((one, other) => (sheet.address(one) < sheet.address(other) ? -1 : 1));
     for (const node of others) {
       const from = sheet.address(node);
@@ -147,20 +169,62 @@ export function planMove(sheet: Sheet, nodes: readonly number[], distance: bigin
       rangeAt(sheet, node, sheet.address(sheet.parent(node)) + offset).to > 1n << 64n,
   );
   if (isTooHigh) return "Max 64 bits";
+  const all = new Map(
+    [...byParent(sheet, [...offsets.keys()])].flatMap(([parent, own]) =>
+      inAllUses(sheet, parent, own).flatMap((use) =>
+        use.map((node, index) => [node, offsets.get(own[index] ?? -1)] as const),
+      ),
+    ),
+  );
+  const layout = layoutAfter(sheet, { offsets: all });
+  const followers = [...layout.offsets.keys()].filter((node) => !all.has(node));
+  const [one, other] = clashIn(sheet, layout, followers) ?? [];
+  if (one !== undefined && other !== undefined) {
+    return `${sheet.name(one)} overlaps ${sheet.name(other)}`;
+  }
   const [first, ...others] = distances;
-  return { offsets, pushed, count, distance: others.length === 0 ? first : undefined };
+  const distanceOfAll = others.length === 0 ? first : undefined;
+  return { offsets, pushed, count, distance: distanceOfAll, also: movesIn(sheet, layout, all) };
+}
+
+const REGISTER_BYTES = 4n;
+
+/**
+ * The bytes of a node with those after its last element. Other tools count them too, so a new
+ * register cannot be there.
+ */
+function wholeRange(sheet: Sheet, node: number): Range {
+  const from = sheet.address(node);
+  const { to } = rangeAt(sheet, node, from);
+  const end = sheet.count(node) > 1 ? from + sheet.stride(node) * BigInt(sheet.count(node)) : to;
+  return { from, to: end > to ? end : to };
+}
+
+function aligned(address: bigint) {
+  return ((address + REGISTER_BYTES - 1n) / REGISTER_BYTES) * REGISTER_BYTES;
 }
 
 /** The address after a register, or after the ones that follow it without a gap. */
 export function freeAddress(sheet: Sheet, after: number) {
   if (after < 0) return 0n;
-  const taken = new Taken(
-    sheet.membersOf(sheet.parent(after)).map((node) => rangeAt(sheet, node, sheet.address(node))),
-  );
-  let address = rangeAt(sheet, after, sheet.address(after)).to;
-  address += (4n - (address % 4n)) % 4n;
-  while (taken.has({ from: address, to: address + 4n })) address += 4n;
-  return address;
+  return sheet
+    .membersOf(sheet.parent(after))
+    .map((node) => wholeRange(sheet, node))
+    .toSorted((one, other) => (one.from < other.from ? -1 : 1))
+    .reduce(
+      (from, range) =>
+        overlaps(range, { from, to: from + REGISTER_BYTES }) ? aligned(range.to) : from,
+      aligned(wholeRange(sheet, after).to),
+    );
+}
+
+/** What a new register moves, because the containers around it get larger. */
+export function movesFor(sheet: Sheet, after: number, address: bigint): Moves {
+  if (after < 0) return { names: [], paths: [] };
+  const from = address - sheet.address(sheet.parent(after));
+  const { uses } = sheet.sharedBy({ node: after, field: -1 }, "address");
+  const ends = new Map(uses.map(({ node }) => [sheet.parent(node), from + REGISTER_BYTES]));
+  return movesIn(sheet, layoutAfter(sheet, { ends }));
 }
 
 export interface NewRegister {

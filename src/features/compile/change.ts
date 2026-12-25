@@ -90,7 +90,9 @@ function hasEffect(edit: MapEdit, sheet: Sheet, changes: readonly Change[]) {
   if (edit.kind === "name") {
     return sheet.nameOf(found) === edit.name;
   }
-  if (edit.kind === "offset") return sheet.offset(node) === edit.offset;
+  if (edit.kind === "offset") {
+    return edit.offset === undefined ? !sheet.isPlaced(node) : sheet.offset(node) === edit.offset;
+  }
   if (edit.kind === "bits") {
     const bits = field && sheet.numbered(node, field);
     return bits?.msb === edit.to.msb && bits.lsb === edit.to.lsb;

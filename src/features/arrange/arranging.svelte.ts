@@ -1,5 +1,9 @@
 import {
+  bitsAfter,
+  fieldMovesIn,
+  othersIn,
   sharedText,
+  textOf,
   type Declaration,
   type Declared,
   type MapEdit,
@@ -12,6 +16,7 @@ import {
   distanceText,
   freeAddress,
   freeBit,
+  movesFor,
   parseRegister,
   planDeletion,
   planMove,
@@ -150,13 +155,6 @@ export class Arranging {
     return this.#isTried && register && "wrong" in register ? register : undefined;
   });
 
-  /** What else a command changes, because the text of a chosen register makes several of them. */
-  readonly shared = $derived.by(() => {
-    const sheet = this.#host.sheet();
-    const all = this.chosen.map((node) => sheet?.sharedBy({ node, field: -1 }, "name"));
-    return sharedText(all.find((one) => (one?.uses.length ?? 0) > 1));
-  });
-
   readonly #deletion = $derived.by(() => {
     const sheet = this.#host.sheet();
     return sheet && this.#prompt?.kind === "delete" ? planDeletion(sheet, this.chosen) : undefined;
@@ -190,6 +188,32 @@ export class Arranging {
       text: this.#pushText(plan),
       plan,
     };
+  });
+
+  /** The registers whose text a command changes. */
+  readonly #written = $derived.by(() => {
+    if (this.#prompt?.kind === "add") return this.#prompt.after < 0 ? [] : [this.#prompt.after];
+    return this.push ? [this.#host.selected()?.node ?? -1] : this.chosen;
+  });
+  /** What moves with a command, because its place follows from what the command changes. */
+  readonly #also = $derived.by(() => {
+    const [sheet, plan, register] = [this.#host.sheet(), this.#plan, this.#newRegister];
+    if (this.push) return this.push.plan.also;
+    if (typeof plan === "object") return plan.also;
+    const deletion = this.#deletion;
+    if (deletion) return "last" in deletion ? undefined : deletion.also;
+    if (this.#prompt?.kind !== "add" || !sheet || !register || "wrong" in register)
+      return undefined;
+    const { after } = this.#prompt;
+    return movesFor(sheet, after, register.address - this.#shiftOf(after));
+  });
+  /** What else a command changes: `port_t × 2 + Q1`. The text of a register can make several. */
+  readonly shared = $derived.by(() => {
+    const sheet = this.#host.sheet();
+    const all = this.#written.map((node) => sheet?.sharedBy({ node, field: -1 }, "name"));
+    const uses = sharedText(all.find((one) => (one?.uses.length ?? 0) > 1));
+    const also = textOf(othersIn(this.#also?.names ?? []));
+    return [uses, also].filter(Boolean).join(" ") || undefined;
   });
 
   /** Whether the strip has something to show. */
@@ -423,10 +447,10 @@ export class Arranging {
     else this.say(reason, { isWrong: true });
   }
 
-  #sendPlan({ offsets, count }: Plan, nodes: readonly number[], address: bigint) {
+  #sendPlan({ offsets, count, also }: Plan, nodes: readonly number[], address: bigint) {
     const edits = [...offsets].map(([node, offset]): MapEdit | undefined => {
       const at = this.#host.declared({ node, field: -1 });
-      return at && { kind: "offset", at, offset };
+      return at && { kind: "offset", at, offset, also: also.paths };
     });
     const label = `Move ${nodes.length} → ${addressText(address)}${count > 0 ? ` · Push ${count}` : ""}`;
     this.#sendAndShow(edits, label);
@@ -483,7 +507,7 @@ export class Arranging {
     if (neighbour >= 0) this.#host.select(neighbour);
     const edits = deletion.nodes.map((node): MapEdit | undefined => {
       const at = this.#host.declared({ node, field: -1 });
-      return at && { kind: "delete", at };
+      return at && { kind: "delete", at, also: deletion.also.paths };
     });
     this.#sendAndShow(edits, [`Delete ${plural(chosen.length)}`, ...this.losses].join(" · "));
   }
@@ -518,11 +542,13 @@ export class Arranging {
     const at = after < 0 ? undefined : this.#host.declared({ node: after, field: -1 });
     const parent = after < 0 ? -1 : sheet.parent(after);
     const offset = address - sheet.address(parent);
-    const edit: MapEdit = { kind: "addRegister", at, name, offset };
+    const path = parent < 0 ? name : `${sheet.path(parent)}.${name}`;
+    const also = this.#also?.paths ?? [];
+    const edit: MapEdit = { kind: "addRegister", at, name, offset, also };
     this.#send([after >= 0 && !at ? undefined : edit], async () => {
-      const changed = this.#host.sheet();
-      const added = changed?.atAddress(address).find((node) => changed.name(node) === name);
-      if (added !== undefined) await this.#host.open(added, -1);
+      // Its container can have moved, so the address does not find it.
+      const added = this.#host.sheet()?.nodeAt(path) ?? -1;
+      if (added >= 0) await this.#host.open(added, -1);
     });
   }
 
@@ -553,6 +579,16 @@ export class Arranging {
     return this.#host.open(node, field);
   }
 
+  /** What moves to the place of a field that goes away. */
+  movesWithout(field: number) {
+    const map = this.#host.sheet();
+    const node = this.#host.selected()?.node ?? -1;
+    if (!map || node < 0) return undefined;
+    const own = { node, field };
+    const nodes = map.sharedBy(own, "bits").uses.map((use) => use.node);
+    return fieldMovesIn(map, bitsAfter(map, own, map.startOf(own)).keys(), nodes);
+  }
+
   removeField(field: number) {
     const { sheet, selected, declared } = this.#host;
     const map = sheet();
@@ -566,7 +602,8 @@ export class Arranging {
     const at = declared({ node, field });
     const assignments = map.assignmentsTo([{ node, field }]);
     const lost = assignments > 0 ? ` · ${plural(assignments, "assignment")}` : "";
-    this.#send([at && { kind: "delete", at }], async () => {
+    const also = this.movesWithout(field)?.paths ?? [];
+    this.#send([at && { kind: "delete", at, also }], async () => {
       const last = (this.#host.sheet()?.fieldCount(node) ?? 1) - 1;
       await this.#host.open(node, Math.min(field, last));
       this.say(`Removed ${name}${lost}`, { canUndo: true });

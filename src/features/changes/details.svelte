@@ -1,7 +1,6 @@
 <script lang="ts">
-  import { textOf, type ChangedRow, type Comparison } from "#features/compile";
+  import { oneLine, textOf, type ChangedRow, type Comparison } from "#features/compile";
   import type { Changes } from "./changes.svelte.ts";
-  import { oneLine } from "./plot.ts";
 
   const MOST_ROOM = 420;
 

@@ -1,13 +1,14 @@
 import { Effect } from "effect";
-import type {
-  Declaration,
-  Declared,
-  EditRefused,
-  Field,
-  MapEdit,
-  PropertyValue,
-  Settle,
-  Sheet,
+import {
+  othersIn,
+  type Declaration,
+  type Declared,
+  type EditRefused,
+  type Field,
+  type MapEdit,
+  type PropertyValue,
+  type Settle,
+  type Sheet,
 } from "#features/compile";
 import type { Change } from "#features/documents";
 import { movedPlace, type Place } from "#features/selection";
@@ -62,6 +63,7 @@ interface Draft extends Placed {
 
 interface Sent extends Draft {
   readonly assignment: Assignment;
+  readonly movedFields: readonly number[];
   readonly edit: MapEdit;
 }
 
@@ -109,6 +111,7 @@ export class Editing {
       node,
       name: sheet.name(node),
       address: this.#host.addressOf(node),
+      shift: this.#host.addressOf(node) - sheet.address(node),
       fields: sheet.fields(node),
     };
     for (const sent of this.#sent) {
@@ -144,10 +147,16 @@ export class Editing {
   readonly #pending = $derived.by(() => {
     const sent = this.#sent.filter(({ node }) => node === this.#node);
     const boxes = [...sent, ...(this.#draft && this.#trial?.assignment ? [this.#draft] : [])];
-    return boxes.map(({ box }) => box).filter(({ field }) => field >= 0);
+    const moved = [...sent, this.#trial].flatMap((one) => one?.movedFields ?? []);
+    return [
+      ...boxes.map(({ box }) => box).filter(({ field }) => field >= 0),
+      ...moved.map((field): Box => ({ field, key: "bits" })),
+    ];
   });
   readonly error = $derived(this.#draft?.refusal ?? this.#trial?.error);
   readonly #note = $derived(this.error === undefined ? this.#trial?.note : undefined);
+  /** What moves with the draft, once Enter sends it. */
+  readonly also = $derived(this.error === undefined ? othersIn(this.#trial?.also ?? []) : []);
   /** An address has its note at the box, because the whole number shows how the input was read. */
   readonly addressNote = $derived(this.#draft?.box.key === "address" ? this.#note : undefined);
   /** The value in another notation, and whether it has room in the box. It is smaller than the text. */
@@ -237,10 +246,10 @@ export class Editing {
     const draft = this.#draft;
     if (!draft) return true;
     if (this.#trial?.error !== undefined) return false;
-    const { assignment, word } = this.#trial ?? {};
+    const { assignment, word, movedFields = [] } = this.#trial ?? {};
     this.#draft = undefined;
     if (word !== undefined) this.decode(word);
-    if (assignment) this.#send(draft, assignment);
+    if (assignment) this.#send(draft, assignment, movedFields);
     return true;
   }
 
@@ -342,13 +351,13 @@ export class Editing {
     else this.#host.preview(edits, (changes) => (this.#changes = changes));
   }
 
-  #send(draft: Draft, assignment: Assignment) {
+  #send(draft: Draft, assignment: Assignment, movedFields: readonly number[]) {
     const edit = this.#editFor({ node: draft.node, field: draft.box.field }, assignment);
     if (!edit) {
       this.#host.refuse(STALE);
       return;
     }
-    this.#sent = [...this.#sent, { ...draft, assignment, edit }];
+    this.#sent = [...this.#sent, { ...draft, assignment, movedFields, edit }];
     this.#host.change([edit], (ending) => {
       const sent = this.#sent.find((one) => one.edit === edit);
       this.#sent = this.#sent.filter((one) => one !== sent);

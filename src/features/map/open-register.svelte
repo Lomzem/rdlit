@@ -19,6 +19,9 @@
 
   let { map, sheet, node, fields, isBroken }: Props = $props();
 
+  /** What an address and the margins need beside the names. */
+  const NOTE = 120;
+
   let table = $state<HTMLElement>();
   let source = $state<HTMLElement>();
   let first = $state(0);
@@ -137,7 +140,7 @@
       {/if}
     </div>
   {/if}
-  <DraftLabel {editing} />
+  <DraftLabel {editing} room={map.nameWidth - NOTE} measure={map.measureLabel} />
 </div>
 
 <style>

@@ -1,5 +1,6 @@
 import { ACCESSES, EFFECT_PROPERTIES, softwareOf, type Access } from "./access.ts";
 import { digitsOf, KINDS, SEPARATOR, type Columns, type Kind } from "./columns.ts";
+import { FITS, type Rule } from "./layout.ts";
 import { textAt } from "./strings.ts";
 
 export interface EnumMember {
@@ -195,6 +196,22 @@ export class Sheet {
     return this.#columns.address[node] ?? 0n;
   }
 
+  /** Whether the text gives the address. */
+  isPlaced(node: number) {
+    return this.#columns.isPlaced[node] === 1;
+  }
+
+  /** Whether the text gives the stride. */
+  isStrided(node: number) {
+    return this.#columns.isStrided[node] === 1;
+  }
+
+  /** How the library finds the address if the text has none. */
+  rule(node: number): Rule {
+    const { unit, fit } = this.#columns;
+    return { unit: BigInt(unit[node] ?? 1), fit: FITS[fit[node] ?? 0] ?? "unit" };
+  }
+
   /** The nodes after this one whose addresses follow from it, because the text gives them none. */
   followersOf(node: number): readonly number[] {
     const { isPlaced } = this.#columns;
@@ -210,18 +227,36 @@ export class Sheet {
   fieldsBehind({ node, field }: Declaration): readonly number[] {
     const { fieldStart, isRanged } = this.#columns;
     const start = fieldStart[node] ?? 0;
-    const inText = Array.from({ length: this.fieldCount(node) }, (_, index) => index).toSorted(
-      (a, b) => this.fieldSpan(node, a).from - this.fieldSpan(node, b).from,
-    );
+    const inText = this.#fieldsInText(node);
     const after = inText.slice(inText.indexOf(field) + 1);
     const end = after.findIndex((index) => isRanged[start + index] === 1);
     return end < 0 ? after : after.slice(0, end);
   }
 
-  /** The nodes that start at an address. */
-  atAddress(address: bigint): readonly number[] {
-    const { address: addresses } = this.#columns;
-    return [...addresses.keys()].filter((node) => addresses[node] === address);
+  /** The first bit that is free for a field, or for the one after it if this one goes away. */
+  startOf({ node, field }: Declaration) {
+    const inText = this.#fieldsInText(node);
+    const before = inText[inText.indexOf(field) - 1];
+    return before === undefined ? 0 : this.field(node, before).msb + 1;
+  }
+
+  #fieldsInText(node: number) {
+    return Array.from({ length: this.fieldCount(node) }, (_, index) => index).toSorted(
+      // One statement can make several fields.
+      (a, b) =>
+        this.fieldSpan(node, a).from - this.fieldSpan(node, b).from ||
+        this.field(node, a).lsb - this.field(node, b).lsb,
+    );
+  }
+
+  /** The node with a path, or -1. */
+  nodeAt(path: string) {
+    let found = -1;
+    for (const name of path.split(".")) {
+      found = this.membersOf(found).find((node) => this.name(node) === name) ?? -1;
+      if (found < 0) break;
+    }
+    return found;
   }
 
   /** The address inside the container. */
@@ -239,20 +274,14 @@ export class Sheet {
     return this.#columns.stride[node] ?? 0n;
   }
 
+  /** The bytes of one element. */
+  bytes(node: number) {
+    return this.#columns.bytes[node] ?? 0n;
+  }
+
   /** The bytes from its start to the end of its last element. */
-  extent(node: number): bigint {
-    const [count, stride] = [BigInt(this.count(node)), this.stride(node)];
-    if (this.isRegister(node)) return stride * (count - 1n) + BigInt(this.width(node)) / 8n;
-    // In an array without a row, `stride` is the one of that array.
-    if (count > 1n || this.parent(node) < 0 || !this.isFlat(this.parent(node))) {
-      return stride * count;
-    }
-    let extent = 0n;
-    for (let child = node + 1; child < this.end(node); child = this.end(child)) {
-      const end = this.offset(child) + this.extent(child);
-      if (end > extent) extent = end;
-    }
-    return extent;
+  extent(node: number) {
+    return this.stride(node) * BigInt(this.count(node) - 1) + this.bytes(node);
   }
 
   /** What `systemrdl-compiler` adds to the address. */

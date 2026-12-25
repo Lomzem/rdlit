@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { oneLine } from "./plot.ts";
+import { oneLine } from "./strings.ts";
 
 const PARTS = [
   { text: "+ ", isName: false },

@@ -1,8 +1,9 @@
 import type { ComparisonColumns } from "./compare.ts";
 import { LABELS, LONE } from "./drafts.ts";
 import { FOLDER, type NamedField, type Revert } from "./edits.ts";
+import { addressIn, layoutAfter } from "./layout.ts";
 import { timesText, type Declaration, type Shared, type Sheet } from "./sheet.ts";
-import { namesIn, textAt, type Part } from "./strings.ts";
+import { othersIn, textAt, type Part } from "./strings.ts";
 
 /** The numbers of the two maps in the Worker. */
 export interface Compared {
@@ -21,8 +22,8 @@ export interface Reverting {
 function alsoOf({ type, uses }: Shared, names: readonly string[]): readonly Part[] {
   const count = { text: `${type && " "}${timesText("", uses.length)}`, isName: false };
   const shared = uses.length < 2 ? [] : [...(type ? [{ text: type, isName: true }] : []), count];
-  if (names.length === 0) return shared;
-  return [...shared, { text: shared.length > 0 ? " + " : "+ ", isName: false }, ...namesIn(names)];
+  const isBoth = shared.length > 0 && names.length > 0;
+  return [...shared, ...(isBoth ? [{ text: " ", isName: false }] : []), ...othersIn(names)];
 }
 
 /** The ways back from the differences between two maps, each with all registers that it changes. */
@@ -76,10 +77,9 @@ export class Reverts {
     return node < 0 ? undefined : { node, field: fieldAfter[at] ?? -1 };
   }
 
-  /** How far a node moved. */
-  #distance(node: number) {
-    const before = this.#columns.rowBefore[this.#rows.get(node) ?? -1] ?? -1;
-    return before < 0 ? undefined : this.#after.address(node) - this.#before.address(before);
+  /** The same node in the older map, or -1. */
+  #older(node: number) {
+    return this.#columns.rowBefore[this.#rows.get(node) ?? -1] ?? -1;
   }
 
   #differencesOf(node: number) {
@@ -137,14 +137,29 @@ export class Reverts {
     return this.#differencesOf(node).some((at) => this.#label(at) === label);
   }
 
-  /** What follows a node and moved too, by this distance if there is one. */
-  #followersOf(node: number, distance?: bigint): readonly number[] {
-    const movedIn = (other: number): readonly number[] => {
-      const isSame = distance === undefined || this.#distance(other) === distance;
-      if (this.#has(other, LABELS.address) && isSame) return [other];
-      return this.#after.isFlat(other) ? this.#after.membersOf(other).flatMap(movedIn) : [];
-    };
-    return this.#after.followersOf(node).flatMap(movedIn);
+  /** The nodes that have a difference in their address. What is in one without a row stands for it. */
+  #movedIn(nodes: readonly number[]): readonly number[] {
+    return nodes.flatMap((node) => {
+      if (this.#has(node, LABELS.address)) return [node];
+      return this.#after.isFlat(node) ? this.#movedIn(this.#after.membersOf(node)) : [];
+    });
+  }
+
+  #followersOf(node: number) {
+    return this.#movedIn(this.#after.followersOf(node));
+  }
+
+  /** What gets its older place back if a node and its other uses do. */
+  #movedBack(node: number, uses: ReadonlySet<number>): readonly number[] {
+    const older = this.#before.offset(this.#older(node));
+    const offsets = new Map([...uses].map((use) => [use, older]));
+    const layout = layoutAfter(this.#after, { offsets });
+    const isBack = (other: number) =>
+      addressIn(this.#after, layout, other) === this.#before.address(this.#older(other));
+    return [
+      ...this.#movedIn([...layout.offsets.keys()]).filter(isBack),
+      ...[...layout.stretched].filter((array) => this.#has(array, LABELS.stride)),
+    ];
   }
 
   /** The arrays around a node whose stride follows from what is in them. */
@@ -157,12 +172,11 @@ export class Reverts {
   /** The fields that move with one, because the text has their bits only behind it. */
   #fieldsWith(declaration: Declaration, at: number): readonly string[] {
     const { node, field } = declaration;
-    const { fieldBefore, rowBefore } = this.#columns;
-    const from = fieldBefore[at] ?? -1;
+    const from = this.#columns.fieldBefore[at] ?? -1;
     if (this.#label(at) !== LABELS.bits || field < 0 || from < 0) return [];
-    const old = this.#before.field(rowBefore[this.#rows.get(node) ?? -1] ?? -1, from);
+    const old = this.#before.field(this.#older(node), from);
     const now = this.#after.field(node, field);
-    if (this.#after.isMsb0(node) ? old.lsb === now.lsb : old.msb === now.msb) return [];
+    if (old.msb === now.msb) return [];
     const { fieldAfter } = this.#columns;
     const moved = new Set(
       this.#differencesOf(node)
@@ -192,15 +206,14 @@ export class Reverts {
     });
   }
 
-  /** The other nodes that move with some. */
-  #movedWith(nodes: ReadonlySet<number>, at: number): readonly number[] {
+  /** The other nodes that move with one and its other uses. */
+  #movedWith(node: number, uses: ReadonlySet<number>, at: number): readonly number[] {
     if (!this.#isPlace(at)) return [];
-    const isMove = this.#label(at) === LABELS.address;
-    const others = [...nodes].flatMap((node) => [
-      ...this.#followersOf(node, isMove ? this.#distance(node) : undefined),
-      ...this.#stretchedBy(node),
-    ]);
-    return [...new Set(others)].filter((node) => !nodes.has(node));
+    const others =
+      this.#label(at) === LABELS.address
+        ? this.#movedBack(node, uses)
+        : [...uses].flatMap((use) => [...this.#followersOf(use), ...this.#stretchedBy(use)]);
+    return [...new Set(others)].filter((other) => !uses.has(other)).toSorted((a, b) => a - b);
   }
 
   has(at: number) {
@@ -220,7 +233,7 @@ export class Reverts {
       (canRevert[at] === 0 || !shared.uses.every((use) => this.#isSame(use, at)));
     const uses = isAlone ? [declaration] : shared.uses;
     const own = new Set(uses.map(({ node }) => node));
-    const followers = isAlone ? [] : this.#movedWith(own, at);
+    const followers = isAlone ? [] : this.#movedWith(declaration.node, own, at);
     const fields = this.#fieldsWith(declaration, at);
     const names = [...fields, ...followers.map((node) => this.#after.name(node))];
     return {

@@ -15,6 +15,7 @@ import { hexOf } from "#lib/hex.ts";
 import { lineBreakAt } from "#lib/line-break.ts";
 import { EFFECT_PROPERTIES, softwareOf } from "./access.ts";
 import type { Bits, Span } from "./sheet.ts";
+import { withoutComments } from "./strings.ts";
 
 /** Where the text declares a register or a field that the map shows. */
 export interface Declared {
@@ -35,18 +36,31 @@ export type PropertyValue =
   /** A word of the language, for example `rclr`. */
   | { readonly word: string };
 
+/** An edit that can move other things. */
+interface Moving {
+  /**
+   * The paths of what else moves, as the page told the user. The Worker refuses an edit that moves
+   * something without its path here.
+   */
+  readonly also?: readonly string[];
+}
+
 /** One change, in the terms of the map. The numbers in `at` are places in the current text. */
 export type MapEdit =
   | { readonly kind: "name"; readonly at: Declared; readonly name: string }
-  /** The address of a register inside its container. */
-  | { readonly kind: "offset"; readonly at: Declared; readonly offset: bigint }
-  | {
+  /** The address of a register inside its container. Without one, it follows the one before it. */
+  | (Moving & {
+      readonly kind: "offset";
+      readonly at: Declared;
+      readonly offset: bigint | undefined;
+    })
+  | (Moving & {
       readonly kind: "bits";
       readonly at: Declared;
       /** Both have the numbers of the text, so `msb` is the smaller one with `msb0`. */
       readonly from: Bits;
       readonly to: Bits;
-    }
+    })
   | { readonly kind: "reset"; readonly at: Declared; readonly value: bigint | undefined }
   | {
       readonly kind: "software";
@@ -61,20 +75,20 @@ export type MapEdit =
       readonly value: PropertyValue | undefined;
     }
   | { readonly kind: "folder"; readonly at: Declared; readonly path: readonly string[] }
-  | { readonly kind: "delete"; readonly at: Declared }
+  | (Moving & { readonly kind: "delete"; readonly at: Declared })
   | {
       readonly kind: "addField";
       readonly at: Declared;
       readonly name: string;
       readonly bit: number;
     }
-  | {
+  | (Moving & {
       readonly kind: "addRegister";
       /** The register before the new one, which gives it its folder. A file without any has none. */
       readonly at: Declared | undefined;
       readonly name: string;
       readonly offset: bigint;
-    }
+    })
   /** Sets properties of this instance alone, and not of its type. */
   | {
       readonly kind: "assign";
@@ -391,7 +405,7 @@ function overrideOf({ nodes, shown, map }: Target, name: string): AssignmentNode
 }
 
 function insertRegister(
-  { nodes, id }: Project["documents"][number],
+  { nodes, id, text }: Project["documents"][number],
   { at, name, offset }: Extract<MapEdit, { kind: "addRegister" }>,
   neighbour: Instance | undefined,
 ): Translated {
@@ -424,20 +438,47 @@ function insertRegister(
     const component: ComponentSpec = { kind: "addrmap", name: "top", children: [register] };
     return [...declarations, { kind: "insertComponent", documentId: id, component }];
   }
-  return joined([declarations, besideCommands({ nodes, id }, at, register)]);
+  const { parent, after } = statementAt(nodes, at);
+  if (!after) return STALE;
+  const last = lastBehind(text, parent?.body ?? nodes, after);
+  return [
+    ...declarations,
+    { kind: "insertComponent", documentId: id, parent, after: last, component: register },
+  ];
 }
 
-function besideCommands(
-  { nodes, id }: Pick<Project["documents"][number], "nodes" | "id">,
-  at: Declared,
-  component: ComponentSpec,
-): Translated {
+/** The statement in the body around it that makes a register or a container. */
+function statementAt(nodes: readonly SyntaxNode[], at: Declared) {
   const parent = pathTo(nodes, at.own).findLast(
     (node): node is ComponentNode => isComponent(node) && !isAt(node, at.own),
   );
-  const after = pathTo(parent?.body ?? [], at.own)[0];
-  if (!after) return STALE;
-  return [{ kind: "insertComponent", documentId: id, parent, after, component }];
+  return { parent, after: pathTo(parent?.body ?? [], at.own)[0] };
+}
+
+/** Whether a statement places something, and if the text gives the first address in it. */
+function placedIn(node: SyntaxNode) {
+  const [first] = isComponent(node) ? node.instances : [node];
+  if (first?.kind !== "instance") return undefined;
+  const isBits = first.componentKind === "signal" || first.componentKind === "field";
+  return isBits ? undefined : { hasAddress: first.address !== undefined };
+}
+
+/**
+ * The last of the nodes that follow one without an address of their own. A new register with an
+ * address stands behind them, or they would follow it instead. The instances of one list stay
+ * together.
+ */
+function lastBehind(text: string, nodes: readonly SyntaxNode[], first: SyntaxNode) {
+  let last = first;
+  for (const node of nodes.slice(nodes.indexOf(first) + 1)) {
+    const placed = placedIn(node);
+    if (!placed) continue;
+    const between = withoutComments(text.slice(last.range.end, node.range.start));
+    const isInList = between.trim() === ",";
+    if (placed.hasAddress && !isInList) break;
+    last = node;
+  }
+  return last;
 }
 
 function restoreCommands(
@@ -448,7 +489,12 @@ function restoreCommands(
   const hasFolder = component.properties?.[FOLDER] !== undefined;
   const declarations = hasFolder ? folderDeclaration(source.nodes, source.id) : [];
   if (component.kind !== "field") {
-    return joined([declarations, besideCommands(source, at, component)]);
+    const { parent: around, after } = statementAt(source.nodes, at);
+    if (!after) return STALE;
+    return [
+      ...declarations,
+      { kind: "insertComponent", documentId: source.id, parent: around, after, component },
+    ];
   }
   return parent ? [{ kind: "insertComponent", documentId: source.id, parent, component }] : STALE;
 }
@@ -469,8 +515,10 @@ function commandsFor(
   if (edit.kind === "bits") return bitCommands(instance, edit.from, edit.to);
   if (edit.kind === "reset") return resetCommands(target, edit.value);
   if (edit.kind === "offset") {
+    const place = { target: instance, slot: "address" } as const;
+    if (edit.offset === undefined) return [{ kind: "removeExpression", ...place }];
     const expression = numberLike(instance.address?.text ?? "", edit.offset);
-    return [{ kind: "replaceExpression", target: instance, slot: "address", expression }];
+    return [{ kind: "replaceExpression", ...place, expression }];
   }
   if (edit.kind === "folder") {
     const commands = folderCommands(target, edit.path);

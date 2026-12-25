@@ -22,6 +22,8 @@ export interface Columns {
   readonly nameId: Uint32Array;
   readonly address: BigUint64Array;
   readonly stride: BigUint64Array;
+  /** The bytes of one element. */
+  readonly bytes: BigUint64Array;
   /** What `systemrdl-compiler` adds to the address and to the stride. */
   readonly addressShift: BigInt64Array;
   readonly strideShift: BigInt64Array;
@@ -55,6 +57,11 @@ export interface Columns {
   readonly typeNameId: Uint32Array;
   /** 1 if the text gives the address. Else it follows from what stands before the node. */
   readonly isPlaced: Uint8Array;
+  /** 1 if the text gives the stride. Else it is the size of an element. */
+  readonly isStrided: Uint8Array;
+  /** What the address is a multiple of if the text does not give it: a number, and one of `FITS`. */
+  readonly unit: Uint32Array;
+  readonly fit: Uint8Array;
 
   readonly fieldNameId: Uint32Array;
   /** Both count from the least significant bit, also in a register with `msb0`. */

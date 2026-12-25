@@ -27,6 +27,12 @@ export class Strings {
   }
 }
 
+const COMMENTS = /\/\*.*?\*\/|\/\/[^\n]*/gsu;
+
+export function withoutComments(text: string) {
+  return text.replaceAll(COMMENTS, "");
+}
+
 /** A part of a text. If there is no room, only a name can be cut. */
 export interface Part {
   readonly text: string;
@@ -45,12 +51,35 @@ export function namesIn(names: readonly string[]): readonly Part[] {
   return more > 0 ? [...shown, { text: `, ${more} more`, isName: false }] : shown;
 }
 
+/** `+ Q0, Q1, 5 more`, for what else an edit changes. */
+export function othersIn(names: readonly string[]): readonly Part[] {
+  return names.length === 0 ? [] : [{ text: "+ ", isName: false }, ...namesIn(names)];
+}
+
 export function textOf(parts: readonly Part[]) {
   return parts.map(({ text }) => text).join("");
 }
 
 export function namesText(names: readonly string[]) {
   return textOf(namesIn(names));
+}
+
+/** The names keep their ends, because similar names differ there more often. */
+function shortened(name: string, length: number) {
+  const start = Math.ceil(length / 2) - 1;
+  return name.length <= length ? name : `${name.slice(0, start)}…${name.slice(start + 1 - length)}`;
+}
+
+/** One line of a text. The longest names get shorter first, and what is no name stays whole. */
+export function oneLine(parts: readonly Part[], room: number, measure: (text: string) => number) {
+  let line = textOf(parts);
+  let length = Math.max(0, ...parts.map(({ text, isName }) => (isName ? text.length : 0)));
+  while (length > 3 && measure(line) > room) {
+    length -= 1;
+    const most = length;
+    line = parts.map(({ text, isName }) => (isName ? shortened(text, most) : text)).join("");
+  }
+  return line;
 }
 
 export function textAt(

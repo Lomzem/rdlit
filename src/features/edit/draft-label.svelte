@@ -1,7 +1,15 @@
 <script lang="ts">
+  import { oneLine } from "#features/compile";
   import type { Editing } from "./editing.svelte.ts";
 
-  let { editing }: { editing: Editing } = $props();
+  interface Props {
+    editing: Editing;
+    /** The pixels for the names of what moves. */
+    room: number;
+    measure: (text: string) => number;
+  }
+
+  let { editing, room, measure }: Props = $props();
 
   const key = $derived(editing.box?.key);
   const isNumber = $derived(key === "reset");
@@ -15,9 +23,16 @@
     </div>
   {/if}
 </div>
-{#if editing.addressNote !== undefined}
-  <div class="label address">{editing.addressNote}</div>
-{/if}
+<div role="status" class="alert">
+  {#if editing.addressNote !== undefined || editing.also.length > 0}
+    <div class={["label note", { start: key === "bits" }]}>
+      {#if editing.addressNote !== undefined}
+        <span class="address">{editing.addressNote}</span>
+      {/if}
+      {oneLine(editing.also, room, measure)}
+    </div>
+  {/if}
+</div>
 
 <style>
   .alert {
@@ -43,8 +58,11 @@
   .wrong {
     color: var(--bad);
   }
-  .address {
+  .note {
     color: var(--quiet);
+    white-space: nowrap;
+  }
+  .address {
     font-family: var(--font-number);
   }
   .start {
