@@ -54,6 +54,7 @@ test("the menu has the commands in their groups", async ({ page }) => {
     "Paste…",
     "New",
     "+ RegisterN",
+    "Compare with…",
     "Format…",
     "-",
     "Export SystemRDL",

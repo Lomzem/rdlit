@@ -137,8 +137,8 @@ test("a revert tells before the click which others it changes", async ({ page })
   await change(page, "P").click();
   await expect(page.getByText("r_t × 3")).toBeVisible();
   await page.getByRole("button", { name: "Revert EN Reset, r_t × 3" }).click();
-  await expect(change(page, "T")).toBeVisible();
   await expect(page.locator("[id^=change-]")).toHaveCount(1);
+  await expect(change(page, "T")).toBeVisible();
 });
 
 test("a revert of a value that a type now shares changes one register only", async ({ page }) => {
