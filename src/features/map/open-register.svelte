@@ -157,8 +157,10 @@
     padding-inline: 7px;
   }
   .cells {
+    /* The longest access code, `rw11crs`, with a gap behind it. */
+    --code: 48px;
     display: grid;
-    grid-template-columns: 13% minmax(0, 1fr) 11% 11% 16%;
+    grid-template-columns: 13% minmax(0, 1fr) max(var(--code), 11%) 11% 16%;
     align-items: center;
     height: var(--row);
     font-size: 14px;
@@ -172,7 +174,7 @@
     text-align: right;
   }
   .wide .cells {
-    grid-template-columns: 13% minmax(0, 1fr) 10% 10% 28%;
+    grid-template-columns: 13% minmax(0, 1fr) max(var(--code), 10%) 10% 28%;
   }
   .labels {
     align-items: end;
@@ -242,7 +244,7 @@
       grid-template-columns: 42% minmax(0, 1fr);
     }
     .cells {
-      grid-template-columns: 14% minmax(0, 1fr) 9% 9% 15%;
+      grid-template-columns: 14% minmax(0, 1fr) max(var(--code), 9%) 9% 15%;
     }
     .cells > * {
       padding-inline: 1px;
@@ -266,7 +268,7 @@
       padding: 6px 4px 0;
     }
     .cells {
-      grid-template-columns: 13% minmax(0, 1fr) 9% 9% 14%;
+      grid-template-columns: 13% minmax(0, 1fr) max(var(--code), 9%) 9% 14%;
     }
     .labels {
       height: 30px;

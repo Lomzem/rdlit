@@ -71,16 +71,19 @@
   }
   /*
    * What an address says needs the width of the row above, so it covers the whole text there. The
-   * heading of a group is the highest one, and its address ends behind the box.
+   * heading of a group is the highest one, and its address ends behind the box. It stops at the
+   * ruler, and goes below the box if a line has no place there.
    */
   .band {
+    --cover: 46px;
+    top: max(calc(var(--header) + var(--ruler)), calc(anchor(top) - 2px - var(--cover)));
     right: calc(anchor(right) - 9px);
     left: anchor(--open-row left);
     display: flex;
     gap: 6px;
     align-items: center;
     width: auto;
-    height: 46px;
+    min-height: 21px;
   }
   .start {
     right: auto;
@@ -108,8 +111,8 @@
   }
   @media (width < 720px) {
     .band {
+      --cover: 58px;
       right: anchor(--open-row right);
-      height: 58px;
     }
     .number {
       right: 22px;

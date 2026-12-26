@@ -66,6 +66,22 @@ function cutBy(element: Locator) {
   });
 }
 
+/** The space between each software access code and the hardware one behind it. */
+function gapsOf(page: Page) {
+  return page.locator("[data-field-row]").evaluateAll((rows) => {
+    const pen = document.createElement("canvas").getContext("2d");
+    const placeOf = (row: Element, key: string) => {
+      const list = row.querySelector<HTMLSelectElement>(`[data-key="${key}"]`);
+      if (!list || !pen) return { left: NaN, right: NaN };
+      const { font, paddingLeft } = getComputedStyle(list);
+      pen.font = font;
+      const left = list.getBoundingClientRect().left + Number.parseFloat(paddingLeft);
+      return { left, right: left + pen.measureText(list.value).width };
+    };
+    return rows.map((row) => placeOf(row, "hardware").left - placeOf(row, "software").right);
+  });
+}
+
 /** The line about the other things that change. It starts with a plus sign. */
 function others(page: Page, place: string) {
   return page.locator(`${place} span[title]`, { hasText: /^\s*\+ / });
@@ -87,6 +103,29 @@ for (const viewport of [...SIZES, { width: 1100, height: 900 }]) {
       await expect(band).toContainText("Align to 4 bytes");
       expect(await cutBy(band)).toEqual([]);
       await page.keyboard.press("Escape");
+    }
+  });
+
+  test(`a refusal leaves the ruler free at ${viewport.width} pixels`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await open(page, ARRAY.replace("regfile { r_t A; r_t B; } G[4];", "r_t A; r_t B;"));
+    await registerIn(page, "A").click();
+    await box(page, "Address").fill("3");
+    const band = await edgesOf(page.locator(".band"));
+    const ruler = await edgesOf(page.locator(".ruler").first());
+    expect(band.top).toBeGreaterThanOrEqual(ruler.bottom);
+    expect(band.bottom).toBeLessThanOrEqual((await edgesOf(box(page, "Address"))).top);
+  });
+
+  test(`no access code touches the next one at ${viewport.width} pixels`, async ({ page }) => {
+    const effects = "onread = rclr; onwrite = woset;";
+    const fields = `field { sw = rw; hw = r; ${effects} } F; field { sw = rw1; hw = rw; ${effects} } G;`;
+    await page.setViewportSize(viewport);
+    for (const width of [32, 64]) {
+      await open(page, `addrmap top { reg { regwidth = ${width}; ${fields} } A; };`);
+      await registerIn(page, "A").click();
+      await expect(page.locator("[data-field-row]")).toHaveCount(2);
+      for (const gap of await gapsOf(page)) expect(gap).toBeGreaterThanOrEqual(4);
     }
   });
 }

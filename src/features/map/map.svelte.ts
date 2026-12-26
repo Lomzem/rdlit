@@ -126,6 +126,8 @@ export class MapState {
   });
   /** What had the focus before the properties took it. */
   #opener: Element | null = null;
+  /** The control of the properties that had the focus last, if nothing else in the map had it since. */
+  #panelControl: HTMLElement | undefined;
   #panel = $state.raw<{ readonly node: number; readonly field: number }>();
   /** The field with its properties open, -1 for the register, or `undefined`. */
   readonly properties = $derived.by(() =>
@@ -327,6 +329,8 @@ export class MapState {
 
   /** Follows the focus to a value of the open register, or away from all of them. */
   followFocus({ target }: FocusEvent) {
+    const isPanel = target instanceof HTMLElement && target.closest("[data-panel]") !== null;
+    this.#panelControl = isPanel ? target : undefined;
     const control = target instanceof Element ? target.closest("[data-key]") : null;
     const key = control?.getAttribute("data-key") ?? "";
     const field = Number(
@@ -632,7 +636,8 @@ export class MapState {
     const selected = this.host.selected;
     const field = this.properties ?? -1;
     if (this.editsEnum) return this.focusBox({ field, key: "encode" });
-    if (selected) return this.#focus(selected.node, this.host.open ? selected.field : -1);
+    if (this.#panelControl?.isConnected) focusControl(this.#panelControl);
+    else if (selected) return this.#focus(selected.node, this.host.open ? selected.field : -1);
     return Promise.resolve();
   }
 
