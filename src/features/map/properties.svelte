@@ -1,6 +1,8 @@
 <script lang="ts">
   import { Others, ValueBox } from "#features/edit";
   import type { Sheet } from "#features/compile";
+  import CommandMenu, { type Command } from "#lib/ui/command-menu.svelte";
+  import EnumForm from "./enum-form.svelte";
   import type { MapState } from "./map.svelte.ts";
 
   type Choices = Readonly<Record<string, readonly string[]>>;
@@ -22,6 +24,43 @@
   const { phone } = $derived(map.frame);
   const settings = $derived(sheet.settings({ node, field }));
   const choices = $derived(field < 0 ? ofRegister : ofField);
+
+  const encode = $derived(settings.get("encode"));
+  const isEnum = $derived(field >= 0 && map.editsEnum);
+
+  function setEnum(name: string | undefined) {
+    editing.setProperty(field, "encode", name);
+    return map.focusBox({ field, key: "encode" });
+  }
+
+  function editEnum(isNew: boolean) {
+    editing.enumeration.show(field, isNew);
+    return map.focusBox({ field, key: "encode" });
+  }
+
+  const enums = $derived.by((): readonly Command[] => {
+    const names = field < 0 ? [] : sheet.enumsFor({ node, field });
+    const others = names.filter((name) => name !== encode);
+    return [
+      ...others.map((name) => ({
+        value: `enum ${name}`,
+        label: name,
+        onselect: () => setEnum(name),
+      })),
+      {
+        value: "new",
+        label: "New enum",
+        startsGroup: others.length > 0,
+        onselect: () => editEnum(true),
+      },
+      ...(encode === undefined
+        ? []
+        : [
+            { value: "edit", label: `Edit ${encode}`, onselect: () => editEnum(false) },
+            { value: "none", label: "None", onselect: () => setEnum(undefined) },
+          ]),
+    ];
+  });
 
   /** The first value, then the next ones, then none. */
   function turn(name: string) {
@@ -48,44 +87,70 @@
       />
     </span>
   </div>
-  <div class="line">
-    <span>+</span>
-    <div class="actions">
-      {#each Object.keys(choices) as name (name)}
-        <button
-          data-key={name}
-          aria-pressed={settings.has(name)}
-          aria-label={`${name} ${settings.get(name) ?? ""}`.trim()}
-          disabled={!editing.canEdit}
-          onclick={() => turn(name)}
-        >
-          {name}{#if settings.has(name)}<span class="set">{settings.get(name)}</span>{/if}
-        </button>
-      {/each}
+  {#if isEnum}
+    <EnumForm {map} {field} />
+  {:else}
+    {#if field >= 0}
+      <div class="line">
+        <span>encode</span>
+        <span class="value">
+          <CommandMenu commands={enums} after="none">
+            {#snippet trigger({ props })}
+              <button
+                {...props}
+                class="enum"
+                data-key="encode"
+                aria-label="encode {encode ?? ''}"
+                title={encode}
+                disabled={!editing.canEdit}
+              >
+                <span class="name">{encode ?? "—"}</span>
+                <span>⌄</span>
+              </button>
+            {/snippet}
+          </CommandMenu>
+        </span>
+      </div>
+    {/if}
+    <div class="line">
+      <span>+</span>
+      <div class="actions">
+        {#each Object.keys(choices) as name (name)}
+          <button
+            data-key={name}
+            aria-pressed={settings.has(name)}
+            aria-label={`${name} ${settings.get(name) ?? ""}`.trim()}
+            disabled={!editing.canEdit}
+            onclick={() => turn(name)}
+          >
+            {name}{#if settings.has(name)}<span class="set">{settings.get(name)}</span>{/if}
+          </button>
+        {/each}
+      </div>
     </div>
-  </div>
-  <div class="line">
-    <span></span>
-    <div class="actions">
-      <button onclick={() => map.showProperties(field < 0 ? "field" : "register")}>
-        {field < 0 ? "Field properties" : "Register properties"}
-      </button>
-      {#if field >= 0 && map.host.canEdit}
-        <button class="remove" onclick={() => map.host.arranging.removeField(field)}>
-          Remove field
-        </button>
-        {#if moves.length > 0 && !phone}
-          <span class="others"><Others parts={moves} measure={map.measureOthers} /></span>
-        {/if}
-      {/if}
-      <button class="close" onclick={() => map.hideProperties()}>Close</button>
-    </div>
-  </div>
-  {#if moves.length > 0 && phone}
     <div class="line">
       <span></span>
-      <span class="others"><Others parts={moves} measure={map.measureOthers} /></span>
+      <div class="actions">
+        <button onclick={() => map.showProperties(field < 0 ? "field" : "register")}>
+          {field < 0 ? "Field properties" : "Register properties"}
+        </button>
+        {#if field >= 0 && map.host.canEdit}
+          <button class="remove" onclick={() => map.host.arranging.removeField(field)}>
+            Remove field
+          </button>
+          {#if moves.length > 0 && !phone}
+            <span class="others"><Others parts={moves} measure={map.measureOthers} /></span>
+          {/if}
+        {/if}
+        <button class="close" onclick={() => map.hideProperties()}>Close</button>
+      </div>
     </div>
+    {#if moves.length > 0 && phone}
+      <div class="line">
+        <span></span>
+        <span class="others"><Others parts={moves} measure={map.measureOthers} /></span>
+      </div>
+    {/if}
   {/if}
 </div>
 
@@ -130,12 +195,25 @@
     text-underline-offset: 3px;
   }
   button:focus-visible,
+  .on,
   [aria-pressed="true"] {
     color: var(--focus);
   }
+  .on,
   [aria-pressed="true"] {
     text-decoration: underline;
     text-underline-offset: 4px;
+  }
+  .enum {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    max-width: 100%;
+    padding: var(--box);
+  }
+  .name {
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .set {
     margin-left: 12px;

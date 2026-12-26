@@ -13,6 +13,7 @@ import {
   type Sheet,
 } from "#features/compile";
 import { hexOf } from "#lib/hex.ts";
+import { finish, type Steps } from "#lib/steps.ts";
 import { addressText, largest, parseBits, parseName, parseNumber } from "./numbers.ts";
 import { distanceFor, conflictIn, obstacleIn } from "./reach.ts";
 
@@ -111,27 +112,34 @@ function nameTrial(sheet: Sheet, register: Register, text: string): Trial {
 }
 
 /** The register with the new offset, or `undefined` for the one that follows from the text. */
-function placed(sheet: Sheet, register: Register, given: bigint | undefined): Trial {
+function* placed(sheet: Sheet, register: Register, given: bigint | undefined): Steps<Trial> {
   const { node, elementOf } = register;
   const own = offsetsWith(sheet, node, given);
-  const layout = new Layout(sheet, { offsets: own });
+  const layout = yield* Layout.steps(sheet, { offsets: own });
   const obstacle = obstacleIn(sheet, layout);
   if (obstacle !== undefined) return unset(register, obstacle);
   const address = layout.address(node, elementOf);
   if (address + sheet.extent(node) > 1n << 64n) return unset(register, "Max 64 bits");
-  const [one] = layout.clashIn(sheet.parent(node)) ?? [];
+  const [one] = (yield* layout.clashIn(sheet.parent(node))) ?? [];
   if (one === node) {
     return { register, error: "In use", ...(given !== undefined && { takenAddress: address }) };
   }
-  const conflict = conflictIn(sheet, layout, [node]);
+  const conflict = yield* conflictIn(sheet, layout, own.keys());
   if (conflict !== undefined) return unset(register, conflict);
+  yield;
   const { label, told } = movesIn(sheet, layout, own);
   const follows = given === undefined ? { follows: layout.offset(node) } : {};
   return {
     register: { ...register, address },
     note: addressText(address),
     also: label,
-    assignment: { kind: "offset", offset: given, ...follows, also: told },
+    assignment: {
+      kind: "offset",
+      offset: given,
+      ...follows,
+      address: layout.address(node),
+      also: told,
+    },
   };
 }
 
@@ -141,10 +149,11 @@ function offsetsWith(sheet: Sheet, node: number, offset: bigint | undefined) {
   return new Map(uses.map((use) => [use.node, offset]));
 }
 
-function addressTrial(sheet: Sheet, register: Register, text: string): Trial {
+/** What a text means for the address. In a large map, that needs many steps. */
+export function* addressTrial(sheet: Sheet, register: Register, text: string): Steps<Trial> {
   const { node, elementOf } = register;
   if (text.trim() === "") {
-    return sheet.isPlaced(node) ? placed(sheet, register, undefined) : { register };
+    return sheet.isPlaced(node) ? yield* placed(sheet, register, undefined) : { register };
   }
   const parsed = parseNumber(text, "hex");
   if ("error" in parsed) return unset(register, parsed.error);
@@ -152,13 +161,17 @@ function addressTrial(sheet: Sheet, register: Register, text: string): Trial {
   if (address === register.address) return { register };
   const offset = sheet.offset(node);
   const { uses } = sheet.sharedBy({ node, field: -1 }, "address");
-  const distance = distanceFor(sheet, [node], { address, elementOf }, (by) => {
+  function* refusalAt(by: bigint): Steps<string | undefined> {
+    return (yield* placed(sheet, register, offset + by)).error;
+  }
+  const layoutWith = (by: bigint) => {
     const offsets = new Map(uses.map((use) => [use.node, offset + by]));
-    return new Layout(sheet, { offsets }, node);
-  });
-  return typeof distance === "string"
-    ? unset(register, distance)
-    : placed(sheet, register, offset + distance);
+    return Layout.steps(sheet, { offsets }, node);
+  };
+  const target = { address, elementOf };
+  const distance = yield* distanceFor(sheet, [node], target, { layoutWith, refusalAt });
+  if (typeof distance === "string") return unset(register, distance);
+  return yield* placed(sheet, register, offset + distance);
 }
 
 function isShared(one: Field, other: Field) {
@@ -317,7 +330,7 @@ export function decodeTrial(
 /** What a text in a box means for the register. The library has the last word on it. */
 export function trialOf(sheet: Sheet, register: Register, box: Box, text: string): Trial {
   if (box.key === "name") return nameTrial(sheet, register, text);
-  if (box.key === "address") return addressTrial(sheet, register, text);
+  if (box.key === "address") return finish(addressTrial(sheet, register, text));
   if (box.key === "folder") return folderTrial(sheet, register, text);
   if (box.key === "desc") {
     const { node } = register;

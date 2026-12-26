@@ -428,6 +428,14 @@ test("what the library has against an edit comes in the words of the page", () =
   );
 });
 
+test("an edit of what a macro writes says so", () => {
+  const macros = "`define REG(name) reg { field {} f; } name\n`define AT(a) @ a\n";
+  const text = `${macros}addrmap top { \`REG(A); reg { field {} f; } B \`AT(0x10); };`;
+  for (const path of ["A", "B"]) {
+    expect(edit(text, path, { kind: "name", name: "C" })).toBe("Not in source");
+  }
+});
+
 const word = (value: string) => ({ word: value });
 test.each<[string, string, Wanted, string]>([
   ["software access", "", { kind: "property", property: "sw", value: word("na") }, "Never read"],

@@ -139,6 +139,10 @@ function inOrder(text: string) {
 
 /** The refusals that only the Worker can give: it knows more of what the map does not have. */
 export function expectKnown(refusal: string, text: string) {
-  // An address and an alignment exclude each other.
-  expect(text).toContain(refusal === "Has %=" ? " %= " : "ispresent");
+  // An address and an alignment exclude each other, and no edit goes into a macro.
+  const causes: Readonly<Record<string, string>> = {
+    "Has %=": " %= ",
+    "Not in source": " `ALIGN(",
+  };
+  expect(text).toContain(causes[refusal] ?? "ispresent");
 }

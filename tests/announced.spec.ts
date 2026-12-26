@@ -42,6 +42,46 @@ function lettersOf(element: Locator) {
   });
 }
 
+/** The texts of the map that this element covers only in part. */
+function cutBy(element: Locator) {
+  return element.evaluate((cover) => {
+    const band = cover.getBoundingClientRect();
+    const main = document.querySelector("main") ?? document.body;
+    const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
+    const cut: string[] = [];
+    for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+      const parent = text.parentElement;
+      const isShown = parent?.checkVisibility({ opacityProperty: true }) === true;
+      if (!isShown || cover.contains(text) || text.textContent?.trim() === "") continue;
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      const { left, top, right, bottom } = range.getBoundingClientRect();
+      const isBeside = left >= band.right || right <= band.left;
+      const isApart = isBeside || top >= band.bottom || bottom <= band.top;
+      // The lines of a text are higher than its letters.
+      const isInside = left >= band.left && right <= band.right && top >= band.top - 2;
+      if (!isApart && !(isInside && bottom <= band.bottom + 2)) cut.push(text.textContent ?? "");
+    }
+    return cut;
+  });
+}
+
+/** The space between each software access code and the hardware one behind it. */
+function gapsOf(page: Page) {
+  return page.locator("[data-field-row]").evaluateAll((rows) => {
+    const pen = document.createElement("canvas").getContext("2d");
+    const placeOf = (row: Element, key: string) => {
+      const list = row.querySelector<HTMLSelectElement>(`[data-key="${key}"]`);
+      if (!list || !pen) return { left: NaN, right: NaN };
+      const { font, paddingLeft } = getComputedStyle(list);
+      pen.font = font;
+      const left = list.getBoundingClientRect().left + Number.parseFloat(paddingLeft);
+      return { left, right: left + pen.measureText(list.value).width };
+    };
+    return rows.map((row) => placeOf(row, "hardware").left - placeOf(row, "software").right);
+  });
+}
+
 /** The line about the other things that change. It starts with a plus sign. */
 function others(page: Page, place: string) {
   return page.locator(`${place} span[title]`, { hasText: /^\s*\+ / });
@@ -51,6 +91,44 @@ const SIZES = [
   { width: 390, height: 844 },
   { width: 1440, height: 900 },
 ];
+
+for (const viewport of [...SIZES, { width: 1100, height: 900 }]) {
+  test(`a refusal cuts no text around it at ${viewport.width} pixels`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await open(page, TEXT.replace("} PORT @", "} PORT[2] @"));
+    for (const name of ["CFG", "STAT", "CTRL", NAMES[0] ?? ""]) {
+      await registerIn(page, name).first().click();
+      await box(page, "Address").fill("3");
+      const band = page.locator(".band");
+      await expect(band).toContainText("Align to 4 bytes");
+      expect(await cutBy(band)).toEqual([]);
+      await page.keyboard.press("Escape");
+    }
+  });
+
+  test(`a refusal leaves the ruler free at ${viewport.width} pixels`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await open(page, ARRAY.replace("regfile { r_t A; r_t B; } G[4];", "r_t A; r_t B;"));
+    await registerIn(page, "A").click();
+    await box(page, "Address").fill("3");
+    const band = await edgesOf(page.locator(".band"));
+    const ruler = await edgesOf(page.locator(".ruler").first());
+    expect(band.top).toBeGreaterThanOrEqual(ruler.bottom);
+    expect(band.bottom).toBeLessThanOrEqual((await edgesOf(box(page, "Address"))).top);
+  });
+
+  test(`no access code touches the next one at ${viewport.width} pixels`, async ({ page }) => {
+    const effects = "onread = rclr; onwrite = woset;";
+    const fields = `field { sw = rw; hw = r; ${effects} } F; field { sw = rw1; hw = rw; ${effects} } G;`;
+    await page.setViewportSize(viewport);
+    for (const width of [32, 64]) {
+      await open(page, `addrmap top { reg { regwidth = ${width}; ${fields} } A; };`);
+      await registerIn(page, "A").click();
+      await expect(page.locator("[data-field-row]")).toHaveCount(2);
+      for (const gap of await gapsOf(page)) expect(gap).toBeGreaterThanOrEqual(4);
+    }
+  });
+}
 
 for (const viewport of SIZES) {
   const { width } = viewport;
@@ -94,23 +172,29 @@ for (const viewport of SIZES) {
       await expect(panel).toHaveCount(0);
     });
 
-    test("the names at a new address cover the whole heading above it", async ({ page }) => {
-      await open(page, TEXT);
-      await registerIn(page, "CTRL").click();
-      const row = await edgesOf(registerIn(page, "CTRL"));
-      await box(page, "Address").fill("40");
-      const line = page.locator(".band");
-      await expect(line).toContainText(/0x0000_0040\s+\+ VERY_/u);
-      const [band, heading] = [
-        await edgesOf(line),
-        await lettersOf(page.getByRole("heading", { name: "top" })),
-      ];
-      expect(await edgesOf(registerIn(page, "CTRL"))).toEqual(row);
-      expect(band.left).toBeLessThanOrEqual(heading.left);
-      expect(band.top).toBeLessThanOrEqual(heading.top);
-      expect(band.bottom).toBeGreaterThanOrEqual(heading.bottom);
-      expect(band.right).toBeLessThanOrEqual(width);
-    });
+    const labels = [
+      ["the names", "40", /0x0000_0040\s+\+ VERY_/u],
+      ["a refusal", "41", /Align to 4 bytes/u],
+    ] as const;
+    for (const [what, address, label] of labels) {
+      test(`${what} at a new address cover the whole heading above it`, async ({ page }) => {
+        await open(page, TEXT);
+        await registerIn(page, "CTRL").click();
+        const row = await edgesOf(registerIn(page, "CTRL"));
+        await box(page, "Address").fill(address);
+        const line = page.locator(".band");
+        await expect(line).toContainText(label);
+        const [band, heading] = [
+          await edgesOf(line),
+          await lettersOf(page.getByRole("heading", { name: "top" })),
+        ];
+        expect(await edgesOf(registerIn(page, "CTRL"))).toEqual(row);
+        expect(band.left).toBeLessThanOrEqual(heading.left);
+        expect(band.top).toBeLessThanOrEqual(heading.top);
+        expect(band.bottom).toBeGreaterThanOrEqual(heading.bottom);
+        expect(band.right).toBeLessThanOrEqual(width);
+      });
+    }
 
     test("the names at new bits stand in the row of the field", async ({ page }) => {
       await open(page, TEXT);

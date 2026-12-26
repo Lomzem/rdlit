@@ -5,12 +5,15 @@ import type {
   Instance,
   Project,
   RegisterMap,
+  SymbolReference,
   ToolPlace,
 } from "@lomzem/rdl";
 import { accessOf, ACCESSES, codeOf } from "./access.ts";
 import { BREAK, digitsOf, KINDS, packed, type Columns } from "./columns.ts";
 import { assignedNames } from "./deletions.ts";
 import { notesOf } from "./differences.ts";
+import { enumsIn, type DeclaredEnum } from "./enum-scope.ts";
+import { EnumNames, enumUsesOf, sizedEnums } from "./enum-uses.ts";
 import { hintsOf } from "./hints.ts";
 import { FITS, levelOf, PLACED, stepOf } from "./layout.ts";
 import {
@@ -141,15 +144,6 @@ function spansIn(map: PlacedMap, instance: Instance) {
 }
 
 const RANGE = /^[^[=]*\[[^\]]*:/u;
-const ALIGNMENT = /%=\s*(?:\d+'h|(?<prefix>0x))?(?<digits>[\da-f_]+)/iu;
-
-/** A number of the text. One that another place gives is not known here, and then it asks nothing. */
-function alignmentIn(place: string) {
-  const { prefix, digits } = ALIGNMENT.exec(place)?.groups ?? {};
-  if (digits === undefined) return 1;
-  const isHex = prefix !== undefined || place.includes("'h");
-  return Number.parseInt(digits.replaceAll("_", ""), isHex ? 16 : 10) || 1;
-}
 
 /** The property of a container is also for the ones inside it, up to the next address map. */
 function allocationIn(node: Node, around: Allocation | undefined): Allocation {
@@ -198,19 +192,20 @@ class Packer {
     this.#words = words;
   }
 
-  /** What the text says about the place of a node, and the rule for what it leaves out. */
+  /** What the source says about the place of a node, and the rule for what it leaves out. */
   #placeOf(node: Node, { mode, alignment, isBridge }: Allocation) {
     const range = this.#map.source(node)?.range;
     const place = range ? withoutComments(this.#text.slice(range.start, range.end)) : "";
     const isCompact = mode === "compact";
     const access = isCompact && node.kind === "reg" ? node.accessWidth / 8 : 1;
     const size = mode === "fullalign" && node.dimensions.length > 0 ? "span" : "size";
-    const unit = Math.max(alignment, access, alignmentIn(place));
+    const unit = Math.max(alignment, access, Number(node.alignment ?? 1n));
     const fit = isCompact ? "unit" : size;
     const step = () => stepOf({ unit: BigInt(unit), fit }, { size: node.size, span: spanOf(node) });
     return {
-      level: isBridge || place.includes("@") ? PLACED : levelOf(step()),
-      isStrided: Number(place.includes("+=")),
+      level: isBridge || node.explicitAddress ? PLACED : levelOf(step()),
+      // A distance from a macro is not in the text, but it shows if the elements leave a gap.
+      isStrided: Number(place.includes("+=") || (node.stride ?? node.size) !== node.size),
       unit,
       fit: FITS.indexOf(fit),
     };
@@ -487,6 +482,9 @@ interface Facts {
   readonly diagnostics: readonly Diagnostic[];
   /** Where the text defines the map of the file, or -1. */
   readonly start: number;
+  readonly enums: readonly DeclaredEnum[];
+  /** Everything in the text that names a definition. */
+  readonly references: readonly SymbolReference[];
 }
 
 const NO_FACTS: Facts = {
@@ -495,12 +493,14 @@ const NO_FACTS: Facts = {
   assigned: [],
   diagnostics: [],
   start: -1,
+  enums: [],
+  references: [],
 };
 
 /** Buffers of their own, because the page takes them away. */
-function columnsOf(packing: Packing, facts: Facts): Columns {
+function columnsOf(map: RegisterMap, packing: Packing, facts: Facts): Columns {
   const { nodes, fields, sizes, searches, nodeInstances, words } = packing;
-  const { toolPlaces, notes, assigned, diagnostics, start } = facts;
+  const { toolPlaces, notes, assigned, diagnostics, start, enums, references } = facts;
   return withUnseen(packing.text, {
     ...words.finish(),
     kind: new Uint8Array(nodes.get("kind")),
@@ -510,6 +510,8 @@ function columnsOf(packing: Packing, facts: Facts): Columns {
     ...sizesOf((name) => sizes[name].slice()),
     ...shiftsOf(toolPlaces, nodeInstances),
     notes,
+    enums: sizedEnums(map, enums, nodeInstances),
+    enumUses: enumUsesOf(map, new EnumNames(references, enums), packing.fieldInstances),
     hints: hintsOf(diagnostics, {
       fields: packing.fieldInstances,
       starts: fields.get("placeFrom"),
@@ -575,7 +577,7 @@ export interface Packed {
 function pack(map: RegisterMap, text: string, facts: Facts, previous?: Packed): Packed {
   const packing = packingOf(map, text, previous?.packing);
   const { nodeInstances, fieldInstances } = packing;
-  const columns = columnsOf(packing, facts);
+  const columns = columnsOf(map, packing, facts);
   return { map, columns, nodes: nodeInstances, fields: fieldInstances, packing };
 }
 
@@ -593,14 +595,17 @@ export function packedOf(
   const { map, diagnostics, toolPlaces } = analysis;
   const [root] = map.roots;
   const definition = root?.kind === "addrmap" ? map.definition(root) : undefined;
+  const text = project.documents[0]?.text ?? "";
+  const enums = enumsIn(text);
   const facts = {
     toolPlaces,
     notes: notesOf(diagnostics),
     assigned: assignedNames(project, analysis),
     diagnostics,
     start: definition?.range.start ?? -1,
+    enums,
+    references: enums.length > 0 ? analysis.references : [],
   };
-  const text = project.documents[0]?.text ?? "";
   // The names in a map with errors can repeat, and then a place does not tell a statement.
   return pack(map, text, facts, analysis.status === "valid" ? previous : undefined);
 }

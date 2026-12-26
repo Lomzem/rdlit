@@ -1,5 +1,7 @@
 import { ACCESSES, EFFECT_PROPERTIES, softwareOf, type Access } from "./access.ts";
 import { digitsOf, KINDS, SEPARATOR, type Columns, type Kind } from "./columns.ts";
+import type { EnumContent } from "./edits.ts";
+import { visibleIn } from "./enum-scope.ts";
 import { FITS, PLACED, type Rule } from "./layout.ts";
 import { textAt } from "./strings.ts";
 
@@ -485,6 +487,12 @@ export class Sheet {
     };
   }
 
+  fieldWidth(field: Declaration) {
+    const { msb, lsb } = this.#columns;
+    const place = this.#fieldPlace(field);
+    return (msb[place] ?? 0) - (lsb[place] ?? 0) + 1;
+  }
+
   fields(node: number): readonly Field[] {
     return Array.from({ length: this.fieldCount(node) }, (_, index) => this.field(node, index));
   }
@@ -510,6 +518,53 @@ export class Sheet {
       name: this.#string(memberNameId[from + member]),
       value: BigInt(this.#string(memberValueId[from + member])),
     }));
+  }
+
+  /** The names of all enums in the text. */
+  get enumNames(): readonly string[] {
+    return this.#columns.enums.map(({ name }) => name);
+  }
+
+  /** The names of the enums that a field can have, and the others that a choice changes with it. */
+  enumsFor(field: Declaration): readonly string[] {
+    const width = this.leastWidth(this.sharedBy(field, "encode").uses);
+    const visible = visibleIn(this.#columns.enums, this.#encodeSpan(this.#fieldPlace(field)));
+    return [...visible.values()].filter(({ bits }) => bits <= width).map(({ name }) => name);
+  }
+
+  leastWidth(fields: readonly Declaration[]) {
+    return fields.reduce((width, field) => Math.min(width, this.fieldWidth(field)), 64);
+  }
+
+  /** All fields with the same enum as this one, because one definition is for all of them. */
+  withSameEnum(from: Declaration): readonly Declaration[] {
+    return this.#enumUses(from)?.fields.map((place) => this.#fieldAt(place)) ?? [from];
+  }
+
+  /** The fields whose reset is a value of this enum of a field that a change replaces. */
+  resetsWith(field: Declaration, from: EnumContent, to: EnumContent): readonly Declaration[] {
+    const resets = this.#enumUses(field)?.resets;
+    const values = new Map(to.members.map(({ was, value }) => [was, value]));
+    const changed = from.members.filter(({ name, value }) => (values.get(name) ?? value) !== value);
+    const places = new Set(changed.flatMap(({ name }) => resets?.get(name) ?? []));
+    return [...places].toSorted((one, other) => one - other).map((place) => this.#fieldAt(place));
+  }
+
+  #enumUses(field: Declaration) {
+    const own = this.#fieldPlace(field);
+    return this.#columns.enumUses.find(({ fields }) => fields.includes(own));
+  }
+
+  #fieldPlace({ node, field }: Declaration) {
+    return (this.#columns.fieldStart[node] ?? 0) + field;
+  }
+
+  /** The part of the text that gives a field its enum: its type, or an assignment from outside. */
+  #encodeSpan(place: number): Span {
+    const { fieldOwnId, fieldTypeFrom, fieldTypeTo } = this.#columns;
+    const outside = this.#ownPlace(fieldOwnId, place, "encode")?.split("@")[1];
+    if (outside !== undefined) return { from: Number(outside), to: Number(outside) };
+    return { from: fieldTypeFrom[place] ?? 0, to: fieldTypeTo[place] ?? 0 };
   }
 
   /** Where the text makes this register or container. */

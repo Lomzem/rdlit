@@ -9,11 +9,13 @@ import {
 import type { Change } from "#features/documents";
 import { deletionOf } from "./deletions.ts";
 import { moved } from "./drift.ts";
-import { commandsOf, FOLDER, instancesFor, type MapEdit } from "./edits.ts";
+import { commandsOf, FOLDER, instancesFor, type MapEdit, type SimpleEdit } from "./edits.ts";
+import { enumStep } from "./enums.ts";
+import { enumStray } from "./enum-strays.ts";
 import { packedOf, type Packed } from "./pack.ts";
 import { commandRefusal, errorRefusal } from "./refusals.ts";
 import { Sheet } from "./sheet.ts";
-import { strayOf } from "./strays.ts";
+import { movedReason, strayOf } from "./strays.ts";
 
 export interface Prepared {
   readonly project: Project;
@@ -58,14 +60,16 @@ function deleted(project: Project, analysis: Analysis, edits: readonly MapEdit[]
   return prepared.ok ? made(project, prepared.value) : commandRefusal(prepared.error, edits);
 }
 
-function isDeletion(edit: MapEdit): edit is Extract<MapEdit, { kind: "delete" }> {
-  return edit.kind === "delete";
+function isSimple(edit: MapEdit): edit is SimpleEdit {
+  return edit.kind !== "delete" && edit.kind !== "enum";
 }
 
 function edited(project: Project, analysis: Analysis, edits: readonly MapEdit[]): Step | string {
-  const others = edits.filter((edit) => !isDeletion(edit));
-  if (others.length < edits.length) return deleted(project, analysis, edits);
-  const commands = commandsOf(project, others, analysis);
+  const [first] = edits;
+  if (first?.kind === "enum") return enumStep(project, analysis, first);
+  const simple = edits.filter(isSimple);
+  if (simple.length < edits.length) return deleted(project, analysis, edits);
+  const commands = commandsOf(project, simple, analysis);
   if (typeof commands === "string") return commands;
   const prepared = run(project, commands);
   return prepared.ok ? made(project, prepared.value) : commandRefusal(prepared.error, edits);
@@ -75,12 +79,27 @@ function partial(command: EditCommand): EditCommand {
   return command.kind === "rename" ? { ...command, partial: true } : command;
 }
 
+/** Why a register is not at the address that the page told, or `undefined`. */
+function misplaced(edit: MapEdit, sheet: Sheet, changes: readonly Change[]) {
+  if ((edit.kind !== "offset" && edit.kind !== "addRegister") || !edit.at) return undefined;
+  const { at, address } = edit;
+  const own = moved(at.own, changes);
+  const found = own && sheet.useAt(own.from, at);
+  if (!found || address === undefined) return undefined;
+  const isNew = edit.kind === "addRegister";
+  const members = isNew ? sheet.membersOf(sheet.parent(found.node)) : [];
+  const node = isNew ? members.find((one) => sheet.name(one) === edit.name) : found.node;
+  if (node === undefined || sheet.address(node) === address) return undefined;
+  return movedReason(sheet.name(node), sheet.address(node));
+}
+
 /** Another part of the text can set the same value again, and that one wins. */
 function hasEffect(edit: MapEdit, sheet: Sheet, changes: readonly Change[]) {
   if (edit.kind === "delete" || edit.kind === "restore" || edit.kind === "assign") {
     return true;
   }
-  if (edit.kind === "addField" || edit.kind === "addRegister") return true;
+  // The comparison of the maps tells it for an enum.
+  if (edit.kind === "addField" || edit.kind === "addRegister" || edit.kind === "enum") return true;
   const own = moved(edit.at.own, changes);
   const name = edit.kind === "name" ? edit.name : edit.at.name;
   const found = own && sheet.useAt(own.from, { around: edit.at.around, name });
@@ -150,19 +169,24 @@ export function change(
   }
   const packed = packedOf(step.project, analysis, previous);
   if (isRevert) return { project: step.project, analysis, changes, packed };
-  const stray = before.value.status !== "failed" && strayOf(before.value.map, analysis.map, edits);
-  if (stray) return stray;
+  if (before.value.status !== "failed") {
+    const { map } = before.value;
+    const [first] = edits;
+    const stray =
+      strayOf(map, analysis.map, edits) ??
+      (first?.kind === "enum" ? enumStray(map, analysis.map, first) : undefined);
+    if (stray !== undefined) return stray;
+  }
   const sheet = new Sheet(packed.columns);
+  const other = edits.map((edit) => misplaced(edit, sheet, changes)).find(Boolean);
+  if (other !== undefined) return other;
   if (!edits.every((edit) => hasEffect(edit, sheet, changes))) return "Set elsewhere";
   return { project: step.project, analysis, changes, packed };
 }
 
 /** What the edits make of a part of the text that stands alone. It has no other declarations. */
 export function preview(project: Project, edits: readonly MapEdit[]): readonly Change[] {
-  const commands = commandsOf(
-    project,
-    edits.filter((edit) => !isDeletion(edit)),
-  );
+  const commands = commandsOf(project, edits.filter(isSimple));
   if (typeof commands === "string") return [];
   const prepared = prepare(project, commands.map(partial));
   return prepared.ok ? changesOf(prepared.value) : [];

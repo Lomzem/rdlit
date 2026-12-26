@@ -43,11 +43,31 @@ interface Moving {
   readonly also?: readonly Told[];
 }
 
+/** An edit that gives a register an address. The offset in the text counts from its container. */
+interface Placing extends Moving {
+  /**
+   * The address that the page told, in the first elements of the arrays around it. Another edit can
+   * move the container meanwhile, and then the Worker refuses this one.
+   */
+  readonly address?: bigint;
+}
+
+/** The name and the values of an enum. */
+export interface EnumContent {
+  readonly name: string;
+  readonly members: readonly {
+    readonly name: string;
+    readonly value: bigint;
+    /** The name that it has in the text until now. A new one has none. */
+    readonly was?: string;
+  }[];
+}
+
 /** One change, in the terms of the map. The numbers in `at` are places in the current text. */
 export type MapEdit =
   | { readonly kind: "name"; readonly at: Declared; readonly name: string }
   /** The address of a register inside its container. Without one, it follows the one before it. */
-  | (Moving & {
+  | (Placing & {
       readonly kind: "offset";
       readonly at: Declared;
       readonly offset: bigint | undefined;
@@ -74,6 +94,15 @@ export type MapEdit =
       readonly property: string;
       readonly value: PropertyValue | undefined;
     }
+  /** Gives a field a new enum. With `from`, it changes that one, also for the other fields with it. */
+  | {
+      readonly kind: "enum";
+      readonly at: Declared;
+      readonly from?: EnumContent;
+      readonly to: EnumContent;
+      /** What the page tells: the fields that have the enum then, and those with another reset. */
+      readonly told: { readonly uses: readonly string[]; readonly resets: readonly string[] };
+    }
   | { readonly kind: "folder"; readonly at: Declared; readonly path: readonly string[] }
   | (Moving & { readonly kind: "delete"; readonly at: Declared })
   | {
@@ -82,7 +111,7 @@ export type MapEdit =
       readonly name: string;
       readonly bit: number;
     }
-  | (Moving & {
+  | (Placing & {
       readonly kind: "addRegister";
       /** The register before the new one, which gives it its folder. A file without any has none. */
       readonly at: Declared | undefined;
@@ -126,8 +155,8 @@ export interface NamedField {
 /** The commands for an edit, or a short reason against it. */
 type Translated = readonly EditCommand[] | string;
 
-const STALE = "Source changed";
-const NOT_WRITTEN = "Not in source";
+export const STALE = "Source changed";
+export const NOT_WRITTEN = "Not in source";
 export const FOLDER = "doc_group";
 
 function isAt(node: SyntaxNode, { from, to }: Span) {
@@ -146,13 +175,13 @@ function lastUpTo(nodes: readonly SyntaxNode[], place: number) {
 }
 
 /** The nodes that contain a place, from the outer one to the inner one. */
-function pathTo(nodes: readonly SyntaxNode[], span: Span): readonly SyntaxNode[] {
+export function pathTo(nodes: readonly SyntaxNode[], span: Span): readonly SyntaxNode[] {
   const around = lastUpTo(nodes, span.from);
   if (!around || around.range.end < span.to) return [];
   return [around, ...(isAt(around, span) ? [] : pathTo(around.children, span))];
 }
 
-function isComponent(node: SyntaxNode | undefined): node is ComponentNode {
+export function isComponent(node: SyntaxNode | undefined): node is ComponentNode {
   return node?.kind === "component";
 }
 
@@ -177,7 +206,7 @@ function findIn(nodes: readonly SyntaxNode[], { own, type, name }: Declared): Fo
 }
 
 /** A number in the notation of the one that it replaces, with the same groups of digits. */
-function numberLike(before: string, value: bigint) {
+export function numberLike(before: string, value: bigint) {
   const size = before.split("_").at(-1)?.length ?? 0;
   const grouped = (digits: string) =>
     before.includes("_")
@@ -512,7 +541,7 @@ function withBreaks(value: PropertyValue | undefined, lineBreak: string) {
 
 function commandsFor(
   source: Project["documents"][number],
-  edit: Exclude<MapEdit, { kind: "addRegister" | "delete" }>,
+  edit: Exclude<SimpleEdit, { kind: "addRegister" }>,
   target: Target,
 ): Translated {
   const { instance, component } = target;
@@ -560,27 +589,44 @@ function commandsFor(
   ];
 }
 
+/** Why the text has no such declaration: a macro writes it, or the text is another one now. */
+export function reasonWithout({ documents: [source] }: Project, at: Declared | undefined) {
+  const written = at && source?.text.slice(at.user.from, at.user.to);
+  return written?.includes("`") === true ? NOT_WRITTEN : STALE;
+}
+
 /** The parts of the text that some edits are for, each once. */
 export function instancesFor(
-  { documents }: Project,
+  project: Project,
   edits: readonly MapEdit[],
 ): ReadonlyMap<InstanceNode, Declared> | string {
   const targets = new Map<InstanceNode, Declared>();
   for (const { at } of edits) {
-    const found = at && findIn(documents[0]?.nodes ?? [], at);
-    if (!found) return STALE;
+    const found = at && findIn(project.documents[0]?.nodes ?? [], at);
+    if (!found) return reasonWithout(project, at);
     targets.set(found.instance, at);
   }
   return targets;
 }
 
-/**
- * The commands of the library for edits of the map, or a short reason against them. A deletion can
- * take more than one step, so it has its own way.
- */
+/** What the text says about a declaration, with the assignment from outside that gives its enum. */
+export function targetIn({ documents: [source] }: Project, at: Declared, analysis: Analysis) {
+  const map = analysis.status === "failed" ? undefined : analysis.map;
+  const found = source && findIn(source.nodes, at);
+  if (!found) return undefined;
+  const { start } = found.instance.range;
+  const same = instancesAt(map, new Set([start])).get(start) ?? [];
+  const target = { ...found, nodes: source.nodes, map, same, shown: instanceOf(same, at) };
+  return { ...target, override: overrideOf(target, "encode") };
+}
+
+/** An edit that the commands of the library can make at once. The other ones have their own ways. */
+export type SimpleEdit = Exclude<MapEdit, { kind: "delete" | "enum" }>;
+
+/** The commands of the library for edits of the map, or a short reason against them. */
 export function commandsOf(
   project: Project,
-  edits: readonly Exclude<MapEdit, { kind: "delete" }>[],
+  edits: readonly SimpleEdit[],
   analysis?: Analysis,
 ): Translated {
   const [source] = project.documents;
@@ -595,7 +641,7 @@ export function commandsOf(
       const one = found[index];
       const same = (one && instances.get(one.instance.range.start)) ?? [];
       const shown = instanceOf(same, edit.at);
-      if (edit.at && !one) return STALE;
+      if (edit.at && !one) return reasonWithout(project, edit.at);
       if (edit.kind === "addRegister") return insertRegister(source, edit, shown);
       if (!one) return STALE;
       return commandsFor(source, edit, { ...one, nodes, shown, same, map });

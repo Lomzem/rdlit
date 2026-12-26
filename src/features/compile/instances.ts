@@ -53,7 +53,7 @@ export function softwareCode(field: FieldInstance) {
 
 /** The folder can also have the name of what is around the register, and then this has none. */
 export const NODE_SETTINGS = ["desc", "accesswidth", "shared", "doc_group"];
-export const FIELD_SETTINGS = ["desc", "onread", "onwrite", "we", "counter", "intr"];
+export const FIELD_SETTINGS = ["desc", "encode", "onread", "onwrite", "we", "counter", "intr"];
 
 /** What the form of the properties shows. Most declarations set none of them. */
 export function settingsOf(instance: Instance, names: readonly string[]) {
@@ -65,6 +65,7 @@ export function settingsOf(instance: Instance, names: readonly string[]) {
     if (value.kind === "string") return [[name, value.value]];
     if (value.kind === "boolean") return value.value ? [[name, "true"]] : [];
     if (value.kind === "enum") return [[name, value.memberName]];
+    if (value.kind === "enumType") return [[name, value.name]];
     return value.kind === "integer" ? [[name, value.value.toString()]] : [[name, "…"]];
   });
   return set.flat().join(SEPARATOR);

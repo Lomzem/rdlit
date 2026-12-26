@@ -248,7 +248,7 @@
 
     "@lezer/lr": ["@lezer/lr@1.4.14", "", { "dependencies": { "@lezer/common": "^1.0.0" } }, "sha512-f1RBJ41YrcpBXZZyQ29T47mF0QiMlkyPzmAfjejqBIl4pbtsF2lXMVcxI6KR4JjDvT4Jn3Jl2KlQECP74L8r3Q=="],
 
-    "@lomzem/rdl": ["@lomzem/rdl@vendor/lomzem-rdl-0.1.0.tgz", { "dependencies": { "chevrotain": "13.2.0" }, "bin": { "rdl-diff": "./dist/rdl-diff.js" } }, "sha512-yGbqCEcNi4mntN4sr3mLKTSKidL1BBJTw9jLUB7nlnv9Maw7U8tnVaBRNCM/AzDbDwoCTaX80uHmfvY89bIWuQ=="],
+    "@lomzem/rdl": ["@lomzem/rdl@vendor/lomzem-rdl-0.1.0.tgz", { "dependencies": { "chevrotain": "13.2.0" }, "bin": { "rdl-diff": "./dist/rdl-diff.js" } }, "sha512-nadAGl50UtMfyWvAu+QKga/B367B+97dnAG84B085HEGH8dcfg76GJ54lD14pKUm3IyQQFbMCOFguT3aeQAR1g=="],
 
     "@marijn/find-cluster-break": ["@marijn/find-cluster-break@1.0.4", "", {}, "sha512-Wy0V7+SGUjnF9/TkiM1hKVDPj7jKXduPNboMVtHTA8dySMURWqfg/JZ9E2Sq8JgSJmkl7k7Qe9FLeMSrSraWmQ=="],
 

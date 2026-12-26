@@ -14,7 +14,9 @@ export function focusControl(control: HTMLElement | null | undefined) {
 
 /** Its own keys move through the list. */
 export function isListOpen({ target }: Event) {
-  const list = target instanceof Element ? target.closest("select") : null;
+  if (!(target instanceof Element)) return false;
+  if (target.closest("[role=menu]")) return true;
+  const list = target.closest("select");
   return list !== null && CSS.supports("selector(:open)") && list.matches(":open");
 }
 

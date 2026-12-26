@@ -176,7 +176,7 @@ test("a new register in an open element knows the addresses of that element", as
   await expect(wrong).toHaveText("In use by CFG");
   await box(page, "New address").fill("108");
   await page.keyboard.press("Enter");
-  await expect(wrong).toHaveText("Min 0x0000_0120");
+  await expect(wrong).toHaveText("Next 0x0000_0128");
   await box(page, "New address").fill("130");
   await page.keyboard.press("Enter");
   await expect(box(page, "New address")).toHaveCount(0);

@@ -31,7 +31,16 @@ const own = {
   count: constantFrom(1, 1, 1, 2, 3),
   address: option(nat(12), { nil: undefined, freq: 2 }),
   stride: option(nat(3), { nil: undefined, freq: 3 }),
-  alignment: constantFrom("", "", "", " %= 0x20", " %= 8'h10", " /* @ %= 64 */"),
+  alignment: constantFrom(
+    "",
+    "",
+    "",
+    "",
+    " %= 0x20",
+    " %= (8'd16)",
+    " `ALIGN(32)",
+    " /* @ %= 64 */",
+  ),
   isAbsent: constantFrom(...Array.from({ length: 24 }, (_, index) => index === 9)),
 };
 const MODES = [
@@ -144,7 +153,7 @@ export function mapText({ mode, all, order, isTight, isBridge }: RandomMap, chan
     .filter((part) => part !== undefined);
   const next = { number: 0, isTight, change };
   const inside = chosen.map((part, index) => partText(part, `N${index}`, next)).join("\n");
-  return `addrmap top { ${isBridge ? "bridge; " : ""}${mode}\n${inside}\n};`;
+  return `\`define ALIGN(n) %= n\naddrmap top { ${isBridge ? "bridge; " : ""}${mode}\n${inside}\n};`;
 }
 
 const MOST_SEARCH = 2000;

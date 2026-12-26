@@ -36,8 +36,10 @@ function typed(read: ReadMap, node: number, elementOf: ElementOf, text: string):
 /** The address in a refusal is one that the user can have. */
 function checkNext(read: ReadMap, node: number, elementOf: ElementOf, error: string) {
   const [, next] = /^(?:Next|Min) (.*)$/u.exec(error) ?? [];
-  const again = next === undefined ? "" : typed(read, node, elementOf, next);
-  if (typeof again === "string") expect(again).not.toMatch(/^(?:Next|Min) /u);
+  if (next === undefined) return false;
+  // Not the address that the register has now.
+  expect(typeof typed(read, node, elementOf, next)).toBe("object");
+  return true;
 }
 
 test(
@@ -76,8 +78,16 @@ test(
 
 const REG = "reg { field { sw = rw; } f; }";
 const SMALL = "reg { regwidth = 16; accesswidth = 8; field { sw = rw; } f; }";
+const HALVES = "reg { regwidth = 32; accesswidth = 16; field { sw = rw; } f; }";
 const BYTE = "reg { regwidth = 8; field { sw = rw; } f; }";
 const GROUP = `regfile { ${REG} A; ${REG} B; } G[4]`;
+const PAIR = `regfile { ${REG} A; ${REG} B; }`;
+/** The text of a map can take the place of a node from here. */
+const MACROS = `\`define SIZE 64
+\`define ALIGN(n) %= n
+\`define AT(a) @ a
+\`define STEP(n) += n
+`;
 const ABSENT = "reg { ispresent = false; field { sw = rw; } f; } X;";
 const MEMORY = `external mem { mementries = 4; memwidth = 32; ${REG} A; ${REG} B; } M;`;
 
@@ -101,6 +111,14 @@ const cases: readonly (readonly [string, string, string, number, string, string]
     0,
     "2",
     "+ B, C",
+  ],
+  [
+    "accesswidth of a register that moves",
+    `addressing = compact; ${BYTE} A; ${HALVES} B; ${HALVES} C;`,
+    "A",
+    0,
+    "1",
+    "",
   ],
   [
     "a map in a map",
@@ -137,13 +155,28 @@ const cases: readonly (readonly [string, string, string, number, string, string]
     "10",
     "Elements overlap",
   ],
+  ["%= with a width", `${PAIR} G; ${PAIR} H %= 8'd64;`, "H.B", 0, "50", ""],
+  ["%= in brackets", `${PAIR} G; ${PAIR} H %= (64);`, "H.B", 0, "50", ""],
+  ["%= with a number from a macro", `${PAIR} G; ${PAIR} H %= \`SIZE;`, "H.B", 0, "50", ""],
+  ["%= from a macro", `${PAIR} G; ${PAIR} H \`ALIGN(64);`, "H.B", 0, "50", ""],
+  ["%= behind it", `${REG} A; ${REG} B \`ALIGN(16);`, "A", 0, "10", "+ B"],
+  ["@ from a macro behind it", `${REG} A; ${REG} B \`AT(0x40); ${REG} C;`, "A", 0, "10", ""],
+  [
+    "@ from a macro at the place",
+    `${REG} A; ${REG} B \`AT(0x40); ${REG} C @ 0x20;`,
+    "A",
+    0,
+    "40",
+    "In use",
+  ],
+  ["+= from a macro", `${PAIR} G[2] \`STEP(0x10);`, "G.B", 1, "18", ""],
   ["something absent", `${REG} A; ${ABSENT} ${REG} R;`, "A", 0, "10", "Hidden before R"],
 ];
 
 test("the page knows the rules of each container", () =>
   withMaps(async (readMap) => {
     for (const [name, body, path, element, text, wanted] of cases) {
-      const read = await readMap(`addrmap top { ${body} };`);
+      const read = await readMap(`${MACROS}addrmap top { ${body} };`);
       if (!read) {
         expect(name).toBe("a valid text");
         return;
@@ -159,4 +192,43 @@ test("the page knows the rules of each container", () =>
       expect(typeof after === "string" ? after : "").toBe("");
       if (typeof after !== "string") expectTold(sheet, after, told, elementOf);
     }
+  }));
+
+const SPACED = `regfile g_t #(longint unsigned S = 0x10) { ${REG} A; ${REG} B; ${REG} C @ S; ${REG} D; };`;
+
+test.each([
+  `${SPACED} addrmap top { g_t G[4]; g_t #(.S(0x20)) H; ${REG} Z; };`,
+  `${SPACED} addrmap top { g_t #(.S(0x18)) G[2]; g_t #(.S(0x40)) H[3] += 0x60; ${REG} Z @ 0x400; };`,
+  `${SPACED} addrmap top { regfile { g_t #(.S(0x2C)) G; ${REG} E; } K[3]; g_t H; };`,
+])("an address that the page offers is free in all uses of a type: %#", async (text) =>
+  withMaps(async (readMap) => {
+    const read = await readMap(text);
+    expect(read).toBeDefined();
+    if (!read) return;
+    const { sheet } = read;
+    let offers = 0;
+    for (const node of registersOf(sheet)) {
+      for (let address = 0; address < 0x180; address += 4) {
+        const elementOf = (container: number) => Math.min(1, sheet.count(container) - 1);
+        const told = typed(read, node, elementOf, address.toString(16));
+        if (typeof told === "string") offers += Number(checkNext(read, node, elementOf, told));
+      }
+    }
+    expect(offers).toBeGreaterThan(20);
+  }),
+);
+
+test("the page does not move a field behind an absent one", () =>
+  withMaps(async (readMap) => {
+    const absent = "field { ispresent = false; } B[4];";
+    const read = await readMap(
+      `addrmap top { reg { field {} A[4]; ${absent} field {} C[4]; } R; };`,
+    );
+    expect(read).toBeDefined();
+    if (!read) return;
+    const fields = read.sheet.fields(0);
+    const register = { node: 0, name: "R", address: 0n, elementOf: () => 0, fields };
+    const field = fields.findIndex(({ name }) => name === "A");
+    const trial = trialOf(read.sheet, register, { field, key: "bits" }, "5:0");
+    expect(trial.error).toBe("Hidden before C");
   }));

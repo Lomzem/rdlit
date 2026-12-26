@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { assert, asyncProperty, nat } from "fast-check";
 import { textOf, type MapEdit } from "#features/compile";
+import { finish } from "#lib/steps.ts";
 import { addressText } from "#features/edit";
 import {
   expectKnown,
@@ -27,13 +28,14 @@ function added({ read, node, elementOf }: Asked, address: bigint | string): Told
   if (typeof address === "string") return address;
   const { sheet, declared } = read;
   const typed = { name: "NEW", address: addressText(address), elementOf };
-  const register = parseRegister(sheet, node, typed);
+  const register = finish(parseRegister(sheet, node, typed));
   if ("wrong" in register) return register.error;
   const { name, offset, width, also } = register;
+  const place = { offset, address: register.address };
   const size = width === undefined ? {} : { width };
   const around = sheet.path(sheet.parent(node));
   return {
-    edits: [{ kind: "addRegister", at: declared(node), name, offset, ...size, also: also.told }],
+    edits: [{ kind: "addRegister", at: declared(node), name, ...place, ...size, also: also.told }],
     also,
     own: [],
     path: around === "" ? name : `${around}.${name}`,
@@ -43,11 +45,12 @@ function added({ read, node, elementOf }: Asked, address: bigint | string): Told
 
 function moved({ read, node, elementOf }: Asked, address: bigint): Told | string {
   const { sheet, declared } = read;
-  const plan = planMove(sheet, [node], { address, elementOf });
+  const plan = finish(planMove(sheet, [node], { address, elementOf }));
   if (typeof plan === "string") return plan;
-  const { also, offsets } = plan;
+  const { also, offsets, addresses } = plan;
   const edits = [...offsets].map(([one, offset]): MapEdit => {
-    return { kind: "offset", at: declared(one), offset, also: also.told };
+    const place = { offset, address: addresses.get(one) };
+    return { kind: "offset", at: declared(one), ...place, also: also.told };
   });
   return { edits, also, own: usesOf(sheet, offsets.keys()), path: sheet.path(node), address };
 }
