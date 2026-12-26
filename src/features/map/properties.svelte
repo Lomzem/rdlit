@@ -98,7 +98,7 @@
             {#snippet trigger({ props })}
               <button
                 {...props}
-                class="enum"
+                class={["enum", { waiting: editing.canEdit }]}
                 data-key="encode"
                 aria-label="encode {encode ?? ''}"
                 title={encode}
@@ -203,6 +203,10 @@
   [aria-pressed="true"] {
     text-decoration: underline;
     text-underline-offset: 4px;
+  }
+  /* The names come so soon that a dim button would only flicker. */
+  .waiting:disabled {
+    opacity: 1;
   }
   .enum {
     display: flex;
