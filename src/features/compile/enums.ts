@@ -110,12 +110,20 @@ function indentAt(text: string, start: number) {
   return before.trim() === "" ? before : undefined;
 }
 
+/** The end of the licence that a file starts with: one block, or a run of line comments. */
+function licenceEnd(text: string) {
+  const [header = ""] = /^\s*(?:\/\*[^]*?\*\/|\/\/[^\n]*(?:\n[ \t]*\/\/[^\n]*)*)/u.exec(text) ?? [];
+  return /copyright|licen[cs]e|SPDX/iu.test(header) ? header.length : 0;
+}
+
 /** The start of a statement, or of the comments in the lines right above it. */
 function startWithComments({ text, comments }: Source, start: number) {
+  const top = licenceEnd(text);
   let first = start;
   for (;;) {
     const above = comments.findLast(({ range }) => range.end <= first);
-    if (!above || indentAt(text, above.range.start) === undefined) return first;
+    if (!above || above.range.start < top) return first;
+    if (indentAt(text, above.range.start) === undefined) return first;
     const gap = text.slice(above.range.end, first);
     if (gap.trim() !== "" || gap.split("\n").length > 2) return first;
     first = above.range.start;

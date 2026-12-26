@@ -86,6 +86,18 @@ addrmap top { r_t A; r_t B; };
       `enum mode_e {\n  off = 0x0;\n  on = 0x1;\n};\nfield f_t { sw = rw; encode = mode_e; }; // both\naddrmap top { reg { f_t F; f_t G; } A; };\n`,
     ],
     [
+      "a licence above the first type",
+      `/* Copyright 2026, all rights reserved */\n// Two of them\nreg r_t {\n  ${F} F;\n};\naddrmap top { r_t A; r_t B; };\n`,
+      "A.F",
+      `/* Copyright 2026, all rights reserved */\nenum mode_e {\n  off = 0x0;\n  on = 0x1;\n};\n// Two of them\nreg r_t {\n  field { sw = rw; hw = r; encode = mode_e; } F;\n};\naddrmap top { r_t A; r_t B; };\n`,
+    ],
+    [
+      "a licence in line comments",
+      `// SPDX-License-Identifier: MIT\n// The chip\nreg r_t {\n  ${F} F;\n};\naddrmap top { r_t A; };\n`,
+      "A.F",
+      `// SPDX-License-Identifier: MIT\n// The chip\nenum mode_e {\n  off = 0x0;\n  on = 0x1;\n};\nreg r_t {\n  field { sw = rw; hw = r; encode = mode_e; } F;\n};\naddrmap top { r_t A; };\n`,
+    ],
+    [
       "a text in one line",
       `addrmap top { reg { ${F} F; } A; };`,
       "A.F",
@@ -226,6 +238,41 @@ addrmap top {
   expect(told.map((one) => before.nameOf(one))).toEqual(["G"]);
 });
 
+test.each<[string, Partial<{ uses: string[]; resets: string[] }>, string]>([
+  ["all is told", {}, ""],
+  ["one use is not told", { uses: ["A.F"] }, "Also changes E"],
+  ["one reset is not told", { resets: ["A.F"] }, "Also resets G"],
+  ["no reset is told", { resets: [] }, "Also resets F"],
+  ["a use that stays", { uses: ["A.F", "B.E", "B.G"] }, "G stays"],
+  ["a reset that stays", { resets: ["A.F", "B.G", "B.E"] }, "E stays"],
+])("the Worker compares the map with what the page tells: %s", async (_name, told, refusal) => {
+  const text = `enum mode_e { off = 0; on = 1; };
+addrmap top {
+  reg { field { encode = mode_e; } F[2] = mode_e::on; } A;
+  reg { field { encode = mode_e; } E[2] = 0; field {} G[2] = mode_e::on; } B;
+};
+`;
+  const result = await edited(text, (sheet, declared) => {
+    const edit = { field: fieldIn(sheet, "A.F"), to: modes(0n, 2n), isNew: false };
+    const right = enumEdit(sheet, declared, edit);
+    return [{ ...right, told: { ...right.told, ...told } }];
+  });
+  expect(result.refusal).toBe(refusal);
+});
+
+test("a field with an assignment from outside can have the enums before that assignment", async () => {
+  const text = `enum a_e { x = 0; };
+reg r_t { enum in_e { y = 0; }; ${F} F; };
+addrmap top { r_t A; r_t B; enum late_e { z = 0; }; A.F->encode = a_e; };
+`;
+  const { before } = await edited(text, () => []);
+  const enums = (path: string) => before.enumsFor(fieldIn(before, path));
+  expect(["A.F", "B.F"].map(enums)).toEqual([
+    ["a_e", "late_e"],
+    ["a_e", "in_e"],
+  ]);
+});
+
 test("a field can have the enums before it in its scope, and an inner one hides an outer one", async () => {
   const text = `enum a_e { x = 0; };
 addrmap top {
@@ -241,6 +288,20 @@ addrmap top {
   expect(["A.F", "B.F", "C.F"].map(enums)).toEqual([["a_e", "in_e"], ["a_e"], ["a_e", "late_e"]]);
   expect(before.withSameEnum(fieldIn(before, "A.F"))).toHaveLength(1);
   expect(before.withSameEnum(fieldIn(before, "B.F"))).toHaveLength(2);
+});
+
+test("a field can have only an enum that fits in each use of its type", async () => {
+  const text = `enum one_e { x = 1; };
+enum two_e { x = 2; };
+enum nine_e { x = 9; };
+reg r_t #(longint unsigned W = 2) { ${F} F[W]; };
+addrmap top { r_t A; r_t #(.W(4)) B; reg { ${F} F[4]; ${F} G; } C; };
+`;
+  const { before } = await edited(text, () => []);
+  const enums = (path: string) => before.enumsFor(fieldIn(before, path));
+  expect(enums("B.F")).toEqual(["one_e", "two_e"]);
+  expect(enums("C.F")).toEqual(["one_e", "two_e", "nine_e"]);
+  expect(enums("C.G")).toEqual(["one_e"]);
 });
 
 test.each<[string, string, string]>([

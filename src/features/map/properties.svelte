@@ -207,8 +207,9 @@
   .enum {
     display: flex;
     gap: 6px;
+    align-items: center;
     max-width: 100%;
-    padding: 0 4px;
+    padding: var(--box);
   }
   .name {
     overflow: hidden;

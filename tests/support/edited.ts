@@ -7,6 +7,7 @@ import {
   type Sheet,
 } from "#features/compile";
 import { documentOf } from "./document.ts";
+import { withSharedWorker } from "./shared-worker.ts";
 
 type Wanted = (
   sheet: Sheet,
@@ -53,5 +54,5 @@ export function edited(text: string, wanted: Wanted) {
     document.undo();
     return { refusal, text: written, before: sheet, after, undone: document.text() };
   });
-  return Effect.runPromise(Effect.scoped(run));
+  return withSharedWorker(() => Effect.runPromise(Effect.scoped(run)));
 }
