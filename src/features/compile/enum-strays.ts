@@ -1,4 +1,4 @@
-import type { EnumDefinition, Instance, PropertyValue, RegisterMap } from "@lomzem/rdl";
+import type { EnumDefinition, Instance, RegisterMap } from "@lomzem/rdl";
 import type { EnumContent, MapEdit } from "./edits.ts";
 import { known } from "./instances.ts";
 
@@ -14,15 +14,10 @@ function hasContent(one: EnumDefinition | undefined, content: EnumContent | unde
   );
 }
 
-function isObject(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null;
-}
+type Fields = Readonly<Record<string, unknown>>;
 
-function isSame(one: unknown, other: unknown): boolean {
-  if (one === other) return true;
-  if (!isObject(one) || !isObject(other)) return false;
-  const keys = new Set([...Object.keys(one), ...Object.keys(other)]);
-  return [...keys].every((key) => isSame(one[key], other[key]));
+function isObject(value: unknown): value is Fields {
+  return typeof value === "object" && value !== null;
 }
 
 /** What a change of an enum can do to an instance, or `undefined` if it did only what is told. */
@@ -43,20 +38,19 @@ class Comparing {
   }
 
   /** A value of the enum itself keeps its meaning if only its name changes. */
-  #renamed(value: unknown): unknown {
+  #isRenamed(one: Fields, other: Fields) {
     const { from, to } = this.#edit;
-    if (!isObject(value) || value["kind"] !== "enum" || value["enumName"] !== from?.name) {
-      return value;
-    }
-    const member = to.members.find(({ was }) => was === value["memberName"]);
-    return member ? { ...value, enumName: to.name, memberName: member.name } : value;
+    if (one["kind"] !== "enum" || one["enumName"] !== from?.name) return false;
+    const member = to.members.find(({ was }) => was === one["memberName"]);
+    const isNamed = other["enumName"] === to.name && other["memberName"] === member?.name;
+    return isNamed && other["value"] === one["value"];
   }
 
-  #isSame(one: PropertyValue | undefined, other: PropertyValue | undefined) {
-    if (one?.state === "known" && other?.state === "known") {
-      return isSame({ ...one, value: this.#renamed(one.value) }, other) || isSame(one, other);
-    }
-    return isSame(one, other);
+  #isSame(one: unknown, other: unknown): boolean {
+    if (one === other) return true;
+    if (!isObject(one) || !isObject(other)) return false;
+    const keys = [...new Set([...Object.keys(one), ...Object.keys(other)])];
+    return keys.every((key) => this.#isSame(one[key], other[key])) || this.#isRenamed(one, other);
   }
 
   /** The name of another enum with other names or values. */
@@ -66,13 +60,13 @@ class Comparing {
       hasContent(old, from) && hasContent(other.enums[to.name], to);
     return Object.values(one.enums).find((old) => {
       const now = other.enums[old.name];
-      return now !== undefined && !isSame(old, now) && !isOwn(old);
+      return now !== undefined && !this.#isSame(old, now) && !isOwn(old);
     })?.name;
   }
 
   #encodeIn(one: Instance, other: Instance, path: string) {
     const [old, now] = [known(one, "encode"), known(other, "encode")];
-    if (isSame(old, now)) return undefined;
+    if (this.#isSame(old, now)) return undefined;
     const { from, to } = this.#edit;
     const isNow = now?.kind === "enumType" && hasContent(now, to);
     const isOld = !from || (old?.kind === "enumType" && hasContent(old, from));
@@ -101,7 +95,7 @@ class Comparing {
         !this.#isSame(one.properties[name], other.properties[name]),
     );
     if (property !== undefined) return `Also changes ${one.name}->${property}`;
-    return isSame(rest(one), rest(other)) ? undefined : `Also changes ${one.name}`;
+    return this.#isSame(rest(one), rest(other)) ? undefined : `Also changes ${one.name}`;
   }
 }
 

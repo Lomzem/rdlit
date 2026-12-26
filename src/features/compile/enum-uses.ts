@@ -129,6 +129,7 @@ export function sizedEnums(
 ): readonly SizedEnum[] {
   const bits = new Map<number, number>();
   if (enums.length === 0) return [];
+  const named = Map.groupBy(enums, ({ name }) => name);
   const types = new Set<number>();
   for (const instance of [...map.roots, ...instances]) {
     const range = map.definition(instance)?.range;
@@ -137,7 +138,7 @@ export function sizedEnums(
     if (types.has(type)) continue;
     types.add(type);
     for (const definition of Object.values(instance.enums)) {
-      const same = enums.filter(({ name }) => name === definition.name);
+      const same = named.get(definition.name) ?? [];
       const inside = same.filter(({ from, to }) => range && range.start <= from && to <= range.end);
       const own = outermost(inside) ?? (map.roots.includes(instance) ? outermost(same) : undefined);
       if (own && !bits.has(own.nameFrom)) bits.set(own.nameFrom, bitsOf(definition));

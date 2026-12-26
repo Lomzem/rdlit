@@ -322,10 +322,12 @@ test.each<[string, string, string]>([
     "reg { user_p = mode_e::on; field {} H; } C;",
     "Also changes C->user_p",
   ],
+  ["a parameter that nothing shows", "q_t #(.E(mode_e::on)) C;", "Also changes C"],
   ["the width of a field", "reg { field {} H[mode_e::on + 1]; } C;", "Also moves H"],
 ])("a new value cannot change %s silently", async (_name, body, refusal) => {
   const text = `enum mode_e { off = 0; on = 1; };
 property user_p { type = mode_e; component = reg; };
+reg q_t #(mode_e E = mode_e::off) { field {} P; };
 reg p_t #(longint unsigned R = 0) { field {} P[2] = R; };
 addrmap top {
   reg { field { encode = mode_e; } F[2] = mode_e::on; } A;

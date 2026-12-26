@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { box, open, registerIn, strip, test, textOf } from "./chip.ts";
 
 const FIELD = "field { sw = rw; hw = r; }";
@@ -102,26 +102,21 @@ for (const width of [390, 1440]) {
       expect(changed).toContain("quick = 1;");
 
       await choose(page, "None");
-      await expect(encode(page)).toHaveText("encode");
+      await expect(encode(page)).toHaveText(/—/u);
       const without = TEXT.replaceAll("rate_e", "speed_e").replace("fast", "quick");
       expect(inOneLine(await linesOf(page))).toBe(inOneLine(without));
     });
   });
 }
 
-test("Undo in the form takes back one word at a time, and then closes it", async ({ page }) => {
+test("Undo in the form is that of its box, and the text stays", async ({ page }) => {
   await open(page, TEXT);
   await openProperties(page, "CFG", "mode");
   await choose(page, "New enum");
-  await box(page, "Value 0 name").pressSequentially("off");
-  await box(page, "Value 1 name").pressSequentially("on");
-  await page.keyboard.press("Control+z");
-  await expect(box(page, "Value 1 name")).toHaveValue("");
-  await expect(box(page, "Value 0 name")).toHaveValue("off");
+  await box(page, "Value 0 name").click();
+  await page.keyboard.type("off");
   await page.keyboard.press("Control+z");
   await expect(box(page, "Value 0 name")).toHaveValue("");
-  await page.keyboard.press("Control+z");
-  await expect(encode(page)).toBeVisible();
   expect(await linesOf(page)).toBe(TEXT);
 });
 
@@ -161,4 +156,174 @@ test("Escape leaves the form and then the properties", async ({ page }) => {
   await expect(encode(page)).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(encode(page)).toHaveCount(0);
+});
+
+const LONG = "peripheral_operating_mode_configuration_selection_e";
+const LONG_TEXT = `enum ${LONG} { off = 0; on = 1; };
+addrmap top {
+  reg { field { sw = rw; hw = r; onread = rclr; onwrite = woset; encode = ${LONG}; } F[4] = 0x1; } A;
+};
+`;
+
+/** Where each part of the panel stands, and whether something in it has no room. */
+function partsOf(page: Page) {
+  return page.locator("[data-panel]").evaluate((panel) => {
+    const right = panel.getBoundingClientRect().right;
+    const parts = [...panel.querySelectorAll<HTMLElement>("button, .line > span:first-child")];
+    return parts.map((part) => {
+      const { x, y, width } = part.getBoundingClientRect();
+      const [at, isCut] = [[Math.round(x), Math.round(y)], x + width > right + 0.5];
+      return { name: part.textContent.trim().split(/\s/u)[0] ?? "", at, isCut };
+    });
+  });
+}
+
+/** The left edge and the middle of the letters. */
+function lettersOf(locator: Locator) {
+  return locator.evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const isBox = element instanceof HTMLInputElement;
+    const { x, y, height } = (isBox ? element : range).getBoundingClientRect();
+    const padding = isBox ? Number.parseFloat(getComputedStyle(element).paddingLeft) : 0;
+    return { x: Math.round(x + padding), y: Math.round(y + height / 2) };
+  });
+}
+
+for (const width of [390, 1100, 1440]) {
+  test.describe(`the row of the enum at ${width} px`, () => {
+    test.use({ viewport: { width, height: 900 } });
+
+    test("a long name cuts nothing, and Edit moves nothing", async ({ page }) => {
+      await open(page, LONG_TEXT);
+      await openProperties(page, "A", "F");
+      const before = await partsOf(page);
+      expect(before.filter(({ isCut }) => isCut)).toEqual([]);
+      const labels = before.map(({ name }) => name);
+      expect(labels).toEqual(expect.arrayContaining(["desc", "encode", "we", "counter", "intr"]));
+      await expect(encode(page)).toHaveAttribute("title", LONG);
+      const name = await lettersOf(encode(page).locator("span").first());
+      const close = await page.getByRole("button", { name: "Close" }).boundingBox();
+
+      await choose(page, `Edit ${LONG}`);
+      expect(await lettersOf(box(page, "Enum name"))).toEqual(name);
+      const during = await partsOf(page);
+      expect(during.filter((one) => one.isCut)).toEqual([]);
+      const placeOf = (parts: typeof before, label: string) =>
+        parts.find((one) => one.name === label)?.at;
+      for (const label of ["desc", "encode"])
+        expect(placeOf(during, label)).toEqual(placeOf(before, label));
+      await page.keyboard.press("Escape");
+      expect(await page.getByRole("button", { name: "Close" }).boundingBox()).toEqual(close);
+    });
+  });
+}
+
+const RESETS = `enum mode_e { off = 0; on = 1; };
+addrmap top {
+  reg { ${FIELD} F[2] = mode_e::on; field { encode = mode_e; } M[2]; } A;
+  reg { ${FIELD} G[2] = mode_e::on; } B;
+  reg { field { sw = rw; counter; incrvalue = mode_e::off; } H[2] = 0; } C;
+};
+`;
+
+for (const width of [390, 1440]) {
+  test.describe(`what an enum changes at ${width} px`, () => {
+    test.use({ viewport: { width, height: 900 } });
+
+    test("the form names the fields whose reset changes, and refuses the rest", async ({
+      page,
+    }) => {
+      await open(page, RESETS);
+      await openProperties(page, "A", "M");
+      await choose(page, "Edit mode_e");
+      const names = page.locator("[data-panel]").getByRole("status");
+      await expect(names).toHaveText("");
+      await box(page, "Value 1").fill("3");
+      await expect(names).toHaveText("+ F, B.G");
+      await box(page, "Value 1").fill("1");
+      await expect(names).toHaveText("");
+      await box(page, "Value 1").fill("2");
+      await page.keyboard.press("Enter");
+      await expect(encode(page)).toBeFocused();
+      await expect.poll(() => linesOf(page)).toBe(RESETS.replace("on = 1", "on = 2"));
+
+      await choose(page, "Edit mode_e");
+      await box(page, "Value 0").fill("3");
+      await page.keyboard.press("Enter");
+      await expect(page.getByRole("alert")).toContainText(["Also changes H->incrvalue"]);
+      await expect(box(page, "Value 0")).toHaveValue("3");
+      expect(await linesOf(page)).toBe(RESETS.replace("on = 1", "on = 2"));
+    });
+
+    test("a wide number leaves room for its name and for the reason", async ({ page }) => {
+      await open(page, LONG_TEXT);
+      await openProperties(page, "A", "F");
+      await choose(page, `Edit ${LONG}`);
+      await box(page, "Value 1").fill("0x123456789ABCDEF0");
+      const alert = page.locator("[data-panel]").getByRole("alert");
+      await expect(alert).toHaveText("Max 0xF");
+      expect(await alert.evaluate((one) => one.scrollWidth <= one.clientWidth)).toBe(true);
+      expect((await partsOf(page)).filter(({ isCut }) => isCut)).toEqual([]);
+      const name = await box(page, "Value 1 name").boundingBox();
+      expect(name?.width).toBeGreaterThan(100);
+    });
+  });
+}
+
+test("Escape in a menu gives the focus back to its button", async ({ page }) => {
+  await open(page, LONG_TEXT);
+  await openProperties(page, "A", "F");
+  const member = page.locator("[data-field-row='0'] [aria-haspopup=menu]").first();
+  const menus = [encode(page), member, page.getByRole("button", { name: "Move / Delete" })];
+  for (const button of menus) {
+    await button.click();
+    await expect(page.getByRole("menuitem").first()).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menuitem")).toHaveCount(0);
+    await expect(button).toBeFocused();
+  }
+});
+
+test("a long name in the menu ends with dots, and the pointer shows all of it", async ({
+  page,
+}) => {
+  await open(page, LONG_TEXT);
+  await openProperties(page, "A", "F");
+  await encode(page).click();
+  const label = page
+    .getByRole("menuitem", { name: `Edit ${LONG}` })
+    .locator("span")
+    .first();
+  await expect(label).toHaveCSS("text-overflow", "ellipsis");
+  await expect(label).toHaveAttribute("title", `Edit ${LONG}`);
+  const isShort = await label.evaluate((one) => one.scrollWidth > one.clientWidth);
+  expect(isShort).toBe(true);
+});
+
+test("P moves the focus into the properties, and Escape gives it back", async ({ page }) => {
+  await open(page, TEXT);
+  await registerIn(page, "CTRL").click();
+  await page.getByRole("button", { name: "Properties", exact: true }).focus();
+  for (const key of ["Enter", "p"]) {
+    await page.keyboard.press(key);
+    await expect(box(page, "Description")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("[data-panel]")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Properties", exact: true })).toBeFocused();
+  }
+});
+
+test("the source goes on and off, and the focus is in the same box of the form", async ({
+  page,
+}) => {
+  await open(page, TEXT);
+  await openProperties(page, "CFG", "mode");
+  await choose(page, "New enum");
+  await box(page, "Value 1 name").fill("on");
+  await page.keyboard.press("Control+e");
+  await expect(box(page, "Value 1 name")).not.toBeFocused();
+  await page.keyboard.press("Control+e");
+  await expect(box(page, "Value 1 name")).toBeFocused();
+  await expect(box(page, "Value 1 name")).toHaveValue("on");
 });
