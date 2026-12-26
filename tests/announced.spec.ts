@@ -42,6 +42,30 @@ function lettersOf(element: Locator) {
   });
 }
 
+/** The texts of the map that this element covers only in part. */
+function cutBy(element: Locator) {
+  return element.evaluate((cover) => {
+    const band = cover.getBoundingClientRect();
+    const main = document.querySelector("main") ?? document.body;
+    const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
+    const cut: string[] = [];
+    for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+      const parent = text.parentElement;
+      const isShown = parent?.checkVisibility({ opacityProperty: true }) === true;
+      if (!isShown || cover.contains(text) || text.textContent?.trim() === "") continue;
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      const { left, top, right, bottom } = range.getBoundingClientRect();
+      const isBeside = left >= band.right || right <= band.left;
+      const isApart = isBeside || top >= band.bottom || bottom <= band.top;
+      // The lines of a text are higher than its letters.
+      const isInside = left >= band.left && right <= band.right && top >= band.top - 2;
+      if (!isApart && !(isInside && bottom <= band.bottom + 2)) cut.push(text.textContent ?? "");
+    }
+    return cut;
+  });
+}
+
 /** The line about the other things that change. It starts with a plus sign. */
 function others(page: Page, place: string) {
   return page.locator(`${place} span[title]`, { hasText: /^\s*\+ / });
@@ -51,6 +75,21 @@ const SIZES = [
   { width: 390, height: 844 },
   { width: 1440, height: 900 },
 ];
+
+for (const viewport of [...SIZES, { width: 1100, height: 900 }]) {
+  test(`a refusal cuts no text around it at ${viewport.width} pixels`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await open(page, TEXT.replace("} PORT @", "} PORT[2] @"));
+    for (const name of ["CFG", "STAT", "CTRL", NAMES[0] ?? ""]) {
+      await registerIn(page, name).first().click();
+      await box(page, "Address").fill("3");
+      const band = page.locator(".band");
+      await expect(band).toContainText("Align to 4 bytes");
+      expect(await cutBy(band)).toEqual([]);
+      await page.keyboard.press("Escape");
+    }
+  });
+}
 
 for (const viewport of SIZES) {
   const { width } = viewport;

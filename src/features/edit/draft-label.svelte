@@ -69,14 +69,18 @@
   .address {
     font-family: var(--font-number);
   }
-  /* What an address says needs the width of the row above, so it covers the whole text there. */
+  /*
+   * What an address says needs the width of the row above, so it covers the whole text there. The
+   * heading of a group is the highest one, and its address ends behind the box.
+   */
   .band {
+    right: calc(anchor(right) - 9px);
     left: anchor(--open-row left);
     display: flex;
     gap: 6px;
     align-items: center;
     width: auto;
-    height: 36px;
+    height: 46px;
   }
   .start {
     right: auto;
@@ -105,6 +109,7 @@
   @media (width < 720px) {
     .band {
       right: anchor(--open-row right);
+      height: 58px;
     }
     .number {
       right: 22px;
