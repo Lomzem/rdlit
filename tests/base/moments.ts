@@ -1,6 +1,10 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Effect, Result } from "effect";
+import { thorough } from "./git.ts";
+
+/** File operations between two steps of git. A slower one lets each look at the packs end. */
+export const SLOWEST_PACE = thorough ? 16 : 6;
 
 /** The files by path. A directory has no content. */
 export type Snapshot = ReadonlyMap<string, Uint8Array<ArrayBuffer> | undefined>;
@@ -77,6 +81,8 @@ export class Disk {
   /** An operation waits for this. */
   gate: (operation: Operation) => Promise<void> = () => Promise.resolve();
   readonly #written = new Map<Uint8Array, number>();
+  /** The directories whose next listing goes backwards. */
+  readonly #listed = new Set<string>();
 
   constructor(readonly states: readonly Snapshot[]) {}
 
@@ -101,6 +107,17 @@ export class Disk {
     return [...(this.states[this.now]?.keys() ?? [])].filter(
       (child) => child.startsWith(prefix) && !child.slice(prefix.length).includes("/"),
     );
+  }
+
+  listingOf(path: string) {
+    const children = this.childrenOf(path);
+    if (this.isSorted) return children;
+    const first = this.operations % (children.length || 1);
+    const listing = [...children.slice(first), ...children.slice(0, first)];
+    // The first file can be the same again, but each listing goes the other way than the last one.
+    if (this.#listed.delete(path)) return listing.toReversed();
+    this.#listed.add(path);
+    return listing;
   }
 
   async operate(operation: Operation) {
@@ -219,9 +236,7 @@ class DiskDirectoryHandle extends Entry implements FileSystemDirectoryHandle {
     if (this.disk.locked.has(this.path)) {
       throw new DOMException(this.path, "NoModificationAllowedError");
     }
-    const children = this.disk.childrenOf(this.path);
-    const first = this.disk.isSorted ? 0 : this.disk.operations % (children.length || 1);
-    for (const path of [...children.slice(first), ...children.slice(0, first)]) {
+    for (const path of this.disk.listingOf(this.path)) {
       const kind = this.disk.at(path) ? DiskFileHandle : DiskDirectoryHandle;
       const handle = new kind(this.disk, path);
       yield [handle.name, handle];

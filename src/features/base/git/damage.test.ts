@@ -1,7 +1,7 @@
 import { heapStats } from "bun:jsc";
 import { afterAll, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { readFileSync, rmSync } from "node:fs";
+import { cpSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { Effect } from "effect";
@@ -36,12 +36,15 @@ const NAMES = 8 + 256 * 4;
 const [NAME, CRC, OFFSET, CHECKSUM] = [20, 4, 4, 20];
 
 const directory = scratch("damage");
+const original = Git.init(join(directory, "original"));
+original.commit({ [FILE]: "one" });
+original.commit({ [FILE]: "two" });
 let count = 0;
 let git: Git;
 beforeEach(() => {
-  git = Git.init(join(directory, String((count += 1))));
-  git.commit({ [FILE]: "one" });
-  git.commit({ [FILE]: "two" });
+  git = new Git(join(directory, String((count += 1))));
+  git.time = original.time;
+  cpSync(original.directory, git.directory, { recursive: true });
 });
 afterAll(() => rmSync(directory, { recursive: true }));
 

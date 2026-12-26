@@ -44,12 +44,20 @@ test("gives each object of a pack as git does", async () => {
     const format = "--batch-check=%(objectname) %(objecttype) %(deltabase)";
     const known = git.run("cat-file", "--batch-all-objects", format).split("\n");
     expect(known.filter((line) => !line.endsWith("0".repeat(40))).length).toBeGreaterThan(10);
-    for (const line of known) {
-      const [id = "", type = ""] = line.split(" ");
-      const { type: given, content } = await Effect.runPromise(objects.read(ObjectId.make(id)));
-      expect(given).toBe(type);
-      expect(Buffer.from(content).equals(git.bytes(["cat-file", type, id])), id).toBe(true);
+    const ids = known.map((line) => line.slice(0, line.indexOf(" ")));
+    const shown = git.bytes(["cat-file", "--batch"], ids.map((id) => `${id}\n`).join(""));
+    let at = 0;
+    for (const id of ids) {
+      const { type, content } = await Effect.runPromise(objects.read(ObjectId.make(id)));
+      const object = Buffer.concat([
+        Buffer.from(`${id} ${type} ${content.length}\n`),
+        content,
+        Buffer.from("\n"),
+      ]);
+      expect(shown.subarray(at, at + object.length).equals(object), id).toBe(true);
+      at += object.length;
     }
+    expect(at).toBe(shown.length);
     const [first = ""] = known;
     expect(await answerTo(objects.expand(first.slice(0, 4)))).toEqual(
       git
