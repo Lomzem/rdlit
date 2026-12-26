@@ -10,7 +10,8 @@ import type { Change } from "#features/documents";
 import { deletionOf } from "./deletions.ts";
 import { moved } from "./drift.ts";
 import { commandsOf, FOLDER, instancesFor, type MapEdit, type SimpleEdit } from "./edits.ts";
-import { enumStep, strayReset } from "./enums.ts";
+import { enumStep } from "./enums.ts";
+import { enumStray } from "./enum-strays.ts";
 import { packedOf, type Packed } from "./pack.ts";
 import { commandRefusal, errorRefusal } from "./refusals.ts";
 import { Sheet } from "./sheet.ts";
@@ -83,7 +84,8 @@ function hasEffect(edit: MapEdit, sheet: Sheet, changes: readonly Change[]) {
   if (edit.kind === "delete" || edit.kind === "restore" || edit.kind === "assign") {
     return true;
   }
-  if (edit.kind === "addField" || edit.kind === "addRegister") return true;
+  // The comparison of the maps tells it for an enum.
+  if (edit.kind === "addField" || edit.kind === "addRegister" || edit.kind === "enum") return true;
   const own = moved(edit.at.own, changes);
   const name = edit.kind === "name" ? edit.name : edit.at.name;
   const found = own && sheet.useAt(own.from, { around: edit.at.around, name });
@@ -99,14 +101,6 @@ function hasEffect(edit: MapEdit, sheet: Sheet, changes: readonly Change[]) {
   if (edit.kind === "bits") {
     const bits = field && sheet.numbered(node, field);
     return bits?.msb === edit.to.msb && bits.lsb === edit.to.lsb;
-  }
-  if (edit.kind === "enum") {
-    const { name: wanted, members } = edit.to;
-    const now = sheet.members(node, index);
-    const has = (one: (typeof members)[number]) =>
-      now.some((other) => other.name === one.name && other.value === one.value);
-    const isNamed = sheet.settings(found).get("encode") === wanted;
-    return isNamed && now.length === members.length && members.every(has);
   }
   if (edit.kind === "reset") return field?.reset === edit.value;
   if (edit.kind === "software") return field?.software === edit.to;
@@ -161,13 +155,14 @@ export function change(
   }
   const packed = packedOf(step.project, analysis, previous);
   if (isRevert) return { project: step.project, analysis, changes, packed };
-  const [first] = edits;
-  if (first?.kind === "enum" && before.value.status !== "failed") {
-    const name = strayReset(before.value.map, analysis.map, first);
-    if (name !== undefined) return `Also resets ${name}`;
+  if (before.value.status !== "failed") {
+    const { map } = before.value;
+    const [first] = edits;
+    const stray =
+      strayOf(map, analysis.map, edits) ??
+      (first?.kind === "enum" ? enumStray(map, analysis.map, first) : undefined);
+    if (stray !== undefined) return stray;
   }
-  const stray = before.value.status !== "failed" && strayOf(before.value.map, analysis.map, edits);
-  if (stray) return stray;
   const sheet = new Sheet(packed.columns);
   if (!edits.every((edit) => hasEffect(edit, sheet, changes))) return "Set elsewhere";
   return { project: step.project, analysis, changes, packed };

@@ -2,13 +2,10 @@ import {
   openSource,
   prepare,
   type Analysis,
-  type AssignmentNode,
   type EditCommand,
   type EnumMemberNode,
   type EnumNode,
   type Project,
-  type RegisterMap,
-  type SyntaxNode,
 } from "@lomzem/rdl";
 import { withChanges, type Change } from "#features/documents";
 import { hexOf } from "#lib/hex.ts";
@@ -20,14 +17,15 @@ import {
   pathTo,
   reasonWithout,
   STALE,
+  NOT_WRITTEN,
   targetIn,
   type EnumContent,
   type MapEdit,
 } from "./edits.ts";
 import { enumsIn, visibleIn } from "./enum-scope.ts";
+import { EnumNames } from "./enum-uses.ts";
 import { known } from "./instances.ts";
 import { commandRefusal } from "./refusals.ts";
-import type { Span } from "./sheet.ts";
 
 type Source = Project["documents"][number];
 
@@ -40,11 +38,41 @@ function isTaken({ text, nodes }: Source, name: string) {
   );
 }
 
-/** The enum that a part of the text names. */
-function enumNodeIn({ text, nodes }: Source, place: Span, name: string) {
-  const declared = visibleIn(enumsIn(text), place).get(name);
-  const node = declared && pathTo(nodes, { from: declared.from, to: declared.to }).at(-1);
-  return node?.kind === "enum" ? node : undefined;
+/** The enum with its name at this place of the text. */
+function enumNodeAt({ nodes }: Source, nameFrom: number | undefined) {
+  if (nameFrom === undefined) return undefined;
+  return pathTo(nodes, { from: nameFrom, to: nameFrom }).findLast((node) => node.kind === "enum");
+}
+
+/** The name that the user knows a part of the text by. */
+function nameAround({ nodes }: Source, at: number) {
+  for (const node of pathTo(nodes, { from: at, to: at }).toReversed()) {
+    if (node.kind === "assignment" && node.target !== undefined) return node.target;
+    if (node.kind === "instance" || node.kind === "enum") return node.name;
+    const name = isComponent(node) && (node.name ?? node.instances[0]?.name);
+    if (name) return name;
+  }
+  return undefined;
+}
+
+/**
+ * What names one of these values of an enum, also in a type without a use. The library reads only
+ * the types that the map needs, but other tools refuse the whole text.
+ */
+function userOf(source: Source, node: EnumNode, members: readonly string[]) {
+  if (members.length === 0) return undefined;
+  const { text } = source;
+  const enums = enumsIn(text);
+  const uses = new RegExp(
+    String.raw`/\*[^]*?\*/|//[^\n]*|"(?:[^"\\]|\\[^])*"|(?<!\w)${node.name}\s*::\s*\\?(?<member>${members.join("|")})\b`,
+    "gu",
+  );
+  for (const { index, groups } of text.matchAll(uses)) {
+    if (groups?.["member"] === undefined) continue;
+    const declared = visibleIn(enums, { from: index, to: index }).get(node.name);
+    if (declared?.nameFrom === node.nameRange?.start) return nameAround(source, index) ?? node.name;
+  }
+  return undefined;
 }
 
 type EnumEdit = Extract<MapEdit, { kind: "enum" }>;
@@ -206,21 +234,28 @@ function changed(
 ): readonly Change[] | string {
   const { at, from, to } = edit;
   const target = targetIn(project, at, analysis);
-  const encode = target?.shown && known(target.shown, "encode");
   if (!target) return reasonWithout(project, at);
-  if (!from || encode?.kind !== "enumType" || encode.name !== from.name) return STALE;
+  const { shown } = target;
+  const encode = shown && known(shown, "encode");
+  if (!from || shown?.kind !== "field" || encode?.kind !== "enumType") return STALE;
+  if (analysis.status === "failed" || encode.name !== from.name) return STALE;
   const values = new Map(encode.members.map(({ name, value }) => [name, value]));
   const isSame =
     values.size === from.members.length &&
     from.members.every(({ name, value }) => values.get(name) === value);
-  const place = placeOfEncode(target);
-  const node = place && enumNodeIn(source, place, from.name);
+  if (!isSame) return STALE;
+  const names = new EnumNames(analysis.references, enumsIn(source.text));
+  const node = enumNodeAt(source, names.ofField(analysis.map, shown));
   const last = node?.members.at(-1);
-  if (!isSame || !node || !last) return STALE;
+  // A macro can write the enum, or some of its values.
+  if (!last || node?.members.length !== values.size) return NOT_WRITTEN;
 
   const kept = new Map(
     to.members.flatMap((one) => (one.was === undefined ? [] : [[one.was, one]])),
   );
+  const gone = node.members.filter(({ name }) => !kept.has(name)).map(({ name }) => name);
+  const user = userOf(source, node, gone);
+  if (user !== undefined) return `Used by ${user}`;
   const news = to.members.filter(({ was }) => was === undefined);
   const commands: readonly EditCommand[] = [
     ...(to.name === from.name
@@ -237,34 +272,6 @@ function changed(
     ...writtenValues(node, new Map([...kept].map(([name, { value }]) => [name, value]))),
     ...(news.length > 0 ? [added(source.text, last, news)] : []),
   ];
-}
-
-/**
- * A field that does not have the enum, but whose reset names one of its values. The page tells only
- * of the fields that have it.
- */
-export function strayReset(before: RegisterMap, after: RegisterMap, { from }: EnumEdit) {
-  if (!from) return undefined;
-  const now = [...after.walk()];
-  for (const [at, one] of [...before.walk()].entries()) {
-    const other = now[at];
-    if (one.kind !== "field" || other?.kind !== "field" || one.reset === other.reset) continue;
-    const encode = known(one, "encode");
-    if (encode?.kind !== "enumType" || encode.name !== from.name) return one.name;
-  }
-  return undefined;
-}
-
-/** Where the text gives the field its enum: in its type, or in an assignment from outside. */
-function placeOfEncode({
-  component,
-  override,
-}: {
-  readonly component: SyntaxNode | undefined;
-  readonly override: AssignmentNode | undefined;
-}): Span | undefined {
-  if (override) return { from: override.range.start, to: override.range.start };
-  return component && { from: component.range.start, to: component.range.end };
 }
 
 /** Gives a field a new enum, or changes the one that it has. The definition and its uses are one step. */

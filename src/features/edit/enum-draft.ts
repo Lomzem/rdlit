@@ -1,6 +1,6 @@
 import type { Declaration, MapEdit, Sheet } from "#features/compile";
 import { hexOf } from "#lib/hex.ts";
-import { largest, parseName, parseNumber } from "./numbers.ts";
+import { parseName, parseNumber } from "./numbers.ts";
 
 type EnumEdit = Extract<MapEdit, { kind: "enum" }>;
 export type EnumContent = EnumEdit["to"];
@@ -101,10 +101,4 @@ export function newDraft(sheet: Sheet, declaration: Declaration): EnumDraft {
   let name = `${field}_e`;
   for (let count = 2; used.has(name); count += 1) name = `${field}_${count}_e`;
   return { name, rows: ["0x0", "0x1"].map((value) => ({ name: "", value })) };
-}
-
-/** The most that each of these fields can have. */
-export function mostIn(sheet: Sheet, fields: readonly Declaration[]) {
-  const least = fields.reduce((width, field) => Math.min(width, sheet.fieldWidth(field)), Infinity);
-  return largest(Number.isFinite(least) ? least : 1);
 }

@@ -5,13 +5,15 @@ import type {
   Instance,
   Project,
   RegisterMap,
+  SymbolReference,
   ToolPlace,
 } from "@lomzem/rdl";
 import { accessOf, ACCESSES, codeOf } from "./access.ts";
 import { BREAK, digitsOf, KINDS, packed, type Columns } from "./columns.ts";
 import { assignedNames } from "./deletions.ts";
 import { notesOf } from "./differences.ts";
-import { enumsIn } from "./enum-scope.ts";
+import { enumsIn, type DeclaredEnum } from "./enum-scope.ts";
+import { EnumNames, enumUsesOf, sizedEnums } from "./enum-uses.ts";
 import { hintsOf } from "./hints.ts";
 import { FITS, levelOf, PLACED, stepOf } from "./layout.ts";
 import {
@@ -480,7 +482,9 @@ interface Facts {
   readonly diagnostics: readonly Diagnostic[];
   /** Where the text defines the map of the file, or -1. */
   readonly start: number;
-  readonly enums: Columns["enums"];
+  readonly enums: readonly DeclaredEnum[];
+  /** Everything in the text that names a definition. */
+  readonly references: readonly SymbolReference[];
 }
 
 const NO_FACTS: Facts = {
@@ -490,12 +494,13 @@ const NO_FACTS: Facts = {
   diagnostics: [],
   start: -1,
   enums: [],
+  references: [],
 };
 
 /** Buffers of their own, because the page takes them away. */
-function columnsOf(packing: Packing, facts: Facts): Columns {
+function columnsOf(map: RegisterMap, packing: Packing, facts: Facts): Columns {
   const { nodes, fields, sizes, searches, nodeInstances, words } = packing;
-  const { toolPlaces, notes, assigned, diagnostics, start, enums } = facts;
+  const { toolPlaces, notes, assigned, diagnostics, start, enums, references } = facts;
   return withUnseen(packing.text, {
     ...words.finish(),
     kind: new Uint8Array(nodes.get("kind")),
@@ -505,7 +510,8 @@ function columnsOf(packing: Packing, facts: Facts): Columns {
     ...sizesOf((name) => sizes[name].slice()),
     ...shiftsOf(toolPlaces, nodeInstances),
     notes,
-    enums,
+    enums: sizedEnums(map, enums, nodeInstances),
+    enumUses: enumUsesOf(map, new EnumNames(references, enums), packing.fieldInstances),
     hints: hintsOf(diagnostics, {
       fields: packing.fieldInstances,
       starts: fields.get("placeFrom"),
@@ -571,7 +577,7 @@ export interface Packed {
 function pack(map: RegisterMap, text: string, facts: Facts, previous?: Packed): Packed {
   const packing = packingOf(map, text, previous?.packing);
   const { nodeInstances, fieldInstances } = packing;
-  const columns = columnsOf(packing, facts);
+  const columns = columnsOf(map, packing, facts);
   return { map, columns, nodes: nodeInstances, fields: fieldInstances, packing };
 }
 
@@ -590,13 +596,15 @@ export function packedOf(
   const [root] = map.roots;
   const definition = root?.kind === "addrmap" ? map.definition(root) : undefined;
   const text = project.documents[0]?.text ?? "";
+  const enums = enumsIn(text);
   const facts = {
     toolPlaces,
     notes: notesOf(diagnostics),
     assigned: assignedNames(project, analysis),
     diagnostics,
     start: definition?.range.start ?? -1,
-    enums: enumsIn(text),
+    enums,
+    references: enums.length > 0 ? analysis.references : [],
   };
   // The names in a map with errors can repeat, and then a place does not tell a statement.
   return pack(map, text, facts, analysis.status === "valid" ? previous : undefined);

@@ -3,6 +3,8 @@ import type { Span } from "./sheet.ts";
 /** An enum of the text. The part of the text behind it that can name it ends at `scopeTo`. */
 export interface DeclaredEnum extends Span {
   readonly name: string;
+  /** Where its name starts, with a backslash. */
+  readonly nameFrom: number;
   readonly scopeTo: number;
 }
 
@@ -16,7 +18,7 @@ type Declaring = { -readonly [Key in keyof DeclaredEnum]: DeclaredEnum[Key] };
 
 const GAP = String.raw`(?:\s|/\*[^]*?\*/|//[^\n]*\n)+`;
 const TOKENS = new RegExp(
-  String.raw`/\*[^]*?\*/|//[^\n]*|"(?:[^"\\]|\\[^])*"|[{}]|\benum${GAP}\\?(?<name>\w+)`,
+  String.raw`/\*[^]*?\*/|//[^\n]*|"(?:[^"\\]|\\[^])*"|[{}]|\benum${GAP}(?<name>\\?\w+)`,
   "gu",
 );
 
@@ -31,7 +33,9 @@ export function enumsIn(text: string): readonly DeclaredEnum[] {
   let next: Declaring | undefined;
   for (const { 0: token, index, groups } of text.matchAll(TOKENS)) {
     if (groups?.["name"] !== undefined) {
-      next = { name: groups["name"], from: index, to: text.length, scopeTo: text.length };
+      const nameFrom = index + token.length - groups["name"].length;
+      const name = groups["name"].replace("\\", "");
+      next = { name, nameFrom, from: index, to: text.length, scopeTo: text.length };
       found.push(next);
     } else if (token === "{") {
       blocks.push({ of: next, declares: [] });
@@ -50,14 +54,6 @@ export function enumsIn(text: string): readonly DeclaredEnum[] {
 
 function isVisible(one: DeclaredEnum, { from, to }: Span) {
   return (one.to <= from && from < one.scopeTo) || (from <= one.from && one.to <= to);
-}
-
-/** The enums that a place in the scope of this one can name with the same word. The last one wins. */
-export function rivalsOf(enums: readonly DeclaredEnum[], one: DeclaredEnum) {
-  const rivals = enums.filter(
-    (other) => other.name === one.name && one.from <= other.from && other.from < one.scopeTo,
-  );
-  return (span: Span) => rivals.findLast((other) => isVisible(other, span));
 }
 
 /**

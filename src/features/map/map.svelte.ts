@@ -124,6 +124,8 @@ export class MapState {
     const at = this.#moved?.hits === this.hits ? this.#moved.at : this.hits.best;
     return this.hits.nodes[at] ?? -1;
   });
+  /** What had the focus before the properties took it. */
+  #opener: Element | null = null;
   #panel = $state.raw<{ readonly node: number; readonly field: number }>();
   /** The field with its properties open, -1 for the register, or `undefined`. */
   readonly properties = $derived.by(() =>
@@ -145,9 +147,12 @@ export class MapState {
       this.host.editing.enumeration.isFor(this.openNode, this.properties),
   );
   readonly panelRows = $derived.by(() => {
-    if (this.editsEnum) return panelRows(this.host.editing.enumeration.rows.length);
+    if (this.editsEnum) {
+      return panelRows({ values: this.host.editing.enumeration.rows.length });
+    }
     // A phone has no room for the names beside the buttons.
-    return panelRows(0) + Number(this.frame.phone && this.panelMoves.length > 0);
+    const of = this.properties === -1 ? "register" : "field";
+    return panelRows(of) + Number(this.frame.phone && this.panelMoves.length > 0);
   });
 
   /** What else the value with the focus changes. */
@@ -342,10 +347,13 @@ export class MapState {
     return tick();
   }
 
+  /** A phone would show its keys for the first box, so the focus goes there only elsewhere. */
   showProperties(of: "register" | "field") {
     this.host.editing.enumeration.leave();
     const field = of === "register" ? -1 : Math.max(0, this.host.selected?.field ?? 0);
+    if (this.properties === undefined) this.#opener = document.activeElement;
     this.#panel = { node: this.openNode, field };
+    return this.frame.phone ? this.settled() : this.focusBox({ field, key: "desc" });
   }
 
   closeProperties() {
@@ -353,14 +361,18 @@ export class MapState {
     this.#panel = undefined;
   }
 
-  hideProperties() {
+  /** The focus goes back to where it was before the properties. */
+  async hideProperties() {
+    const opener = this.#opener;
     this.closeProperties();
-    return this.focusSelected();
+    await this.settled();
+    const isThere = opener instanceof HTMLElement && opener.isConnected && opener !== document.body;
+    if (isThere) focusControl(opener);
+    else await this.focusSelected();
   }
 
   toggleProperties() {
-    if (this.properties === undefined) this.showProperties("field");
-    else this.closeProperties();
+    return this.properties === undefined ? this.showProperties("field") : this.hideProperties();
   }
 
   /** The registers with a row between two others, with those two. */
@@ -582,7 +594,9 @@ export class MapState {
     const place = field < 0 ? "" : `[data-field-row="${field}"] `;
     const control = form?.querySelector<HTMLElement>(`${place}[data-key="${key}"]`);
     const inside =
-      control?.querySelector<HTMLElement>("[aria-invalid]") ?? control?.querySelector("input");
+      control?.querySelector<HTMLElement>("[aria-invalid]") ??
+      control?.querySelector<HTMLElement>("[data-last]") ??
+      control?.querySelector("input");
     focusControl(inside ?? control);
   }
 
@@ -616,6 +630,8 @@ export class MapState {
 
   focusSelected() {
     const selected = this.host.selected;
+    const field = this.properties ?? -1;
+    if (this.editsEnum) return this.focusBox({ field, key: "encode" });
     if (selected) return this.#focus(selected.node, this.host.open ? selected.field : -1);
     return Promise.resolve();
   }

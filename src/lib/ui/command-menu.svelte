@@ -33,16 +33,32 @@
   }
 
   let { commands, trigger, after = "trigger", isMain = false }: Props = $props();
+
+  /** Only a command can move the focus itself. Escape gives it back to the trigger. */
+  let isChosen = $state(false);
+
+  function choose(onselect: Command["onselect"]) {
+    isChosen = true;
+    void onselect();
+  }
+
+  /** The letters that surely have room. A longer name shows in full at the pointer. */
+  const ROOM = 20;
 </script>
 
 <span class={["menu", { main: isMain }]}>
-  <Menu presentation="popover">
+  <Menu presentation="popover" onOpenChange={(isOpen) => isOpen && (isChosen = false)}>
     <MenuTrigger render={trigger} />
-    <MenuContent align="start" sideOffset={isMain ? 8 : 0} finalFocus={after}>
+    <MenuContent
+      align="start"
+      sideOffset={isMain ? 8 : 0}
+      finalFocus={isChosen ? after : "trigger"}
+    >
       {#each commands as { value, label, key, disabled, startsGroup, onselect }, index (index)}
         {#if startsGroup}<MenuSeparator />{/if}
-        <MenuItem {value} {disabled} onSelect={() => void onselect()}>
-          {label}{#if key}<kbd>{key}</kbd>{/if}
+        <MenuItem {value} {disabled} onSelect={() => choose(onselect)}>
+          <span class="label" title={label.length > ROOM ? label : undefined}>{label}</span>
+          {#if key}<kbd>{key}</kbd>{/if}
         </MenuItem>
       {/each}
     </MenuContent>
@@ -73,6 +89,8 @@
     font-size: 15px;
   }
   .menu :global([role="menuitem"]) {
+    display: flex;
+    justify-content: space-between;
     height: 44px;
     padding: 0 var(--menu-item-pad);
     cursor: pointer;
@@ -95,8 +113,11 @@
     margin: 4px 0;
     background: var(--line);
   }
+  .label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   kbd {
-    float: right;
     color: var(--quiet);
     font: inherit;
   }

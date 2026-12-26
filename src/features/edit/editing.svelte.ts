@@ -262,7 +262,7 @@ export class Editing {
 
   /** Takes back the newest value that the text does not have. */
   undo() {
-    return this.cancel() || this.#dropWaiting() || this.enumeration.undo();
+    return this.cancel() || this.#dropWaiting() || this.enumeration.close();
   }
 
   /** Takes back a value that has no edit yet. */

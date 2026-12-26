@@ -1,9 +1,15 @@
-import type { Declaration, Ending, MapEdit, Shared, Sheet } from "#features/compile";
+import {
+  othersIn,
+  type Declaration,
+  type Ending,
+  type MapEdit,
+  type Shared,
+  type Sheet,
+} from "#features/compile";
 import type { Place } from "#features/selection";
 import {
   draftOf,
   enumTrial,
-  mostIn,
   newDraft,
   nextValue,
   type EnumBox,
@@ -11,6 +17,7 @@ import {
   type EnumDraft,
   type EnumRow,
 } from "./enum-draft.ts";
+import { largest } from "./numbers.ts";
 
 type WithoutPlace = Omit<Extract<MapEdit, { kind: "enum" }>, "at">;
 
@@ -27,6 +34,8 @@ export interface EnumHost {
 
 interface Open {
   readonly draft: EnumDraft;
+  /** The draft before the user changed something. */
+  readonly first: EnumDraft;
   readonly place: Place;
   readonly node: number;
   /** As the boxes of the other values name their field. */
@@ -44,17 +53,12 @@ function isSame(one: EnumContent, other: EnumContent) {
   return one.name === other.name && isLong && one.members.every(isMember);
 }
 
-/**
- * The form with the names and the values of one enum. The text gets all of them together, and until
- * then each step in the form has an undo of its own.
- */
+/** The form with the names and the values of one enum. The text gets all of them together. */
 export class EnumForm {
   readonly #host: EnumHost;
   #open = $state.raw<Open>();
-  /** The older states, from the first one. */
-  #before = $state.raw<readonly EnumDraft[]>([]);
-  /** The box of the last step, because a word is one step and not one for each letter. */
-  #last: EnumBox | undefined;
+  /** The box that had the focus last, so that it can come back to it. */
+  at = $state.raw<EnumBox>({ row: -1, key: "name" });
 
   constructor(host: EnumHost) {
     this.#host = host;
@@ -72,9 +76,27 @@ export class EnumForm {
     if (from === undefined) return sheet.sharedBy(at, "encode");
     return { type: from, uses: sheet.withSameEnum(at) };
   });
+  /** The fields whose reset is a value that the form changes. */
+  readonly #resets = $derived.by(() => {
+    const sheet = this.#host.sheet();
+    const { from } = this.#open?.draft ?? {};
+    const { to } = this.#trial;
+    if (!sheet || !from || !to) return [];
+    return sheet.resetsWith({ node: this.#node, field: this.#field }, from, to);
+  });
+  /** What the form changes beside the enum. Only a field of the open register needs no other name. */
+  readonly also = $derived.by(() => {
+    const sheet = this.#host.sheet();
+    if (!sheet) return [];
+    const names = this.#resets.map((field) => {
+      const name = sheet.nameOf(field);
+      return field.node === this.#node ? name : `${sheet.name(field.node)}.${name}`;
+    });
+    return othersIn([...new Set(names)]);
+  });
   readonly #most = $derived.by(() => {
     const sheet = this.#host.sheet();
-    return sheet && this.shared ? mostIn(sheet, this.shared.uses) : 0n;
+    return sheet && this.shared ? largest(sheet.leastWidth(this.shared.uses)) : 0n;
   });
   readonly #trial = $derived.by(() => {
     const used = this.#host.sheet()?.enumNames ?? [];
@@ -88,7 +110,7 @@ export class EnumForm {
   readonly rows = $derived(this.#open?.draft.rows ?? []);
   readonly #next = $derived(this.#open && nextValue(this.rows, this.#most));
   readonly canAdd = $derived(this.#next !== undefined);
-  readonly isTyped = $derived(this.#before.length > 0);
+  readonly isTyped = $derived(this.#open !== undefined && this.#open.draft !== this.#open.first);
   readonly name = $derived(this.#open?.draft.name ?? "");
 
   /** Whether the form shows for a field, with -1 for the register. */
@@ -112,56 +134,36 @@ export class EnumForm {
     if (!sheet || !placed) return;
     const at = { node: placed.node, field };
     const draft = isNew ? newDraft(sheet, at) : draftOf(sheet, at);
-    this.#open = { draft, ...placed, box: { field }, isTried: false };
-    this.#before = [];
-    this.#last = undefined;
+    this.#open = { draft, first: draft, ...placed, box: { field }, isTried: false };
+    this.at = { row: -1, key: "name" };
   }
 
   type({ row, key }: EnumBox, text: string) {
-    const isMore = this.#last?.row === row && this.#last.key === key;
     const rows = this.rows.map((one, at) => (at === row ? { ...one, [key]: text } : one));
-    this.#step(row < 0 ? { name: text } : { rows }, isMore);
-    this.#last = { row, key };
+    this.#put(row < 0 ? { name: text } : { rows });
   }
 
   add() {
     if (this.#next === undefined) return;
     const row: EnumRow = { name: "", value: `0x${this.#next.toString(16).toUpperCase()}` };
-    this.#step({ rows: [...this.rows, row] });
+    this.#put({ rows: [...this.rows, row] });
   }
 
   remove(row: number) {
-    this.#step({ rows: this.rows.filter((_, at) => at !== row) });
+    this.#put({ rows: this.rows.filter((_, at) => at !== row) });
   }
 
-  #step(next: Partial<EnumDraft>, isMore = false) {
-    const open = this.#open;
-    if (!open) return;
-    if (!isMore) this.#before = [...this.#before, open.draft];
-    this.#last = undefined;
-    this.#put({ ...open.draft, ...next });
-  }
-
-  #put(draft: EnumDraft) {
+  #put(next: Partial<EnumDraft>) {
     if (!this.#open) return;
     const { refusal: _, ...open } = this.#open;
-    this.#open = { ...open, draft };
+    this.#open = { ...open, draft: { ...open.draft, ...next } };
   }
 
-  /** Takes back one step in the form, or closes it. Gives `false` without a form. */
-  undo() {
-    if (!this.#open) return false;
-    const draft = this.#before.at(-1);
-    this.#before = this.#before.slice(0, -1);
-    this.#last = undefined;
-    if (draft) this.#put(draft);
-    else this.close();
-    return true;
-  }
-
+  /** Gives `false` without a form. */
   close() {
+    const isThere = this.isOpen;
     this.#open = undefined;
-    this.#before = [];
+    return isThere;
   }
 
   /** Sends the form to the text. A wrong one stays, and its box gets the focus. */
@@ -175,11 +177,16 @@ export class EnumForm {
       this.#host.focus(box.field);
       return false;
     }
-    const before = this.#before;
+    const sheet = this.#host.sheet();
+    const pathOf = (one: Declaration) => `${sheet?.path(one.node)}.${sheet?.nameOf(one)}`;
+    const told = {
+      uses: this.shared?.uses.map(pathOf) ?? [],
+      resets: this.#resets.map(pathOf),
+    };
     this.close();
     const { from } = draft;
     if (from && isSame(from, to)) return true;
-    const edit = { kind: "enum", ...(from && { from }), to } as const;
+    const edit = { kind: "enum", ...(from && { from }), to, told } as const;
     this.#host.send({ node, field: box.field }, edit, (ending) => {
       if (ending.how !== "refused") return;
       if (this.#open || !this.#host.shows(node)) {
@@ -187,13 +194,12 @@ export class EnumForm {
         return;
       }
       this.#open = { ...open, refusal: ending.reason };
-      this.#before = before;
       this.#host.focus(box.field);
     });
     return true;
   }
 
-  /** The user goes on elsewhere. A form without a step has nothing for the text, and a wrong one goes. */
+  /** The user goes on elsewhere. A form without a change has nothing for the text, and a wrong one goes. */
   leave() {
     if (this.isTyped && this.#trial.to) this.commit();
     this.close();
@@ -201,8 +207,6 @@ export class EnumForm {
 
   /** The declaration moves with the text, and gets other numbers in a new map. */
   follow(next: (one: Open) => Open | undefined) {
-    if (!this.#open) return;
-    this.#open = next(this.#open);
-    if (!this.#open) this.#before = [];
+    if (this.#open) this.#open = next(this.#open);
   }
 }

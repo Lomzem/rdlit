@@ -1,6 +1,7 @@
 import { ACCESSES, EFFECT_PROPERTIES, softwareOf, type Access } from "./access.ts";
 import { digitsOf, KINDS, SEPARATOR, type Columns, type Kind } from "./columns.ts";
-import { rivalsOf, visibleIn } from "./enum-scope.ts";
+import type { EnumContent } from "./edits.ts";
+import { visibleIn } from "./enum-scope.ts";
 import { FITS, PLACED, type Rule } from "./layout.ts";
 import { textAt } from "./strings.ts";
 
@@ -524,23 +525,34 @@ export class Sheet {
     return this.#columns.enums.map(({ name }) => name);
   }
 
-  /** The names of the enums that a field can have. */
+  /** The names of the enums that a field can have, and the others that a choice changes with it. */
   enumsFor(field: Declaration): readonly string[] {
-    return [...visibleIn(this.#columns.enums, this.#encodeSpan(this.#fieldPlace(field))).keys()];
+    const width = this.leastWidth(this.sharedBy(field, "encode").uses);
+    const visible = visibleIn(this.#columns.enums, this.#encodeSpan(this.#fieldPlace(field)));
+    return [...visible.values()].filter(({ bits }) => bits <= width).map(({ name }) => name);
+  }
+
+  leastWidth(fields: readonly Declaration[]) {
+    return fields.reduce((width, field) => Math.min(width, this.fieldWidth(field)), 64);
   }
 
   /** All fields with the same enum as this one, because one definition is for all of them. */
   withSameEnum(from: Declaration): readonly Declaration[] {
-    const { enumeration, enums } = this.#columns;
-    const own = this.#fieldPlace(from);
-    const wanted = visibleIn(enums, this.#encodeSpan(own)).get(
-      this.settings(from).get("encode") ?? "",
-    );
-    if (!wanted) return [from];
-    const declared = rivalsOf(enums, wanted);
-    return sameAs(enumeration, own)
-      .filter((place) => declared(this.#encodeSpan(place)) === wanted)
-      .map((place) => this.#fieldAt(place));
+    return this.#enumUses(from)?.fields.map((place) => this.#fieldAt(place)) ?? [from];
+  }
+
+  /** The fields whose reset is a value of this enum of a field that a change replaces. */
+  resetsWith(field: Declaration, from: EnumContent, to: EnumContent): readonly Declaration[] {
+    const resets = this.#enumUses(field)?.resets;
+    const values = new Map(to.members.map(({ was, value }) => [was, value]));
+    const changed = from.members.filter(({ name, value }) => (values.get(name) ?? value) !== value);
+    const places = new Set(changed.flatMap(({ name }) => resets?.get(name) ?? []));
+    return [...places].toSorted((one, other) => one - other).map((place) => this.#fieldAt(place));
+  }
+
+  #enumUses(field: Declaration) {
+    const own = this.#fieldPlace(field);
+    return this.#columns.enumUses.find(({ fields }) => fields.includes(own));
   }
 
   #fieldPlace({ node, field }: Declaration) {

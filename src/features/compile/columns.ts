@@ -1,5 +1,5 @@
 import type { Note } from "./differences.ts";
-import type { DeclaredEnum } from "./enum-scope.ts";
+import type { EnumUses, SizedEnum } from "./enum-uses.ts";
 import type { Hint } from "./hints.ts";
 
 /** What a row of the map stands for. The numbers are the values in `Columns.kind`. */
@@ -34,7 +34,8 @@ export interface Columns {
   readonly notes: readonly Note[];
   readonly hints: readonly Hint[];
   /** All that the text declares, in its order. */
-  readonly enums: readonly DeclaredEnum[];
+  readonly enums: readonly SizedEnum[];
+  readonly enumUses: readonly EnumUses[];
   readonly count: Uint32Array;
   /** `[8]`, or empty for one instance. */
   readonly dimensionsId: Uint32Array;

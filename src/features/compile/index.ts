@@ -1,7 +1,7 @@
 export type { Base, Reviewed } from "./bases.ts";
 export { Comparison, type ChangedRow, type Difference, type Region } from "./comparison.ts";
 export type { Reverting } from "./reverts.ts";
-export { oneLine, textOf, type Part } from "./strings.ts";
+export { oneLine, othersIn, textOf, type Part } from "./strings.ts";
 export { bitsAfter, fieldMovesIn, Layout, movesIn, type Moves } from "./layout.ts";
 export { moved } from "./drift.ts";
 export { accessOf, type Access } from "./access.ts";

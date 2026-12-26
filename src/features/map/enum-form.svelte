@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { EnumBox } from "#features/edit";
+  import { Others, type EnumBox } from "#features/edit";
   import { focusControl } from "./cells.ts";
   import type { MapState } from "./map.svelte.ts";
 
@@ -59,23 +59,20 @@
     readonly={!editing.canEdit}
     data-key="encode"
     data-part={at.key}
+    data-text
+    data-last={(form.at.row === at.row && form.at.key === at.key) || undefined}
+    onfocus={() => (form.at = at)}
     oninput={({ currentTarget }) => form.type(at, currentTarget.value)}
   />
 {/snippet}
 
-<div
-  role="presentation"
-  data-panel
-  data-field-row={field}
-  style:--digits="{longest}ch"
-  onkeydown={keydown}
->
-  <div class="panel" role="group" aria-label="Enum" data-key="encode">
-    <div class="line">
+<div role="presentation" style:--digits="{longest}ch" onkeydown={keydown}>
+  <div role="group" aria-label="Enum" data-key="encode">
+    <div class="line head">
       <span>encode</span>
       {@render box({ row: -1, key: "name" }, form.name, "Enum name")}
     </div>
-    <div class="values" style:--shown={map.panelRows - 2} bind:this={body}>
+    <div class="values" style:--shown={map.panelRows - 3} bind:this={body}>
       {#each form.rows as { name, value }, row (row)}
         <div class="line">
           {@render box({ row, key: "value" }, value, `Value ${row}`)}
@@ -87,7 +84,6 @@
       {/each}
     </div>
     <div class="line">
-      <span></span>
       <div class="actions">
         {#if editing.canEdit}
           {#if form.canAdd}<button onclick={add}>+ Value</button>{/if}
@@ -95,15 +91,17 @@
         {/if}
         <button class="cancel" onclick={cancel}>Cancel</button>
         <span class="wrong" role="alert">{form.error ?? ""}</span>
+        <span class="others" role="status">
+          {#if form.error === undefined && form.also.length > 0}
+            <Others parts={form.also} measure={map.measureOthers} />
+          {/if}
+        </span>
       </div>
     </div>
   </div>
 </div>
 
 <style>
-  .panel {
-    background: var(--hover);
-  }
   .values {
     height: calc(var(--shown) * var(--row));
     overflow: auto;
@@ -111,11 +109,15 @@
   }
   .line {
     display: grid;
-    grid-template-columns: max(13%, calc(var(--digits) + 10px)) minmax(0, 1fr) auto;
+    /* A long number moves in its box, so that the name keeps its room. */
+    grid-template-columns: clamp(13%, var(--digits) + 10px, 36%) minmax(0, 1fr) auto;
     align-items: center;
     height: var(--row);
     color: var(--quiet);
     font-size: 14px;
+  }
+  .line.head {
+    grid-template-columns: 13% minmax(0, 1fr);
   }
   .line > span {
     padding: 0 4px;
@@ -147,7 +149,7 @@
   }
   .actions {
     display: flex;
-    grid-column: 2 / -1;
+    grid-column: 1 / -1;
     gap: 19px;
     align-items: center;
     height: 100%;
@@ -167,6 +169,12 @@
   .cancel {
     color: var(--quiet);
   }
+  .others {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    font-size: 13px;
+  }
   .wrong {
     overflow: hidden;
     color: var(--bad);
@@ -174,8 +182,11 @@
   }
   @media (width <= 1100px) {
     .line {
-      grid-template-columns: max(14%, calc(var(--digits) + 4px)) minmax(0, 1fr) auto;
+      grid-template-columns: clamp(14%, var(--digits) + 4px, 36%) minmax(0, 1fr) auto;
       font-size: 13px;
+    }
+    .line.head {
+      grid-template-columns: 14% minmax(0, 1fr);
     }
     .line > span,
     input,
@@ -188,8 +199,11 @@
   }
   @media (width < 720px) {
     .line {
-      grid-template-columns: max(13%, calc(var(--digits) + 4px)) minmax(0, 1fr) auto;
+      grid-template-columns: clamp(13%, var(--digits) + 4px, 36%) minmax(0, 1fr) auto;
       font-size: 12px;
+    }
+    .line.head {
+      grid-template-columns: 13% minmax(0, 1fr);
     }
     .actions {
       gap: 14px;

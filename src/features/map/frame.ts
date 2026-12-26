@@ -71,9 +71,13 @@ export function shownFields(count: number) {
   return Math.max(LEAST_ROWS, Math.min(MOST_ROWS, count));
 }
 
-/** The rows of the properties. An enum has one for its name, its values, and one for its actions. */
-export function panelRows(values: number) {
-  return values === 0 ? 3 : Math.min(MOST_ROWS, values) + 2;
+/**
+ * The rows of the properties. Those of a field have one more for its enum. The form of an enum has the
+ * description too, one row for the name, its values, and one for the actions.
+ */
+export function panelRows(of: "register" | "field" | { readonly values: number }) {
+  if (typeof of === "object") return Math.min(MOST_ROWS, of.values) + 3;
+  return of === "field" ? 4 : 3;
 }
 
 interface Form {

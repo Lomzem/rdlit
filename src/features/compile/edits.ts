@@ -91,6 +91,8 @@ export type MapEdit =
       readonly at: Declared;
       readonly from?: EnumContent;
       readonly to: EnumContent;
+      /** What the page tells: the fields that have the enum then, and those with another reset. */
+      readonly told: { readonly uses: readonly string[]; readonly resets: readonly string[] };
     }
   | { readonly kind: "folder"; readonly at: Declared; readonly path: readonly string[] }
   | (Moving & { readonly kind: "delete"; readonly at: Declared })
@@ -145,7 +147,7 @@ export interface NamedField {
 type Translated = readonly EditCommand[] | string;
 
 export const STALE = "Source changed";
-const NOT_WRITTEN = "Not in source";
+export const NOT_WRITTEN = "Not in source";
 export const FOLDER = "doc_group";
 
 function isAt(node: SyntaxNode, { from, to }: Span) {

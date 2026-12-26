@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { edited } from "../../../tests/support/edited.ts";
+import { enumEdit } from "../../../tests/support/enums.ts";
 import type { EnumContent } from "./edits.ts";
 import type { Sheet } from "./sheet.ts";
 
@@ -14,11 +15,7 @@ function fieldIn(sheet: Sheet, path: string) {
 /** The text after a new enum, or after a change of the one that the field has. */
 function withEnum(text: string, path: string, to: EnumContent, isNew = false) {
   return edited(text, (sheet, declared) => {
-    const { node, field } = fieldIn(sheet, path);
-    const name = sheet.settings({ node, field }).get("encode") ?? "";
-    const from = { name, members: sheet.members(node, field) };
-    const at = declared({ node, field });
-    return [isNew ? { kind: "enum", at, to } : { kind: "enum", at, from, to }];
+    return [enumEdit(sheet, declared, { field: fieldIn(sheet, path), to, isNew })];
   });
 }
 
@@ -195,7 +192,7 @@ test("a refusal names what is wrong, and the text stays", async () => {
     withEnum(TEXT, "A.F", MODE, true),
   ]);
   expect(refusals.map(({ refusal }) => refusal)).toEqual([
-    "Used elsewhere",
+    "Used by F",
     "Enum too wide",
     "Name in use",
   ]);
@@ -210,20 +207,23 @@ function modes(off: bigint, on: bigint): EnumContent {
   return { name: "mode_e", members };
 }
 
-test("a new value does not change the reset of a field without the enum", async () => {
+test("the page tells the resets that a new value changes, and the rest is refused by name", async () => {
   const text = `enum mode_e { off = 0; on = 1; };
 addrmap top {
   reg { field { encode = mode_e; } F[2] = mode_e::on; } A;
-  reg { field {} G[2] = mode_e::off; } B;
+  reg { field {} G[2] = mode_e::off; field {} H[3] = mode_e::on + 1; } B;
 };
 `;
-  expect(await withEnum(text, "A.F", modes(3n, 1n))).toMatchObject({
-    refusal: "Also resets G",
-    text,
-  });
-  const { refusal, after } = await withEnum(text, "A.F", modes(0n, 2n));
+  const { refusal, before, after } = await withEnum(text, "A.F", modes(3n, 2n));
   expect(refusal).toBe("");
-  expect(after?.field(after.nodeAt("A"), 0).reset).toBe(2n);
+  const resets = ["A", "B"].map((name) =>
+    after?.fields(after.nodeAt(name)).map((one) => one.reset),
+  );
+  expect(resets).toEqual([[2n], [3n, 3n]]);
+  const field = fieldIn(before, "A.F");
+  const from = { name: "mode_e", members: before.members(field.node, field.field) };
+  const told = before.resetsWith(field, from, modes(3n, 1n));
+  expect(told.map((one) => before.nameOf(one))).toEqual(["G"]);
 });
 
 test("a field can have the enums before it in its scope, and an inner one hides an outer one", async () => {
@@ -241,4 +241,85 @@ addrmap top {
   expect(["A.F", "B.F", "C.F"].map(enums)).toEqual([["a_e", "in_e"], ["a_e"], ["a_e", "late_e"]]);
   expect(before.withSameEnum(fieldIn(before, "A.F"))).toHaveLength(1);
   expect(before.withSameEnum(fieldIn(before, "B.F"))).toHaveLength(2);
+});
+
+test.each<[string, string, string]>([
+  [
+    "another property",
+    "reg { field { sw = rw; counter; incrvalue = mode_e::on; } H[2] = 0; } C;",
+    "Also changes H->incrvalue",
+  ],
+  [
+    "another enum",
+    "enum other_e { x = mode_e::on; }; reg { field { encode = other_e; } H[2]; } C;",
+    "Also changes other_e",
+  ],
+  ["another enum that no field has", "enum other_e { x = mode_e::on; };", "Also changes other_e"],
+  ["a reset from a parameter", "p_t #(.R(mode_e::on)) C;", "Also changes C"],
+  [
+    "a property of the user",
+    "reg { user_p = mode_e::on; field {} H; } C;",
+    "Also changes C->user_p",
+  ],
+  ["the width of a field", "reg { field {} H[mode_e::on + 1]; } C;", "Also moves H"],
+])("a new value cannot change %s silently", async (_name, body, refusal) => {
+  const text = `enum mode_e { off = 0; on = 1; };
+property user_p { type = mode_e; component = reg; };
+reg p_t #(longint unsigned R = 0) { field {} P[2] = R; };
+addrmap top {
+  reg { field { encode = mode_e; } F[2] = mode_e::on; } A;
+  ${body}
+};
+`;
+  expect(await withEnum(text, "A.F", modes(0n, 2n))).toMatchObject({ refusal, text });
+  // A new name changes no value.
+  const renamed = [
+    { name: "off", value: 0n, was: "off" },
+    { name: "run", value: 1n, was: "on" },
+  ];
+  const result = await withEnum(text, "A.F", { name: "state_e", members: renamed });
+  expect(result.refusal).toBe("");
+});
+
+test.each<[string, string, string]>([
+  [
+    "a type without a use",
+    "reg un_t { field { encode = mode_e; } P[2] = mode_e::on; };",
+    "Used by P",
+  ],
+  ["an enum without a use", "enum un_e { x = mode_e::on; };", "Used by un_e"],
+  ["a register", "addrmap other { reg { field {} H[2] = mode_e::on; } C; };", "Used by H"],
+  ["a comment", "// mode_e::on\n/* mode_e::on */", ""],
+  [
+    "another enum with that name",
+    "reg un_t { enum mode_e { on = 3; }; field {} P[2] = mode_e::on; };",
+    "",
+  ],
+])("a value goes only if the text does not name it: %s", async (_name, body, refusal) => {
+  const text = `enum mode_e { off = 0; on = 1; };
+${body}
+addrmap top { reg { field { encode = mode_e; } F[2]; } A; };
+`;
+  const members = [{ name: "off", value: 0n, was: "off" }];
+  expect((await withEnum(text, "A.F", { name: "mode_e", members })).refusal).toBe(refusal);
+});
+
+test("a default gives its enum to the fields behind it", async () => {
+  const text = `enum mode_e { off = 0; on = 1; };
+addrmap top { default encode = mode_e; reg r_t { field {} F[2]; }; r_t A; r_t B; };
+`;
+  const { refusal, before } = await withEnum(text, "A.F", modes(0n, 2n));
+  expect(before.withSameEnum(fieldIn(before, "A.F"))).toHaveLength(2);
+  expect(refusal).toBe("");
+});
+
+test.each([
+  ["\\`define E enum mode_e { off = 0; on = 1; };\n\\`E", "Not in source"],
+  ["\\`define ON on = 1;\nenum mode_e { off = 0; \\`ON };", "Not in source"],
+  ["enum \\mode_e { off = 0; \\on = 1; };", ""],
+])("the form knows an enum with a macro or a backslash: %s", async (definition, refusal) => {
+  const text = `${definition.replaceAll("\\`", "`")}
+addrmap top { reg { field { encode = mode_e; } F[2] = mode_e::on; } A; };
+`;
+  expect((await withEnum(text, "A.F", modes(0n, 2n))).refusal).toBe(refusal);
 });

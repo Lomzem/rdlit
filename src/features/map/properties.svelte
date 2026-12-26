@@ -69,44 +69,52 @@
   }
 </script>
 
-{#if isEnum}
-  <EnumForm {map} {field} />
-{:else}
-  <div
-    class={["panel", { edge: field < 0 }]}
-    role="group"
-    data-field-row={field}
-    data-panel
-    aria-label={field < 0 ? "Register properties" : "Field properties"}
-  >
-    <div class="line">
-      <span>desc</span>
-      <span class="value">
-        <ValueBox
-          {editing}
-          box={{ field, key: "desc" }}
-          value={settings.get("desc") ?? ""}
-          label="Description"
-        />
-      </span>
-    </div>
-    <div class="line">
-      <span>+</span>
-      <div class="actions">
-        {#if field >= 0}
+<div
+  class={["panel", { edge: field < 0 }]}
+  role="group"
+  data-field-row={field}
+  data-panel
+  aria-label={field < 0 ? "Register properties" : "Field properties"}
+>
+  <div class="line">
+    <span>desc</span>
+    <span class="value">
+      <ValueBox
+        {editing}
+        box={{ field, key: "desc" }}
+        value={settings.get("desc") ?? ""}
+        label="Description"
+      />
+    </span>
+  </div>
+  {#if isEnum}
+    <EnumForm {map} {field} />
+  {:else}
+    {#if field >= 0}
+      <div class="line">
+        <span>encode</span>
+        <span class="value">
           <CommandMenu commands={enums} after="none">
             {#snippet trigger({ props })}
               <button
                 {...props}
+                class="enum"
                 data-key="encode"
-                class={{ on: encode !== undefined }}
+                aria-label="encode {encode ?? ''}"
+                title={encode}
                 disabled={!editing.canEdit}
               >
-                encode{#if encode !== undefined}<span class="set">{encode}</span>{/if}
+                <span class="name">{encode ?? "—"}</span>
+                <span>⌄</span>
               </button>
             {/snippet}
           </CommandMenu>
-        {/if}
+        </span>
+      </div>
+    {/if}
+    <div class="line">
+      <span>+</span>
+      <div class="actions">
         {#each Object.keys(choices) as name (name)}
           <button
             data-key={name}
@@ -143,8 +151,8 @@
         <span class="others"><Others parts={moves} measure={map.measureOthers} /></span>
       </div>
     {/if}
-  </div>
-{/if}
+  {/if}
+</div>
 
 <style>
   .panel {
@@ -195,6 +203,16 @@
   [aria-pressed="true"] {
     text-decoration: underline;
     text-underline-offset: 4px;
+  }
+  .enum {
+    display: flex;
+    gap: 6px;
+    max-width: 100%;
+    padding: 0 4px;
+  }
+  .name {
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .set {
     margin-left: 12px;
