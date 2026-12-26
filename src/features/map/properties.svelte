@@ -38,9 +38,9 @@
     return map.focusBox({ field, key: "encode" });
   }
 
+  const known = $derived(field < 0 ? undefined : map.host.enumsOf({ node, field }));
   const enums = $derived.by((): readonly Command[] => {
-    const names = field < 0 ? [] : sheet.enumsFor({ node, field });
-    const others = names.filter((name) => name !== encode);
+    const others = known?.choices.filter((name) => name !== encode) ?? [];
     return [
       ...others.map((name) => ({
         value: `enum ${name}`,
@@ -102,7 +102,7 @@
                 data-key="encode"
                 aria-label="encode {encode ?? ''}"
                 title={encode}
-                disabled={!editing.canEdit}
+                disabled={!editing.canEdit || !known}
               >
                 <span class="name">{encode ?? "—"}</span>
                 <span>⌄</span>

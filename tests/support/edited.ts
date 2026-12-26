@@ -3,6 +3,7 @@ import {
   startCompiler,
   type Declaration,
   type Declared,
+  type FieldEnums,
   type MapEdit,
   type Sheet,
 } from "#features/compile";
@@ -12,7 +13,8 @@ import { withSharedWorker } from "./shared-worker.ts";
 type Wanted = (
   sheet: Sheet,
   declared: (declaration: Declaration) => Declared,
-) => readonly MapEdit[];
+  enumsOf: (field: Declaration) => Promise<FieldEnums>,
+) => readonly MapEdit[] | Promise<readonly MapEdit[]>;
 
 /** The paths of what has another address or other bits in the second map. */
 export function movedBetween(before: Sheet, after: Sheet) {
@@ -34,9 +36,23 @@ export function edited(text: string, wanted: Wanted) {
   const run = Effect.gen(function* () {
     const document = yield* documentOf(text);
     const first = yield* Deferred.make<Sheet>();
-    const compiler = yield* startCompiler(document, ({ sheet }) => {
-      if (sheet) Deferred.doneUnsafe(first, Effect.succeed(sheet));
-    });
+    let asked:
+      | { readonly field: Declaration; readonly tell: (enums: FieldEnums) => void }
+      | undefined;
+    const compiler = yield* startCompiler(
+      document,
+      ({ sheet, enums }) => {
+        if (sheet) Deferred.doneUnsafe(first, Effect.succeed(sheet));
+        if (sheet && asked && enums?.isOf(sheet, asked.field)) asked.tell(enums);
+      },
+      () => asked?.field,
+    );
+    /** One field at a time. */
+    const enumsOf = (field: Declaration) =>
+      new Promise<FieldEnums>((tell) => {
+        asked = { field, tell };
+        compiler.readEnums();
+      });
     const sheet = yield* Deferred.await(first);
     const declared = (declaration: Declaration) => {
       const found = compiler.declared(declaration);
@@ -44,7 +60,8 @@ export function edited(text: string, wanted: Wanted) {
       return found;
     };
     const ended = yield* Deferred.make<string>();
-    compiler.change(wanted(sheet, declared), (ending) => {
+    const edits = yield* Effect.promise(async () => wanted(sheet, declared, enumsOf));
+    compiler.change(edits, (ending) => {
       const reason = ending.how === "refused" ? ending.reason : "";
       Deferred.doneUnsafe(ended, Effect.succeed(reason));
     });

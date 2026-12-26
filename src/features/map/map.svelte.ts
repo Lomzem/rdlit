@@ -5,6 +5,7 @@ import {
   type Comparison,
   type Declaration,
   type Sheet,
+  type FieldEnums,
 } from "#features/compile";
 import type { Arranging } from "#features/arrange";
 import { propertyOf, type Box, type Editing } from "#features/edit";
@@ -54,6 +55,9 @@ export interface MapHost {
   readonly arranging: Arranging;
   /** Whether the document takes edits. */
   readonly canEdit: boolean;
+  readonly enumsOf: (field: Declaration) => FieldEnums | undefined;
+  /** Asks for the enums of the field in `properties`. */
+  readonly readEnums: () => void;
   readonly undo: () => void;
 }
 
@@ -356,8 +360,13 @@ export class MapState {
     this.host.editing.enumeration.leave();
     const field = of === "register" ? -1 : Math.max(0, this.host.selected?.field ?? 0);
     if (this.properties === undefined) this.#opener = document.activeElement;
-    this.#panel = { node: this.openNode, field };
+    this.#showPanel(field);
     return this.frame.phone ? this.settled() : this.focusBox({ field, key: "desc" });
+  }
+
+  #showPanel(field: number) {
+    this.#panel = { node: this.openNode, field };
+    this.host.readEnums();
   }
 
   closeProperties() {
@@ -592,7 +601,7 @@ export class MapState {
   /** Puts the focus into a value of the open register, or into the form of an enum. */
   async focusBox({ field, key }: Box | { readonly field: number; readonly key: "encode" }) {
     if (key === "folder") this.editsFolder = true;
-    if (key === "encode") this.#panel = { node: this.openNode, field };
+    if (key === "encode") this.#showPanel(field);
     await tick();
     const form = document.querySelector(`[data-node="${this.openNode}"]`);
     const place = field < 0 ? "" : `[data-field-row="${field}"] `;

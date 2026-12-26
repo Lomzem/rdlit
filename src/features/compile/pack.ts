@@ -5,15 +5,13 @@ import type {
   Instance,
   Project,
   RegisterMap,
-  SymbolReference,
   ToolPlace,
 } from "@lomzem/rdl";
 import { accessOf, ACCESSES, codeOf } from "./access.ts";
 import { BREAK, digitsOf, KINDS, packed, type Columns } from "./columns.ts";
 import { assignedNames } from "./deletions.ts";
 import { notesOf } from "./differences.ts";
-import { enumsIn, type DeclaredEnum } from "./enum-scope.ts";
-import { EnumNames, enumUsesOf, sizedEnums } from "./enum-uses.ts";
+import type { Names } from "./enum-facts.ts";
 import { hintsOf } from "./hints.ts";
 import { FITS, levelOf, PLACED, stepOf } from "./layout.ts";
 import {
@@ -38,9 +36,7 @@ import {
   type Node,
   type PlacedMap,
 } from "./instances.ts";
-import { withoutComments } from "./strings.ts";
 import { withUnseen } from "./unseen.ts";
-import { newWidths } from "./new-width.ts";
 import { cutBetween, isKept, Rows, Table, type Cut, type Gap } from "./table.ts";
 import { Vocabulary } from "./vocabulary.ts";
 import { countIn, searchOf, shiftsOf, spansOf } from "./whole.ts";
@@ -67,6 +63,7 @@ const NODE_COLUMNS = [
   "unit",
   "fit",
   "alignment",
+  "newWidth",
   "nameEnd",
   "folderEnd",
   "digitsEnd",
@@ -161,6 +158,11 @@ function countOf(node: Node) {
   return node.dimensions.reduce((product, size) => product * Number(size), 1);
 }
 
+/** The bits of a new register in a container. */
+function newWidthIn(node: Node) {
+  return (node.kind === "reg" ? undefined : node.defaultRegWidth) ?? 32;
+}
+
 /** The bytes from its start to the end of its last element. */
 function spanOf(node: Node) {
   return (node.stride ?? node.size) * BigInt(countOf(node) - 1) + node.size;
@@ -193,9 +195,7 @@ class Packer {
   }
 
   /** What the source says about the place of a node, and the rule for what it leaves out. */
-  #placeOf(node: Node, { mode, alignment, isBridge }: Allocation) {
-    const range = this.#map.source(node)?.range;
-    const place = range ? withoutComments(this.#text.slice(range.start, range.end)) : "";
+  static #placeOf(node: Node, { mode, alignment, isBridge }: Allocation) {
     const isCompact = mode === "compact";
     const access = isCompact && node.kind === "reg" ? node.accessWidth / 8 : 1;
     const size = mode === "fullalign" && node.dimensions.length > 0 ? "span" : "size";
@@ -204,8 +204,7 @@ class Packer {
     const step = () => stepOf({ unit: BigInt(unit), fit }, { size: node.size, span: spanOf(node) });
     return {
       level: isBridge || node.explicitAddress ? PLACED : levelOf(step()),
-      // A distance from a macro is not in the text, but it shows if the elements leave a gap.
-      isStrided: Number(place.includes("+=") || (node.stride ?? node.size) !== node.size),
+      isStrided: Number(node.explicitStride),
       unit,
       fit: FITS.indexOf(fit),
     };
@@ -254,8 +253,9 @@ class Packer {
       settingsId: words.text(settingsOf(node, NODE_SETTINGS)),
       ownId: words.text(ownOf(this.#map, node, NODE_SETTINGS)),
       typeNameId: words.text(namedType(node)),
-      ...this.#placeOf(node, around.allocation),
+      ...Packer.#placeOf(node, around.allocation),
       alignment: allocation.alignment,
+      newWidth: newWidthIn(node),
       nameEnd,
       folderEnd: nameEnd + folderEnd,
       digitsEnd: nameEnd + folderEnd + digitsEnd,
@@ -328,6 +328,7 @@ function sizesOf(columnOf: (name: (typeof SIZES)[number]) => BigUint64Array): Si
 /** What the statements of a map get from around them. */
 interface Top {
   readonly around: Around;
+  readonly newWidth: number;
   readonly statements: readonly Node[];
 }
 
@@ -337,8 +338,12 @@ function topOf(root: Node): Top {
   const place = { parent: -1, path: [], dimensions: "", stride: undefined };
   const around = { ...place, msb0, top: "", allocation };
   return root.kind === "addrmap"
-    ? { around: { ...around, top: root.name }, statements: root.children.filter(isNode) }
-    : { around: { ...around, msb0: false }, statements: [root] };
+    ? {
+        around: { ...around, top: root.name },
+        newWidth: newWidthIn(root),
+        statements: root.children.filter(isNode),
+      }
+    : { around: { ...around, msb0: false }, newWidth: 32, statements: [root] };
 }
 
 /** A map in rows, so that the next one can keep those of the statements that did not change. */
@@ -413,8 +418,8 @@ function spliced<T>(old: readonly T[], { start, end }: Gap, own: readonly T[]) {
 }
 
 /** The words of a row name the places of assignments to it, which move without its statement. */
-function withAssignments<Names extends string>(
-  rows: Table<Names | "ownId">,
+function withAssignments<Name extends string>(
+  rows: Table<Name | "ownId">,
   words: Vocabulary,
   own: (row: number) => string,
 ) {
@@ -480,11 +485,7 @@ interface Facts {
   /** The names that assignments from elsewhere refer to, in the order of the text. */
   readonly assigned: readonly number[];
   readonly diagnostics: readonly Diagnostic[];
-  /** Where the text defines the map of the file, or -1. */
-  readonly start: number;
-  readonly enums: readonly DeclaredEnum[];
-  /** Everything in the text that names a definition. */
-  readonly references: readonly SymbolReference[];
+  readonly names: Names;
 }
 
 const NO_FACTS: Facts = {
@@ -492,15 +493,13 @@ const NO_FACTS: Facts = {
   notes: [],
   assigned: [],
   diagnostics: [],
-  start: -1,
-  enums: [],
-  references: [],
+  names: { enums: [], references: [] },
 };
 
 /** Buffers of their own, because the page takes them away. */
-function columnsOf(map: RegisterMap, packing: Packing, facts: Facts): Columns {
-  const { nodes, fields, sizes, searches, nodeInstances, words } = packing;
-  const { toolPlaces, notes, assigned, diagnostics, start, enums, references } = facts;
+function columnsOf(packing: Packing, facts: Facts): Columns {
+  const { nodes, fields, sizes, searches, nodeInstances, words, top } = packing;
+  const { toolPlaces, notes, assigned, diagnostics, names } = facts;
   return withUnseen(packing.text, {
     ...words.finish(),
     kind: new Uint8Array(nodes.get("kind")),
@@ -510,8 +509,7 @@ function columnsOf(map: RegisterMap, packing: Packing, facts: Facts): Columns {
     ...sizesOf((name) => sizes[name].slice()),
     ...shiftsOf(toolPlaces, nodeInstances),
     notes,
-    enums: sizedEnums(map, enums, nodeInstances),
-    enumUses: enumUsesOf(map, new EnumNames(references, enums), packing.fieldInstances),
+    enumNames: names.enums.map(({ name }) => name),
     hints: hintsOf(diagnostics, {
       fields: packing.fieldInstances,
       starts: fields.get("placeFrom"),
@@ -533,9 +531,10 @@ function columnsOf(map: RegisterMap, packing: Packing, facts: Facts): Columns {
     fit: new Uint8Array(nodes.get("fit")),
     unseenEnd: new Uint32Array(),
     alignment: new Uint32Array(nodes.get("alignment")),
-    topAlignment: packing.top?.around.allocation.alignment ?? 1,
-    isBridge: packing.top?.around.allocation.isBridge ?? false,
-    newWidth: newWidths(packing.text, [start, ...nodes.get("typeFrom")]),
+    topAlignment: top?.around.allocation.alignment ?? 1,
+    isBridge: top?.around.allocation.isBridge ?? false,
+    newWidth: new Uint32Array(nodes.get("newWidth")),
+    topNewWidth: top?.newWidth ?? 32,
     nodeFrom: new Uint32Array(nodes.get("from")),
     nodeTo: new Uint32Array(nodes.get("to")),
     typeFrom: new Uint32Array(nodes.get("typeFrom")),
@@ -566,6 +565,7 @@ function columnsOf(map: RegisterMap, packing: Packing, facts: Facts): Columns {
 /** The columns of a map with the instances behind them, which cannot leave the Worker. */
 export interface Packed {
   readonly map: RegisterMap;
+  readonly names: Names;
   readonly columns: Columns;
   readonly nodes: readonly Node[];
   /** By the places in the columns of the fields. */
@@ -577,8 +577,15 @@ export interface Packed {
 function pack(map: RegisterMap, text: string, facts: Facts, previous?: Packed): Packed {
   const packing = packingOf(map, text, previous?.packing);
   const { nodeInstances, fieldInstances } = packing;
-  const columns = columnsOf(map, packing, facts);
-  return { map, columns, nodes: nodeInstances, fields: fieldInstances, packing };
+  const columns = columnsOf(packing, facts);
+  return {
+    map,
+    names: facts.names,
+    columns,
+    nodes: nodeInstances,
+    fields: fieldInstances,
+    packing,
+  };
 }
 
 /** What the page shows of a text without a statement. */
@@ -593,18 +600,13 @@ export function packedOf(
   previous?: Packed,
 ): Packed {
   const { map, diagnostics, toolPlaces } = analysis;
-  const [root] = map.roots;
-  const definition = root?.kind === "addrmap" ? map.definition(root) : undefined;
   const text = project.documents[0]?.text ?? "";
-  const enums = enumsIn(text);
   const facts = {
     toolPlaces,
     notes: notesOf(diagnostics),
     assigned: assignedNames(project, analysis),
     diagnostics,
-    start: definition?.range.start ?? -1,
-    enums,
-    references: enums.length > 0 ? analysis.references : [],
+    names: analysis,
   };
   // The names in a map with errors can repeat, and then a place does not tell a statement.
   return pack(map, text, facts, analysis.status === "valid" ? previous : undefined);

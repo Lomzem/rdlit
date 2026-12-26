@@ -3,6 +3,7 @@ import { withChanges, type Change } from "#features/documents";
 import { change, preview } from "./change.ts";
 import type { Columns } from "./columns.ts";
 import type { MapEdit, Revert } from "./edits.ts";
+import type { EnumFacts } from "./enum-facts.ts";
 import { issuesOf, refusalOf, type Issue } from "./issues.ts";
 import { packedBlank, packedOf, type Packed } from "./pack.ts";
 import { withoutComments } from "./strings.ts";
@@ -33,7 +34,13 @@ export interface BaseRequest extends Known {
   readonly text: string;
 }
 
-export type Request = TextRequest | BaseRequest;
+/** Asks about the enums of a field in the map that the page shows. */
+export interface EnumRequest extends Known {
+  /** A place in the columns of the fields. */
+  readonly enumsOf: number;
+}
+
+export type Request = TextRequest | BaseRequest | EnumRequest;
 
 type Asked = Pick<TextRequest, "number" | "partial">;
 
@@ -54,7 +61,11 @@ export interface BaseReading {
   readonly compared: readonly Compared[];
 }
 
-export type Answer = Reading | BaseReading | { readonly refused: string };
+export interface EnumReading {
+  readonly enums: EnumFacts | undefined;
+}
+
+export type Answer = Reading | BaseReading | EnumReading | { readonly refused: string };
 
 /** Asks what the edits do to a declaration, without a map. */
 export interface PreviewRequest {
@@ -174,6 +185,7 @@ export function startReader() {
   function answer(request: Request): Answer {
     versions.keep(request.map, request.bases);
     if ("base" in request) return readBase(request);
+    if ("enumsOf" in request) return { enums: versions.enumsOf(request.map, request.enumsOf) };
     if (!request.edits) return read(request);
     text = "text" in request ? request.text : withChanges(text, request.changes);
     const { edits } = request;

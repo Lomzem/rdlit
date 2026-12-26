@@ -63,7 +63,7 @@ function revert(
     ],
   });
   if ("refused" in result) return result.refused;
-  if ("base" in result) return undefined;
+  if ("base" in result || "enums" in result) return undefined;
   const changes = result.changes ?? [];
   return {
     also: textOf(reverting.also),

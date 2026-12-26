@@ -59,6 +59,7 @@ export const startBoxes = Effect.fnUntraced(function* (document: Editable, { onE
     declared: (declaration) => compiler.declared(declaration),
     placeOf: (declaration) => places.of(declaration),
     find: (place) => places.find(place),
+    enumsOf: () => undefined,
     change,
     isChanging: () => compiler.compiled().hasPending,
     changed: compiler.changed,

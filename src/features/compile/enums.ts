@@ -4,6 +4,7 @@ import {
   type Analysis,
   type EditCommand,
   type EnumMemberNode,
+  type EnumDeclaration,
   type EnumNode,
   type Project,
 } from "@lomzem/rdl";
@@ -22,26 +23,26 @@ import {
   type EnumContent,
   type MapEdit,
 } from "./edits.ts";
-import { enumsIn, visibleIn } from "./enum-scope.ts";
-import { EnumNames } from "./enum-uses.ts";
+import { enumOf, type Names } from "./enum-facts.ts";
 import { known } from "./instances.ts";
 import { commandRefusal } from "./refusals.ts";
 
 type Source = Project["documents"][number];
 
 /** Whether a type or an enum has a name, anywhere in the text. */
-function isTaken({ text, nodes }: Source, name: string) {
+function isTaken({ text, nodes }: Source, { enums }: Analysis, name: string) {
+  if (enums.some((one) => one.name === name)) return true;
   return [...text.matchAll(new RegExp(`\\b${name}\\b`, "gu"))].some(({ index }) =>
     pathTo(nodes, { from: index, to: index + name.length }).some(
-      (node) => (isComponent(node) || node.kind === "enum") && node.nameRange?.start === index,
+      (node) => isComponent(node) && node.nameRange?.start === index,
     ),
   );
 }
 
-/** The enum with its name at this place of the text. */
-function enumNodeAt({ nodes }: Source, nameFrom: number | undefined) {
-  if (nameFrom === undefined) return undefined;
-  return pathTo(nodes, { from: nameFrom, to: nameFrom }).findLast((node) => node.kind === "enum");
+function nodeOf({ nodes }: Source, declared: EnumDeclaration | undefined) {
+  if (!declared) return undefined;
+  const { start } = declared.nameRange;
+  return pathTo(nodes, { from: start, to: start }).findLast((node) => node.kind === "enum");
 }
 
 /** The name that the user knows a part of the text by. */
@@ -56,23 +57,20 @@ function nameAround({ nodes }: Source, at: number) {
 }
 
 /**
- * What names one of these values of an enum, also in a type without a use. The library reads only
- * the types that the map needs, but other tools refuse the whole text.
+ * What names one of these values, also in a type without a use. Other tools refuse the whole text
+ * then.
  */
-function userOf(source: Source, node: EnumNode, members: readonly string[]) {
-  if (members.length === 0) return undefined;
-  const { text } = source;
-  const enums = enumsIn(text);
-  const uses = new RegExp(
-    String.raw`/\*[^]*?\*/|//[^\n]*|"(?:[^"\\]|\\[^])*"|(?<!\w)${node.name}\s*::\s*\\?(?<member>${members.join("|")})\b`,
-    "gu",
-  );
-  for (const { index, groups } of text.matchAll(uses)) {
-    if (groups?.["member"] === undefined) continue;
-    const declared = visibleIn(enums, { from: index, to: index }).get(node.name);
-    if (declared?.nameFrom === node.nameRange?.start) return nameAround(source, index) ?? node.name;
-  }
-  return undefined;
+function userOf(
+  source: Source,
+  { references }: Names,
+  { name, members }: Pick<EnumNode, "name" | "members">,
+) {
+  const starts = new Set(members.map(({ nameRange }) => nameRange?.start));
+  const places = references
+    .filter((one) => starts.has(one.definition.start))
+    .map(({ range }) => range.start);
+  const first = places.reduce((one, other) => Math.min(one, other), Infinity);
+  return first === Infinity ? undefined : (nameAround(source, first) ?? name);
 }
 
 type EnumEdit = Extract<MapEdit, { kind: "enum" }>;
@@ -252,8 +250,7 @@ function changed(
     values.size === from.members.length &&
     from.members.every(({ name, value }) => values.get(name) === value);
   if (!isSame) return STALE;
-  const names = new EnumNames(analysis.references, enumsIn(source.text));
-  const node = enumNodeAt(source, names.ofField(analysis.map, shown));
+  const node = nodeOf(source, enumOf(analysis.map, analysis, shown));
   const last = node?.members.at(-1);
   // A macro can write the enum, or some of its values.
   if (!last || node?.members.length !== values.size) return NOT_WRITTEN;
@@ -261,8 +258,9 @@ function changed(
   const kept = new Map(
     to.members.flatMap((one) => (one.was === undefined ? [] : [[one.was, one]])),
   );
-  const gone = node.members.filter(({ name }) => !kept.has(name)).map(({ name }) => name);
-  const user = userOf(source, node, gone);
+  const gone = node.members.filter(({ name }) => !kept.has(name));
+  const user =
+    gone.length > 0 ? userOf(source, analysis, { name: node.name, members: gone }) : undefined;
   if (user !== undefined) return `Used by ${user}`;
   const news = to.members.filter(({ was }) => was === undefined);
   const commands: readonly EditCommand[] = [
@@ -288,7 +286,7 @@ export function enumStep(project: Project, analysis: Analysis, edit: EnumEdit): 
   if (!source) return STALE;
   const { from, to } = edit;
   // The same name in another scope would hide it from some fields, or hide the other one.
-  if (to.name !== from?.name && isTaken(source, to.name)) return "Name in use";
+  if (to.name !== from?.name && isTaken(source, analysis, to.name)) return "Name in use";
   const changes = from
     ? changed(project, source, analysis, edit)
     : inserted(project, source, analysis, edit);
