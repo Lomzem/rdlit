@@ -63,6 +63,9 @@ export interface Edition {
   readonly length: number;
 }
 
+/** The Worker looks for enums between the letters of the user only if they wait this long. */
+const QUIET = 200;
+
 /** A field of a map whose enums the Worker has to tell. */
 interface EnumField {
   readonly sheet: Sheet;
@@ -86,6 +89,8 @@ export class Findings {
   #asked: EnumField | undefined;
   #isAsking = false;
   #stopsEnums = false;
+  /** Whether the user asked, and does not only go on after a change. */
+  #isUrgent = false;
 
   constructor(length: number, listener: (compiled: Compiled) => void) {
     this.#listener = listener;
@@ -175,7 +180,14 @@ export class Findings {
   /** The user asks, also after a failure. Tells whether something is missing. */
   wantEnums(at: Declaration | undefined) {
     this.#stopsEnums = false;
-    return this.missingEnums(at) !== undefined;
+    this.#isUrgent = this.missingEnums(at) !== undefined;
+    return this.#isUrgent;
+  }
+
+  /** The milliseconds before the question about a field, or nothing if the page has its enums. */
+  pauseFor(at: Declaration | undefined) {
+    if (!this.missingEnums(at)) return undefined;
+    return this.#isUrgent ? 0 : QUIET;
   }
 
   /** The field whose enums the page has not got yet. */
@@ -192,6 +204,7 @@ export class Findings {
   /** The request about a field. */
   askEnums(field: EnumField) {
     this.#asked = field;
+    this.#isUrgent = false;
     this.#isAsking = true;
     return { ...this.known, enumsOf: field.sheet.fieldPlace(field.at) };
   }

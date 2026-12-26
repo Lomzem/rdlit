@@ -13,8 +13,6 @@ const LIMIT_PER_CHARACTER = Duration.micros(10n);
 const MOST_FAILURES = 3;
 /** The Worker takes a whole text faster than more changes than this. */
 const MOST_CHANGES = 1000;
-/** The Worker looks for enums between the letters of the user only if they wait this long. */
-const QUIET = Duration.millis(200);
 
 export interface Compiler {
   readonly compiled: () => Compiled;
@@ -219,8 +217,8 @@ export const startCompiler = Effect.fnUntraced(function* (
     findings.restart();
     needsText = true;
     for (;;) {
-      const isMissing = !needsText && bases.isEmpty && findings.missingEnums(enumField());
-      yield* isMissing ? Effect.timeoutOption(work.await, QUIET) : work.await;
+      const pause = !needsText && bases.isEmpty ? findings.pauseFor(enumField()) : undefined;
+      yield* pause === undefined ? work.await : Effect.timeoutOption(work.await, pause);
       yield* needsText ? readText(ask) : readMore(ask, findings, { at: enumField(), limitOf });
       if (findings.isRead && queue.isEmpty) needsText = false;
       if (!needsText && bases.isEmpty) work.closeUnsafe();

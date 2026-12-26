@@ -12,7 +12,7 @@ addrmap top { reg { field { encode = a_e; } F[4]; } A; };
 `;
 
 /** Longer than the pause after which the compiler asks by itself. */
-const pause = Effect.promise(() => Bun.sleep(300));
+const pause = Effect.promise(() => Bun.sleep(220));
 const step = Effect.promise(() => Bun.sleep(0));
 const answer = Effect.andThen(
   Effect.promise(async () => HeldWorker.current?.answer()),
@@ -62,6 +62,26 @@ test("letters do not wait for the enums, which follow after a pause", () =>
       expect(isBusy()).toBe(false);
     }),
   ));
+
+test("a question right when a map comes does not wait for the pause", () => {
+  const run = Effect.gen(function* () {
+    let compiler: Compiler | undefined;
+    compiler = yield* startCompiler(
+      yield* documentOf(TEXT),
+      ({ sheet, enums }) => {
+        if (sheet && !enums) compiler?.readEnums();
+      },
+      () => ({ node: 0, field: 0 }),
+    );
+    yield* step;
+    yield* answer;
+    yield* step;
+    expect(isBusy()).toBe(true);
+    yield* answer;
+    expect(compiler.compiled().enums?.choices).toEqual(["a_e"]);
+  });
+  return Effect.runPromise(Effect.scoped(run));
+});
 
 test("a Worker that fails on the enums gets the text again, and the enums only if the user asks", () =>
   withField((compiler) =>
