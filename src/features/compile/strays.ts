@@ -83,10 +83,15 @@ function strideOf(instance: Instance) {
   return "stride" in instance && instance.dimensions.length > 0 ? instance.stride : undefined;
 }
 
+/** Something goes to another address than the page told. */
+export function movedReason(name: string, address: bigint) {
+  return `Moves ${name} to ${addressParts(address).join("")}`;
+}
+
 function reasonFor(after: Instance, isTold: boolean) {
   if (!isTold) return `Also moves ${after.name}`;
-  const place = "address" in after ? addressParts(after.address).join("") : `bit ${lsbOf(after)}`;
-  return `Moves ${after.name} to ${place}`;
+  if ("address" in after) return movedReason(after.name, after.address);
+  return `Moves ${after.name} to bit ${lsbOf(after)}`;
 }
 
 /** The page named something that moves, and it does not. */

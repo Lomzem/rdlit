@@ -69,11 +69,13 @@ test("moved registers keep their distances, nothing overlaps, and only what is i
 
 test("a move cannot push an array or go below its container", async () => {
   const sheet = await sheetOf(
-    `addrmap top { ${REG} A @ 0x0; ${REG} B[4] @ 0x10; regfile { ${REG} C; } F @ 0x100; };`,
+    `addrmap top { ${REG} A @ 0x0; ${REG} B[4] @ 0x10; regfile { ${REG} C; } F @ 0x100;
+      regfile { ${REG} D @ 0x8; } G @ 0x200; };`,
   );
   expect(movedBy(sheet, [nodeNamed(sheet, "A")], 0x14n)).toBe("In use by B");
   expect(movedBy(sheet, [nodeNamed(sheet, "A")], 0x2n)).toBe("Align to 4 bytes");
-  expect(movedBy(sheet, [nodeNamed(sheet, "C")], -4n)).toBe("Min 0x0000_0100");
+  expect(movedBy(sheet, [nodeNamed(sheet, "C")], -4n)).toBe("Next 0x0000_0104");
+  expect(movedBy(sheet, [nodeNamed(sheet, "D")], -12n)).toBe("Min 0x0000_0200");
   expect(freeOffset(sheet, nodeNamed(sheet, "A"))).toBe(4n);
   expect(freeOffset(sheet, nodeNamed(sheet, "B"))).toBe(0x20n);
 });

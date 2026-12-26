@@ -464,10 +464,11 @@ export class Arranging {
     else this.say(reason, { isWrong: true });
   }
 
-  #sendPlan({ offsets, count, also }: Plan, nodes: readonly number[], address: bigint) {
+  #sendPlan({ offsets, addresses, count, also }: Plan, nodes: readonly number[], address: bigint) {
     const edits = [...offsets].map(([node, offset]): MapEdit | undefined => {
       const at = this.#host.declared({ node, field: -1 });
-      return at && { kind: "offset", at, offset, also: also.told };
+      const placed = addresses.get(node);
+      return at && { kind: "offset", at, offset, address: placed, also: also.told };
     });
     const label = `Move ${nodes.length} → ${addressText(address)}${count > 0 ? ` · Push ${count}` : ""}`;
     this.#sendAndShow(edits, label);
@@ -568,12 +569,13 @@ export class Arranging {
     this.#isTried = true;
     if ("wrong" in register) return;
     const { after } = this.#prompt;
-    const { name, offset, width, also } = register;
+    const { name, offset, address, width, also } = register;
     const at = after < 0 ? undefined : this.#host.declared({ node: after, field: -1 });
     const parent = after < 0 ? -1 : sheet.parent(after);
     const path = parent < 0 ? name : `${sheet.path(parent)}.${name}`;
     const size = width === undefined ? {} : { width };
-    const edit: MapEdit = { kind: "addRegister", at, name, offset, ...size, also: also.told };
+    const place = { offset, address };
+    const edit: MapEdit = { kind: "addRegister", at, name, ...place, ...size, also: also.told };
     this.#send([after >= 0 && !at ? undefined : edit], async () => {
       // Its container can have moved, so the address does not find it.
       const added = this.#host.sheet()?.nodeAt(path) ?? -1;

@@ -31,10 +31,11 @@ function added({ read, node, elementOf }: Asked, address: bigint | string): Told
   const register = finish(parseRegister(sheet, node, typed));
   if ("wrong" in register) return register.error;
   const { name, offset, width, also } = register;
+  const place = { offset, address: register.address };
   const size = width === undefined ? {} : { width };
   const around = sheet.path(sheet.parent(node));
   return {
-    edits: [{ kind: "addRegister", at: declared(node), name, offset, ...size, also: also.told }],
+    edits: [{ kind: "addRegister", at: declared(node), name, ...place, ...size, also: also.told }],
     also,
     own: [],
     path: around === "" ? name : `${around}.${name}`,
@@ -46,9 +47,10 @@ function moved({ read, node, elementOf }: Asked, address: bigint): Told | string
   const { sheet, declared } = read;
   const plan = finish(planMove(sheet, [node], { address, elementOf }));
   if (typeof plan === "string") return plan;
-  const { also, offsets } = plan;
+  const { also, offsets, addresses } = plan;
   const edits = [...offsets].map(([one, offset]): MapEdit => {
-    return { kind: "offset", at: declared(one), offset, also: also.told };
+    const place = { offset, address: addresses.get(one) };
+    return { kind: "offset", at: declared(one), ...place, also: also.told };
   });
   return { edits, also, own: usesOf(sheet, offsets.keys()), path: sheet.path(node), address };
 }

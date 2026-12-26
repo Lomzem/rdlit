@@ -17,6 +17,8 @@ const USES = 32;
 /** New places for registers. The numbers are offsets in their containers. */
 export interface Plan {
   readonly offsets: ReadonlyMap<number, bigint>;
+  /** The addresses that they give, in the first elements. */
+  readonly addresses: ReadonlyMap<number, bigint>;
   /** The first register that has to leave its place, with its old and its new address on the page. */
   readonly pushed:
     | { readonly node: number; readonly from: bigint; readonly to: bigint }
@@ -231,7 +233,8 @@ function* planBy(
   if (conflict !== undefined) return conflict;
   const also = movesIn(sheet, layout, all);
   const [next] = pushed;
-  if (!next) return { offsets, pushed: undefined, count: 0, distance: undefined, also };
+  const addresses = new Map([...offsets.keys()].map((node) => [node, layout.address(node)]));
+  if (!next) return { offsets, addresses, pushed: undefined, count: 0, distance: undefined, also };
   // What a register pushes can make the containers around it larger, and move it with them.
   if (layout.address(first, elementOf) !== address) return `In use by ${sheet.name(next.node)}`;
   const { node } = next;
@@ -239,6 +242,7 @@ function* planBy(
   const isSame = pushed.every((one) => one.distance === to - from);
   return {
     offsets,
+    addresses,
     pushed: { node, from, to },
     count: pushed.length,
     distance: isSame ? to - from : undefined,
@@ -372,6 +376,8 @@ export function firstAddress(sheet: Sheet, after: number, elementOf: ElementOf):
 export interface NewRegister {
   readonly name: string;
   readonly offset: bigint;
+  /** Its address in the first elements. */
+  readonly address: bigint;
   /** Its bits, if the text has to say them. */
   readonly width: number | undefined;
   /** What it moves, because the containers around it get larger. */
@@ -404,6 +410,7 @@ export function* parseRegister(
   return {
     name: name.value,
     offset,
+    address: layout.start(parent) + offset,
     width: isWritten ? width : undefined,
     also: movesIn(sheet, layout),
   };

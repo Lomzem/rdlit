@@ -15,7 +15,7 @@ import { enumStray } from "./enum-strays.ts";
 import { packedOf, type Packed } from "./pack.ts";
 import { commandRefusal, errorRefusal } from "./refusals.ts";
 import { Sheet } from "./sheet.ts";
-import { strayOf } from "./strays.ts";
+import { movedReason, strayOf } from "./strays.ts";
 
 export interface Prepared {
   readonly project: Project;
@@ -77,6 +77,20 @@ function edited(project: Project, analysis: Analysis, edits: readonly MapEdit[])
 
 function partial(command: EditCommand): EditCommand {
   return command.kind === "rename" ? { ...command, partial: true } : command;
+}
+
+/** Why a register is not at the address that the page told, or `undefined`. */
+function misplaced(edit: MapEdit, sheet: Sheet, changes: readonly Change[]) {
+  if ((edit.kind !== "offset" && edit.kind !== "addRegister") || !edit.at) return undefined;
+  const { at, address } = edit;
+  const own = moved(at.own, changes);
+  const found = own && sheet.useAt(own.from, at);
+  if (!found || address === undefined) return undefined;
+  const isNew = edit.kind === "addRegister";
+  const members = isNew ? sheet.membersOf(sheet.parent(found.node)) : [];
+  const node = isNew ? members.find((one) => sheet.name(one) === edit.name) : found.node;
+  if (node === undefined || sheet.address(node) === address) return undefined;
+  return movedReason(sheet.name(node), sheet.address(node));
 }
 
 /** Another part of the text can set the same value again, and that one wins. */
@@ -164,6 +178,8 @@ export function change(
     if (stray !== undefined) return stray;
   }
   const sheet = new Sheet(packed.columns);
+  const other = edits.map((edit) => misplaced(edit, sheet, changes)).find(Boolean);
+  if (other !== undefined) return other;
   if (!edits.every((edit) => hasEffect(edit, sheet, changes))) return "Set elsewhere";
   return { project: step.project, analysis, changes, packed };
 }

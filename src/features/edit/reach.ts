@@ -11,6 +11,8 @@ interface Search {
   readonly step: bigint;
   /** A place behind everything in the container. */
   readonly last: bigint;
+  /** The address of a register that moves. It is no help to offer that one. */
+  readonly own?: bigint;
 }
 
 /** The map after an edit, and the address that it gives. */
@@ -35,7 +37,7 @@ const NEAR = 16;
  */
 export function* placeFor(
   sheet: Sheet,
-  { address, direct, least, step, last }: Search,
+  { address, direct, least, step, last, own }: Search,
   { landingAt, refusalAt }: Ways,
 ): Steps<bigint | string> {
   let obstacle: string | undefined;
@@ -67,6 +69,7 @@ export function* placeFor(
   const near = Array.from({ length: NEAR }, (_, index) => place + BigInt(index) * step);
   for (const next of behind > (near.at(-1) ?? 0n) ? [...near, behind] : near) {
     const free = yield* addressAt(next);
+    if (free === own) continue;
     const refusal = yield* refusalAt(next, free);
     if (refusal === undefined) return `${next === least ? "Min" : "Next"} ${addressText(free)}`;
     reason ??= refusal;
@@ -100,13 +103,18 @@ export function* distanceFor(
   const isAligned = nodes.every((node, index) => (offsets[index] ?? 0n) % stepOf(node) === 0n);
   // Registers that are not at a multiple now come to one.
   const least = isAligned ? -roundedDown(lowest, step) : -sheet.offset(first);
-  const direct = address - sheet.addressIn(first, elementOf);
+  const own = sheet.addressIn(first, elementOf);
+  const direct = address - own;
   const last = largest(nodes.map((node) => endAround(sheet, sheet.parent(node)))) - lowest;
   function* landingAt(distance: bigint): Steps<Landing> {
     const layout = yield* layoutWith(distance);
     return { layout, address: layout.address(first, elementOf) };
   }
-  return yield* placeFor(sheet, { address, direct, least, step, last }, { landingAt, refusalAt });
+  return yield* placeFor(
+    sheet,
+    { address, direct, least, step, last, own },
+    { landingAt, refusalAt },
+  );
 }
 
 /** Where everything in a container ends. */

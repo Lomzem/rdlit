@@ -41,6 +41,8 @@ export interface EditHost {
   readonly placeOf: (declaration: Declaration) => Place | undefined;
   readonly find: (place: Place) => Declaration | undefined;
   readonly change: (edits: readonly MapEdit[], settle: Settle) => () => boolean;
+  /** Whether the text does not have all that `change` got. */
+  readonly isChanging: () => boolean;
   /** Ends when the text has all that `change` got until now. */
   readonly changed: Effect.Effect<void, EditRefused>;
   /** Shows what the edits do to the declaration of the selected register. */
@@ -71,6 +73,13 @@ interface Draft extends Placed {
 type Way =
   | { readonly assignment: Assignment; readonly edit: MapEdit }
   | { readonly known: Promise<boolean> };
+
+/** What an address means in a map, once the edits before it are there. */
+interface Meaning {
+  readonly sheet: Sheet | undefined;
+  readonly trial: Trial | undefined;
+  readonly before: Promise<unknown>;
+}
 
 interface Sent extends Draft {
   /** What the box of an address shows until the map has it. */
@@ -265,6 +274,11 @@ export class Editing {
     return this.cancel() || this.#dropWaiting() || this.enumeration.close();
   }
 
+  /** The values that have no edit yet. */
+  get #waiting() {
+    return this.#sent.flatMap(({ way }) => ("known" in way ? [way.known] : []));
+  }
+
   /** Takes back a value that has no edit yet. */
   #dropWaiting() {
     const last = this.#sent.findLast(({ way }) => "known" in way);
@@ -305,7 +319,8 @@ export class Editing {
     if (!draft) return true;
     if (this.#trial?.error !== undefined) return false;
     const calculation = this.#calculation;
-    if (calculation?.isKnown === false) {
+    const isLater = calculation?.isKnown === false || this.#waiting.length > 0;
+    if (calculation && (isLater || this.#host.isChanging())) {
       this.#sendLater(draft, calculation);
       return true;
     }
@@ -330,8 +345,7 @@ export class Editing {
       this.#host.focus(box);
       return false;
     }
-    const waiting = this.#sent.flatMap(({ way }) => ("known" in way ? [way.known] : []));
-    if ((await Promise.all(waiting)).includes(false)) return false;
+    if ((await Promise.all(this.#waiting)).includes(false)) return false;
     return Effect.runPromise(Effect.isSuccess(this.#host.changed));
   }
 
@@ -427,29 +441,30 @@ export class Editing {
     else this.#host.preview(edits, (changes) => (this.#changes = changes));
   }
 
-  /** Enter came before the page knows what the address means. The value goes when it knows it. */
+  /** What the address means comes later, or another edit can still change it. */
   #sendLater(draft: Draft, calculation: Calculation<Trial>) {
     this.#newest.release();
     this.#draft = undefined;
     const parsed = parseNumber(draft.text, "hex");
     const address = "error" in parsed ? undefined : parsed.value;
-    const sheet = this.#host.sheet();
-    const way: Way = { known: calculation.done.then((trial) => this.#sendNow(way, sheet, trial)) };
+    const [sheet, before] = [this.#host.sheet(), Promise.all(this.#waiting)];
+    const known = calculation.done.then((trial) => this.#sendNext(way, { sheet, trial, before }));
+    const way: Way = { known };
     this.#sent = [...this.#sent, { ...draft, address, way, movedFields: [] }];
   }
 
-  /** Says whether the value can go, or undo took it back. */
-  #sendNow(
-    way: Way,
-    sheet: Sheet | undefined,
-    trial: Trial | undefined,
-  ): boolean | Promise<boolean> {
+  /**
+   * Sends the address behind all edits before it. Each new map can give it another meaning. Says
+   * whether the value can go, or undo took it back.
+   */
+  async #sendNext(way: Way, { sheet, trial, before }: Meaning): Promise<boolean> {
+    await before;
+    await Effect.runPromise(Effect.exit(this.#host.changed));
     const sent = this.#sent.find((one) => one.way === way);
     const now = this.#host.sheet();
     if (sent && now && now !== sheet) {
-      // The address can mean something else in the new map.
       const again = new Calculation(addressTrial(now, this.#inMap(now, sent.node), sent.text));
-      return again.done.then((next) => this.#sendNow(way, now, next));
+      return this.#sendNext(way, { sheet: now, trial: await again.done, before });
     }
     this.#sent = this.#sent.filter((one) => one !== sent);
     if (!sent || !trial) return true;

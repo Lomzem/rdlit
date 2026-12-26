@@ -43,6 +43,15 @@ interface Moving {
   readonly also?: readonly Told[];
 }
 
+/** An edit that gives a register an address. The offset in the text counts from its container. */
+interface Placing extends Moving {
+  /**
+   * The address that the page told, in the first elements of the arrays around it. Another edit can
+   * move the container meanwhile, and then the Worker refuses this one.
+   */
+  readonly address?: bigint;
+}
+
 /** The name and the values of an enum. */
 export interface EnumContent {
   readonly name: string;
@@ -58,7 +67,7 @@ export interface EnumContent {
 export type MapEdit =
   | { readonly kind: "name"; readonly at: Declared; readonly name: string }
   /** The address of a register inside its container. Without one, it follows the one before it. */
-  | (Moving & {
+  | (Placing & {
       readonly kind: "offset";
       readonly at: Declared;
       readonly offset: bigint | undefined;
@@ -102,7 +111,7 @@ export type MapEdit =
       readonly name: string;
       readonly bit: number;
     }
-  | (Moving & {
+  | (Placing & {
       readonly kind: "addRegister";
       /** The register before the new one, which gives it its folder. A file without any has none. */
       readonly at: Declared | undefined;

@@ -144,6 +144,7 @@ export class Session implements MapHost {
       placeOf: (declaration) => places.of(declaration),
       find: (place) => places.find(place),
       change: (edits, settle) => this.#compiler.change(edits, settle),
+      isChanging: () => this.#compiled.hasPending,
       changed: Effect.suspend(() => this.#compiler.changed),
       preview: (edits, show) => this.#showPreview(edits, show),
       focus: (box) => void this.map.focusBox(box),

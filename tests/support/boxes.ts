@@ -60,6 +60,7 @@ export const startBoxes = Effect.fnUntraced(function* (document: Editable, { onE
     placeOf: (declaration) => places.of(declaration),
     find: (place) => places.find(place),
     change,
+    isChanging: () => compiler.compiled().hasPending,
     changed: compiler.changed,
     preview: () => undefined,
     focus: ({ field }) => {

@@ -37,9 +37,8 @@ function typed(read: ReadMap, node: number, elementOf: ElementOf, text: string):
 function checkNext(read: ReadMap, node: number, elementOf: ElementOf, error: string) {
   const [, next] = /^(?:Next|Min) (.*)$/u.exec(error) ?? [];
   if (next === undefined) return false;
-  const again = typed(read, node, elementOf, next);
-  // The address that the register has is free too.
-  if (typeof again === "string") expect(again).toBe("Same");
+  // Not the address that the register has now.
+  expect(typeof typed(read, node, elementOf, next)).toBe("object");
   return true;
 }
 

@@ -133,7 +133,13 @@ function* placed(sheet: Sheet, register: Register, given: bigint | undefined): S
     register: { ...register, address },
     note: addressText(address),
     also: label,
-    assignment: { kind: "offset", offset: given, ...follows, also: told },
+    assignment: {
+      kind: "offset",
+      offset: given,
+      ...follows,
+      address: layout.address(node),
+      also: told,
+    },
   };
 }
 
