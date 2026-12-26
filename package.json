@@ -81,7 +81,7 @@
     "verify:edits": "bun scripts/verify-formal.ts Edits",
     "verify:commits": "bun scripts/verify-formal.ts EditsProgress EditsReload EditsFields",
     "verify:changes": "bun scripts/verify-formal.ts Changes ChangesRevert ChangesProgress",
-    "replay:compile": "bun test tests/compile/boxes tests/compile/edits tests/compile/replay tests/compile/settle",
+    "replay:compile": "bun test tests/compile/boxes tests/compile/edits tests/compile/late tests/compile/replay tests/compile/settle",
     "replay:changes": "bun test tests/compile/changes",
     "browser": "playwright install chromium firefox --no-shell",
     "deploy:check": "wrangler deploy --dry-run && bun scripts/check-workers.ts build"
