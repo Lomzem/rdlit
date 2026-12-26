@@ -1,6 +1,7 @@
 import type { Columns } from "./columns.ts";
 import { compare, type Compared as Rows, type ComparisonColumns } from "./compare.ts";
 import type { Row } from "./drafts.ts";
+import { enumFactsOf } from "./enum-facts.ts";
 import type { MapEdit, NamedField, Revert } from "./edits.ts";
 import type { Packed } from "./pack.ts";
 import { Side } from "./side.ts";
@@ -21,6 +22,7 @@ export interface Shown {
 }
 
 interface Version {
+  readonly packed: Packed;
   readonly side: Side;
   /** What differs from each base. */
   readonly rows: Map<number, readonly Row[]>;
@@ -45,12 +47,18 @@ export class Versions {
 
   /** Compares a new map, which gets this number, with each base. */
   show(map: number, packed: Packed): Shown {
-    const version = { side: new Side(packed), rows: new Map() };
+    const version = { packed, side: new Side(packed), rows: new Map() };
     this.#maps.set(map, version);
     const compared = Array.from(this.#bases, ([base, before]) =>
       this.#compare(version, base, before),
     );
     return { map, columns: packed.columns, compared };
+  }
+
+  /** Nothing if this Worker did not make the map that the page shows. */
+  enumsOf(map: number | undefined, field: number) {
+    const version = this.#maps.get(map ?? -1);
+    return version && enumFactsOf(version.packed, field);
   }
 
   /** Compares a new base with the map that the page shows, if this Worker made that map. */

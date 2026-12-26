@@ -35,7 +35,7 @@ function editAll(text: string, wanted: (sheet: Sheet) => readonly MapEdit[]) {
   if (!sheet) return "invalid";
   const result = answer({ ...NOTHING, changes: [], edits: wanted(sheet) });
   if ("refused" in result) return result.refused;
-  if ("base" in result) return "invalid";
+  if ("base" in result || "enums" in result) return "invalid";
   return (result.changes ?? []).reduce(
     (before, { from, to, insert }) => before.slice(0, from) + insert + before.slice(to),
     text,

@@ -129,9 +129,11 @@ export class Session implements MapHost {
     this.document.subscribe(({ changes }) => this.editing.move(changes));
     const places = new Places(() => this.#compiler);
     this.#compiler = Effect.runSync(
-      startCompiler(this.document, (compiled) => this.#receive(compiled)).pipe(
-        Scope.provide(this.#scope),
-      ),
+      startCompiler(
+        this.document,
+        (compiled) => this.#receive(compiled),
+        () => this.#enumField(),
+      ).pipe(Scope.provide(this.#scope)),
     );
     this.#preview = Effect.runSync(Scope.provide(startPreview, this.#scope));
     this.editing = new Editing({
@@ -143,6 +145,7 @@ export class Session implements MapHost {
       declared: (declaration) => this.#compiler.declared(declaration),
       placeOf: (declaration) => places.of(declaration),
       find: (place) => places.find(place),
+      enumsOf: this.enumsOf,
       change: (edits, settle) => this.#compiler.change(edits, settle),
       isChanging: () => this.#compiled.hasPending,
       changed: Effect.suspend(() => this.#compiler.changed),
@@ -218,6 +221,19 @@ export class Session implements MapHost {
     if (this.view.access !== "free" || globalThis.document.hidden) return;
     Effect.runFork(Effect.ignore(this.#takeOver));
   }
+
+  /** The field with its properties open. */
+  #enumField() {
+    const { openNode: node, properties: field } = this.map;
+    return field === undefined ? undefined : { node, field };
+  }
+
+  readonly enumsOf = (field: Declaration) => {
+    const { enums, sheet } = this.#compiled;
+    return sheet && enums?.isOf(sheet, field) ? enums : undefined;
+  };
+
+  readonly readEnums = () => this.#compiler.readEnums();
 
   #receive(compiled: Compiled) {
     const isNew = compiled.sheet !== this.#compiled.sheet;
@@ -433,6 +449,7 @@ export class Session implements MapHost {
     this.#cursor.select(declaration);
     this.#isOpen = open;
     this.#update();
+    this.readEnums();
     const { position } = this.#cursor;
     if (position !== undefined) this.#editor?.moveTo(position);
   }

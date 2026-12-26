@@ -8,6 +8,7 @@ export { accessOf, type Access } from "./access.ts";
 export { digitsOf, packed, BREAK, type Kind } from "./columns.ts";
 export { startCompiler, type Compiler } from "./compiler.ts";
 export { UNREAD, type Compiled, type Progress } from "./findings.ts";
+export type { FieldEnums } from "./field-enums.ts";
 export type { Declared, MapEdit, PropertyValue } from "./edits.ts";
 export type { Issue, Repair } from "./issues.ts";
 export { memberOf, resetSourceOf, softwareCode } from "./instances.ts";

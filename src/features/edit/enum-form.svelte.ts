@@ -2,6 +2,7 @@ import {
   othersIn,
   type Declaration,
   type Ending,
+  type FieldEnums,
   type MapEdit,
   type Shared,
   type Sheet,
@@ -24,6 +25,7 @@ type WithoutPlace = Omit<Extract<MapEdit, { kind: "enum" }>, "at">;
 /** What the form needs from the values around it. */
 export interface EnumHost {
   readonly sheet: () => Sheet | undefined;
+  readonly enumsOf: (field: Declaration) => FieldEnums | undefined;
   readonly placeOf: (field: number) => { readonly node: number; readonly place: Place } | undefined;
   readonly send: (at: Declaration, edit: WithoutPlace, settle: (ending: Ending) => void) => void;
   /** Whether the form can come back for this register. */
@@ -38,6 +40,8 @@ interface Open {
   readonly first: EnumDraft;
   readonly place: Place;
   readonly node: number;
+  /** What the user saw first. The Worker refuses the edit if that is no longer true. */
+  readonly enums: FieldEnums | undefined;
   /** As the boxes of the other values name their field. */
   readonly box: { readonly field: number };
   /** Whether the user is done, so that also an empty box is wrong. */
@@ -68,34 +72,43 @@ export class EnumForm {
   readonly #node = $derived(this.#open?.node ?? -1);
   readonly #field = $derived(this.#open?.box.field ?? -1);
   readonly #from = $derived(this.#open?.draft.from?.name);
+  readonly #first = $derived(this.#open?.enums);
+  readonly #enums = $derived.by(() => {
+    if (this.#node < 0) return undefined;
+    return this.#host.enumsOf({ node: this.#node, field: this.#field }) ?? this.#first;
+  });
   /** All fields that a change of the enum changes, or the ones that get the new one. */
   readonly shared = $derived.by((): Shared | undefined => {
     const [sheet, from] = [this.#host.sheet(), this.#from];
     if (!sheet || this.#node < 0) return undefined;
     const at = { node: this.#node, field: this.#field };
     if (from === undefined) return sheet.sharedBy(at, "encode");
-    return { type: from, uses: sheet.withSameEnum(at) };
+    return { type: from, uses: this.#enums?.uses ?? [at] };
   });
+  /** The map with these fields. It can be the one before the shown one. */
+  readonly #shownIn = $derived.by(
+    () => (this.#from === undefined ? undefined : this.#enums?.sheet) ?? this.#host.sheet(),
+  );
   /** The fields whose reset is a value that the form changes. */
   readonly #resets = $derived.by(() => {
-    const sheet = this.#host.sheet();
     const { from } = this.#open?.draft ?? {};
     const { to } = this.#trial;
-    if (!sheet || !from || !to) return [];
-    return sheet.resetsWith({ node: this.#node, field: this.#field }, from, to);
+    return from && to ? (this.#enums?.resetsWith(from, to) ?? []) : [];
   });
   /** What the form changes beside the enum. Only a field of the open register needs no other name. */
   readonly also = $derived.by(() => {
-    const sheet = this.#host.sheet();
+    const sheet = this.#shownIn;
     if (!sheet) return [];
     const names = this.#resets.map((field) => {
       const name = sheet.nameOf(field);
-      return field.node === this.#node ? name : `${sheet.name(field.node)}.${name}`;
+      return field.node === (this.#enums?.at.node ?? this.#node)
+        ? name
+        : `${sheet.name(field.node)}.${name}`;
     });
     return othersIn([...new Set(names)]);
   });
   readonly #most = $derived.by(() => {
-    const sheet = this.#host.sheet();
+    const sheet = this.#shownIn;
     return sheet && this.shared ? largest(sheet.leastWidth(this.shared.uses)) : 0n;
   });
   readonly #trial = $derived.by(() => {
@@ -134,7 +147,8 @@ export class EnumForm {
     if (!sheet || !placed) return;
     const at = { node: placed.node, field };
     const draft = isNew ? newDraft(sheet, at) : draftOf(sheet, at);
-    this.#open = { draft, first: draft, ...placed, box: { field }, isTried: false };
+    const enums = this.#host.enumsOf(at);
+    this.#open = { draft, first: draft, ...placed, enums, box: { field }, isTried: false };
     this.at = { row: -1, key: "name" };
   }
 
@@ -177,7 +191,7 @@ export class EnumForm {
       this.#host.focus(box.field);
       return false;
     }
-    const sheet = this.#host.sheet();
+    const sheet = this.#shownIn;
     const pathOf = (one: Declaration) => `${sheet?.path(one.node)}.${sheet?.nameOf(one)}`;
     const told = {
       uses: this.shared?.uses.map(pathOf) ?? [],

@@ -19,6 +19,8 @@ export interface Compiler {
   readonly retry: () => void;
   /** Compares each map with these older texts from now on, and with no others. */
   readonly compareWith: (bases: readonly Base[]) => void;
+  /** Asks for the enums of the field in `enumField` at once, and not after the next pause. */
+  readonly readEnums: () => void;
   /** Where a part of the text of `sheet` is now, or `undefined` if nothing of it is left. */
   readonly spanInText: (span: Span) => Span | undefined;
   /** The smallest declaration around a place, also at its two ends. Newer text belongs to none. */
@@ -101,6 +103,8 @@ function followText(document: Editable, listener: (update: Update) => void) {
   );
 }
 
+type LimitOf = (length?: number) => Duration.Duration;
+
 /** Runs in the background. After each failure it starts again. */
 function restart(run: Effect.Effect<never, WorkerFailed>, onfail: (failed: WorkerFailed) => void) {
   return run.pipe(
@@ -112,26 +116,34 @@ function restart(run: Effect.Effect<never, WorkerFailed>, onfail: (failed: Worke
 
 type Ask = Effect.Success<typeof startWorker>;
 
-/** Asks for the next older text to compare with. */
-const readBase = Effect.fnUntraced(function* (
+/** Asks for the next older text to compare with, or else for the enums of a field. */
+const readMore = Effect.fnUntraced(function* (
   ask: Ask,
   findings: Findings,
-  limitOf: (length: number) => Duration.Duration,
+  { at, limitOf }: { readonly at: Declaration | undefined; readonly limitOf: LimitOf },
 ) {
   const base = findings.bases.ask();
-  if (!base) return;
-  const answer = yield* ask({ ...base, ...findings.known }, limitOf(base.text.length));
-  if ("base" in answer) findings.receiveBase(answer);
+  if (base) {
+    const answer = yield* ask({ ...base, ...findings.known }, limitOf(base.text.length));
+    if ("base" in answer) findings.receiveBase(answer);
+    return;
+  }
+  const field = findings.missingEnums(at);
+  if (!field) return;
+  const answer = yield* ask(findings.askEnums(field), limitOf());
+  if ("enums" in answer) findings.receiveEnums(answer);
 });
 
 /**
  * Keeps the map of a document up to date in a Worker, until the scope closes. Only one text is in
  * work at a time, and the next one is always the newest. So answers come in the order of the
- * revisions, and an old one never replaces a newer one.
+ * revisions, and an old one never replaces a newer one. While `enumField` gives a field, the
+ * compiler also keeps the enums of that field up to date.
  */
 export const startCompiler = Effect.fnUntraced(function* (
   document: Editable,
   listener: (compiled: Compiled) => void,
+  enumField: () => Declaration | undefined = () => undefined,
 ) {
   const work = Latch.makeUnsafe(true);
   const findings = new Findings(document.text().length, listener);
@@ -156,7 +168,6 @@ export const startCompiler = Effect.fnUntraced(function* (
   }
 
   const now = () => ({ revision: document.view().revision, length: document.length() });
-  const isRead = () => findings.isRead && queue.isEmpty;
   const isCurrent = ({ revision }: Edition) => revision === now().revision;
 
   /** The text and its map change together, unless the user dropped the edits. */
@@ -170,7 +181,7 @@ export const startCompiler = Effect.fnUntraced(function* (
 
   function refuse({ reason }: WorkerFailed) {
     if (reason === "timeout") patience *= 2;
-    if (findings.failBase()) return;
+    if (findings.failBase() || findings.failEnums()) return;
     failures += 1;
     if (failures < MOST_FAILURES) return;
     // If the page has the answer for the text, the edit is to blame. Older texts can still wait.
@@ -181,22 +192,17 @@ export const startCompiler = Effect.fnUntraced(function* (
     queue.refuseAll("Compiler stopped");
   }
 
-  const limitOf = (length: number) => Duration.times(limitFor(length), patience);
+  const limitOf = (length = now().length) => Duration.times(limitFor(length), patience);
 
   const readText = Effect.fnUntraced(function* (ask: Ask) {
     const read = now();
     const change = queue.first;
-    const request: Request = {
-      ...sent(document, unsent),
-      ...findings.known,
-      number: findings.nextMap(),
-      partial: findings.needsMap,
-      ...(change && { edits: change.pending.edits }),
-    };
+    const text = { ...sent(document, unsent), ...findings.nextMap() };
+    const request = change ? { ...text, edits: change.pending.edits } : text;
     unsent = [];
     const answer = yield* ask(request, limitOf(read.length));
     failures = 0;
-    if ("base" in answer) return;
+    if ("base" in answer || "enums" in answer) return;
     // After another edit of the text, the loop prepares the same edits again.
     if ("refused" in answer) {
       if (change && isCurrent(read))
@@ -211,9 +217,10 @@ export const startCompiler = Effect.fnUntraced(function* (
     findings.restart();
     needsText = true;
     for (;;) {
-      yield* work.await;
-      yield* needsText ? readText(ask) : readBase(ask, findings, limitOf);
-      if (isRead()) needsText = false;
+      const pause = !needsText && bases.isEmpty ? findings.pauseFor(enumField()) : undefined;
+      yield* pause === undefined ? work.await : Effect.timeoutOption(work.await, pause);
+      yield* needsText ? readText(ask) : readMore(ask, findings, { at: enumField(), limitOf });
+      if (findings.isRead && queue.isEmpty) needsText = false;
       if (!needsText && bases.isEmpty) work.closeUnsafe();
     }
   });
@@ -240,6 +247,9 @@ export const startCompiler = Effect.fnUntraced(function* (
     compareWith: (wanted) => {
       findings.compareWith(wanted);
       if (!bases.isEmpty && findings.compiled.progress !== "stopped") work.openUnsafe();
+    },
+    readEnums: () => {
+      if (findings.wantEnums(enumField())) work.openUnsafe();
     },
   } satisfies Compiler;
 });
