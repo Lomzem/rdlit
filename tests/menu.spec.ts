@@ -53,7 +53,7 @@ test("the menu has the commands in their groups", async ({ page }) => {
     "Recent",
     "Paste…",
     "New",
-    "+ RegisterN",
+    "+ Register N",
     "Compare with…",
     "Format…",
     "-",
@@ -63,8 +63,8 @@ test("the menu has the commands in their groups", async ({ page }) => {
     "-",
     expect.stringMatching(/^(?:Light|Dark)$/u),
     "Proportional source",
-    "RedoCtrl Y",
-    "Keys?",
+    "Redo Ctrl Y",
+    "Keys ?",
   ]);
 });
 

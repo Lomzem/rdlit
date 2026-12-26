@@ -278,7 +278,7 @@ test("Escape in a menu gives the focus back to its button", async ({ page }) => 
   const menus = [encode(page), member, page.getByRole("button", { name: "Move / Delete" })];
   for (const button of menus) {
     await button.click();
-    await expect(page.getByRole("menuitem").first()).toBeVisible();
+    await expect(page.getByRole("menu")).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(page.getByRole("menuitem")).toHaveCount(0);
     await expect(button).toBeFocused();
