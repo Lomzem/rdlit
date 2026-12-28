@@ -39,6 +39,8 @@ function written(value: number) {
 interface Layout {
   readonly config: string;
   readonly start: string;
+  /** What goes with a deletion. */
+  readonly assignments: number;
   /** Before this, the text of a new one comes. */
   readonly head: string;
   readonly textOf: (number: number, value: number) => string;
@@ -51,6 +53,7 @@ interface Layout {
 /** All registers have one type, so a value stands in an assignment to one use of it. */
 const REGISTERS: Layout = {
   config: "Edits",
+  assignments: 1,
   start: "reg queue_t { field { sw = rw; hw = r; } load[8] = 0; };\n",
   head: "addrmap top {\n",
   before: (register) => `r${register}.load->reset = `,
@@ -66,6 +69,7 @@ const REGISTERS: Layout = {
 /** The number of a field changes when the one above it comes or goes. */
 const FIELDS: Layout = {
   config: "EditsFields",
+  assignments: 0,
   start: "",
   head: "addrmap top {\n  reg {\n",
   before: (field) => `f${field}[${field * 8 + 7}:${field * 8}] = `,
@@ -121,7 +125,10 @@ const startReplay = Effect.fnUntraced(function* (layout: Layout) {
   /** A page starts with the document that storage kept, and has its own Worker. */
   const startPage = Effect.gen(function* () {
     const scope = yield* Scope.fork(yield* Effect.scope);
-    const boxes = yield* Scope.provide(startBoxes(document, { onEnd }), scope);
+    const boxes = yield* Scope.provide(
+      startBoxes(document, { onEnd, assignments: layout.assignments }),
+      scope,
+    );
     return { ...boxes, close: Scope.close(scope, Exit.void) };
   });
   let page = yield* startPage;

@@ -59,8 +59,6 @@ export interface Deletion {
   /** What goes away: registers, or a container without any register left. */
   readonly nodes: readonly number[];
   readonly containers: readonly number[];
-  /** How many assignments go with them. */
-  readonly assignments: number;
   /** What moves into their place. */
   readonly also: Moves;
 }
@@ -97,7 +95,6 @@ export function planDeletion(
     also: movesIn(sheet, layout),
     nodes: all,
     containers: all.filter((node) => !sheet.isRegister(node)),
-    assignments: sheet.assignmentsTo(all.map((node) => ({ node, field: -1 }))),
   };
 }
 

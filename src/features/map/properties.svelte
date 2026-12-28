@@ -38,9 +38,9 @@
     return map.focusBox({ field, key: "encode" });
   }
 
+  const known = $derived(field < 0 ? undefined : map.host.enumsOf({ node, field }));
   const enums = $derived.by((): readonly Command[] => {
-    const names = field < 0 ? [] : sheet.enumsFor({ node, field });
-    const others = names.filter((name) => name !== encode);
+    const others = known?.choices.filter((name) => name !== encode) ?? [];
     return [
       ...others.map((name) => ({
         value: `enum ${name}`,
@@ -94,21 +94,28 @@
       <div class="line">
         <span>encode</span>
         <span class="value">
-          <CommandMenu commands={enums} after="none">
-            {#snippet trigger({ props })}
-              <button
-                {...props}
-                class="enum"
-                data-key="encode"
-                aria-label="encode {encode ?? ''}"
-                title={encode}
-                disabled={!editing.canEdit}
-              >
-                <span class="name">{encode ?? "—"}</span>
-                <span>⌄</span>
-              </button>
-            {/snippet}
-          </CommandMenu>
+          {#key field}
+            <CommandMenu
+              commands={enums}
+              after="none"
+              isReady={known !== undefined}
+              onopen={map.host.ask}
+            >
+              {#snippet trigger({ props })}
+                <button
+                  {...props}
+                  class="enum"
+                  data-key="encode"
+                  aria-label="encode {encode ?? ''}"
+                  title={encode}
+                  disabled={!editing.canEdit}
+                >
+                  <span class="name">{encode ?? "—"}</span>
+                  <span>⌄</span>
+                </button>
+              {/snippet}
+            </CommandMenu>
+          {/key}
         </span>
       </div>
     {/if}

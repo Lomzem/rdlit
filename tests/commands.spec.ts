@@ -283,3 +283,35 @@ test("the button to push says how far the registers really move", async ({ page 
   await page.keyboard.type("0");
   await expect(page.getByRole("button", { name: /^Push/u })).toHaveText("Push 1\u3000+0x8");
 });
+
+function stallWorker(page: Page, ms = 700) {
+  const [worker] = page.workers();
+  return worker?.evaluate((duration) => {
+    const end = Date.now() + duration;
+    while (Date.now() < end);
+  }, ms);
+}
+
+test("a deletion started before its answer deletes only when no assignments go with it", async ({
+  page,
+}) => {
+  await open(page, TEXT);
+  const firstStall = stallWorker(page);
+  await registerIn(page, "Q0").focus();
+  await page.keyboard.press("Delete");
+  await page.keyboard.press("Enter");
+  await expect(registerIn(page, "Q0")).toBeVisible();
+  await firstStall;
+  await expect(registerIn(page, "Q0")).toHaveCount(0);
+
+  const secondStall = stallWorker(page);
+  await registerIn(page, "Q1").focus();
+  await page.keyboard.press("Delete");
+  await page.keyboard.press("Enter");
+  await secondStall;
+  await expect(strip(page)).toContainText(/Delete 1 register\s*·\s*Q1\s*·\s*2 assignments/u);
+  await expect(registerIn(page, "Q1")).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(registerIn(page, "Q1")).toHaveCount(0);
+  expect(await textOf(page)).not.toContain("Q1.LEVEL->reset");
+});

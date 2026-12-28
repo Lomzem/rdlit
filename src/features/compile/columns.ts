@@ -1,5 +1,4 @@
 import type { Note } from "./differences.ts";
-import type { EnumUses, SizedEnum } from "./enum-uses.ts";
 import type { Hint } from "./hints.ts";
 
 /** What a row of the map stands for. The numbers are the values in `Columns.kind`. */
@@ -33,9 +32,8 @@ export interface Columns {
   /** What else it does with some fields. */
   readonly notes: readonly Note[];
   readonly hints: readonly Hint[];
-  /** All that the text declares, in its order. */
-  readonly enums: readonly SizedEnum[];
-  readonly enumUses: readonly EnumUses[];
+  /** The names of all enums that the text declares. */
+  readonly enumNames: readonly string[];
   readonly count: Uint32Array;
   /** `[8]`, or empty for one instance. */
   readonly dimensionsId: Uint32Array;
@@ -55,9 +53,6 @@ export interface Columns {
   readonly nodeSettingsId: Uint32Array;
   /** The properties that a register has beside its type, as `fieldOwnId` has them. */
   readonly nodeOwnId: Uint32Array;
-  /** How many assignments from outside go with a node or a field when the user deletes it. */
-  readonly nodeAssigned: Uint32Array;
-  readonly fieldAssigned: Uint32Array;
   /** The name of a type that stands alone. Empty for an inline one. */
   readonly typeNameId: Uint32Array;
   /** `PLACED` if the text gives the address, or `UNSEEN`. Else the level of what the address is a multiple of. */
@@ -74,8 +69,9 @@ export interface Columns {
   readonly topAlignment: number;
   /** Whether only maps can be at the top, each for a bus of its own. */
   readonly isBridge: boolean;
-  /** The bits of a new register at the top, then in each node. Empty if they are 32 everywhere. */
+  /** The bits of a new register in a container, and at the top. */
   readonly newWidth: Uint32Array;
+  readonly topNewWidth: number;
 
   readonly fieldNameId: Uint32Array;
   /** Both count from the least significant bit, also in a register with `msb0`. */

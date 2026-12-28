@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { edited } from "../../../tests/support/edited.ts";
 import { enumEdit } from "../../../tests/support/enums.ts";
 import type { EnumContent } from "./edits.ts";
+import type { FieldEnums } from "./field-enums.ts";
 import type { Sheet } from "./sheet.ts";
 
 const F = "field { sw = rw; hw = r; }";
@@ -14,9 +15,25 @@ function fieldIn(sheet: Sheet, path: string) {
 
 /** The text after a new enum, or after a change of the one that the field has. */
 function withEnum(text: string, path: string, to: EnumContent, isNew = false) {
-  return edited(text, (sheet, declared) => {
-    return [enumEdit(sheet, declared, { field: fieldIn(sheet, path), to, isNew })];
+  return edited(text, async (sheet, declared, enumsOf) => {
+    const field = fieldIn(sheet, path);
+    const enums = isNew ? undefined : await enumsOf(field);
+    return [enumEdit(sheet, declared, { field, to, enums })];
   });
+}
+
+/** What the page knows about the enums of these fields. */
+async function enumsIn(text: string, ...paths: readonly string[]) {
+  const known: FieldEnums[] = [];
+  await edited(text, async (sheet, _, enumsOf) => {
+    for (const path of paths) known.push(await enumsOf(fieldIn(sheet, path)));
+    return [];
+  });
+  return known;
+}
+
+async function choicesIn(text: string, ...paths: readonly string[]) {
+  return (await enumsIn(text, ...paths)).map(({ choices }) => choices);
 }
 
 function crlf(text: string) {
@@ -234,8 +251,9 @@ addrmap top {
   expect(resets).toEqual([[2n], [3n, 3n]]);
   const field = fieldIn(before, "A.F");
   const from = { name: "mode_e", members: before.members(field.node, field.field) };
-  const told = before.resetsWith(field, from, modes(3n, 1n));
-  expect(told.map((one) => before.nameOf(one))).toEqual(["G"]);
+  const [enums] = await enumsIn(text, "A.F");
+  const told = enums?.resetsWith(from, modes(3n, 1n));
+  expect(told?.map((one) => before.nameOf(one))).toEqual(["G"]);
 });
 
 test.each<[string, Partial<{ uses: string[]; resets: string[] }>, string]>([
@@ -252,9 +270,10 @@ addrmap top {
   reg { field { encode = mode_e; } E[2] = 0; field {} G[2] = mode_e::on; } B;
 };
 `;
-  const result = await edited(text, (sheet, declared) => {
-    const edit = { field: fieldIn(sheet, "A.F"), to: modes(0n, 2n), isNew: false };
-    const right = enumEdit(sheet, declared, edit);
+  const result = await edited(text, async (sheet, declared, enumsOf) => {
+    const field = fieldIn(sheet, "A.F");
+    const enums = await enumsOf(field);
+    const right = enumEdit(sheet, declared, { field, to: modes(0n, 2n), enums });
     return [{ ...right, told: { ...right.told, ...told } }];
   });
   expect(result.refusal).toBe(refusal);
@@ -265,9 +284,7 @@ test("a field with an assignment from outside can have the enums before that ass
 reg r_t { enum in_e { y = 0; }; ${F} F; };
 addrmap top { r_t A; r_t B; enum late_e { z = 0; }; A.F->encode = a_e; };
 `;
-  const { before } = await edited(text, () => []);
-  const enums = (path: string) => before.enumsFor(fieldIn(before, path));
-  expect(["A.F", "B.F"].map(enums)).toEqual([
+  expect(await choicesIn(text, "A.F", "B.F")).toEqual([
     ["a_e", "late_e"],
     ["a_e", "in_e"],
   ]);
@@ -283,11 +300,24 @@ addrmap top {
   reg { ${F} F; } C;
 };
 `;
-  const { before } = await edited(text, () => []);
-  const enums = (path: string) => before.enumsFor(fieldIn(before, path));
-  expect(["A.F", "B.F", "C.F"].map(enums)).toEqual([["a_e", "in_e"], ["a_e"], ["a_e", "late_e"]]);
-  expect(before.withSameEnum(fieldIn(before, "A.F"))).toHaveLength(1);
-  expect(before.withSameEnum(fieldIn(before, "B.F"))).toHaveLength(2);
+  const enums = await enumsIn(text, "A.F", "B.F", "C.F");
+  expect(enums.map(({ choices }) => choices)).toEqual([
+    ["a_e", "in_e"],
+    ["a_e"],
+    ["a_e", "late_e"],
+  ]);
+  expect(enums.map(({ uses }) => uses.length)).toEqual([1, 2, 1]);
+});
+
+test.each<[string, string, readonly string[]]>([
+  ["a part that does not count", "\n`ifdef NO\nenum gone_e { z = 0; };\n`endif\n", ["a_e"]],
+  ["a bracket that does not count", "enum b_e { y = 0; };\n`ifdef NO\n}\n`endif\n", ["a_e", "b_e"]],
+  ["a name from a macro", "\n`define E b_e\nenum `E { y = 0; };", ["a_e", "b_e"]],
+])("a field can have the enums that the text has after %s", async (_name, part, choices) => {
+  const text = `enum a_e { x = 0; };
+addrmap top { ${part} reg { ${F} F; } A; };
+`;
+  expect(await choicesIn(text, "A.F")).toEqual([choices]);
 });
 
 test("a field can have only an enum that fits in each use of its type", async () => {
@@ -297,11 +327,11 @@ enum nine_e { x = 9; };
 reg r_t #(longint unsigned W = 2) { ${F} F[W]; };
 addrmap top { r_t A; r_t #(.W(4)) B; reg { ${F} F[4]; ${F} G; } C; };
 `;
-  const { before } = await edited(text, () => []);
-  const enums = (path: string) => before.enumsFor(fieldIn(before, path));
-  expect(enums("B.F")).toEqual(["one_e", "two_e"]);
-  expect(enums("C.F")).toEqual(["one_e", "two_e", "nine_e"]);
-  expect(enums("C.G")).toEqual(["one_e"]);
+  expect(await choicesIn(text, "B.F", "C.F", "C.G")).toEqual([
+    ["one_e", "two_e"],
+    ["one_e", "two_e", "nine_e"],
+    ["one_e"],
+  ]);
 });
 
 test.each<[string, string, string]>([
@@ -371,8 +401,9 @@ test("a default gives its enum to the fields behind it", async () => {
   const text = `enum mode_e { off = 0; on = 1; };
 addrmap top { default encode = mode_e; reg r_t { field {} F[2]; }; r_t A; r_t B; };
 `;
-  const { refusal, before } = await withEnum(text, "A.F", modes(0n, 2n));
-  expect(before.withSameEnum(fieldIn(before, "A.F"))).toHaveLength(2);
+  const [enums] = await enumsIn(text, "A.F");
+  const { refusal } = await withEnum(text, "A.F", modes(0n, 2n));
+  expect(enums?.uses).toHaveLength(2);
   expect(refusal).toBe("");
 });
 
@@ -385,4 +416,68 @@ test.each([
 addrmap top { reg { field { encode = mode_e; } F[2] = mode_e::on; } A; };
 `;
   expect((await withEnum(text, "A.F", modes(0n, 2n))).refusal).toBe(refusal);
+});
+
+test("an enum in the text can change also if a macro names it on the field", async () => {
+  const text = `\`define E mode_e
+enum mode_e { off = 0; on = 1; };
+addrmap top { reg { field { encode = \`E; } F[2] = \`E::on; } A; };
+`;
+  const changed = await withEnum(text, "A.F", modes(0n, 2n));
+  expect(changed).toMatchObject({ refusal: "", text: text.replace("on = 1", "on = 2") });
+  const renamed = await withEnum(text, "A.F", {
+    name: "mode_e",
+    members: [
+      { name: "off", value: 0n, was: "off" },
+      { name: "run", value: 1n, was: "on" },
+    ],
+  });
+  expect(renamed).toMatchObject({
+    refusal: "",
+    text: text.replace("on = 1", "run = 1").replace("::on", "::run"),
+  });
+});
+
+test("a reference to the enum itself is not counted as a value with the same name", async () => {
+  const text = `enum mode_e { mode_e = 0; on = 1; };
+addrmap top { reg { field { encode = mode_e; } F[2] = mode_e::on; } A; };
+`;
+  const to: EnumContent = {
+    name: "mode_e",
+    members: [
+      { name: "mode_e", value: 2n, was: "mode_e" },
+      { name: "on", value: 1n, was: "on" },
+    ],
+  };
+  const [enums] = await enumsIn(text, "A.F");
+  const from = {
+    name: "mode_e",
+    members: [
+      { name: "mode_e", value: 0n },
+      { name: "on", value: 1n },
+    ],
+  };
+  expect(enums?.resetsWith(from, to)).toEqual([]);
+  expect(await withEnum(text, "A.F", to)).toMatchObject({
+    refusal: "",
+    text: text.replace("mode_e = 0", "mode_e = 2"),
+  });
+});
+
+test("a macro expanding two fields with different enums finds each field's own enum", async () => {
+  const text = `\`define PAIR field { encode = e1; } A[2]; field { encode = e2; } B[2];
+enum e1 { a = 0; b = 1; };
+enum e2 { x = 0; y = 1; };
+addrmap top { reg { \`PAIR } R; };
+`;
+  const [enumsB] = await enumsIn(text, "R.B");
+  expect(enumsB?.uses).toHaveLength(1);
+  const changed = await withEnum(text, "R.B", {
+    name: "e2",
+    members: [
+      { name: "x", value: 0n, was: "x" },
+      { name: "y", value: 2n, was: "y" },
+    ],
+  });
+  expect(changed).toMatchObject({ refusal: "", text: text.replace("y = 1", "y = 2") });
 });

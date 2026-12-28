@@ -5,7 +5,9 @@ import { moved } from "./drift.ts";
 
 /** How the edits left the queue. Only `done` changed the text. A refusal has a short reason. */
 export type Ending =
-  | { readonly how: "done" | "dropped" }
+  /** The count tells how many assignments went with what the edits deleted. */
+  | { readonly how: "done"; readonly assignments: number }
+  | { readonly how: "dropped" }
   | { readonly how: "refused"; readonly reason: string };
 
 export type Settle = (ending: Ending) => void;

@@ -9,6 +9,7 @@ import {
   type PropertyValue,
   type Settle,
   type Sheet,
+  type FieldEnums,
 } from "#features/compile";
 import type { Change } from "#features/documents";
 import { movedPlace, type Place } from "#features/selection";
@@ -40,6 +41,8 @@ export interface EditHost {
   readonly declared: (declaration: Declaration) => Declared | undefined;
   readonly placeOf: (declaration: Declaration) => Place | undefined;
   readonly find: (place: Place) => Declaration | undefined;
+  /** What the text says about the enums of a field, if the page asked for it. */
+  readonly enumsOf: (field: Declaration) => FieldEnums | undefined;
   readonly change: (edits: readonly MapEdit[], settle: Settle) => () => boolean;
   /** Whether the text does not have all that `change` got. */
   readonly isChanging: () => boolean;
@@ -124,6 +127,7 @@ export class Editing {
     this.#host = host;
     this.enumeration = new EnumForm({
       sheet: host.sheet,
+      enumsOf: host.enumsOf,
       placeOf: (field) => {
         const node = this.#node;
         const place = host.placeOf({ node, field });

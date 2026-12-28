@@ -104,7 +104,12 @@ export type MapEdit =
       readonly told: { readonly uses: readonly string[]; readonly resets: readonly string[] };
     }
   | { readonly kind: "folder"; readonly at: Declared; readonly path: readonly string[] }
-  | (Moving & { readonly kind: "delete"; readonly at: Declared })
+  | (Moving & {
+      readonly kind: "delete";
+      readonly at: Declared;
+      /** How many assignments the page told that go with all of the edits, if it told of any. */
+      readonly assignments?: number;
+    })
   | {
       readonly kind: "addField";
       readonly at: Declared;
@@ -191,7 +196,10 @@ interface Found {
 }
 
 /** The text can be newer than the map, so the declaration may have changed its form. */
-function findIn(nodes: readonly SyntaxNode[], { own, type, name }: Declared): Found | undefined {
+export function findIn(
+  nodes: readonly SyntaxNode[],
+  { own, type, name }: Pick<Declared, "own" | "type" | "name">,
+): Found | undefined {
   const component = pathTo(nodes, type).findLast(
     (node): node is ComponentNode => isComponent(node) && isAt(node, type),
   );
@@ -607,17 +615,6 @@ export function instancesFor(
     targets.set(found.instance, at);
   }
   return targets;
-}
-
-/** What the text says about a declaration, with the assignment from outside that gives its enum. */
-export function targetIn({ documents: [source] }: Project, at: Declared, analysis: Analysis) {
-  const map = analysis.status === "failed" ? undefined : analysis.map;
-  const found = source && findIn(source.nodes, at);
-  if (!found) return undefined;
-  const { start } = found.instance.range;
-  const same = instancesAt(map, new Set([start])).get(start) ?? [];
-  const target = { ...found, nodes: source.nodes, map, same, shown: instanceOf(same, at) };
-  return { ...target, override: overrideOf(target, "encode") };
 }
 
 /** An edit that the commands of the library can make at once. The other ones have their own ways. */

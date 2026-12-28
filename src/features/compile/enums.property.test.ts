@@ -244,9 +244,11 @@ test("a change of an enum changes the fields that the page told, and nothing els
     const to = contentOf(wanted, wanted.name || (old?.name ?? "c_e"));
     // The form does not send a change that changes nothing.
     pre(!old || !hasContent(old, to));
-    const result = await edited(model.text, (sheet, declared) => {
+    const result = await edited(model.text, async (sheet, declared, enumsOf) => {
       expect(shownIn(sheet, paths)).toEqual(model.shown);
-      return [enumEdit(sheet, declared, { field: placeOf(sheet, path), to, isNew })];
+      const place = placeOf(sheet, path);
+      const known = isNew ? undefined : await enumsOf(place);
+      return [enumEdit(sheet, declared, { field: place, to, enums: known })];
     });
     const refusal = model.change({ path, to, from: isNew ? undefined : own });
     expect(result.refusal).toBe(refusal);

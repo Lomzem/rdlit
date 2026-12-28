@@ -36,6 +36,10 @@ export interface ArrangeHost {
   /** The open element of a container. */
   readonly elementOf: ElementOf;
   readonly declared: (declaration: Declaration) => Declared | undefined;
+  /** How many assignments go with these registers, or nothing until the answer comes. */
+  readonly assignmentsTo: (nodes: readonly number[]) => number | undefined;
+  /** Asks what the page needs, such as the assignments to the ones in `deleting`. */
+  readonly ask: () => void;
   readonly change: (edits: readonly MapEdit[], settle: Settle) => () => boolean;
   /** Selects a register without a move of the map. */
   readonly select: (node: number) => void;
@@ -60,7 +64,7 @@ export type Prompt =
     }
   | { readonly kind: "move"; readonly address: string }
   | { readonly kind: "folder"; readonly query: string }
-  | { readonly kind: "delete" }
+  | { readonly kind: "delete"; readonly isEager: boolean }
   | {
       readonly kind: "drag";
       readonly from: string;
@@ -106,8 +110,10 @@ export class Arranging {
   }
 
   readonly prompt = $derived(this.#prompt);
+  /** The user said yes to a deletion before the strip could tell what goes with it. */
+  readonly #isEager = $derived(this.#prompt?.kind === "delete" && this.#prompt.isEager);
   /** A command is on its way to the text, so a second Enter does nothing. */
-  readonly isBusy = $derived(this.#drop !== undefined);
+  readonly isBusy = $derived(this.#drop !== undefined || this.#isEager);
   /** Whether the strip has a question. It takes the keys of the map until it goes. */
   readonly hasQuestion = $derived.by(
     () => this.push !== undefined || (this.#prompt !== undefined && this.#prompt.kind !== "said"),
@@ -177,12 +183,22 @@ export class Arranging {
     const sheet = this.#host.sheet();
     return sheet && this.#prompt?.kind === "delete" ? planDeletion(sheet, this.chosen) : undefined;
   });
+  /** The deletion that the strip asks about. */
+  readonly #possible = $derived.by(() => {
+    const deletion = this.#deletion;
+    return typeof deletion === "object" && !("last" in deletion) ? deletion : undefined;
+  });
+  /** What the page has to know the assignments to. */
+  readonly deleting = $derived.by(() => this.#possible?.nodes);
+  readonly #assignments = $derived.by(
+    () => this.deleting && this.#host.assignmentsTo(this.deleting),
+  );
   /** What a deletion takes with the chosen registers. */
   readonly losses = $derived.by((): readonly string[] => {
     const sheet = this.#host.sheet();
-    const deletion = this.#deletion;
-    if (!sheet || !deletion || typeof deletion === "string" || "last" in deletion) return [];
-    const { containers, assignments } = deletion;
+    if (!sheet || !this.#possible) return [];
+    const { containers } = this.#possible;
+    const assignments = this.#assignments ?? 0;
     const all = containers.map((node) => sheet.name(node));
     const names = containers.map((node, index) => {
       const name = all[index] ?? "";
@@ -224,8 +240,7 @@ export class Arranging {
     const [plan, register] = [this.#plan, this.#newRegister];
     if (this.push) return this.push.plan.also;
     if (typeof plan === "object") return plan.also;
-    const deletion = this.#deletion;
-    if (typeof deletion === "object") return "last" in deletion ? undefined : deletion.also;
+    if (this.#possible) return this.#possible.also;
     return register && !("wrong" in register) ? register.also : undefined;
   });
   /** What else a command changes: `port_t × 2 + Q1`. The text of a register can make several. */
@@ -302,7 +317,7 @@ export class Arranging {
   pick(node: number) {
     this.#isPicked = true;
     this.#anchor = node;
-    this.#prompt = undefined;
+    this.#ask(undefined);
     this.#host.choose([node]);
   }
 
@@ -311,7 +326,7 @@ export class Arranging {
     if (chosen.length === 0) this.pick(node);
     else {
       this.#anchor = node;
-      this.#prompt = undefined;
+      this.#ask(undefined);
       this.#isPicked = true;
       this.#host.choose(
         chosen.includes(node) ? chosen.filter((one) => one !== node) : [...chosen, node],
@@ -332,7 +347,7 @@ export class Arranging {
     this.startRange();
     if (this.#anchor < 0) this.#anchor = node;
     this.#isPicked = true;
-    this.#prompt = undefined;
+    this.#ask(undefined);
     this.#host.choose(this.#host.between(this.#anchor, node));
   }
 
@@ -369,9 +384,12 @@ export class Arranging {
 
   askDelete() {
     if (!this.#host.editing.commit() || !this.#chooseSelected()) return;
-    this.#ask({ kind: "delete" });
+    this.#ask({ kind: "delete", isEager: false });
     const deletion = this.#deletion;
-    if (!deletion || (typeof deletion === "object" && !("last" in deletion))) return;
+    if (!deletion || (typeof deletion === "object" && !("last" in deletion))) {
+      this.#host.ask();
+      return;
+    }
     this.#leave();
     if (typeof deletion === "string") this.say(deletion, { isWrong: true });
     else this.say(["Last register", deletion.last].filter(Boolean).join(" · "), { isWrong: true });
@@ -415,10 +433,17 @@ export class Arranging {
    * choice. Gives `false` if there is none of them.
    */
   cancel() {
-    if (this.#drop?.()) return true;
+    if (this.#drop?.() || this.dropPending()) return true;
     const { isActive } = this;
     this.#leave();
     return isActive;
+  }
+
+  /** Takes back a deletion that waits for its assignments before it reaches the compiler. */
+  dropPending() {
+    if (!this.#isEager) return false;
+    this.#return();
+    return true;
   }
 
   #leave() {
@@ -437,7 +462,8 @@ export class Arranging {
 
   // The edits
 
-  #send(edits: readonly (MapEdit | undefined)[], done: () => Promise<void>) {
+  /** After the edits, `done` hears how many assignments went with them. */
+  #send(edits: readonly (MapEdit | undefined)[], done: (assignments: number) => Promise<void>) {
     const placed = edits.filter((edit) => edit !== undefined);
     if (this.isBusy || placed.length === 0) return;
     if (placed.length < edits.length) {
@@ -452,7 +478,7 @@ export class Arranging {
       else {
         this.#host.choose([]);
         this.#ask(undefined);
-        void done();
+        void done(ending.assignments);
       }
     });
   }
@@ -522,11 +548,29 @@ export class Arranging {
     if (!this.isBusy) this.#host.editing.cancel();
   }
 
+  /** The compiler has a new answer. The strip has to tell first what goes with the registers. */
+  update() {
+    if (this.#prompt?.kind !== "delete") return;
+    if (this.chosen.length === 0 || !this.#possible) {
+      this.#leave();
+      return;
+    }
+    if (!this.#prompt.isEager || this.#assignments === undefined) return;
+    this.#prompt = { kind: "delete", isEager: false };
+    if (this.#assignments === 0) this.delete();
+  }
+
   delete() {
     const { chosen, first } = this;
-    const deletion = this.#deletion;
+    const deletion = this.#possible;
+    const assignments = this.#assignments;
     const sheet = this.#host.sheet();
-    if (!sheet || typeof deletion !== "object" || "last" in deletion || this.isBusy) return;
+    if (!sheet || !deletion || this.isBusy) return;
+    if (assignments === undefined) {
+      this.#prompt = { kind: "delete", isEager: true };
+      this.#host.ask();
+      return;
+    }
     const last = chosen.at(-1) ?? first;
     const [next, previous] = [last + 1, chosen[0] ?? first];
     const isFree = (node: number) => sheet.isRegister(node) && !chosen.includes(node);
@@ -539,7 +583,7 @@ export class Arranging {
     if (neighbour >= 0) this.#host.select(neighbour);
     const edits = deletion.nodes.map((node): MapEdit | undefined => {
       const at = this.#host.declared({ node, field: -1 });
-      return at && { kind: "delete", at, also: deletion.also.told };
+      return at && { kind: "delete", at, also: deletion.also.told, assignments };
     });
     this.#sendAndShow(edits, [`Delete ${plural(chosen.length)}`, ...this.losses].join(" · "));
   }
@@ -634,16 +678,15 @@ export class Arranging {
     }
     const { name } = map.field(node, field);
     const at = declared({ node, field });
-    const assignments = map.assignmentsTo([{ node, field }]);
-    const lost = assignments > 0 ? ` · ${plural(assignments, "assignment")}` : "";
     const also = this.movesWithout(field);
     if (typeof also === "string") {
       this.say(also, { isWrong: true });
       return;
     }
-    this.#send([at && { kind: "delete", at, also: also?.told ?? [] }], async () => {
+    this.#send([at && { kind: "delete", at, also: also?.told ?? [] }], async (assignments) => {
       const last = (this.#host.sheet()?.fieldCount(node) ?? 1) - 1;
       await this.#host.open(node, Math.min(field, last));
+      const lost = assignments > 0 ? ` · ${plural(assignments, "assignment")}` : "";
       this.say(`Removed ${name}${lost}`, { canUndo: true });
     });
   }

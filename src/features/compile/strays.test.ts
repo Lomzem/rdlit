@@ -37,6 +37,17 @@ test("the Worker knows where a register goes behind something absent", async () 
   expect(result.refusal).toBe("Moves R to 0x0000_0008");
 });
 
+test("the Worker refuses to remove an address if the register goes elsewhere", async () => {
+  const text = `addrmap top { ${REG} A; ${REG} R @ 0x40; };`;
+  const remove = (address: bigint) =>
+    edited(text, (sheet, declared) => {
+      const at = declared({ node: sheet.nodeAt("R"), field: -1 });
+      return [{ kind: "offset", at, offset: undefined, follows: 4n, address, also: [] }];
+    });
+  expect((await remove(0x8n)).refusal).toBe("Moves R to 0x0000_0004");
+  expect((await remove(0x4n)).refusal).toBe("");
+});
+
 test("the Worker refuses a name that the page tells and that does not move", async () => {
   const absent = "reg { regwidth = 16; ispresent = false; field { sw = rw; } f; } X @ 2;";
   const text = `addrmap top { reg { regwidth = 16; field { sw = rw; } f; } A; ${absent} ${REG} R; };`;

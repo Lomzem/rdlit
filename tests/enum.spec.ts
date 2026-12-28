@@ -347,3 +347,91 @@ test("the source goes on and off, and the focus is in the same control of the pr
   await page.keyboard.press("Control+e");
   await expect(box(page, "mode name")).toBeFocused();
 });
+
+function stallWorker(page: Page, ms = 1200) {
+  const [worker] = page.workers();
+  return worker?.evaluate((duration) => {
+    const end = Date.now() + duration;
+    while (Date.now() < end);
+  }, ms);
+}
+
+test("clicking encode while enums load waits for the answer and opens the complete menu", async ({
+  page,
+}) => {
+  await open(page, TEXT);
+  await registerIn(page, "CTRL").click();
+  await box(page, "stop name").click();
+  const free = stallWorker(page);
+  await page.getByRole("button", { name: "Properties", exact: true }).click();
+  await expect(encode(page)).toBeEnabled();
+  await encode(page).click();
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await free;
+  await expect(page.getByRole("menu")).toBeVisible();
+  await expect(page.getByRole("menuitem")).toHaveText(["rate_e", "New enum"]);
+  await page.getByRole("menuitem", { name: "rate_e", exact: true }).click();
+  await expect(encode(page)).toHaveText(/rate_e/u);
+});
+
+test("fast Tab and key on encode while enums load never hits onread and opens the menu", async ({
+  page,
+}) => {
+  await open(page, TEXT);
+  await registerIn(page, "CTRL").click();
+  await box(page, "stop name").click();
+  const free = stallWorker(page);
+  await page.getByRole("button", { name: "Properties", exact: true }).click();
+  await expect(box(page, "Description")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(encode(page)).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(page.locator("[data-panel] [data-key=onread]")).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  await free;
+  await expect(page.getByRole("menu")).toBeVisible();
+  await expect(page.getByRole("menuitem")).toHaveText(["rate_e", "New enum"]);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(encode(page)).toBeFocused();
+  expect(await linesOf(page)).toBe(TEXT);
+});
+
+test("leaving encode before enums arrive cancels the pending menu open", async ({ page }) => {
+  await open(page, TEXT);
+  await registerIn(page, "CTRL").click();
+  await box(page, "stop name").click();
+  const free = stallWorker(page);
+  await page.getByRole("button", { name: "Properties", exact: true }).click();
+  await encode(page).click();
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await page.keyboard.press("Tab");
+  await expect(page.locator("[data-panel] [data-key=onread]")).toBeFocused();
+  await free;
+  await page.waitForTimeout(200);
+  await expect(page.getByRole("menu")).toHaveCount(0);
+});
+
+test("Escape during a pending encode open cancels the menu and keeps properties open", async ({
+  page,
+}) => {
+  await open(page, TEXT);
+  await registerIn(page, "CTRL").click();
+  await box(page, "stop name").click();
+  const free = stallWorker(page);
+  await page.getByRole("button", { name: "Properties", exact: true }).click();
+  await encode(page).click();
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-panel]")).toBeVisible();
+  await expect(encode(page)).toBeFocused();
+  await free;
+  await page.waitForTimeout(200);
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(page.locator("[data-panel]")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-panel]")).toHaveCount(0);
+});

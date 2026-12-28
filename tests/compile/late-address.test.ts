@@ -154,9 +154,9 @@ addrmap top { addressing = compact; g_t G0; g_t G1; h_t H1; };
 `;
 
 /** Gives G0.B an address, and goes on before the Worker answers. */
-function behindAnother(use: (boxes: Boxes) => Effect.Effect<void>) {
+function behindAnother(use: (boxes: Boxes) => Effect.Effect<void>, text = TWO) {
   const run = Effect.gen(function* () {
-    const boxes = yield* startBoxes(yield* documentOf(TWO));
+    const boxes = yield* startBoxes(yield* documentOf(text));
     yield* pause;
     yield* answer;
     boxes.select("G0.B", "");
@@ -184,6 +184,25 @@ test("a second address goes where the user typed it, also before the first one i
       expect(addressOf(boxes, "G0.B")).toBe("0x0000_000C");
       expect(addressOf(boxes, "H1.C")).toBe("0x0000_0028");
     }),
+  ));
+
+test("a removed address gives the place in the new map, also before the first one is there", () =>
+  behindAnother(
+    (boxes) =>
+      Effect.gen(function* () {
+        const { editing, document } = boxes;
+        editing.type(ADDRESS, "");
+        // Without the first edit.
+        expect(editing.addressNote).toBe("0x0000_0014");
+        editing.commit();
+        const settled = editing.settleDraft();
+        yield* answer;
+        yield* send;
+        expect(yield* wait(settled)).toBe(true);
+        expect(document.text()).toContain("h_t { r_t A; r_t C; }");
+        expect(addressOf(boxes, "H1.C")).toBe("0x0000_0024");
+      }),
+    TWO.replace("r_t C;", "r_t C @ 0x8;"),
   ));
 
 test("a move and a new register cannot go to another address than the typed one", () =>
