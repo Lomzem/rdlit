@@ -697,19 +697,6 @@ export class Sheet {
     );
   }
 
-  /** How many assignments from outside go with some declarations. Two uses can have the same one. */
-  assignmentsTo(declarations: readonly Declaration[]) {
-    const counts = new Map<string, number>();
-    for (const { node, field } of declarations) {
-      const { own, name } = this.#placesOf(field);
-      const place = field < 0 ? node : (this.#columns.fieldStart[node] ?? 0) + field;
-      const { nodeAssigned, fieldAssigned } = this.#columns;
-      const count = (field < 0 ? nodeAssigned : fieldAssigned)[place] ?? 0;
-      counts.set(`${own[place]}:${name[place]}`, count);
-    }
-    return counts.values().reduce((sum, count) => sum + count, 0);
-  }
-
   /** What else a change of this value changes. An access can have only some of its parts changed. */
   sharedBy(from: Declaration, property: string, access?: AccessChange): Shared {
     const written = access ? this.#writtenBy(from, access) : this.#written(from, property);

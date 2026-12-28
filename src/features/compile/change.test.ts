@@ -35,7 +35,7 @@ function editAll(text: string, wanted: (sheet: Sheet) => readonly MapEdit[]) {
   if (!sheet) return "invalid";
   const result = answer({ ...NOTHING, changes: [], edits: wanted(sheet) });
   if ("refused" in result) return result.refused;
-  if ("base" in result || "enums" in result) return "invalid";
+  if ("base" in result || "fact" in result) return "invalid";
   return (result.changes ?? []).reduce(
     (before, { from, to, insert }) => before.slice(0, from) + insert + before.slice(to),
     text,
@@ -250,11 +250,32 @@ describe("a deletion", () => {
     expect(deleteAll(LINES, "P2")).toBe("Used by Q0.A");
   });
 
-  test("knows how many assignments go with it", () => {
-    const sheet = read(LINES);
-    const count = (...paths: readonly string[]) =>
-      sheet?.assignmentsTo(paths.map((path) => find(sheet, path)));
-    expect([count("Q0"), count("Q1"), count("Q1", "P0"), count("P1")]).toEqual([1, 2, 3, 0]);
+  test.each([
+    [["Q0"], 1],
+    [["Q1"], 2],
+    [["Q1", "P0"], 3],
+    [["P1"], 0],
+  ])("takes as many assignments with %p as the page told, or is refused", (paths, count) => {
+    const { answer } = startReader();
+    const first = answer({ ...NOTHING, text: LINES });
+    const sheet = sheetIn(first);
+    expect(sheet).toBeDefined();
+    if (!sheet || !("shown" in first)) return;
+    const known = { ...NOTHING, map: first.shown?.map };
+    const places = paths.map((path) => find(sheet, path).node);
+    expect(answer({ ...known, about: "assignments", places })).toEqual({
+      fact: { assignments: count },
+    });
+    const told = (assignments: number) =>
+      answer({
+        ...known,
+        number: 2,
+        changes: [],
+        edits: paths.map((path) => ({ kind: "delete", at: declared(sheet, path), assignments })),
+      });
+    expect(told(count + 1)).toHaveProperty("refused");
+    if (count > 0) expect(told(0)).toHaveProperty("refused");
+    expect(told(count)).toMatchObject({ assignments: count });
   });
 });
 

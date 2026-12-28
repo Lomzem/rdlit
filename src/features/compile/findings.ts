@@ -5,7 +5,7 @@ import type { Declared } from "./edits.ts";
 import { FieldEnums } from "./field-enums.ts";
 import type { Issue } from "./issues.ts";
 import { declarationAt, registersAt } from "./ownership.ts";
-import type { BaseReading, EnumReading, Reading } from "./reader.ts";
+import type { BaseReading, FactReading, Question, Reading } from "./reader.ts";
 import { Sheet, type Declaration, type Span } from "./sheet.ts";
 
 /**
@@ -29,6 +29,10 @@ export interface Compiled {
   readonly reviewed: ReadonlyMap<Base, Reviewed>;
   /** The enums of the last field that the page asked for. A new map does not take them away. */
   readonly enums: FieldEnums | undefined;
+  /** How many assignments go with some nodes of a map, if they were the last ones that it asked for. */
+  readonly assignments:
+    | { readonly sheet: Sheet; readonly nodes: readonly number[]; readonly count: number }
+    | undefined;
 }
 
 /** Before the first answer. */
@@ -40,7 +44,25 @@ export const UNREAD: Compiled = {
   hasPending: false,
   reviewed: new Map(),
   enums: undefined,
+  assignments: undefined,
 };
+
+/**
+ * How many assignments go with some nodes. Nothing while the answer can still come. If it cannot,
+ * the page tells of none, and then the Worker refuses to delete any.
+ */
+export function assignmentsTo(
+  { sheet, assignments, progress }: Compiled,
+  nodes: readonly number[],
+): number | undefined {
+  if (progress === "stopped") return 0;
+  if (!assignments || assignments.sheet !== sheet) return undefined;
+  return isEqual(assignments.nodes, nodes) ? assignments.count : undefined;
+}
+
+function isEqual(one: readonly number[], other: readonly number[]) {
+  return one.length === other.length && one.every((place, at) => place === other[at]);
+}
 
 function declaredIn(
   sheet: Sheet | undefined,
@@ -63,14 +85,25 @@ export interface Edition {
   readonly length: number;
 }
 
-/** The Worker looks for enums between the letters of the user only if they wait this long. */
+/** The Worker answers questions between the letters of the user only if they wait this long. */
 const QUIET = 200;
 
-/** A field of a map whose enums the Worker has to tell. */
-interface EnumField {
+/** What the page asks about a map. */
+interface Asked {
   readonly sheet: Sheet;
-  readonly at: Declaration;
+  readonly question: Question;
 }
+
+/**
+ * Where the compiler is with the page's question (enums or assignments):
+ * - `ready`: idle; `asked` is the last question sent, `isUrgent` skips the pause.
+ * - `asking`: a question is in the Worker; `isUrgent` asks a newer one at once when it returns.
+ * - `failed`: the Worker crashed on this revision; a new map or `want` clears it.
+ */
+type FactState =
+  | { readonly kind: "ready"; readonly asked?: Asked; readonly isUrgent: boolean }
+  | { readonly kind: "asking"; readonly asked: Asked; readonly isUrgent: boolean }
+  | { readonly kind: "failed"; readonly revision: number };
 
 /** The answers of the compiler, and the way between their texts and the current one. */
 export class Findings {
@@ -85,12 +118,7 @@ export class Findings {
   /** Whether the Worker in use told about a text. Without that it has no map to compare. */
   #hasAnswer = false;
   #hasMap = false;
-  /** The last field that the Worker got a question about, also without an answer. */
-  #asked: EnumField | undefined;
-  #isAsking = false;
-  #stopsEnums = false;
-  /** Whether the user asked, and does not only go on after a change. */
-  #isUrgent = false;
+  #fact: FactState = { kind: "ready", isUrgent: false };
 
   constructor(length: number, listener: (compiled: Compiled) => void) {
     this.#listener = listener;
@@ -154,6 +182,9 @@ export class Findings {
       this.#hasMap = issues.length === 0 && sheet.size > 0;
       this.#map = shown.map;
       this.bases.compare(shown, sheet);
+      if (this.#fact.kind === "failed" && revision !== this.#fact.revision) {
+        this.#fact = { kind: "ready", isUrgent: false };
+      }
     }
     this.#show({ progress: isCurrent ? "ready" : "reading", sheet, issues, revision });
   }
@@ -177,51 +208,61 @@ export class Findings {
     return isBase;
   }
 
-  /** The user asks, also after a failure. Tells whether something is missing. */
-  wantEnums(at: Declaration | undefined) {
-    this.#stopsEnums = false;
-    this.#isUrgent = this.missingEnums(at) !== undefined;
-    return this.#isUrgent;
+  /** The user asks, also after a failure. Tells whether the Worker can answer now. */
+  want(question: Question | undefined) {
+    if (!question) return false;
+    if (this.#fact.kind === "failed") this.#fact = { kind: "ready", isUrgent: false };
+    const isNeeded = this.missing(question) !== undefined;
+    if (isNeeded || !this.isRead) this.#fact = { ...this.#fact, isUrgent: true };
+    return isNeeded;
   }
 
-  /** The milliseconds before the question about a field, or nothing if the page has its enums. */
-  pauseFor(at: Declaration | undefined) {
-    if (!this.missingEnums(at)) return undefined;
-    return this.#isUrgent ? 0 : QUIET;
+  /** The milliseconds before a question, or nothing if the page has the answer. */
+  pauseFor(question: Question | undefined) {
+    if (!this.missing(question)) return undefined;
+    return this.#fact.kind !== "failed" && this.#fact.isUrgent ? 0 : QUIET;
   }
 
-  /** The field whose enums the page has not got yet. */
-  missingEnums(at: Declaration | undefined): EnumField | undefined {
+  /** What to ask the Worker, unless it got this question about the shown map already. */
+  missing(question: Question | undefined): Asked | undefined {
     const { sheet } = this.#compiled;
-    if (!sheet || !at || at.field < 0 || !this.isRead || this.#stopsEnums) return undefined;
-    const isKnown =
-      this.#asked?.sheet === sheet &&
-      this.#asked.at.node === at.node &&
-      this.#asked.at.field === at.field;
-    return isKnown ? undefined : { sheet, at };
+    if (!sheet || !question || !this.isRead || this.#fact.kind === "failed") return undefined;
+    const { asked } = this.#fact;
+    const last = asked?.sheet === sheet ? asked.question : undefined;
+    const isKnown = last?.about === question.about && isEqual(last.places, question.places);
+    return isKnown ? undefined : { sheet, question };
   }
 
-  /** The request about a field. */
-  askEnums(field: EnumField) {
-    this.#asked = field;
-    this.#isUrgent = false;
-    this.#isAsking = true;
-    return { ...this.known, enumsOf: field.sheet.fieldPlace(field.at) };
+  /** The request with a question. */
+  ask(asked: Asked) {
+    this.#fact = { kind: "asking", asked, isUrgent: false };
+    return { ...this.known, ...asked.question };
   }
 
-  receiveEnums({ enums }: EnumReading) {
-    this.#isAsking = false;
-    if (!enums || !this.#asked) return;
-    const { sheet, at } = this.#asked;
-    this.#show({ enums: new FieldEnums(sheet, at, enums) });
+  receiveFact({ fact }: FactReading) {
+    if (this.#fact.kind !== "asking") return;
+    const { asked, isUrgent } = this.#fact;
+    this.#fact = { kind: "ready", asked, isUrgent };
+    const { sheet, question } = asked;
+    const { about, places } = question;
+    if (about === "assignments") {
+      const count = fact && "assignments" in fact ? fact.assignments : 0;
+      this.#show({ assignments: { sheet, nodes: places, count } });
+    } else if (fact && "enums" in fact) {
+      const at = sheet.fieldAt(places[0] ?? 0);
+      this.#show({ enums: new FieldEnums(sheet, at, fact.enums) });
+    }
   }
 
-  /** Tells whether the Worker failed on the enums of a field, and not on the text. */
-  failEnums() {
-    const isAsking = this.#isAsking;
-    this.#isAsking = false;
-    this.#stopsEnums ||= isAsking;
-    return isAsking;
+  /** Tells whether the Worker failed on a question, and not on the text. */
+  failFact() {
+    if (this.#fact.kind !== "asking") return false;
+    const { sheet, question } = this.#fact.asked;
+    this.#fact = { kind: "failed", revision: this.#compiled.revision };
+    if (question.about === "assignments") {
+      this.#show({ assignments: { sheet, nodes: question.places, count: 0 } });
+    }
+    return true;
   }
 
   /** The way between the current text and the texts of the shown map and issues. */

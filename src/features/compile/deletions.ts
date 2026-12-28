@@ -6,6 +6,10 @@ import {
   type InstanceNode,
   type Project,
 } from "@lomzem/rdl";
+import { findIn } from "./edits.ts";
+import type { Names } from "./enum-facts.ts";
+import { declarationOf } from "./instances.ts";
+import type { Packed } from "./pack.ts";
 
 type Range = InstanceNode["range"];
 
@@ -18,14 +22,17 @@ interface Assigned {
 }
 
 /** The assignments to something inside another declaration, such as `Q1.LEVEL->reset = 7`. */
-export function assignmentsIn({ documents }: Project, analysis: Analysis): readonly Assigned[] {
-  if (analysis.status === "failed" || !documents.some(({ text }) => text.includes("->"))) return [];
-  const { references } = analysis;
+function assignmentsIn(
+  documents: Project["documents"],
+  names: Pick<Names, "references">,
+): readonly Assigned[] {
   const nodes = documents.flatMap((document) => [...walkSyntax(document)]);
   const assignments = nodes.filter(
     (node): node is AssignmentNode => node.kind === "assignment" && node.targetRange !== undefined,
   );
-  const sorted = references.toSorted((one, other) => one.range.start - other.range.start);
+  // The library looks for the references only when something reads them, which takes long.
+  if (assignments.length === 0) return [];
+  const sorted = names.references.toSorted((one, other) => one.range.start - other.range.start);
   const starts = sorted.map(({ range }) => range.start);
   const declaredIn = (range: Range | undefined) => {
     if (!range) return [];
@@ -53,6 +60,33 @@ function firstFrom(list: readonly number[], least: number) {
   return low;
 }
 
+/** How many assignments a deletion of these nodes takes with it. */
+export function assignmentsTo({ map, documents, names, nodes }: Packed, places: readonly number[]) {
+  const syntax = documents[0]?.nodes ?? [];
+  const targets = new Set(
+    places.flatMap((place) => {
+      const node = nodes[place];
+      if (!node) return [];
+      const { own, type } = declarationOf(map, node);
+      const found = findIn(syntax, {
+        own: { from: own[0], to: own[1] },
+        type: { from: type[0], to: type[1] },
+        name: node.name,
+      });
+      return found?.instance.nameRange?.start ?? [];
+    }),
+  );
+  if (targets.size === 0) return 0;
+  const all = assignmentsIn(documents, names);
+  return all.filter((one) => one.names.some((name) => targets.has(name))).length;
+}
+
+interface Deletion {
+  readonly commands: readonly EditCommand[];
+  /** How many of them delete an assignment. */
+  readonly assignments: number;
+}
+
 /**
  * Deletes instances with the assignments to them, which mean nothing alone. Gives a short reason if
  * something else needs one of them.
@@ -61,21 +95,15 @@ export function deletionOf(
   project: Project,
   analysis: Analysis,
   targets: readonly InstanceNode[],
-): readonly EditCommand[] | string {
+): Deletion | string {
   const names = new Set(targets.flatMap(({ nameRange }) => nameRange?.start ?? []));
   const isGone = (place: number) => names.has(place);
-  const all = assignmentsIn(project, analysis);
+  const all = analysis.status === "failed" ? [] : assignmentsIn(project.documents, analysis);
   const assigned = all.filter((one) => one.names.some(isGone));
   const user = all.find((one) => !assigned.includes(one) && one.used.some(isGone));
   if (user) return `Used by ${user.node.target ?? user.node.property}`;
 
   const gone = [...targets, ...assigned.map(({ node }) => node)];
-  return gone.map((target) => ({ kind: "delete", target }));
-}
-
-/** The start of each name that an assignment from outside refers to, in the order of the text. */
-export function assignedNames(project: Project, analysis: Analysis): readonly number[] {
-  return assignmentsIn(project, analysis)
-    .flatMap(({ names }) => [...new Set(names)])
-    .toSorted((one, other) => one - other);
+  const commands = gone.map((target) => ({ kind: "delete", target }) as const);
+  return { commands, assignments: assigned.length };
 }

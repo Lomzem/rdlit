@@ -9,7 +9,6 @@ import type {
 } from "@lomzem/rdl";
 import { accessOf, ACCESSES, codeOf } from "./access.ts";
 import { BREAK, digitsOf, KINDS, packed, type Columns } from "./columns.ts";
-import { assignedNames } from "./deletions.ts";
 import { notesOf } from "./differences.ts";
 import type { Names } from "./enum-facts.ts";
 import { hintsOf } from "./hints.ts";
@@ -39,7 +38,7 @@ import {
 import { withUnseen } from "./unseen.ts";
 import { cutBetween, isKept, Rows, Table, type Cut, type Gap } from "./table.ts";
 import { Vocabulary } from "./vocabulary.ts";
-import { countIn, searchOf, shiftsOf, spansOf } from "./whole.ts";
+import { searchOf, shiftsOf, spansOf } from "./whole.ts";
 
 const SPANS = ["from", "to", "typeFrom", "typeTo", "placeFrom", "placeTo"] as const;
 
@@ -480,18 +479,17 @@ function packingOf(map: RegisterMap, text: string, previous: Packing | undefined
 
 /** What only the whole map tells, beside the rows. */
 interface Facts {
+  readonly documents: Project["documents"];
   readonly toolPlaces: readonly ToolPlace[];
   readonly notes: Columns["notes"];
-  /** The names that assignments from elsewhere refer to, in the order of the text. */
-  readonly assigned: readonly number[];
   readonly diagnostics: readonly Diagnostic[];
   readonly names: Names;
 }
 
 const NO_FACTS: Facts = {
+  documents: [],
   toolPlaces: [],
   notes: [],
-  assigned: [],
   diagnostics: [],
   names: { enums: [], references: [] },
 };
@@ -499,7 +497,7 @@ const NO_FACTS: Facts = {
 /** Buffers of their own, because the page takes them away. */
 function columnsOf(packing: Packing, facts: Facts): Columns {
   const { nodes, fields, sizes, searches, nodeInstances, words, top } = packing;
-  const { toolPlaces, notes, assigned, diagnostics, names } = facts;
+  const { toolPlaces, notes, diagnostics, names } = facts;
   return withUnseen(packing.text, {
     ...words.finish(),
     kind: new Uint8Array(nodes.get("kind")),
@@ -523,7 +521,6 @@ function columnsOf(packing: Packing, facts: Facts): Columns {
     fieldStart: Uint32Array.from([...nodes.get("fieldStart"), fields.length]),
     nodeSettingsId: new Uint32Array(nodes.get("settingsId")),
     nodeOwnId: new Uint32Array(nodes.get("ownId")),
-    nodeAssigned: countIn(assigned, nodes.get("placeFrom"), nodes.get("placeTo")),
     typeNameId: new Uint32Array(nodes.get("typeNameId")),
     level: new Uint8Array(nodes.get("level")),
     isStrided: new Uint8Array(nodes.get("isStrided")),
@@ -549,7 +546,6 @@ function columnsOf(packing: Packing, facts: Facts): Columns {
     fieldSettingsId: new Uint32Array(fields.get("settingsId")),
     fieldTypeNameId: new Uint32Array(fields.get("typeNameId")),
     fieldOwnId: new Uint32Array(fields.get("ownId")),
-    fieldAssigned: countIn(assigned, fields.get("placeFrom"), fields.get("placeTo")),
     resetSourceId: new Uint32Array(fields.get("resetSourceId")),
     enumeration: new Uint32Array(fields.get("enumeration")),
     isRanged: new Uint8Array(fields.get("isRanged")),
@@ -565,6 +561,7 @@ function columnsOf(packing: Packing, facts: Facts): Columns {
 /** The columns of a map with the instances behind them, which cannot leave the Worker. */
 export interface Packed {
   readonly map: RegisterMap;
+  readonly documents: Project["documents"];
   readonly names: Names;
   readonly columns: Columns;
   readonly nodes: readonly Node[];
@@ -580,6 +577,7 @@ function pack(map: RegisterMap, text: string, facts: Facts, previous?: Packed): 
   const columns = columnsOf(packing, facts);
   return {
     map,
+    documents: facts.documents,
     names: facts.names,
     columns,
     nodes: nodeInstances,
@@ -602,9 +600,9 @@ export function packedOf(
   const { map, diagnostics, toolPlaces } = analysis;
   const text = project.documents[0]?.text ?? "";
   const facts = {
+    documents: project.documents,
     toolPlaces,
     notes: notesOf(diagnostics),
-    assigned: assignedNames(project, analysis),
     diagnostics,
     names: analysis,
   };

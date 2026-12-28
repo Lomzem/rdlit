@@ -11,14 +11,7 @@
 </script>
 
 <script lang="ts">
-  import {
-    Menu,
-    MenuContent,
-    MenuItem,
-    MenuSeparator,
-    MenuTrigger,
-    type MenuTriggerState,
-  } from "@ui-sdk/svelte/menu";
+  import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui-sdk/svelte/menu";
   import type { ComponentProps, Snippet } from "svelte";
 
   type TriggerProps = Parameters<NonNullable<ComponentProps<typeof MenuTrigger>["render"]>>[0];
@@ -30,12 +23,41 @@
     after?: "trigger" | "none";
     /** The main menu of the page is wider. */
     isMain?: boolean;
+    /** Without its commands, the menu opens as soon as they are there. */
+    isReady?: boolean;
+    onopen?: () => void;
   }
 
-  let { commands, trigger, after = "trigger", isMain = false }: Props = $props();
+  let {
+    commands,
+    trigger,
+    after = "trigger",
+    isMain = false,
+    isReady = true,
+    onopen,
+  }: Props = $props();
+
+  let isWanted = $state(false);
+  const isOpen = $derived(isWanted && isReady);
 
   /** Only a command can move the focus itself. Escape gives it back to the trigger. */
   let isChosen = $state(false);
+
+  function open(next: boolean) {
+    isWanted = next;
+    if (!next) return;
+    isChosen = false;
+    onopen?.();
+  }
+
+  /** The user went on without the menu. */
+  function leave() {
+    if (!isReady) isWanted = false;
+  }
+
+  function cancel({ key }: KeyboardEvent) {
+    if (key === "Escape") isWanted = false;
+  }
 
   function choose(onselect: Command["onselect"]) {
     isChosen = true;
@@ -46,8 +68,10 @@
   const ROOM = 20;
 </script>
 
-<span class={["menu", { main: isMain }]}>
-  <Menu presentation="popover" onOpenChange={(isOpen) => isOpen && (isChosen = false)}>
+<svelte:window onkeydown={isWanted && !isReady ? cancel : undefined} />
+
+<span class={["menu", { main: isMain }]} onfocusout={leave}>
+  <Menu presentation="popover" bind:open={() => isOpen, open}>
     <MenuTrigger render={trigger} />
     <MenuContent
       align="start"

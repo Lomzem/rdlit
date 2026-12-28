@@ -1,18 +1,7 @@
 import type { Instance, ToolPlace } from "@lomzem/rdl";
 import type { Columns } from "./columns.ts";
 import type { Node } from "./instances.ts";
-import { countUpTo } from "./sheet.ts";
 import type { Table } from "./table.ts";
-
-/** How many of the sorted places lie in each piece of the text. */
-export function countIn(places: readonly number[], from: Int32Array, to: Int32Array) {
-  const counts = new Uint32Array(from.length);
-  if (places.length === 0) return counts;
-  return counts.map((_, at) => {
-    const [start = -1, end = -1] = [from[at], to[at]];
-    return start < 0 ? 0 : countUpTo(places, end - 1) - countUpTo(places, start - 1);
-  });
-}
 
 /** What `systemrdl-compiler` adds, for each node that it puts elsewhere, also in some elements. */
 export function shiftsOf(

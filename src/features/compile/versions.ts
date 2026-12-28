@@ -1,9 +1,11 @@
 import type { Columns } from "./columns.ts";
+import { assignmentsTo } from "./deletions.ts";
 import { compare, type Compared as Rows, type ComparisonColumns } from "./compare.ts";
 import type { Row } from "./drafts.ts";
 import { enumFactsOf } from "./enum-facts.ts";
 import type { MapEdit, NamedField, Revert } from "./edits.ts";
 import type { Packed } from "./pack.ts";
+import type { Fact, Question } from "./reader.ts";
 import { Side } from "./side.ts";
 import { namesText } from "./strings.ts";
 import { undoAlone, undoOf } from "./undo.ts";
@@ -56,9 +58,12 @@ export class Versions {
   }
 
   /** Nothing if this Worker did not make the map that the page shows. */
-  enumsOf(map: number | undefined, field: number) {
-    const version = this.#maps.get(map ?? -1);
-    return version && enumFactsOf(version.packed, field);
+  factFor(map: number | undefined, { about, places }: Question): Fact | undefined {
+    const packed = this.#maps.get(map ?? -1)?.packed;
+    if (!packed) return undefined;
+    if (about === "assignments") return { assignments: assignmentsTo(packed, places) };
+    const enums = enumFactsOf(packed, places[0] ?? -1);
+    return enums && { enums };
   }
 
   /** Compares a new base with the map that the page shows, if this Worker made that map. */

@@ -6,6 +6,7 @@ import {
   type EnumMemberNode,
   type EnumDeclaration,
   type EnumNode,
+  type FieldInstance,
   type Project,
 } from "@lomzem/rdl";
 import { withChanges, type Change } from "#features/documents";
@@ -16,15 +17,14 @@ import {
   isComponent,
   numberLike,
   pathTo,
-  reasonWithout,
   STALE,
   NOT_WRITTEN,
-  targetIn,
+  type Declared,
   type EnumContent,
   type MapEdit,
 } from "./edits.ts";
 import { enumOf, type Names } from "./enum-facts.ts";
-import { known } from "./instances.ts";
+import { declarationOf, known } from "./instances.ts";
 import { commandRefusal } from "./refusals.ts";
 
 type Source = Project["documents"][number];
@@ -232,6 +232,20 @@ function writtenValues(node: EnumNode, now: ReadonlyMap<string, bigint>): readon
   return changes;
 }
 
+/** The field in the compiled map, also if a macro wrote parts of its declaration. */
+function fieldAt(analysis: Analysis, at: Declared): FieldInstance | undefined {
+  if (analysis.status === "failed") return undefined;
+  const { map } = analysis;
+  const drop = map.roots[0]?.kind === "addrmap" ? 1 : 0;
+  for (const instance of map.walk()) {
+    if (instance.kind !== "field" || instance.name !== at.name) continue;
+    const { own } = declarationOf(map, instance);
+    if (own[0] !== at.own.from || own[1] !== at.own.to) continue;
+    if (instance.path.split(".").slice(drop, -1).join(".") === at.around) return instance;
+  }
+  return undefined;
+}
+
 function changed(
   project: Project,
   source: Source,
@@ -239,11 +253,9 @@ function changed(
   edit: EnumEdit,
 ): readonly Change[] | string {
   const { at, from, to } = edit;
-  const target = targetIn(project, at, analysis);
-  if (!target) return reasonWithout(project, at);
-  const { shown } = target;
+  const shown = fieldAt(analysis, at);
   const encode = shown && known(shown, "encode");
-  if (!from || shown?.kind !== "field" || encode?.kind !== "enumType") return STALE;
+  if (!from || !shown || encode?.kind !== "enumType") return STALE;
   if (analysis.status === "failed" || encode.name !== from.name) return STALE;
   const values = new Map(encode.members.map(({ name, value }) => [name, value]));
   const isSame =

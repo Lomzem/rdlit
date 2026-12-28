@@ -417,3 +417,49 @@ addrmap top { reg { field { encode = mode_e; } F[2] = mode_e::on; } A; };
 `;
   expect((await withEnum(text, "A.F", modes(0n, 2n))).refusal).toBe(refusal);
 });
+
+test("an enum in the text can change also if a macro names it on the field", async () => {
+  const text = `\`define E mode_e
+enum mode_e { off = 0; on = 1; };
+addrmap top { reg { field { encode = \`E; } F[2] = \`E::on; } A; };
+`;
+  const changed = await withEnum(text, "A.F", modes(0n, 2n));
+  expect(changed).toMatchObject({ refusal: "", text: text.replace("on = 1", "on = 2") });
+  const renamed = await withEnum(text, "A.F", {
+    name: "mode_e",
+    members: [
+      { name: "off", value: 0n, was: "off" },
+      { name: "run", value: 1n, was: "on" },
+    ],
+  });
+  expect(renamed).toMatchObject({
+    refusal: "",
+    text: text.replace("on = 1", "run = 1").replace("::on", "::run"),
+  });
+});
+
+test("a reference to the enum itself is not counted as a value with the same name", async () => {
+  const text = `enum mode_e { mode_e = 0; on = 1; };
+addrmap top { reg { field { encode = mode_e; } F[2] = mode_e::on; } A; };
+`;
+  const to: EnumContent = {
+    name: "mode_e",
+    members: [
+      { name: "mode_e", value: 2n, was: "mode_e" },
+      { name: "on", value: 1n, was: "on" },
+    ],
+  };
+  const [enums] = await enumsIn(text, "A.F");
+  const from = {
+    name: "mode_e",
+    members: [
+      { name: "mode_e", value: 0n },
+      { name: "on", value: 1n },
+    ],
+  };
+  expect(enums?.resetsWith(from, to)).toEqual([]);
+  expect(await withEnum(text, "A.F", to)).toMatchObject({
+    refusal: "",
+    text: text.replace("mode_e = 0", "mode_e = 2"),
+  });
+});

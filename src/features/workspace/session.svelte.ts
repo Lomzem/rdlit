@@ -1,6 +1,7 @@
 import { Effect, Exit, Scope } from "effect";
 import { tick } from "svelte";
 import {
+  assignmentsTo,
   startCompiler,
   startPreview,
   UNREAD,
@@ -9,6 +10,7 @@ import {
   type Declaration,
   type MapEdit,
   type Preview,
+  type Question,
   type Span,
 } from "#features/compile";
 import {
@@ -132,7 +134,7 @@ export class Session implements MapHost {
       startCompiler(
         this.document,
         (compiled) => this.#receive(compiled),
-        () => this.#enumField(),
+        () => this.#question(),
       ).pipe(Scope.provide(this.#scope)),
     );
     this.#preview = Effect.runSync(Scope.provide(startPreview, this.#scope));
@@ -154,27 +156,7 @@ export class Session implements MapHost {
       refuse: (reason) => this.arranging.say(reason, { isWrong: true }),
     });
     this.files.settleDraft = () => this.editing.settleDraft();
-    this.arranging = new Arranging({
-      sheet: () => this.sheet,
-      selected: () => this.selected,
-      chosen: () => this.#chosen,
-      choose: (nodes) => {
-        this.#cursor.choose(nodes);
-        this.#chosen = this.#cursor.chosen;
-      },
-      elementOf: (container) => this.map.elementOf(container),
-      declared: (declaration) => this.#compiler.declared(declaration),
-      change: (edits, settle) => this.#compiler.change(edits, settle),
-      select: (node) => this.select({ node, field: -1 }, false),
-      show: (node) => this.map.showRegister(node),
-      open: (node, field) => {
-        this.map.closeProperties();
-        return this.map.open(node, field);
-      },
-      between: (one, other) => this.map.between(one, other),
-      askFolder: () => this.#askFolder(),
-      editing: this.editing,
-    });
+    this.arranging = this.#makeArranging();
     this.changes = new Changes({
       name: () => this.view.name,
       saved: document.base,
@@ -206,6 +188,32 @@ export class Session implements MapHost {
     this.#showsSource = showSource ?? document.text() === "";
   }
 
+  #makeArranging() {
+    return new Arranging({
+      sheet: () => this.sheet,
+      selected: () => this.selected,
+      chosen: () => this.#chosen,
+      choose: (nodes) => {
+        this.#cursor.choose(nodes);
+        this.#chosen = this.#cursor.chosen;
+      },
+      elementOf: (container) => this.map.elementOf(container),
+      declared: (declaration) => this.#compiler.declared(declaration),
+      assignmentsTo: (nodes) => assignmentsTo(this.#compiled, nodes),
+      ask: this.ask,
+      change: (edits, settle) => this.#compiler.change(edits, settle),
+      select: (node) => this.select({ node, field: -1 }, false),
+      show: (node) => this.map.showRegister(node),
+      open: (node, field) => {
+        this.map.closeProperties();
+        return this.map.open(node, field);
+      },
+      between: (one, other) => this.map.between(one, other),
+      askFolder: () => this.#askFolder(),
+      editing: this.editing,
+    });
+  }
+
   /** Ends when storage has the last edits, or refused them. */
   readonly close = Effect.suspend(() => {
     clearTimeout(this.#pause);
@@ -222,10 +230,14 @@ export class Session implements MapHost {
     Effect.runFork(Effect.ignore(this.#takeOver));
   }
 
-  /** The field with its properties open. */
-  #enumField() {
-    const { openNode: node, properties: field } = this.map;
-    return field === undefined ? undefined : { node, field };
+  /** The page needs what goes with a deletion, or the enums while the properties of a field are open. */
+  #question(): Question | undefined {
+    const { sheet, arranging, map } = this;
+    const { deleting } = arranging;
+    if (deleting) return { about: "assignments", places: deleting };
+    const { openNode: node, properties: field = -1 } = map;
+    if (!sheet || node < 0 || field < 0) return undefined;
+    return { about: "enums", places: [sheet.fieldPlace({ node, field })] };
   }
 
   readonly enumsOf = (field: Declaration) => {
@@ -233,7 +245,7 @@ export class Session implements MapHost {
     return sheet && enums?.isOf(sheet, field) ? enums : undefined;
   };
 
-  readonly readEnums = () => this.#compiler.readEnums();
+  readonly ask = () => this.#compiler.ask();
 
   #receive(compiled: Compiled) {
     const isNew = compiled.sheet !== this.#compiled.sheet;
@@ -247,6 +259,7 @@ export class Session implements MapHost {
     this.#editor?.mark(this.problems);
     if (isNew) this.#editor?.hint(this.#hints());
     if (isNew && this.#isPaused) this.#keepThumbnail();
+    this.arranging.update();
   }
 
   /** Where the text is unusual. */
@@ -318,8 +331,12 @@ export class Session implements MapHost {
   /** Whether the text does not have all edits of the map yet. */
   readonly hasPending = $derived(this.#compiled.hasPending);
   /** Whether the user gave a value that is not in the text, which is all that storage keeps. */
-  readonly hasUnsaved = $derived.by(() => this.hasPending || this.editing.hasTyped);
-  readonly canUndo = $derived.by(() => this.hasPending || this.view.canUndo);
+  readonly hasUnsaved = $derived.by(
+    () => this.hasPending || this.arranging.isBusy || this.editing.hasTyped,
+  );
+  readonly canUndo = $derived.by(
+    () => this.hasPending || this.arranging.isBusy || this.view.canUndo,
+  );
   readonly sheet = $derived(this.#compiled.sheet);
   readonly comparison = $derived.by(() => this.changes.comparison);
   readonly source = $derived.by(() => {
@@ -436,7 +453,9 @@ export class Session implements MapHost {
   /** Takes back the newest of these: the draft, an edit that waits, a step of the text. */
   undo() {
     this.arranging.forget();
-    if (!this.editing.undo() && !this.#compiler.dropLast()) this.document.undo();
+    if (!this.editing.undo() && !this.arranging.dropPending() && !this.#compiler.dropLast()) {
+      this.document.undo();
+    }
   }
 
   /** A draft has no later step, and a step of the text would change what is behind it. */
@@ -449,7 +468,7 @@ export class Session implements MapHost {
     this.#cursor.select(declaration);
     this.#isOpen = open;
     this.#update();
-    this.readEnums();
+    this.ask();
     const { position } = this.#cursor;
     if (position !== undefined) this.#editor?.moveTo(position);
   }

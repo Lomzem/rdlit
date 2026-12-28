@@ -53,9 +53,6 @@ export interface Columns {
   readonly nodeSettingsId: Uint32Array;
   /** The properties that a register has beside its type, as `fieldOwnId` has them. */
   readonly nodeOwnId: Uint32Array;
-  /** How many assignments from outside go with a node or a field when the user deletes it. */
-  readonly nodeAssigned: Uint32Array;
-  readonly fieldAssigned: Uint32Array;
   /** The name of a type that stands alone. Empty for an inline one. */
   readonly typeNameId: Uint32Array;
   /** `PLACED` if the text gives the address, or `UNSEEN`. Else the level of what the address is a multiple of. */

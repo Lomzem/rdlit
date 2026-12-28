@@ -56,8 +56,8 @@ export interface MapHost {
   /** Whether the document takes edits. */
   readonly canEdit: boolean;
   readonly enumsOf: (field: Declaration) => FieldEnums | undefined;
-  /** Asks for the enums of the field in `properties`. */
-  readonly readEnums: () => void;
+  /** Asks what the page needs, such as the enums of the field in `properties`. */
+  readonly ask: () => void;
   readonly undo: () => void;
 }
 
@@ -366,7 +366,7 @@ export class MapState {
 
   #showPanel(field: number) {
     this.#panel = { node: this.openNode, field };
-    this.host.readEnums();
+    this.host.ask();
   }
 
   closeProperties() {

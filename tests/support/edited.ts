@@ -1,6 +1,7 @@
 import { Deferred, Effect } from "effect";
 import {
   startCompiler,
+  type Compiler,
   type Declaration,
   type Declared,
   type FieldEnums,
@@ -39,19 +40,22 @@ export function edited(text: string, wanted: Wanted) {
     let asked:
       | { readonly field: Declaration; readonly tell: (enums: FieldEnums) => void }
       | undefined;
-    const compiler = yield* startCompiler(
+    const compiler: Compiler = yield* startCompiler(
       document,
       ({ sheet, enums }) => {
         if (sheet) Deferred.doneUnsafe(first, Effect.succeed(sheet));
         if (sheet && asked && enums?.isOf(sheet, asked.field)) asked.tell(enums);
       },
-      () => asked?.field,
+      () => {
+        const map = compiler.compiled().sheet;
+        return asked && map && { about: "enums", places: [map.fieldPlace(asked.field)] };
+      },
     );
     /** One field at a time. */
     const enumsOf = (field: Declaration) =>
       new Promise<FieldEnums>((tell) => {
         asked = { field, tell };
-        compiler.readEnums();
+        compiler.ask();
       });
     const sheet = yield* Deferred.await(first);
     const declared = (declaration: Declaration) => {

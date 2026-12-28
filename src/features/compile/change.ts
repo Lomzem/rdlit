@@ -9,12 +9,12 @@ import {
 import type { Change } from "#features/documents";
 import { deletionOf } from "./deletions.ts";
 import { moved } from "./drift.ts";
-import { commandsOf, FOLDER, instancesFor, type MapEdit, type SimpleEdit } from "./edits.ts";
+import { commandsOf, FOLDER, instancesFor, STALE, type MapEdit, type SimpleEdit } from "./edits.ts";
 import { enumStep } from "./enums.ts";
 import { enumStray } from "./enum-strays.ts";
 import { packedOf, type Packed } from "./pack.ts";
 import { commandRefusal, errorRefusal } from "./refusals.ts";
-import { Sheet } from "./sheet.ts";
+import { Sheet, timesText } from "./sheet.ts";
 import { movedReason, strayOf } from "./strays.ts";
 
 export interface Prepared {
@@ -22,6 +22,8 @@ export interface Prepared {
   readonly analysis: Analysis;
   readonly changes: readonly Change[];
   readonly packed: Packed | undefined;
+  /** How many assignments went with what the edits deleted. */
+  readonly assignments: number;
 }
 
 function errorsOf({ diagnostics }: Analysis) {
@@ -36,6 +38,7 @@ export function changesOf({ edits }: EditCandidate): readonly Change[] {
 interface Step {
   readonly project: Project;
   readonly changes: readonly Change[];
+  readonly assignments?: number;
 }
 
 /** These commands find their target in the map. The other ones need only the text. */
@@ -54,10 +57,19 @@ function made(project: Project, candidate: EditCandidate): Step | string {
 function deleted(project: Project, analysis: Analysis, edits: readonly MapEdit[]): Step | string {
   const targets = instancesFor(project, edits);
   if (typeof targets === "string") return targets;
-  const commands = deletionOf(project, analysis, [...targets.keys()]);
-  if (typeof commands === "string") return commands;
+  const deletion = deletionOf(project, analysis, [...targets.keys()]);
+  if (typeof deletion === "string") return deletion;
+  const { commands, assignments } = deletion;
+  const isTold = edits.every(
+    (edit) =>
+      edit.kind !== "delete" || edit.assignments === undefined || edit.assignments === assignments,
+  );
+  if (!isTold)
+    return assignments === 0 ? STALE : `Also deletes ${timesText("assignment", assignments)}`;
   const prepared = run(project, commands);
-  return prepared.ok ? made(project, prepared.value) : commandRefusal(prepared.error, edits);
+  if (!prepared.ok) return commandRefusal(prepared.error, edits);
+  const step = made(project, prepared.value);
+  return typeof step === "string" ? step : { ...step, assignments };
 }
 
 function isSimple(edit: MapEdit): edit is SimpleEdit {
@@ -157,7 +169,7 @@ export function change(
   if (!configuration || !before?.ok) return "Not in source";
   const step = edited(project, before.value, edits);
   if (typeof step === "string") return step;
-  const { changes } = step;
+  const { changes, assignments = 0 } = step;
   const after = step.project.analyze(configuration.id);
   if (!after.ok) return "Not valid here";
   const analysis = after.value;
@@ -165,10 +177,10 @@ export function change(
   const added = errorsOf(analysis).find(({ message }) => !known.has(message));
   if (added) return errorRefusal(added, edits);
   if (analysis.status === "failed") {
-    return { project: step.project, analysis, changes, packed: undefined };
+    return { project: step.project, analysis, changes, packed: undefined, assignments };
   }
   const packed = packedOf(step.project, analysis, previous);
-  if (isRevert) return { project: step.project, analysis, changes, packed };
+  if (isRevert) return { project: step.project, analysis, changes, packed, assignments };
   if (before.value.status !== "failed") {
     const { map } = before.value;
     const [first] = edits;
@@ -181,7 +193,7 @@ export function change(
   const other = edits.map((edit) => misplaced(edit, sheet, changes)).find(Boolean);
   if (other !== undefined) return other;
   if (!edits.every((edit) => hasEffect(edit, sheet, changes))) return "Set elsewhere";
-  return { project: step.project, analysis, changes, packed };
+  return { project: step.project, analysis, changes, packed, assignments };
 }
 
 /** What the edits make of a part of the text that stands alone. It has no other declarations. */

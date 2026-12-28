@@ -94,21 +94,28 @@
       <div class="line">
         <span>encode</span>
         <span class="value">
-          <CommandMenu commands={enums} after="none">
-            {#snippet trigger({ props })}
-              <button
-                {...props}
-                class={["enum", { waiting: editing.canEdit }]}
-                data-key="encode"
-                aria-label="encode {encode ?? ''}"
-                title={encode}
-                disabled={!editing.canEdit || !known}
-              >
-                <span class="name">{encode ?? "—"}</span>
-                <span>⌄</span>
-              </button>
-            {/snippet}
-          </CommandMenu>
+          {#key field}
+            <CommandMenu
+              commands={enums}
+              after="none"
+              isReady={known !== undefined}
+              onopen={map.host.ask}
+            >
+              {#snippet trigger({ props })}
+                <button
+                  {...props}
+                  class="enum"
+                  data-key="encode"
+                  aria-label="encode {encode ?? ''}"
+                  title={encode}
+                  disabled={!editing.canEdit}
+                >
+                  <span class="name">{encode ?? "—"}</span>
+                  <span>⌄</span>
+                </button>
+              {/snippet}
+            </CommandMenu>
+          {/key}
         </span>
       </div>
     {/if}
@@ -203,10 +210,6 @@
   [aria-pressed="true"] {
     text-decoration: underline;
     text-underline-offset: 4px;
-  }
-  /* The names come so soon that a dim button would only flicker. */
-  .waiting:disabled {
-    opacity: 1;
   }
   .enum {
     display: flex;

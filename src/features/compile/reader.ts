@@ -34,13 +34,15 @@ export interface BaseRequest extends Known {
   readonly text: string;
 }
 
-/** Asks about the enums of a field in the map that the page shows. */
-export interface EnumRequest extends Known {
-  /** A place in the columns of the fields. */
-  readonly enumsOf: number;
+/** Something that takes too long to find for each map, so the page asks when the user needs it. */
+export interface Question {
+  /** The enums for a field, or how many assignments a deletion of some nodes takes with it. */
+  readonly about: "enums" | "assignments";
+  /** Where the field or the nodes are in the columns of the map that the page shows. */
+  readonly places: readonly number[];
 }
 
-export type Request = TextRequest | BaseRequest | EnumRequest;
+export type Request = TextRequest | BaseRequest | (Known & Question);
 
 type Asked = Pick<TextRequest, "number" | "partial">;
 
@@ -50,6 +52,8 @@ export interface Reading {
   readonly issues: readonly Issue[];
   /** What the edits of the request do to the text. */
   readonly changes?: readonly Change[];
+  /** How many assignments went with what the edits deleted. */
+  readonly assignments?: number;
 }
 
 export interface BaseReading {
@@ -61,11 +65,14 @@ export interface BaseReading {
   readonly compared: readonly Compared[];
 }
 
-export interface EnumReading {
-  readonly enums: EnumFacts | undefined;
+export type Fact = { readonly enums: EnumFacts } | { readonly assignments: number };
+
+export interface FactReading {
+  /** Nothing if this Worker did not make the map that the page shows. */
+  readonly fact: Fact | undefined;
 }
 
-export type Answer = Reading | BaseReading | EnumReading | { readonly refused: string };
+export type Answer = Reading | BaseReading | FactReading | { readonly refused: string };
 
 /** Asks what the edits do to a declaration, without a map. */
 export interface PreviewRequest {
@@ -142,7 +149,7 @@ export function startReader() {
     if (typeof project === "string") return { refused: "Not valid here" };
     const prepared = change(project, edits, { previous: last, isRevert: revert !== undefined });
     if (typeof prepared === "string") return { refused: prepared };
-    const { changes, analysis, packed } = prepared;
+    const { changes, analysis, packed, assignments } = prepared;
     // The page can drop this answer, so `text` stays. The next request brings the changes if not.
     known = { text: withChanges(text, changes), project: prepared.project };
     const [source] = prepared.project.documents;
@@ -150,7 +157,7 @@ export function startReader() {
     if (packed && issues.length === 0) last = packed;
     const shows = packed && (issues.length === 0 || partial);
     const shown = shows ? versions.show(number, packed) : undefined;
-    if (!revert) return { changes, shown, issues };
+    if (!revert) return { changes, shown, issues, assignments };
     const refused = shown ? versions.refusalOf(revert, shown) : "Errors in source";
     return refused === undefined ? { changes, shown, issues } : { refused };
   }
@@ -185,7 +192,7 @@ export function startReader() {
   function answer(request: Request): Answer {
     versions.keep(request.map, request.bases);
     if ("base" in request) return readBase(request);
-    if ("enumsOf" in request) return { enums: versions.enumsOf(request.map, request.enumsOf) };
+    if ("about" in request) return { fact: versions.factFor(request.map, request) };
     if (!request.edits) return read(request);
     text = "text" in request ? request.text : withChanges(text, request.changes);
     const { edits } = request;
