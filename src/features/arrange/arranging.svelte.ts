@@ -64,7 +64,7 @@ export type Prompt =
     }
   | { readonly kind: "move"; readonly address: string }
   | { readonly kind: "folder"; readonly query: string }
-  | { readonly kind: "delete" }
+  | { readonly kind: "delete"; readonly isEager: boolean }
   | {
       readonly kind: "drag";
       readonly from: string;
@@ -104,14 +104,14 @@ export class Arranging {
   #isPicked = false;
   /** Where a range starts. */
   #anchor = -1;
-  /** The user said yes to a deletion before the strip could tell what goes with it. */
-  #isEager = $state(false);
 
   constructor(host: ArrangeHost) {
     this.#host = host;
   }
 
   readonly prompt = $derived(this.#prompt);
+  /** The user said yes to a deletion before the strip could tell what goes with it. */
+  readonly #isEager = $derived(this.#prompt?.kind === "delete" && this.#prompt.isEager);
   /** A command is on its way to the text, so a second Enter does nothing. */
   readonly isBusy = $derived(this.#drop !== undefined || this.#isEager);
   /** Whether the strip has a question. It takes the keys of the map until it goes. */
@@ -317,7 +317,7 @@ export class Arranging {
   pick(node: number) {
     this.#isPicked = true;
     this.#anchor = node;
-    this.#prompt = undefined;
+    this.#ask(undefined);
     this.#host.choose([node]);
   }
 
@@ -326,7 +326,7 @@ export class Arranging {
     if (chosen.length === 0) this.pick(node);
     else {
       this.#anchor = node;
-      this.#prompt = undefined;
+      this.#ask(undefined);
       this.#isPicked = true;
       this.#host.choose(
         chosen.includes(node) ? chosen.filter((one) => one !== node) : [...chosen, node],
@@ -347,7 +347,7 @@ export class Arranging {
     this.startRange();
     if (this.#anchor < 0) this.#anchor = node;
     this.#isPicked = true;
-    this.#prompt = undefined;
+    this.#ask(undefined);
     this.#host.choose(this.#host.between(this.#anchor, node));
   }
 
@@ -366,7 +366,6 @@ export class Arranging {
   #ask(prompt: Prompt | undefined) {
     this.#refusal = undefined;
     this.#isTried = false;
-    this.#isEager = false;
     this.#prompt = prompt;
   }
 
@@ -385,7 +384,7 @@ export class Arranging {
 
   askDelete() {
     if (!this.#host.editing.commit() || !this.#chooseSelected()) return;
-    this.#ask({ kind: "delete" });
+    this.#ask({ kind: "delete", isEager: false });
     const deletion = this.#deletion;
     if (!deletion || (typeof deletion === "object" && !("last" in deletion))) {
       this.#host.ask();
@@ -551,8 +550,13 @@ export class Arranging {
 
   /** The compiler has a new answer. The strip has to tell first what goes with the registers. */
   update() {
-    if (!this.#isEager || this.#assignments === undefined) return;
-    this.#isEager = false;
+    if (this.#prompt?.kind !== "delete") return;
+    if (this.chosen.length === 0 || !this.#possible) {
+      this.#leave();
+      return;
+    }
+    if (!this.#prompt.isEager || this.#assignments === undefined) return;
+    this.#prompt = { kind: "delete", isEager: false };
     if (this.#assignments === 0) this.delete();
   }
 
@@ -562,8 +566,8 @@ export class Arranging {
     const assignments = this.#assignments;
     const sheet = this.#host.sheet();
     if (!sheet || !deletion || this.isBusy) return;
-    this.#isEager = assignments === undefined;
     if (assignments === undefined) {
+      this.#prompt = { kind: "delete", isEager: true };
       this.#host.ask();
       return;
     }

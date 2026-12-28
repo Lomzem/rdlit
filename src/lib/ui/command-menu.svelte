@@ -55,8 +55,11 @@
     if (!isReady) isWanted = false;
   }
 
-  function cancel({ key }: KeyboardEvent) {
-    if (key === "Escape") isWanted = false;
+  function cancel(event: KeyboardEvent) {
+    if (event.key !== "Escape") return;
+    isWanted = false;
+    event.preventDefault();
+    event.stopPropagation();
   }
 
   function choose(onselect: Command["onselect"]) {
@@ -68,7 +71,7 @@
   const ROOM = 20;
 </script>
 
-<svelte:window onkeydown={isWanted && !isReady ? cancel : undefined} />
+<svelte:window onkeydowncapture={isWanted && !isReady ? cancel : undefined} />
 
 <span class={["menu", { main: isMain }]} onfocusout={leave}>
   <Menu presentation="popover" bind:open={() => isOpen, open}>

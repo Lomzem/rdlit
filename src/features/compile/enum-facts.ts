@@ -44,16 +44,17 @@ export function enumOf(
   { enums, references }: Names,
   field: FieldInstance,
 ): DeclaredEnum | undefined {
-  if (known(field, "encode")?.kind !== "enumType") return undefined;
+  const encode = known(field, "encode");
+  if (encode?.kind !== "enumType") return undefined;
   const named = namedIn(map, { field, property: "encode" }, inOrder(references));
   const starts = new Set(named.map(({ definition }) => definition.start));
-  return enums.find(({ nameRange }) => starts.has(nameRange.start));
+  return enums.find(({ name, nameRange }) => name === encode.name && starts.has(nameRange.start));
 }
 
 /** The fields with this enum, and those with a reset from it. */
 function usesOf(
   map: RegisterMap,
-  { nameRange, source: { range } }: DeclaredEnum,
+  { name, nameRange, source: { range } }: DeclaredEnum,
   {
     fields,
     references,
@@ -66,7 +67,8 @@ function usesOf(
   const uses: number[] = [];
   const resets = new Map<string, number[]>();
   for (const [place, field] of fields.entries()) {
-    const has = known(field, "encode")?.kind === "enumType";
+    const encode = known(field, "encode");
+    const has = encode?.kind === "enumType" && encode.name === name;
     if (has && namedIn(map, { field, property: "encode" }, own).some(isEnum)) uses.push(place);
     if (field.reset === undefined) continue;
     for (const one of namedIn(map, { field, property: "reset" }, own)) {

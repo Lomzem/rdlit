@@ -463,3 +463,21 @@ addrmap top { reg { field { encode = mode_e; } F[2] = mode_e::on; } A; };
     text: text.replace("mode_e = 0", "mode_e = 2"),
   });
 });
+
+test("a macro expanding two fields with different enums finds each field's own enum", async () => {
+  const text = `\`define PAIR field { encode = e1; } A[2]; field { encode = e2; } B[2];
+enum e1 { a = 0; b = 1; };
+enum e2 { x = 0; y = 1; };
+addrmap top { reg { \`PAIR } R; };
+`;
+  const [enumsB] = await enumsIn(text, "R.B");
+  expect(enumsB?.uses).toHaveLength(1);
+  const changed = await withEnum(text, "R.B", {
+    name: "e2",
+    members: [
+      { name: "x", value: 0n, was: "x" },
+      { name: "y", value: 2n, was: "y" },
+    ],
+  });
+  expect(changed).toMatchObject({ refusal: "", text: text.replace("y = 1", "y = 2") });
+});

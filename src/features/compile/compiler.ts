@@ -134,6 +134,11 @@ const readMore = Effect.fnUntraced(function* (
   if ("fact" in answer) findings.receiveFact(answer);
 });
 
+function wait(work: Latch.Latch, pause: number | undefined) {
+  if (pause === 0) return Effect.void;
+  return pause === undefined ? work.await : Effect.timeoutOption(work.await, pause);
+}
+
 /**
  * Keeps the map of a document up to date in a Worker, until the scope closes. Only one text is in
  * work at a time, and the next one is always the newest. So answers come in the order of the
@@ -219,7 +224,7 @@ export const startCompiler = Effect.fnUntraced(function* (
     needsText = true;
     for (;;) {
       const pause = !needsText && bases.isEmpty ? findings.pauseFor(question()) : undefined;
-      yield* pause === undefined ? work.await : Effect.timeoutOption(work.await, pause);
+      yield* wait(work, pause);
       yield* needsText ? readText(ask) : readMore(ask, findings, { question: question(), limitOf });
       if (findings.isRead && queue.isEmpty) needsText = false;
       if (!needsText && bases.isEmpty) work.closeUnsafe();

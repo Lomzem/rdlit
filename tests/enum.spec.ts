@@ -348,7 +348,7 @@ test("the source goes on and off, and the focus is in the same control of the pr
   await expect(box(page, "mode name")).toBeFocused();
 });
 
-function stallWorker(page: Page, ms = 700) {
+function stallWorker(page: Page, ms = 1200) {
   const [worker] = page.workers();
   return worker?.evaluate((duration) => {
     const end = Date.now() + duration;
@@ -413,4 +413,25 @@ test("leaving encode before enums arrive cancels the pending menu open", async (
   await free;
   await page.waitForTimeout(200);
   await expect(page.getByRole("menu")).toHaveCount(0);
+});
+
+test("Escape during a pending encode open cancels the menu and keeps properties open", async ({
+  page,
+}) => {
+  await open(page, TEXT);
+  await registerIn(page, "CTRL").click();
+  await box(page, "stop name").click();
+  const free = stallWorker(page);
+  await page.getByRole("button", { name: "Properties", exact: true }).click();
+  await encode(page).click();
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-panel]")).toBeVisible();
+  await expect(encode(page)).toBeFocused();
+  await free;
+  await page.waitForTimeout(200);
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(page.locator("[data-panel]")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-panel]")).toHaveCount(0);
 });

@@ -88,22 +88,30 @@ export interface Edition {
 /** The Worker answers questions between the letters of the user only if they wait this long. */
 const QUIET = 200;
 
+function sameQuestion(one: Question, other: Question) {
+  return one.about === other.about && isEqual(one.places, other.places);
+}
+
 /** What the page asks about a map. */
 interface Asked {
   readonly sheet: Sheet;
   readonly question: Question;
 }
 
+/** Questions that crashed the Worker on a revision; a new map or `want` clears them. */
+interface FailedFacts {
+  readonly revision: number;
+  readonly questions: readonly Question[];
+}
+
 /**
  * Where the compiler is with the page's question (enums or assignments):
  * - `ready`: idle; `asked` is the last question sent, `isUrgent` skips the pause.
  * - `asking`: a question is in the Worker; `isUrgent` asks a newer one at once when it returns.
- * - `failed`: the Worker crashed on this revision; a new map or `want` clears it.
  */
 type FactState =
   | { readonly kind: "ready"; readonly asked?: Asked; readonly isUrgent: boolean }
-  | { readonly kind: "asking"; readonly asked: Asked; readonly isUrgent: boolean }
-  | { readonly kind: "failed"; readonly revision: number };
+  | { readonly kind: "asking"; readonly asked: Asked; readonly isUrgent: boolean };
 
 /** The answers of the compiler, and the way between their texts and the current one. */
 export class Findings {
@@ -119,6 +127,7 @@ export class Findings {
   #hasAnswer = false;
   #hasMap = false;
   #fact: FactState = { kind: "ready", isUrgent: false };
+  #failed: FailedFacts | undefined;
 
   constructor(length: number, listener: (compiled: Compiled) => void) {
     this.#listener = listener;
@@ -182,9 +191,7 @@ export class Findings {
       this.#hasMap = issues.length === 0 && sheet.size > 0;
       this.#map = shown.map;
       this.bases.compare(shown, sheet);
-      if (this.#fact.kind === "failed" && revision !== this.#fact.revision) {
-        this.#fact = { kind: "ready", isUrgent: false };
-      }
+      if (this.#failed && revision !== this.#failed.revision) this.#failed = undefined;
     }
     this.#show({ progress: isCurrent ? "ready" : "reading", sheet, issues, revision });
   }
@@ -211,7 +218,10 @@ export class Findings {
   /** The user asks, also after a failure. Tells whether the Worker can answer now. */
   want(question: Question | undefined) {
     if (!question) return false;
-    if (this.#fact.kind === "failed") this.#fact = { kind: "ready", isUrgent: false };
+    if (this.#failed) {
+      const questions = this.#failed.questions.filter((one) => !sameQuestion(one, question));
+      this.#failed = questions.length > 0 ? { ...this.#failed, questions } : undefined;
+    }
     const isNeeded = this.missing(question) !== undefined;
     if (isNeeded || !this.isRead) this.#fact = { ...this.#fact, isUrgent: true };
     return isNeeded;
@@ -220,17 +230,17 @@ export class Findings {
   /** The milliseconds before a question, or nothing if the page has the answer. */
   pauseFor(question: Question | undefined) {
     if (!this.missing(question)) return undefined;
-    return this.#fact.kind !== "failed" && this.#fact.isUrgent ? 0 : QUIET;
+    return this.#fact.isUrgent ? 0 : QUIET;
   }
 
   /** What to ask the Worker, unless it got this question about the shown map already. */
   missing(question: Question | undefined): Asked | undefined {
     const { sheet } = this.#compiled;
-    if (!sheet || !question || !this.isRead || this.#fact.kind === "failed") return undefined;
+    if (!sheet || !question || !this.isRead) return undefined;
+    if (this.#failed?.questions.some((one) => sameQuestion(one, question))) return undefined;
     const { asked } = this.#fact;
     const last = asked?.sheet === sheet ? asked.question : undefined;
-    const isKnown = last?.about === question.about && isEqual(last.places, question.places);
-    return isKnown ? undefined : { sheet, question };
+    return last && sameQuestion(last, question) ? undefined : { sheet, question };
   }
 
   /** The request with a question. */
@@ -257,8 +267,17 @@ export class Findings {
   /** Tells whether the Worker failed on a question, and not on the text. */
   failFact() {
     if (this.#fact.kind !== "asking") return false;
-    const { sheet, question } = this.#fact.asked;
-    this.#fact = { kind: "failed", revision: this.#compiled.revision };
+    const {
+      asked: { sheet, question },
+      isUrgent,
+    } = this.#fact;
+    const revision = this.#compiled.revision;
+    const prior = this.#failed?.revision === revision ? this.#failed.questions : [];
+    const questions = prior.some((one) => sameQuestion(one, question))
+      ? prior
+      : [...prior, question];
+    this.#failed = { revision, questions };
+    this.#fact = { kind: "ready", isUrgent };
     if (question.about === "assignments") {
       this.#show({ assignments: { sheet, nodes: question.places, count: 0 } });
     }
