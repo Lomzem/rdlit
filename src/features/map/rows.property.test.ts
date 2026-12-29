@@ -140,12 +140,14 @@ test("a strip has its own bit numbers only if the ruler above the map has other 
   });
 });
 
-test("shownFields shrinks 2-field dead void when the Inspector is open, and panelMetrics is monotonic", () => {
-  expect(shownFields(2, false)).toBe(4);
-  expect(shownFields(2, true)).toBe(2);
+test("only a visible declaration beside a short table needs extra rows", () => {
+  expect(shownFields(2)).toBe(2);
+  expect(shownFields(2, true)).toBe(4);
   expect(shownFields(6, true)).toBe(6);
   expect(shownFields(20, true)).toBe(10);
+});
 
+test("the inspector leaves room for its controls and enum rows", () => {
   for (const width of [390, 900, 1100, 1440]) {
     const frame = frameOf(width, 900, false, true);
     const closed = panelMetrics(frame, undefined);
@@ -163,11 +165,18 @@ test("shownFields shrinks 2-field dead void when the Inspector is open, and pane
     expect(enum12.enumRows).toBe(10);
     expect(enum12.height).toBeGreaterThan(enum2.height);
 
-    const hClosed = formHeight(frame, { fields: 2, words: 1, lines: 8, panel: undefined });
+    const hClosed = formHeight(frame, {
+      fields: 2,
+      words: 1,
+      lines: 8,
+      controls: true,
+      panel: undefined,
+    });
     const hField = formHeight(frame, {
       fields: 2,
       words: 1,
       lines: 8,
+      controls: true,
       panel: { kind: "field", hasMoves: false },
     });
     expect(hField).toBeGreaterThan(hClosed);

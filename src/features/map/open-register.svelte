@@ -25,12 +25,13 @@
   let sourceTop = $state(0);
 
   const panel = $derived(map.properties);
-  const shown = $derived(shownFields(fields.length, panel !== undefined));
+  const shown = $derived(
+    shownFields(fields.length, map.showsDeclaration && !map.frame.stacked && panel === undefined),
+  );
   const isLong = $derived(!map.frame.phone && fields.length > shown);
-  const { editing } = $derived(map.host);
+  const { editing, arranging, canEdit } = $derived(map.host);
   const selected = $derived(map.host.selected?.field ?? -1);
   const extraWords = $derived(wordsOf(sheet.width(node), sheet.isMsb0(node)).length - 1);
-  const hasSource = $derived(map.host.source === "closed");
 
   /** Inner content height of the declaration `<pre>` (excluding its 2px border and 12px padding). */
   const declHeight = $derived.by(() => {
@@ -38,7 +39,7 @@
     if (!map.frame.stacked) return Math.max(0, map.formHeight - 30);
     return Math.max(
       0,
-      (shownFields(fields.length, false) + extraWords + 2) * map.frame.fieldRow - 14,
+      (shownFields(fields.length, true) + extraWords + 2) * map.frame.fieldRow - 14,
     );
   });
   const maxSourceScroll = $derived(
@@ -79,7 +80,7 @@
 </script>
 
 <div
-  class={["form", { broken: isBroken, alone: !hasSource, wide: extraWords > 0 }]}
+  class={["form", { broken: isBroken, alone: !map.showsDeclaration, wide: extraWords > 0 }]}
   role="presentation"
   onkeydown={keydown}
   style:--rows={shown}
@@ -125,14 +126,46 @@
         {/each}
       </div>
     </div>
+    {#if canEdit || map.host.source === "closed"}
+      <div class="field-actions">
+        {#if canEdit}
+          <button
+            class="add"
+            aria-disabled={arranging.isFull}
+            title="F"
+            data-key="fields"
+            disabled={isBroken}
+            onfocus={() => (map.showsCapacity = arranging.isFull)}
+            onblur={() => (map.showsCapacity = false)}
+            onclick={() => {
+              map.showsCapacity = arranging.isFull;
+              if (!arranging.isFull) arranging.addField();
+            }}
+          >
+            + Field
+          </button>
+        {/if}
+        {#if map.host.source === "closed"}
+          <button
+            class="disclosure"
+            aria-expanded={map.showsDeclaration}
+            aria-controls={map.showsDeclaration ? "declaration" : undefined}
+            onclick={() => map.toggleDeclaration()}
+          >
+            <span aria-hidden="true">{map.showsDeclaration ? "⌄" : "›"}</span> Declaration
+          </button>
+        {/if}
+      </div>
+    {/if}
     {#if panel !== undefined}<Properties {map} {sheet} {node} field={panel} />{/if}
     <FormActions {map} {sheet} {node} {isBroken} />
   </div>
-  {#if hasSource}
+  {#if map.showsDeclaration}
     <div class="declaration">
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <pre
         class="source"
+        id="declaration"
         aria-label="Declaration"
         tabindex="0"
         bind:this={source}
@@ -162,7 +195,8 @@
   }
   .form.alone {
     grid-template-columns: minmax(0, 1fr);
-    padding-inline: 7px;
+    grid-template-rows: minmax(0, 1fr);
+    gap: 0;
   }
   .table-col {
     display: flex;
@@ -234,6 +268,36 @@
   .entry.selected :global(.field .name) {
     color: var(--focus);
     font-weight: 600;
+  }
+  .field-actions {
+    display: flex;
+    gap: 14px;
+    align-items: center;
+    height: calc(var(--row) + 6px);
+    border-top: 1px solid var(--line-subtle);
+    color: var(--focus);
+    font-size: 14px;
+  }
+  .field-actions button {
+    height: 100%;
+    padding-inline: 8px;
+  }
+  .field-actions button:hover {
+    background: var(--hover);
+  }
+  .add {
+    font-weight: 600;
+  }
+  .add[aria-disabled="true"] {
+    color: var(--quiet);
+  }
+  .disclosure {
+    margin-left: auto;
+  }
+  .disclosure span {
+    display: inline-block;
+    width: 14px;
+    text-align: center;
   }
   .declaration {
     position: relative;

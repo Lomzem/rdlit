@@ -288,6 +288,7 @@ for (const narrow of [false, true]) {
     }
     await page.keyboard.press("Control+e");
     await expect(page.locator("[data-panel] button[aria-current=true]")).toHaveText("FIELD_1");
+    await page.getByRole("button", { name: "Declaration" }).click();
     const declaration = page.getByLabel("Declaration");
     await expect(declaration).toContainText(/encode = flag_e;[^}]*\} FIELD_0/u);
     await expect(page.getByRole("group", { name: "Enum" })).toHaveCount(0);

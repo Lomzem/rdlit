@@ -158,6 +158,7 @@ test("a long declaration of a short register turns its pages", async ({ page }) 
   const lines = Array.from({ length: 40 }, (_, index) => `// line ${index}`).join("\n");
   await open(page, `addrmap top {\nreg {\n${lines}\nfield { sw = rw; } value[8];\n} A;\n};`);
   await registerIn(page, "A").click();
+  await page.getByRole("button", { name: "Declaration" }).click();
   const more = page.getByRole("button", { name: "More source" });
   await expect(more).toBeVisible();
   for (let turn = 0; turn < 12 && (await more.isVisible()); turn += 1) {

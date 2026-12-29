@@ -15,7 +15,7 @@
 
   let { map, sheet, node, isBroken }: Props = $props();
 
-  const { arranging, canEdit, editing } = $derived(map.host);
+  const { arranging, editing } = $derived(map.host);
   const width = $derived(sheet.width(node));
   const isDecoding = $derived(editing.word !== undefined);
   const commands: readonly Command[] = [
@@ -50,23 +50,6 @@
 
 <div role="presentation" class={["actions", { decoding: isDecoding }]} onkeydown={goUp}>
   <Toolbar aria-label="Actions">
-    {#if canEdit}
-      <ToolbarButton
-        class={arranging.isFull || isDecoding ? "quiet" : "add"}
-        aria-disabled={arranging.isFull}
-        title="F"
-        data-key="fields"
-        disabled={isBroken}
-        onfocus={() => (map.showsCapacity = arranging.isFull)}
-        onblur={() => (map.showsCapacity = false)}
-        onclick={() => {
-          map.showsCapacity = arranging.isFull;
-          if (!arranging.isFull) arranging.addField();
-        }}
-      >
-        + Field
-      </ToolbarButton>
-    {/if}
     <ToolbarButton
       class={map.properties === undefined ? undefined : "on"}
       aria-pressed={map.properties !== undefined}
@@ -153,12 +136,7 @@
     font-size: 14px;
     text-align: right;
   }
-  .actions :global(button.add) {
-    color: var(--focus);
-    font-weight: 500;
-  }
-  .decoding :global(button:not(.decode, .on)),
-  .actions :global(button.quiet) {
+  .decoding :global(button:not(.decode, .on)) {
     color: var(--quiet);
   }
   .actions :global(button.on) {

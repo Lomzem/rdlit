@@ -68,12 +68,11 @@ export function frameOf(width: number, height: number, split: boolean, open: boo
 }
 
 const MOST_ROWS = 10;
-const LEAST_ROWS = 4;
+const DECLARATION_ROWS = 4;
 
 /** The field rows that show at once. More of them scroll. */
-export function shownFields(count: number, hasPanel = false) {
-  if (hasPanel) return Math.min(MOST_ROWS, Math.max(1, count));
-  return Math.max(LEAST_ROWS, Math.min(MOST_ROWS, count));
+export function shownFields(count: number, besideDeclaration = false) {
+  return Math.max(besideDeclaration ? DECLARATION_ROWS : 0, Math.min(MOST_ROWS, count));
 }
 
 export type PanelSpec =
@@ -114,30 +113,33 @@ interface Form {
   readonly words: number;
   /** The lines of the declaration. */
   readonly lines: number;
+  readonly controls: boolean;
   readonly panel: PanelSpec | undefined;
 }
 
 /** The height of the declaration below the fields on a phone (6px top margin + 2px border + 12px padding). */
 export function phoneDeclaration(lines: number) {
-  return lines * 20 + 20;
+  return lines === 0 ? 0 : lines * 20 + 20;
 }
 
 /** Top padding (7) + bottom padding (8) + bottom border (1) of `.form`. */
 const FORM_CHROME = 16;
-/** Footer extra height above `fieldRow` on desktop (`32 + 6 = 38px`). */
-const FOOTER_EXTRA = 6;
+const ACTIONS = 38;
 /** Gap between table column and stacked declaration on `720px <= width < 960px`. */
 const STACKED_GAP = 8;
 
 /** The height of the open register below its bar. */
-export function formHeight(frame: Frame, { fields, words, lines, panel }: Form) {
+export function formHeight(frame: Frame, { fields, words, lines, controls, panel }: Form) {
   const { height: panelHeight } = panelMetrics(frame, panel);
   if (frame.phone) {
-    return FORM_CHROME + 30 + frame.fieldRow * fields + panelHeight + 44 + phoneDeclaration(lines);
+    return (
+      FORM_CHROME + 30 + frame.fieldRow * fields + panelHeight + 2 * 44 + phoneDeclaration(lines)
+    );
   }
-  const shown = shownFields(fields, panel !== undefined);
-  const tableHeight = (shown + (words - 1) + 2) * frame.fieldRow + FOOTER_EXTRA + panelHeight;
-  if (!frame.stacked) return FORM_CHROME + tableHeight;
-  const declHeight = (shownFields(fields, false) + (words - 1) + 2) * frame.fieldRow;
+  const shown = shownFields(fields, lines > 0 && !frame.stacked && !panel);
+  const actions = controls ? 2 * ACTIONS : ACTIONS;
+  const tableHeight = (shown + words) * frame.fieldRow + actions + panelHeight;
+  if (!frame.stacked || !lines) return FORM_CHROME + tableHeight;
+  const declHeight = (shownFields(fields, true) + words + 1) * frame.fieldRow;
   return FORM_CHROME + tableHeight + STACKED_GAP + declHeight;
 }

@@ -212,9 +212,22 @@ export class MapState {
   readonly measureFact = $derived.by(() => this.#measure("label", this.frame.phone ? 14 : 15));
   readonly measureLabel = $derived.by(() => this.#measure("label", this.frame.labelSize));
 
+  #declarationNode = $state(-1);
+  readonly showsDeclaration = $derived.by(
+    () =>
+      this.openNode >= 0 &&
+      this.#declarationNode === this.openNode &&
+      this.host.source === "closed",
+  );
+
+  toggleDeclaration() {
+    this.#declarationNode = this.showsDeclaration ? -1 : this.openNode;
+    return this.reveal(this.openNode);
+  }
+
   /** The declaration of the open register. A phone breaks its lines here, so that the height is known. */
   readonly declaration = $derived.by(() => {
-    if (this.openNode < 0) return [];
+    if (!this.showsDeclaration) return [];
     const text = this.host.declaration(this.openNode);
     if (!this.frame.phone) return text.split("\n");
     const character = this.#measure("source", 12)("0") || 7.2;
@@ -226,7 +239,8 @@ export class MapState {
     const words = wordsOf(sheet.width(this.openNode), sheet.isMsb0(this.openNode)).length;
     const fields = sheet.fieldCount(this.openNode);
     const lines = this.declaration.length;
-    return formHeight(this.frame, { fields, words, lines, panel: this.panelSpec });
+    const controls = this.host.canEdit || this.host.source === "closed";
+    return formHeight(this.frame, { fields, words, lines, controls, panel: this.panelSpec });
   });
 
   readonly marks = $derived.by(() => {
@@ -420,6 +434,7 @@ export class MapState {
 
   /** The shared cursor can move through the map, the source or a restored selection. */
   followSelection() {
+    if (this.#declarationNode !== this.openNode) this.#declarationNode = -1;
     if (this.#panel.kind === "closed") return;
     const field = this.properties;
     if (field === undefined) {
@@ -853,6 +868,7 @@ export class MapState {
   }
 
   async close() {
+    this.#declarationNode = -1;
     const { selected } = this.host;
     this.closeProperties();
     this.host.closeRegister();

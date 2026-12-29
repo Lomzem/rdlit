@@ -55,6 +55,7 @@ test("a value shows at once, reaches the text with Enter, and is one step of und
 }) => {
   await open(page, TEXT);
   await registerIn(page, "Q0").click();
+  await page.getByRole("button", { name: "Declaration" }).click();
   await box(page, "LEVEL reset").fill("18");
   await expect(strip(page)).toContainText("0x00000012");
   await expect(page.getByLabel("Declaration")).toContainText("LEVEL[7:0] = 0x12;");
@@ -192,6 +193,7 @@ test("a field comes by key, takes the lowest free bit, and goes from its propert
   const panel = page.getByRole("group", { name: "Field properties" });
   await panel.getByRole("button", { name: "onread" }).click();
   await expect(panel.getByRole("button", { name: "onread rclr" })).toBeFocused();
+  await page.getByRole("button", { name: "Declaration" }).click();
   await expect(page.getByLabel("Declaration")).toContainText("onread = rclr;");
   await panel.getByRole("button", { name: "Remove field" }).click();
   await expect(fieldIn(page, "GATE")).toHaveCount(0);
@@ -216,6 +218,7 @@ test("a new register keeps a duplicate name error beside its fields", async ({ p
   await page.keyboard.type("STATUS");
   await page.keyboard.press("Enter");
   await expect(box(page, "Register name")).toHaveValue("STATUS");
+  await page.getByRole("button", { name: "Declaration" }).click();
   await expect(page.getByLabel("Declaration")).toContainText('doc_group = \'{"Timer"}');
   await page.keyboard.press("Control+z");
   await expect(registerIn(page, "STATUS")).toHaveCount(0);
