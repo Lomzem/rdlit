@@ -23,14 +23,19 @@ const Step = Schema.Struct({
     "Add",
     "Type",
     "Reject",
+    "RejectRepeat",
     "Enter",
+    "Repeat",
+    "Refuse",
     "Escape",
     "Commit",
+    "Away",
+    "Dismiss",
     "Undo",
   ]),
   rows: Schema.Array(Schema.String),
   after: Schema.Literals([0, 1, 2]),
-  draft: Schema.Literals(["none", "default", "name", "address", "fixed"]),
+  draft: Schema.Literals(["none", "default", "name", "address", "fixed", "next"]),
   slots: Schema.Array(Schema.Int),
   pending: Schema.Int,
 });
@@ -92,7 +97,12 @@ function slotsOf({ rows }: MapState) {
 const replay = Effect.fnUntraced(function* (trace: readonly [Step, ...Step[]]) {
   const text = trace[0].rows.length ? TEXT : "";
   const document = yield* documentOf(text);
-  const boxes = yield* startBoxes(document);
+  let writable = true;
+  let focused = true;
+  const boxes = yield* startBoxes({
+    ...document,
+    edit: (changes) => writable && document.edit(changes),
+  });
   const { arranging, shown, compiler, undo } = boxes;
   const map = mapOf(boxes);
   // The browser supplies the height of the form. MapState decides where it fits.
@@ -109,13 +119,24 @@ const replay = Effect.fnUntraced(function* (trace: readonly [Step, ...Step[]]) {
       if (selected) boxes.select(selected, "");
       arranging.askRegister();
     } else if (step === "Type") arranging.answer(typed);
-    else if (step === "Reject" || step === "Enter")
-      yield* Effect.promise(() => arranging.addRegister());
-    else if (step === "Escape") {
+    else if (
+      step === "Reject" ||
+      step === "Enter" ||
+      step === "Repeat" ||
+      step === "RejectRepeat"
+    ) {
+      const again = step === "Repeat" || step === "RejectRepeat" ? () => focused : undefined;
+      yield* Effect.promise(() => arranging.addRegister(again));
+    } else if (step === "Escape" || step === "Dismiss") {
       expect(arranging.cancel()).toBe(true);
       yield* answer;
-    } else if (step === "Commit") yield* answer;
-    else if (step === "Undo") {
+    } else if (step === "Commit" || step === "Away" || step === "Refuse") {
+      focused = step !== "Away";
+      writable = step !== "Refuse";
+      yield* answer;
+      if (!writable) expect(arranging.error).toBeDefined();
+      writable = true;
+    } else if (step === "Undo") {
       undo();
       yield* answer;
     }
@@ -126,15 +147,25 @@ const replay = Effect.fnUntraced(function* (trace: readonly [Step, ...Step[]]) {
     if (draft === "none") expect(arranging.prompt).toBeUndefined();
     else {
       expect(map.showsStrip).toBe(false);
-      expect(arranging.prompt).toMatchObject({ kind: "add", after: after - 1 });
-      if (draft !== "default") expect(arranging.prompt).toMatchObject(typed);
+      expect(arranging.prompt).toMatchObject({
+        kind: "add",
+        after: draft === "next" ? after : after - 1,
+      });
+      if (draft !== "default" && draft !== "next") expect(arranging.prompt).toMatchObject(typed);
     }
-    if (step === "Reject") expect(arranging.wrong).toMatchObject({ wrong: draft });
+    if (draft === "next") {
+      expect(shown.selected).toMatchObject({ node: after, field: -1 });
+      expect(arranging.prompt).toMatchObject({ name: `REG_${rows.length}` });
+      expect(map.atAxis).toBe(false);
+    }
+    if (step === "Reject" || step === "RejectRepeat")
+      expect(arranging.wrong).toMatchObject({ wrong: draft });
     else expect(arranging.wrong).toBeUndefined();
     expect(arranging.isBusy).toBe(pending === 1);
     expect(compiler.compiled().hasPending).toBe(pending === 1);
-    expect(document.view().canUndo).toBe(step === "Commit");
-    if (step === "Commit") {
+    const committed = step === "Commit" || step === "Away" || step === "Dismiss";
+    expect(document.view().canUndo).toBe(committed);
+    if (committed) {
       expect(document.view().revision).toBe(1);
       const defaults = [0n, 4n, 20n] as const;
       expect(sheet.address(after)).toBe(rows[after] === "DATA" ? 0x40n : defaults[after]);
@@ -142,18 +173,24 @@ const replay = Effect.fnUntraced(function* (trace: readonly [Step, ...Step[]]) {
   }
 });
 
-test("one inline draft survives a refusal, cancels or commits once, and undoes in one step", async () => {
+test("only the first submission can repeat after a commit with focus, and undo takes one step", async () => {
   const traces = decode(await tracesOf("Creation", { seed: 1, count: 48, depth: 18 }));
   const paths = traces.map((trace) => trace.map(({ step }) => step).join(" "));
   for (const path of [
     "Reject Escape",
-    "Reject Type Enter",
+    "RejectRepeat Type Repeat",
     "Enter Escape",
     "Enter Enter Commit Undo",
+    "RejectRepeat",
+    "Repeat Escape",
+    "Repeat Refuse",
+    "Repeat Away",
+    "Enter Repeat Commit Undo",
+    "Repeat Enter Commit Dismiss Undo",
   ]) {
     expect(paths.some((seen) => seen.includes(path))).toBe(true);
   }
-  const commits = traces.flat().filter(({ step }) => step === "Commit");
+  const commits = traces.flat().filter(({ draft }) => draft === "next");
   expect(new Set(commits.map(({ after }) => after))).toEqual(new Set([0, 1, 2]));
   for (const trace of traces) await Effect.runPromise(Effect.scoped(replay(trace)));
 }, 30_000);
