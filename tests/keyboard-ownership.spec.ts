@@ -1,0 +1,95 @@
+import { expect, test, type Locator } from "@playwright/test";
+import { box, chip, open, registerIn, strip } from "./chip.ts";
+
+test("typeahead changes access and keeps focus in the select", async ({ page }) => {
+  await open(page, chip(3));
+  await registerIn(page, "DMA0_CTRL").press("Enter");
+  const hardware = page.getByRole("combobox", { name: "start HW" });
+  await hardware.press("n");
+  await expect(hardware).toBeFocused();
+  await expect(hardware).toHaveValue("na");
+  await expect(box(page, "New register name")).toHaveCount(0);
+  const software = page.getByRole("combobox", { name: "mode SW" });
+  await software.press("w");
+  await expect(software).toHaveValue("w");
+  const read = page.getByRole("combobox", { name: "start SW" });
+  await read.press("r");
+  await expect(read).toHaveValue("r");
+});
+
+function keydown(target: Locator, init: Omit<KeyboardEventInit, "view">) {
+  return target.evaluate((element, options) => {
+    const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...options });
+    return element.dispatchEvent(event);
+  }, init);
+}
+
+test("native editors keep typing and undo", async ({ page }) => {
+  await open(page, chip(3));
+  await page.evaluate(() => {
+    const area = document.createElement("textarea");
+    const editable = document.createElement("div");
+    editable.contentEditable = "true";
+    document.body.append(area, editable);
+  });
+  for (const selector of ["textarea", "[contenteditable=true]"]) {
+    const control = page.locator(selector);
+    await control.focus();
+    await page.keyboard.type("n/?");
+    await expect(control).toBeFocused();
+    if (selector === "textarea") await expect(control).toHaveValue("n/?");
+    else await expect(control).toHaveText("n/?");
+    await page.keyboard.press("Control+z");
+    if (selector === "textarea") await expect(control).toHaveValue("");
+    else await expect(control).toHaveText("");
+  }
+});
+
+test("composition, extra modifiers and autorepeat cannot start a deletion", async ({ page }) => {
+  await open(page, chip(3));
+  const register = registerIn(page, "DMA0_CTRL");
+  await register.focus();
+  for (const flags of [
+    { isComposing: true },
+    { keyCode: 229 },
+    { modifierAltGraph: true },
+    { shiftKey: true },
+    { repeat: true },
+  ]) {
+    expect(await keydown(register, { key: "Delete", ...flags }), JSON.stringify(flags)).toBe(true);
+  }
+  await expect(register).toBeFocused();
+  await page.keyboard.press("Delete");
+  await expect(strip(page)).toContainText("Delete 1 register");
+});
+
+test("holding an arrow continues to move through the map", async ({ page }) => {
+  await open(page, chip(3));
+  await registerIn(page, "DMA0_CTRL").press("ArrowDown");
+  const next = registerIn(page, "DMA0_STATUS");
+  await expect(next).toBeFocused();
+  await keydown(next, { key: "ArrowDown", repeat: true });
+  await expect(registerIn(page, "DMA0_MASK")).toBeFocused();
+});
+
+test("Alt+R reverts a change only once and without extra modifiers", async ({ page }) => {
+  await open(page, chip(3));
+  const register = registerIn(page, "DMA0_CTRL");
+  await register.press("Enter");
+  await box(page, "Address").fill("0x20211000");
+  await page.keyboard.press("Enter");
+  await register.press("c");
+  const change = page.locator("[id^=change-]").filter({ hasText: "DMA0_CTRL" });
+  await change.press("Space");
+  for (const flags of [
+    { ctrlKey: true },
+    { metaKey: true },
+    { shiftKey: true },
+    { repeat: true },
+  ]) {
+    const chord = { key: "r", code: "KeyR", altKey: true, ...flags };
+    expect(await keydown(change, chord), JSON.stringify(flags)).toBe(true);
+  }
+  await page.keyboard.press("Alt+r");
+  await expect(change).toHaveCount(0);
+});
