@@ -1,4 +1,4 @@
-import { expect, test, type Locator } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { box, chip, editor, open, registerIn, strip } from "./chip.ts";
 
 test("typeahead changes access and keeps focus in the select", async ({ page }) => {
@@ -72,7 +72,7 @@ test("holding an arrow continues to move through the map", async ({ page }) => {
   await expect(registerIn(page, "DMA0_MASK")).toBeFocused();
 });
 
-test("ArrowDown on + Value keeps the enum draft in the open register", async ({ page }) => {
+async function draftEnum(page: Page) {
   await open(page, chip(2));
   const register = registerIn(page, "DMA0_CTRL");
   await register.press("e");
@@ -82,6 +82,11 @@ test("ArrowDown on + Value keeps the enum draft in the open register", async ({ 
   const name = box(page, "Enum name");
   await expect(name).toBeFocused();
   await page.keyboard.type("my_mode_e");
+  return { register, name };
+}
+
+test("ArrowDown on + Value keeps the enum draft in the open register", async ({ page }) => {
+  const { register, name } = await draftEnum(page);
   for (let i = 0; i < 8; i++) await page.keyboard.press("Tab");
   const add = page.getByRole("button", { name: "+ Value" });
   await expect(add).toBeFocused();
@@ -93,6 +98,27 @@ test("ArrowDown on + Value keeps the enum draft in the open register", async ({ 
   await expect(box(page, "Value 2 name")).toBeFocused();
 });
 
+test("a draft stays open when tabbing back to Properties and Collapse register", async ({
+  page,
+}) => {
+  const { name } = await draftEnum(page);
+  for (let i = 0; i < 8; i++) await page.keyboard.press("Shift+Tab");
+  await expect(page.getByRole("button", { name: "+ Field" })).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  const properties = page.getByRole("button", { name: "Properties", exact: true });
+  await expect(properties).toBeFocused();
+  await page.keyboard.press("p");
+  await expect(properties).toBeFocused();
+  await expect(name).toHaveValue("my_mode_e");
+  for (let i = 0; i < 4; i++) await page.keyboard.press("Shift+Tab");
+  const fold = page.getByRole("button", { name: "Collapse register" });
+  await expect(fold).toBeFocused();
+  await page.keyboard.press("n");
+  await expect(box(page, "New register name")).toHaveCount(0);
+  await expect(fold).toBeFocused();
+  await expect(name).toHaveValue("my_mode_e");
+});
+
 test("editor buttons cannot start register deletion or move focus to the map", async ({ page }) => {
   await open(page, chip(2));
   const register = registerIn(page, "DMA0_CTRL");
@@ -101,15 +127,20 @@ test("editor buttons cannot start register deletion or move focus to the map", a
   for (const name of [
     "Hardware write enable",
     "+ Field",
+    "Properties",
     "dma0_ctrl_value reset enum",
     "Collapse register",
   ]) {
     const button = page.getByRole("button", { name, exact: true });
     await button.press("Delete");
     await expect(strip(page)).not.toContainText("Delete 1 register");
+    if (name !== "Collapse register") await page.keyboard.press("n");
+    if (name !== "Properties") await page.keyboard.press("p");
     await page.keyboard.press("r");
     await expect(button).toBeFocused();
   }
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("button", { name: "Collapse register" })).toBeFocused();
   await page.keyboard.press("Space");
   await expect(register).toHaveAttribute("aria-expanded", "false");
 });

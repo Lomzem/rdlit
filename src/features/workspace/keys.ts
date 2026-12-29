@@ -418,7 +418,16 @@ export function handlerOf(shortcuts: Shortcuts, session: Session) {
     const name = nameOf(event);
     if (!name) return;
     const focus = focusOf(event, session);
-    const places = placesOf(focus, {
+    const action =
+      focus === "editor" && event.target instanceof HTMLButtonElement
+        ? event.target.dataset.mapShortcut
+        : undefined;
+    const isButtonShortcut =
+      (action === "properties" || action === "addRegister") &&
+      Object.hasOwn(shortcuts[action].keys, name) &&
+      !session.editing.hasDraft &&
+      !session.arranging.isBusy;
+    const places = placesOf(isButtonShortcut ? "page" : focus, {
       asked: session.arranging.hasQuestion,
       covered: session.isCovered,
       changes: session.changes.screen,

@@ -105,7 +105,12 @@
 {#if isOpen}
   <div class={["row open", { broken: isBroken }]} style:--height="{height}px">
     <div class="heading" role="presentation" data-register-editor onkeydown={keydown}>
-      <button class="fold" aria-label="Collapse register" onclick={() => map.close()}>
+      <button
+        class="fold"
+        aria-label="Collapse register"
+        data-map-shortcut="addRegister"
+        onclick={() => map.close()}
+      >
         {isBroken ? "!" : "⌄"}
       </button>
       <span class="name">
