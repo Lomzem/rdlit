@@ -1,4 +1,10 @@
-import type { FieldInstance, Instance, RegisterMap, SourceProvenance } from "@lomzem/rdl";
+import type {
+  FieldInstance,
+  Instance,
+  ReferenceValue,
+  RegisterMap,
+  SourceProvenance,
+} from "@lomzem/rdl";
 import { codeOf, EFFECT_PROPERTIES, READ_EFFECTS, WRITE_EFFECTS, type Software } from "./access.ts";
 import { SEPARATOR } from "./columns.ts";
 
@@ -75,17 +81,21 @@ export function settingsOf(instance: Instance, names: readonly string[]) {
     if (value.kind === "boolean") return value.value ? [[name, "true"]] : [];
     if (value.kind === "enum") return [[name, value.memberName]];
     if (value.kind === "enumType") return [[name, value.name]];
+    if (value.kind === "reference") return [[name, referenceName(value)]];
     return value.kind === "integer" ? [[name, value.value.toString()]] : [[name, "…"]];
   });
   return set.flat().join(SEPARATOR);
 }
 
+function referenceName({ path, property }: ReferenceValue) {
+  const name = path.at(-1)?.name ?? "";
+  return property === undefined ? name : `${name}->${property}`;
+}
+
 /** The name of the signal or the field that gives the reset. */
 export function resetSourceOf({ properties: { reset } }: FieldInstance) {
   if (reset?.state !== "known" || reset.value.kind !== "reference") return "";
-  const { path, property } = reset.value;
-  const name = path.at(-1)?.name ?? "";
-  return property === undefined ? name : `${name}->${property}`;
+  return referenceName(reset.value);
 }
 
 /** The ranges of a register win over its address map, and a field of one bit does not tell. */

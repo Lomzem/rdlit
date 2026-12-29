@@ -4,7 +4,7 @@ import { box, open, registerIn, strip, test, textOf } from "./chip.ts";
 const TWO_FIELDS = `addrmap top {
   reg {
     field { sw = w; hw = r; reset = 0x0; } FIELD_0[0:0];
-    field { sw = rw; hw = r; reset = 0x0; } FIELD_1[1:1];
+    field { sw = rw; hw = rw; reset = 0x0; } FIELD_1[1:1];
   } foo @ 0x0;
   reg {
     field { sw = rw; hw = r; reset = 0x0; } NEXT_F[7:0];
@@ -485,6 +485,50 @@ for (const width of [1440, 1100, 960, 390, 320]) {
     });
   });
 }
+
+test("hardware write enable follows the selected field's hardware access", async ({ page }) => {
+  await inspectFirstField(page);
+  const enable = page.getByRole("button", { name: "Hardware write enable" });
+  await expect(enable).toBeEnabled();
+  await box(page, "FIELD_0 name").click();
+  await expect(enable).toBeDisabled();
+  await box(page, "FIELD_1 name").click();
+  const hardware = page.getByRole("combobox", { name: "FIELD_1 HW" });
+  await hardware.selectOption("na");
+  await expect(hardware).toHaveValue("na");
+  await expect(enable).toBeDisabled();
+  await page.getByRole("combobox", { name: "On write" }).press("Tab");
+  await expect(page.getByRole("button", { name: "Counter" })).toBeFocused();
+  await hardware.selectOption("w");
+  await expect(enable).toBeEnabled();
+  await enable.press("Space");
+  await expect(enable).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Control+z");
+  await expect(enable).toHaveAttribute("aria-pressed", "false");
+});
+
+test("a write-enable signal has a separate name and can be removed and restored", async ({
+  page,
+}) => {
+  const text = `addrmap top {
+  signal {} my_we;
+  reg { field { sw = rw1; hw = rw; we = my_we; } F[3:0]; } CTRL;
+};
+`;
+  await open(page, text);
+  await registerIn(page, "CTRL").click();
+  await box(page, "F name").click();
+  await page.getByRole("button", { name: "Properties", exact: true }).click();
+  const enable = page.getByRole("button", { name: "Hardware write enable", exact: true });
+  await expect(enable).toHaveAttribute("aria-pressed", "mixed");
+  await expect(enable).toHaveAccessibleDescription("my_we");
+  await expect(enable.getByText("my_we", { exact: true })).toBeVisible();
+  await enable.click();
+  await expect(enable).toHaveAttribute("aria-pressed", "false");
+  await expect.poll(() => textOf(page)).toBe(text.replace(" we = my_we;", ""));
+  await page.keyboard.press("Control+z");
+  await expect.poll(() => textOf(page)).toBe(text);
+});
 
 test("Tab keeps the field controls above the reset strip on a phone", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 730 });

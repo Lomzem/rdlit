@@ -29,9 +29,9 @@
   const moves = $derived(map.panelMoves);
   const settings = $derived(sheet.settings({ node, field }));
   const columns = $derived(map.panelMetrics.columns);
-  const software = $derived(
-    field < 0 ? undefined : softwareOf(map.fieldsOf(node)[field]?.software ?? "na"),
-  );
+  const currentField = $derived(field < 0 ? undefined : map.fieldsOf(node)[field]);
+  const software = $derived(currentField && softwareOf(currentField.software));
+  const canWrite = $derived(currentField?.hardware === "w" || currentField?.hardware === "rw");
   const fieldCount = $derived(sheet.fieldCount(node));
   const activeFieldIndex = $derived(
     field >= 0 ? field : Math.max(0, map.host.selected?.field ?? 0),
@@ -94,15 +94,20 @@
 
 {#snippet toggle(key: string, label: string, disabled = false)}
   {const value = $derived(settings.get(key))}
+  {const signal = $derived(value && value !== "true" ? value : undefined)}
   <button
     class="flag"
     aria-label={label}
+    aria-describedby={signal ? `flag-${key}-signal` : undefined}
     data-key={key}
-    aria-pressed={value && value !== "true" ? "mixed" : value === "true"}
+    aria-pressed={signal ? "mixed" : value === "true"}
     disabled={!editing.canEdit || disabled}
     onclick={() => editing.setProperty(field, key, value === undefined ? "true" : undefined)}
   >
-    {label}{#if value && value !== "true"}{value}{/if}
+    {label}
+    {#if signal}
+      <span id="flag-{key}-signal" class="identifier name" title={signal}>{signal}</span>
+    {/if}
   </button>
 {/snippet}
 
@@ -225,7 +230,7 @@
           {@render choice("onwrite", "On write", writes, software.sw.includes("w"))}
         </div>
         <div class="flags" inert={isEnum}>
-          {@render toggle("we", "Hardware write enable")}
+          {@render toggle("we", "Hardware write enable", !canWrite && !settings.has("we"))}
           {@render toggle("counter", "Counter", settings.has("intr"))}
           {@render toggle("intr", "Interrupt", settings.has("counter"))}
         </div>
@@ -395,12 +400,16 @@
   }
   .flag::before {
     display: grid;
+    flex: none;
     place-content: center;
     width: 14px;
     height: 14px;
     border-radius: 3px;
     box-shadow: inset 0 0 0 1px var(--line-strong);
     content: "";
+  }
+  .flag[aria-pressed="mixed"] {
+    min-width: 0;
   }
   .flag[aria-pressed="mixed"]::before {
     content: "−";
