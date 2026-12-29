@@ -270,6 +270,40 @@ test("leaving Changes after moving to the register in the source keeps field pro
   await expect(page.getByRole("group", { name: "Field properties" })).toHaveCount(0);
 });
 
+test("a phone shows the full enum error and separates the mask and reset from the legend", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  await open(
+    page,
+    `enum mode_e { idle = 0; active = 1; };
+addrmap top { reg {
+  field { sw = rw; encode = mode_e; reset = 1; } MODE[3:0];
+} CFG; };`,
+  );
+  await registerIn(page, "CFG").click();
+  await box(page, "MODE name").click();
+  await page.getByRole("button", { name: "Properties", exact: true }).click();
+  await page.getByRole("button", { name: /^encode/u }).click();
+  await page.getByRole("menuitem", { name: "Edit mode_e" }).click();
+  await box(page, "Enum name").fill("");
+  await page.getByRole("button", { name: "Set", exact: true }).click();
+  const form = page.getByRole("group", { name: "Enum" });
+  await expect(form.getByRole("button", { name: "+ Value" })).toBeVisible();
+  const error = form.getByRole("alert");
+  await expect(error).toHaveText("Name required");
+  expect.soft(await error.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  const values = strip(page).getByText(/^0x[0-9a-f]{8}$/iu);
+  await expect(values).toHaveCount(2);
+  const bottom = await values.evaluateAll((items) =>
+    Math.max(...items.map((el) => el.getBoundingClientRect().bottom)),
+  );
+  const legend = strip(page).getByText(/idle/u);
+  expect(await legend.evaluate((el) => el.getBoundingClientRect().top)).toBeGreaterThanOrEqual(
+    bottom,
+  );
+});
+
 for (const width of [1440, 1100, 960, 390, 320]) {
   test.describe(`virtual-list height and scope tabs at ${width} px`, () => {
     test.use({ viewport: { width, height: 900 } });
@@ -338,6 +372,11 @@ for (const width of [1440, 1100, 960, 390, 320]) {
       expect(longClose?.x).toBe(shortClose?.x);
       expect(longClose?.width).toBe(shortClose?.width);
       expect(await clippedIn(page)).toEqual([]);
+      await page.getByRole("button", { name: "Decode", exact: true }).click();
+      const word = box(page, "Hex value");
+      await expect(word).toHaveValue("0x00000201");
+      expect(await word.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+      await page.getByRole("button", { name: "Done", exact: true }).click();
       if (width < 720) {
         const remove = await panel.getByRole("button", { name: "Remove field" }).boundingBox();
         expect(

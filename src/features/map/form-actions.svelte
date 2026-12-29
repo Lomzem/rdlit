@@ -112,6 +112,7 @@
 
 <style>
   .actions {
+    container-type: inline-size;
     height: calc(var(--row) + 6px);
     padding: 0 8px;
     border-top: 1px solid var(--line);
@@ -135,6 +136,8 @@
   }
   .compact {
     display: none;
+    min-width: 28px;
+    text-align: center;
   }
   .commands {
     display: flex;
@@ -266,14 +269,20 @@
       font-size: 12px;
     }
   }
+  @container (width < 420px) {
+    .decoding .full {
+      display: none;
+    }
+    .decoding .compact {
+      display: block;
+    }
+  }
   @media (width < 384px) {
     .full {
       display: none;
     }
     .compact {
       display: block;
-      min-width: 28px;
-      text-align: center;
     }
     .actions > :global([role="toolbar"]) {
       font-size: 12px;

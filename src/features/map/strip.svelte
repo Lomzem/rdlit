@@ -41,7 +41,7 @@
   }
 </script>
 
-<div class="strip" aria-live="polite" aria-atomic="true">
+<div class={["strip", { open: isOpen }]} aria-live="polite" aria-atomic="true">
   {#if isOpen}
     <div class={["caption", { cued: map.hiddenActions > 1 }]}>
       <span>Reset word <span class="number">{resetWord(fields, width)}</span></span>
@@ -262,6 +262,22 @@
     }
     .more {
       top: 32px;
+    }
+  }
+  @media (width < 390px) {
+    .strip.open {
+      grid-template-rows: 48px minmax(0, 1fr);
+    }
+    .open .caption > span {
+      height: auto;
+      line-height: 21px;
+    }
+    .open .caption > span > .number {
+      display: block;
+      margin-left: 0;
+    }
+    .open .more {
+      top: 54px;
     }
   }
 </style>

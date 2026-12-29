@@ -228,6 +228,9 @@
     min-width: 0;
     font-size: 12.5px;
   }
+  .wrong:not(:empty) + .others {
+    display: none;
+  }
   .wrong {
     overflow: hidden;
     color: var(--bad);
@@ -288,6 +291,20 @@
     .cancel {
       height: 32px;
       padding: 0 4px;
+    }
+  }
+  @container (width < 270px) {
+    .enum-actions {
+      gap: 4px;
+    }
+    .primary {
+      padding-inline: 7px;
+    }
+    .secondary {
+      padding-inline: 4px;
+    }
+    .wrong {
+      font-size: 12px;
     }
   }
 </style>
