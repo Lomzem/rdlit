@@ -354,7 +354,10 @@ export class MapState {
     if (target === "decode") return this.toggleDecode();
     if (target === "addField") {
       if (arranging.isFull) focusControl(this.#viewport?.querySelector("[data-key=fields]"));
-      else arranging.addField();
+      else {
+        await this.#focus(node);
+        arranging.addField(true);
+      }
       return;
     }
     if (target === "name" || target === "address") return this.focusBox({ field: -1, key: target });

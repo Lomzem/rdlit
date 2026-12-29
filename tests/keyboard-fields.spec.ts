@@ -145,14 +145,7 @@ test("a jump reveals a distant field above the strip on a short phone", async ({
   await visibleFocus(page, registerIn(page, "LAST"));
 });
 
-test("the enum jump keeps letters typed while the worker prepares the choices", async ({
-  page,
-}) => {
-  const text = `enum mode_e { off = 0; idle = 1; run = 2; };
-addrmap top { reg { field {} mode[2] = 1; } CTRL; };
-`;
-  await open(page, text);
-  await registerIn(page, "CTRL").focus();
+async function holdReplies(page: Page) {
   const [worker] = page.workers();
   if (!worker) throw new Error("Missing compiler");
   const release = await worker.evaluateHandle(() => {
@@ -166,16 +159,94 @@ addrmap top { reg { field {} mode[2] = 1; } CTRL; };
       for (const args of replies) Reflect.apply(post, globalThis, args);
     };
   });
+  return () => release.evaluate((send) => send());
+}
+
+test("a field name can start before the add finishes and continue in the new box", async ({
+  page,
+}) => {
+  await open(page, chip(1));
+  const release = await holdReplies(page);
+  await page.keyboard.type("fGO_X");
+  await page.keyboard.press("Backspace");
+  const composed = await registerIn(page, "DMA0_CTRL").evaluate((button) =>
+    button.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "k",
+        bubbles: true,
+        cancelable: true,
+        isComposing: true,
+      }),
+    ),
+  );
+  expect(composed).toBe(true);
+  await release();
+  await expect(fieldIn(page, "GO_")).toBeFocused();
+  await page.keyboard.type("7");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => textOf(page)).toContain("GO_7[4:4]");
+});
+
+test("Enter before the worker replies commits the pending name and advances once", async ({
+  page,
+}) => {
+  await open(page, chip(1));
+  await registerIn(page, "DMA0_CTRL").focus();
+  const release = await holdReplies(page);
+  await page.keyboard.type("fGO");
+  await page.keyboard.press("Enter");
+  await release();
+  await expect(fieldIn(page, "mode")).toBeFocused();
+  await expect.poll(() => textOf(page)).toContain("GO[4:4]");
+});
+
+test("Escape drops a pending field and its name before another add", async ({ page }) => {
+  await open(page, chip(1));
+  const register = registerIn(page, "DMA0_CTRL");
+  await register.focus();
+  const release = await holdReplies(page);
+  await page.keyboard.type("fDROP");
+  await page.keyboard.press("Escape");
+  await release();
+  await expect(register).toBeFocused();
+  await page.keyboard.press("f");
+  await expect(fieldIn(page, "FIELD_4")).toBeFocused();
+  await expect(fieldIn(page, "FIELD_4")).toHaveValue("FIELD_4");
+  await expect.poll(() => textOf(page)).not.toContain("DROP");
+});
+
+test("a pending field cannot rename a field in a different register", async ({ page }) => {
+  await open(page, chip(2).replace("dma0_status_value", "FIELD_4"));
+  await registerIn(page, "DMA0_CTRL").focus();
+  const release = await holdReplies(page);
+  await page.keyboard.type("fSTOP");
+  await registerIn(page, "DMA0_STATUS").press("Enter");
+  await release();
+  await expect(fieldIn(page, "FIELD_4")).toHaveValue("FIELD_4");
+  await expect.poll(() => textOf(page)).toContain("FIELD_4[4:4]");
+  await expect(fieldIn(page, "FIELD_4")).toHaveValue("FIELD_4");
+});
+
+test("the enum jump keeps letters typed while the worker prepares the choices", async ({
+  page,
+}) => {
+  const text = `enum mode_e { off = 0; idle = 1; run = 2; };
+addrmap top { reg { field {} mode[2] = 1; } CTRL; };
+`;
+  await open(page, text);
+  await registerIn(page, "CTRL").focus();
+  const release = await holdReplies(page);
   await page.keyboard.type("eru");
   await expect(page.getByRole("button", { name: /mode reset enum/u })).toBeFocused();
   await expect(page.getByRole("menu")).toHaveCount(0);
-  await release.evaluate((send) => send());
+  await release();
   await expect(page.getByRole("menuitem", { name: /mode_e::run/u })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect
     .poll(() => textOf(page))
     .toBe(text.replace("mode[2] = 1", "mode[2] = bit'(mode_e::run)"));
 });
+
 test("a paged map keeps its anchor until an arrow chooses a visible register", async ({ page }) => {
   await open(page, chip(300));
   const first = registerIn(page, "DMA0_CTRL");

@@ -93,6 +93,12 @@ function isInside(folder: string, around: string) {
   return folder === around || folder.startsWith(`${around} / `);
 }
 
+interface FieldInput {
+  readonly node: number;
+  text?: string;
+  after: "edit" | "next" | "previous" | "leave";
+}
+
 /** The commands that add, move and delete registers and fields, and what they ask. */
 export class Arranging {
   readonly #host: ArrangeHost;
@@ -100,7 +106,7 @@ export class Arranging {
   /** What the library has against the last try, until the next one. */
   #refusal = $state<string>();
   /** Takes the last command back while the text does not have it. */
-  #drop = $state.raw<() => boolean>();
+  #pending = $state.raw<{ drop: () => boolean; field: FieldInput | undefined }>();
   /** Whether the user chose the registers, so that they stay chosen after Cancel. */
   #isPicked = false;
   /** Where a range starts. */
@@ -114,7 +120,7 @@ export class Arranging {
   /** The user said yes to a deletion before the strip could tell what goes with it. */
   readonly #isEager = $derived(this.#prompt?.kind === "delete" && this.#prompt.isEager);
   /** A command is on its way to the text, so a second Enter does nothing. */
-  readonly isBusy = $derived(this.#drop !== undefined || this.#isEager);
+  readonly isBusy = $derived(this.#pending !== undefined || this.#isEager);
   /** Whether a command has a question. It takes the keys of the map until it goes. */
   readonly hasQuestion = $derived.by(
     () => this.push !== undefined || (this.#prompt !== undefined && this.#prompt.kind !== "said"),
@@ -442,7 +448,7 @@ export class Arranging {
    * choice. Gives `false` if there is none of them.
    */
   cancel() {
-    if (this.#drop?.() || this.dropPending()) return true;
+    if (this.#pending?.drop() || this.dropPending()) return true;
     const { isActive } = this;
     this.#leave();
     return isActive;
@@ -472,7 +478,11 @@ export class Arranging {
   // The edits
 
   /** After the edits, `done` hears how many assignments went with them. */
-  #send(edits: readonly (MapEdit | undefined)[], done: (assignments: number) => Promise<void>) {
+  #send(
+    edits: readonly (MapEdit | undefined)[],
+    done: (assignments: number) => Promise<void>,
+    field?: FieldInput,
+  ) {
     const placed = edits.filter((edit) => edit !== undefined);
     if (this.isBusy || placed.length === 0) return;
     if (placed.length < edits.length) {
@@ -480,8 +490,8 @@ export class Arranging {
       return;
     }
     this.#refusal = undefined;
-    this.#drop = this.#host.change(placed, (ending) => {
-      this.#drop = undefined;
+    const drop = this.#host.change(placed, (ending) => {
+      this.#pending = undefined;
       if (ending.how === "refused") this.#refuse(ending.reason);
       else if (ending.how === "dropped") this.#return();
       else {
@@ -490,6 +500,7 @@ export class Arranging {
         void done(ending.assignments);
       }
     });
+    this.#pending = { drop, field };
   }
 
   /** A question with a value stays, so that the user can give another one. */
@@ -643,7 +654,23 @@ export class Arranging {
 
   // The fields
 
-  addField() {
+  typeFieldName(node: number, key: string, shift: boolean) {
+    const input = this.#pending?.field;
+    if (!input || input.after === "leave" || input.node !== node) return false;
+    const name = input.text ?? "";
+    if (key === "Enter") input.after = shift ? "previous" : "next";
+    else if (key === "Backspace") input.text = name.slice(0, -1);
+    else if (/^\w$/u.test(key)) input.text = name + key;
+    else return false;
+    return true;
+  }
+
+  leaveFieldName() {
+    const input = this.#pending?.field;
+    if (input) input.after = "leave";
+  }
+
+  addField(fromKeyboard = false) {
     const { sheet, selected, declared, editing } = this.#host;
     const map = sheet();
     const node = selected()?.node;
@@ -655,17 +682,26 @@ export class Arranging {
     const names = new Set(map.fields(node).map(({ name }) => name));
     let name = `FIELD_${bit}`;
     while (names.has(name)) name += "_";
-    this.#send([{ kind: "addField", at, name, bit }], () => this.#openField(name));
+    const input: FieldInput | undefined = fromKeyboard ? { node, after: "edit" } : undefined;
+    this.#send(
+      [{ kind: "addField", at, name, bit }],
+      () => this.#openField(node, name, input),
+      input,
+    );
   }
 
-  #openField(name: string) {
-    const node = this.#host.selected()?.node ?? -1;
-    const field =
-      this.#host
-        .sheet()
-        ?.fields(node)
-        .findIndex((one) => one.name === name) ?? -1;
-    return this.#host.open(node, field);
+  async #openField(node: number, name: string, input?: FieldInput) {
+    const { selected, sheet, editing, open } = this.#host;
+    if (input?.after === "leave" || selected()?.node !== node) return;
+    const fields = sheet()?.fields(node);
+    const field = fields?.findIndex((one) => one.name === name) ?? -1;
+    if (field < 0) return;
+    await open(node, field);
+    if (!input) return;
+    if (input.text !== undefined) editing.type({ field, key: "field" }, input.text);
+    if (input.after === "edit" || !editing.commit()) return;
+    const next = field + (input.after === "next" ? 1 : -1);
+    await open(node, fields?.[next] ? next : -1);
   }
 
   /** What moves to the place of a field that goes away, or why that is not known. */

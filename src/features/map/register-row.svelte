@@ -66,10 +66,17 @@
   }
 
   function navigate(event: KeyboardEvent) {
-    if (event.defaultPrevented || event.isComposing || isBroken) return;
-    if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || isBroken) return;
+    if (event.ctrlKey || event.altKey || event.metaKey || event.getModifierState("AltGraph"))
+      return;
+    if (map.host.arranging.typeFieldName(node, event.key, event.shiftKey)) {
+      event.preventDefault();
+      return;
+    }
+    if (event.shiftKey) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
+      map.host.arranging.leaveFieldName();
       void map.stepField(event.key === "ArrowDown" ? 1 : -1);
     } else if (event.key === "Enter" && fields.length) {
       event.preventDefault();
@@ -132,6 +139,7 @@
       aria-expanded="true"
       aria-describedby={activeField >= 0 ? "current-field" : undefined}
       onkeydown={navigate}
+      onblur={() => map.host.arranging.leaveFieldName()}
       aria-label={label}
       onclick={click}
     >
