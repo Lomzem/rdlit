@@ -192,7 +192,9 @@ export class MapState {
     }
     return { kind: "field", hasMoves };
   });
-  readonly panelMetrics = $derived.by(() => panelMetrics(this.frame, this.panelSpec));
+  readonly panelMetrics = $derived.by(() =>
+    panelMetrics(this.frame, this.panelSpec, this.showsDeclaration),
+  );
 
   /** What else the value with the focus changes. */
   readonly shared = $derived.by(() => {

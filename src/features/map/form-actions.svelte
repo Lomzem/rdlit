@@ -131,8 +131,7 @@
   .actions {
     container-type: inline-size;
     height: calc(var(--row) + 6px);
-    border-top: 1px solid var(--line);
-    background: var(--foot);
+    border-top: 1px solid var(--line-subtle);
   }
   .actions > :global([role="toolbar"]) {
     display: flex;
@@ -151,7 +150,6 @@
   }
   .actions :global(.add) {
     font-weight: 600;
-    color: var(--focus);
   }
   .actions :global(.add[aria-disabled="true"]) {
     color: var(--quiet);
@@ -162,7 +160,6 @@
   .actions :global(button[aria-pressed="true"]),
   .actions :global(.declaration[aria-expanded="true"]) {
     box-shadow: inset 0 -2px var(--focus);
-    background: var(--row-active);
     color: var(--focus);
   }
   .actions :global(button:focus-visible) {
@@ -218,7 +215,7 @@
       display: block;
     }
   }
-  @container (width < 330px) {
+  @container (width < 310px) {
     .actions :global(button) {
       min-width: 30px;
       padding-inline: 4px;

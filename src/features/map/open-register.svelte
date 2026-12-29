@@ -31,6 +31,9 @@
   const isLong = $derived(!map.frame.phone && fields.length > shown);
   const { editing } = $derived(map.host);
   const selected = $derived(map.host.selected?.field ?? -1);
+  const accessWidth = $derived(
+    fields.reduce((width, field) => Math.max(width, map.measureOthers(field.software) + 6), 32),
+  );
   const extraWords = $derived(wordsOf(sheet.width(node), sheet.isMsb0(node)).length - 1);
 
   /** Inner content height of the declaration `<pre>` (excluding its 2px border and 12px padding). */
@@ -85,6 +88,7 @@
   role="presentation"
   onkeydown={keydown}
   style:--rows={shown}
+  style:--access="{accessWidth}px"
   style:--height="{map.formHeight}px"
 >
   <div class="table-col">
@@ -158,10 +162,7 @@
     gap: 2.5%;
     height: var(--height);
     padding: 7px 14px 8px;
-    border: 1px solid var(--line-strong);
-    border-top: 0;
-    border-left: 2px solid var(--line-strong);
-    background: var(--pad);
+    border-bottom: 1px solid var(--line);
   }
   .form.alone {
     grid-template-columns: minmax(0, 1fr);
@@ -235,7 +236,6 @@
   }
   .entry.selected :global(.field .name) {
     color: var(--focus);
-    font-weight: 600;
   }
   .declaration {
     position: relative;
@@ -310,7 +310,7 @@
     }
     .cells,
     .wide .cells {
-      grid-template-columns: max(68px, 13%) minmax(0, 1fr) max(var(--code), 9%) max(26px, 9%) 31%;
+      grid-template-columns: max(68px, 13%) minmax(0, 1fr) max(var(--access), 9%) max(27px, 9%) 31%;
     }
     .labels {
       height: 30px;

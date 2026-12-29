@@ -50,6 +50,7 @@
     if (editing.textIn(bits) === undefined) return false;
     return editing.isWrong(bits) || editing.also.length > 0;
   });
+  const displayName = $derived(sheet.settings({ node, field: index }).get("name"));
   const short = $derived(balancedName(field.name, nameWidth - 10, map.measureField));
 </script>
 
@@ -117,10 +118,13 @@
       value={field.name}
       {short}
       label="{field.name} name"
-      tabindex={isStop ? 0 : -1}
+      tabindex={isStop && map.properties !== index ? 0 : -1}
       {disabled}
     />
   </span>
+  {#if displayName}
+    <label for="field-{index}" class="display" title={displayName}>{displayName}</label>
+  {/if}
 </span>
 <span class="small" role="cell">
   <AccessSelect
@@ -182,8 +186,24 @@
     background: var(--hover);
   }
   .field {
+    container-type: inline-size;
     display: flex;
     white-space: nowrap;
+  }
+  .display {
+    display: none;
+  }
+  @container (width >= 230px) {
+    .display {
+      display: block;
+      align-self: center;
+      min-width: 0;
+      cursor: text;
+      text-overflow: ellipsis;
+      flex: 1;
+      overflow: hidden;
+      color: var(--quiet);
+    }
   }
   .covered {
     anchor-name: --covered;
@@ -191,6 +211,8 @@
   }
   .name {
     flex: 1;
+    font-family: var(--font-source);
+    font-weight: 400;
   }
   @media (width <= 1100px) {
     span {

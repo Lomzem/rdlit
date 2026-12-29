@@ -110,6 +110,7 @@
           value={register?.name ?? sheet.name(node)}
           short={map.openName(node)}
           label="Register name"
+          tabindex={map.properties === -1 ? -1 : 0}
           disabled={isBroken}
         />
       </span>

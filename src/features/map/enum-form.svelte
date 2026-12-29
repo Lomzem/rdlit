@@ -85,7 +85,7 @@
 <div role="presentation" style:--digits="{longest}ch" onkeydown={keydown}>
   <div role="group" aria-label="Enum" aria-busy={form.isWaiting} data-key="encode">
     <div class="line head">
-      <span>encode</span>
+      <span>Enum</span>
       {@render box({ row: -1, key: "name" }, form.name, "Enum name", "")}
     </div>
     <div class="enum-well">
@@ -131,7 +131,7 @@
 <style>
   .line.head {
     display: grid;
-    grid-template-columns: 64px minmax(0, 1fr);
+    grid-template-columns: var(--label) minmax(0, 1fr);
     align-items: center;
     height: var(--row);
     color: var(--quiet);
@@ -273,7 +273,6 @@
   }
   @media (width <= 1100px) {
     .line.head {
-      grid-template-columns: 56px minmax(0, 1fr);
       font-size: 12.5px;
     }
     .enum-row {
@@ -286,7 +285,6 @@
   }
   @media (width < 720px) {
     .line.head {
-      grid-template-columns: 50px minmax(0, 1fr);
       font-size: 12px;
     }
     .enum-well {

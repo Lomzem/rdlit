@@ -159,7 +159,10 @@ test("the inspector leaves room for its controls and enum rows", () => {
 
     expect(closed.height).toBe(0);
     expect(reg.height).toBeGreaterThan(0);
-    expect(field.height).toBe(reg.height + frame.fieldRow);
+    expect(field.height).toBeGreaterThanOrEqual(reg.height);
+    expect(panelMetrics(frame, { kind: "field", hasMoves: false }, true).height).toBeGreaterThan(
+      reg.height,
+    );
     expect(fieldMoves.height).toBe(field.height + frame.fieldRow);
     expect(enum2.height).toBeGreaterThan(field.height);
     expect(enum12.enumRows).toBe(10);

@@ -191,8 +191,11 @@ test("a field comes by key, takes the lowest free bit, and goes from its propert
   await fieldIn(page, "GATE").focus();
   await page.getByRole("button", { name: "Properties", exact: true }).click();
   const panel = page.getByRole("group", { name: "Field properties" });
-  await panel.getByRole("button", { name: "onread" }).click();
-  await expect(panel.getByRole("button", { name: "onread rclr" })).toBeFocused();
+  const read = panel.getByRole("combobox", { name: "On read" });
+  await read.focus();
+  await read.selectOption({ label: "Clear" });
+  await expect(read).toHaveValue("rclr");
+  await expect(read).toBeFocused();
   await page.getByRole("button", { name: "Declaration" }).click();
   await expect(page.getByLabel("Declaration")).toContainText("onread = rclr;");
   await panel.getByRole("button", { name: "Remove field" }).click();

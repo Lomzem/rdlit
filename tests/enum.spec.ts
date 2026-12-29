@@ -200,7 +200,9 @@ for (const width of [390, 1100, 1440]) {
       const before = await partsOf(page);
       expect(before.filter(({ isCut }) => isCut)).toEqual([]);
       const labels = before.map(({ name }) => name);
-      expect(labels).toEqual(expect.arrayContaining(["desc", "encode", "we", "counter", "intr"]));
+      expect(labels).toEqual(
+        expect.arrayContaining(["Description", "Enum", "Hardware", "Counter", "Interrupt"]),
+      );
       await expect(encode(page)).toHaveAttribute("title", LONG);
       const name = await lettersOf(encode(page).locator("span").first());
       const close = await page.getByRole("button", { name: "Close", exact: true }).boundingBox();
@@ -211,7 +213,7 @@ for (const width of [390, 1100, 1440]) {
       expect(during.filter((one) => one.isCut)).toEqual([]);
       const placeOf = (parts: typeof before, label: string) =>
         parts.find((one) => one.name === label)?.at;
-      for (const label of ["desc", "encode"])
+      for (const label of ["Description", "Enum"])
         expect(placeOf(during, label)).toEqual(placeOf(before, label));
       await page.keyboard.press("Escape");
       expect(await page.getByRole("button", { name: "Close", exact: true }).boundingBox()).toEqual(
@@ -498,10 +500,7 @@ test("fast Tab and key on encode while enums load never hits onread and opens th
   await expect(encode(page)).toBeFocused();
   await page.keyboard.press("Space");
   await expect(page.getByRole("menu")).toHaveCount(0);
-  await expect(page.locator("[data-panel] [data-key=onread]")).toHaveAttribute(
-    "aria-pressed",
-    "false",
-  );
+  await expect(page.getByRole("combobox", { name: "On read" })).toHaveValue("");
   await free;
   await expect(page.getByRole("menu")).toBeVisible();
   await expect(page.getByRole("menuitem")).toHaveText(["rate_e", "New enum"]);
@@ -520,7 +519,7 @@ test("leaving encode before enums arrive cancels the pending menu open", async (
   await encode(page).click();
   await expect(page.getByRole("menu")).toHaveCount(0);
   await page.keyboard.press("Tab");
-  await expect(page.locator("[data-panel] [data-key=onread]")).toBeFocused();
+  await expect(page.getByRole("combobox", { name: "On read" })).toBeFocused();
   await free;
   await page.waitForTimeout(200);
   await expect(page.getByRole("menu")).toHaveCount(0);
