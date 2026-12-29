@@ -7,6 +7,7 @@ import {
   fieldMovesIn,
   Layout,
   movesIn,
+  softwareOf,
   type Bits,
   type ElementOf,
   type Field,
@@ -179,8 +180,13 @@ export function* addressTrial(sheet: Sheet, register: Register, text: string): S
   return yield* placed(sheet, register, offset + distance);
 }
 
+function directionOf(field: Field) {
+  const { sw } = softwareOf(field.software);
+  return sw === "w1" ? "w" : sw;
+}
+
 function isShared(one: Field, other: Field) {
-  const [first, second] = [one.software, other.software];
+  const [first, second] = [directionOf(one), directionOf(other)];
   return (first === "r" && second === "w") || (first === "w" && second === "r");
 }
 

@@ -29,6 +29,45 @@ test("typed bits and steps apply together and undo restores the original declara
   expect(await textOf(page)).toBe(chip(1));
 });
 
+for (const [editor, sw] of [
+  ["range dialog", "w"],
+  ["inline box", "w1"],
+] as const) {
+  test(`the ${editor} can grow a read-clear field over sw = ${sw} with a write effect`, async ({
+    page,
+  }) => {
+    const text = `addrmap top {
+  reg {
+    field { sw = r; onread = rclr; hw = w; } RD[7:0] = 0;
+    field { sw = ${sw}; onwrite = woclr; hw = r; } WR[7:0] = 0;
+    field { sw = rw; onwrite = woclr; hw = r; } BOTH[16:16] = 0;
+  } CTRL @ 0x0;
+};
+`;
+    await open(page, text);
+    await registerIn(page, "CTRL").click();
+    const bits = box(page, "RD bits");
+    if (editor === "range dialog") {
+      await bits.press("Alt+ArrowDown");
+      const dialog = page.getByRole("dialog");
+      const msb = dialog.getByRole("spinbutton", { name: "MSB" });
+      await msb.fill("16");
+      await expect(dialog.getByRole("alert")).toHaveText("Overlaps BOTH");
+      await msb.fill("15");
+      await expect(dialog.getByRole("button", { name: "Apply" })).toBeEnabled();
+      await msb.press("Enter");
+    } else {
+      await bits.fill("15:0");
+      await bits.press("Enter");
+      await expect(bits).not.toHaveAttribute("aria-invalid", "true");
+    }
+    await expect.poll(() => textOf(page)).toBe(text.replace("RD[7:0]", "RD[15:0]"));
+    await page.keyboard.press("Control+z");
+    await expect(bits).toHaveValue("7:0");
+    expect(await textOf(page)).toBe(text);
+  });
+}
+
 test("the range checks the draft and Escape and Cancel leave the source untouched", async ({
   page,
 }) => {
