@@ -27,7 +27,7 @@ test("Escape returns to the register and Properties keeps the field found by nam
   await expect(register).toBeFocused();
   await page.keyboard.press("p");
   const panel = page.getByRole("group", { name: "Field properties" });
-  await expect(panel.getByRole("button", { name: "mode", exact: true })).toHaveAttribute(
+  await expect(panel.getByRole("button", { name: "Field mode", exact: true })).toHaveAttribute(
     "aria-current",
     "true",
   );
