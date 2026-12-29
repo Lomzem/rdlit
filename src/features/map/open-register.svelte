@@ -232,7 +232,6 @@
   }
   .entry.selected {
     background: var(--row-active);
-    box-shadow: inset 2px 0 0 var(--focus);
   }
   .entry.selected :global(.field .name) {
     color: var(--focus);
