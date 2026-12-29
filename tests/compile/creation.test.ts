@@ -99,10 +99,13 @@ const replay = Effect.fnUntraced(function* (trace: readonly [Step, ...Step[]]) {
   const document = yield* documentOf(text);
   let writable = true;
   let focused = true;
-  const boxes = yield* startBoxes({
-    ...document,
-    edit: (changes) => writable && document.edit(changes),
-  });
+  const boxes = yield* startBoxes(
+    {
+      ...document,
+      edit: (changes) => writable && document.edit(changes),
+    },
+    { followOpen: true },
+  );
   const { arranging, shown, compiler, undo } = boxes;
   const map = mapOf(boxes);
   // The browser supplies the height of the form. MapState decides where it fits.
@@ -153,8 +156,9 @@ const replay = Effect.fnUntraced(function* (trace: readonly [Step, ...Step[]]) {
       });
       if (draft !== "default" && draft !== "next") expect(arranging.prompt).toMatchObject(typed);
     }
+    if (step === "Commit") expect(shown.selected).toMatchObject({ node: after, field: -1 });
+    if (step === "Away" && after > 0) expect(shown.selected?.node).toBe(after - 1);
     if (draft === "next") {
-      expect(shown.selected).toMatchObject({ node: after, field: -1 });
       expect(arranging.prompt).toMatchObject({ name: `REG_${rows.length}` });
       expect(map.atAxis).toBe(false);
     }
@@ -174,7 +178,7 @@ const replay = Effect.fnUntraced(function* (trace: readonly [Step, ...Step[]]) {
 });
 
 test("only the first submission can repeat after a commit with focus, and undo takes one step", async () => {
-  const traces = decode(await tracesOf("Creation", { seed: 1, count: 48, depth: 18 }));
+  const traces = decode(await tracesOf("Creation", { seed: 4, count: 48, depth: 18 }));
   const paths = traces.map((trace) => trace.map(({ step }) => step).join(" "));
   for (const path of [
     "Reject Escape",
@@ -193,4 +197,73 @@ test("only the first submission can repeat after a commit with focus, and undo t
   const commits = traces.flat().filter(({ draft }) => draft === "next");
   expect(new Set(commits.map(({ after }) => after))).toEqual(new Set([0, 1, 2]));
   for (const trace of traces) await Effect.runPromise(Effect.scoped(replay(trace)));
+}, 30_000);
+
+const FieldStep = Schema.Struct({
+  step: Schema.Literals([
+    "AddField",
+    "TypeField",
+    "LeaveField",
+    "TakeField",
+    "CancelField",
+    "LateField",
+    "RefuseField",
+  ]),
+  field: Schema.Literals(["none", "default", "draft"]),
+  pending: Schema.Int,
+});
+
+const replayField = Effect.fnUntraced(function* (trace: readonly (typeof FieldStep.Type)[]) {
+  const document = yield* documentOf(TEXT);
+  let writable = true;
+  const { arranging, editing, shown, select, compiler } = yield* startBoxes(
+    {
+      ...document,
+      edit: (changes) => writable && document.edit(changes),
+    },
+    { followOpen: true },
+  );
+  yield* answer;
+  select("A", "");
+  for (const { step, field, pending } of trace) {
+    if (step === "AddField") {
+      arranging.addField(true);
+      yield* Effect.promise(() => Bun.sleep(0));
+      expect(HeldWorker.current?.isBusy).toBe(true);
+    } else if (step === "TypeField") {
+      expect(arranging.typeFieldName(0, "X", false)).toBe(true);
+    } else if (step === "LeaveField") arranging.leaveFieldName();
+    else if (step === "CancelField") expect(arranging.cancel()).toBe(true);
+    else {
+      writable = step !== "RefuseField";
+      yield* answer;
+    }
+    expect(compiler.compiled().hasPending).toBe(pending === 1);
+    expect(arranging.isBusy).toBe(pending === 1);
+    expect(shown.sheet?.fields(0).map(({ name }) => name)).toEqual(
+      field === "none" ? ["F"] : ["FIELD_1", "F"],
+    );
+    expect(editing.hasDraft).toBe(field === "draft");
+    expect(editing.textIn({ field: 0, key: "field" })).toBe(field === "draft" ? "X" : undefined);
+    if (field === "none") expect(document.text()).toBe(TEXT);
+    else {
+      expect(document.view().revision).toBe(1);
+      const left = trace.some((state) => state.step === "LeaveField");
+      expect(shown.selected).toMatchObject({ node: 0, field: left ? -1 : 0 });
+    }
+  }
+});
+
+test("a name typed before the Worker replies belongs only to the accepted field", async () => {
+  const states = await tracesOf("Creation", {
+    config: "CreationField",
+    seed: 1,
+    count: 192,
+    depth: 5,
+  });
+  const traces = Schema.decodeUnknownSync(Schema.Array(Schema.NonEmptyArray(FieldStep)))(states);
+  const paths = new Map(traces.map((trace) => [trace.map(({ step }) => step).join(" "), trace]));
+  for (const end of ["TakeField", "CancelField LateField", "RefuseField", "LeaveField TakeField"])
+    expect(paths.has(`AddField TypeField ${end}`)).toBe(true);
+  for (const trace of paths.values()) await Effect.runPromise(Effect.scoped(replayField(trace)));
 }, 30_000);

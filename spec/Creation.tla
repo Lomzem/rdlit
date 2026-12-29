@@ -1,21 +1,21 @@
 ----------------------------- MODULE Creation -----------------------------
 EXTENDS Integers, Sequences
 
-\* One creation and one undo. The map is empty or has two registers with a gap.
+\* One register creation and undo, or one Add field command on register A.
+\* The map is empty or has two registers with a gap.
 \* On a narrow screen Source closes before Add. Page tests cover opening and
 \* toggling Source. Bun replays the map commands with a fixed form height.
 CONSTANT Mutant
-VARIABLES step, source, original, rows, after, draft, slots, pending, again
-vars == <<step, source, original, rows, after, draft, slots, pending, again>>
+VARIABLES step, source, original, rows, after, draft, slots, pending, again, field
+vars == <<step, source, original, rows, after, draft, slots, pending, again, field>>
 Manual == {"Empty", "Denied"}
 Invalid == {"name", "address"}
 Places == IF original = <<>> THEN {0} ELSE DOMAIN original
 
 \* Workbench.paste passes an empty string only when the user must paste by hand.
-Init ==
-    /\ step \in {"New", "Open", "Reload", "Paste"} \cup Manual
+Start ==
     /\ original \in CASE step \in {"Open", "Reload"} -> {<<>>, <<"A", "B">>}
-                        [] step = "Paste" -> {<<"A", "B">>}
+                        [] step \in {"Paste", "AddField"} -> {<<"A", "B">>}
                         [] OTHER -> {<<>>}
     /\ source = IF Mutant = "SourceChoice" THEN original = <<>> \/ step = "Paste"
                  ELSE step \in Manual
@@ -23,8 +23,12 @@ Init ==
     /\ after = 0
     /\ draft = "none"
     /\ slots = <<>>
-    /\ pending = 0
+    /\ pending = IF step = "AddField" THEN 1 ELSE 0
     /\ again = FALSE
+    /\ field = "none"
+
+RegisterInit == step \in {"New", "Open", "Reload", "Paste"} \cup Manual /\ Start
+FieldInit == step = "AddField" /\ Start
 
 Toggle ==
     /\ step' = IF source THEN "Hide" ELSE "Show"
@@ -90,15 +94,37 @@ Undo ==
     /\ rows' = IF Mutant = "Restored" THEN rows ELSE original
     /\ UNCHANGED <<source, after, draft, slots, pending, again>>
 
-Next ==
+RegisterNext ==
     /\ step # "Undo"
-    /\ UNCHANGED original
+    /\ UNCHANGED <<original, field>>
     /\ CASE draft = "next" -> Escape
          [] rows # original -> Undo
          [] draft = "none" -> Toggle \/ Add
          [] OTHER -> Type \/ (\E shift \in BOOLEAN : Enter(shift)) \/ Escape \/ Commit \/ Refuse
 
-Spec == Init /\ [][Next]_vars
+\* Arranging.addField(true) holds the name until the Worker accepts the field.
+\* Leaving the heading drops the name. Escape drops the entire edit.
+\* The page tests cover focus changes during open and Enter before the reply.
+FieldEnds == {"TakeField", "CancelField", "RefuseField", "LateField"}
+FieldSteps == {"AddField", "TypeField", "LeaveField"} \cup FieldEnds
+FieldNext ==
+    /\ UNCHANGED <<source, original, rows, after, draft, slots, again>>
+    /\ \/ /\ step = "CancelField"
+          /\ step' = "LateField"
+          /\ field' = IF Mutant = "FieldOwned" THEN "default" ELSE field
+          /\ UNCHANGED pending
+       \/ /\ step \in {"AddField", "TypeField"}
+          /\ step' = IF step = "AddField" THEN "TypeField" ELSE "LeaveField"
+          /\ UNCHANGED <<pending, field>>
+       \/ /\ pending = 1
+          /\ step' \in FieldEnds \ {"LateField"}
+          /\ pending' = 0
+          /\ field' = CASE step' # "TakeField" -> "none"
+                        [] step = "TypeField" -> "draft"
+                        [] OTHER -> "default"
+
+Next == IF step \in FieldSteps THEN FieldNext ELSE RegisterNext
+Spec == (RegisterInit \/ FieldInit) /\ [][Next]_vars
 SourceChoice == source = (step \in Manual \cup {"Show"})
 Inline == slots = CASE draft = "none" -> <<>>
                     [] draft = "next" -> <<after + 1>>
@@ -114,4 +140,8 @@ AtAnchor == step \in {"Commit", "Away"} =>
     /\ Len(rows) = Len(original) + 1
     /\ SubSeq(rows, 1, after) \o SubSeq(rows, after + 2, Len(rows)) = original
 Restored == step = "Undo" => rows = original
+FieldOwned == [][step' \in FieldEnds =>
+    /\ pending' = 0
+    /\ (field' # "none") = (step' = "TakeField")
+    /\ (field' = "draft") = (step' = "TakeField" /\ step = "TypeField")]_vars
 =============================================================================
