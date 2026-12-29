@@ -33,6 +33,7 @@ test("N creates a file and the Keys button gives focus back on Escape", async ({
 test("Tab visits the start actions in order and O opens the browser picker", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 });
   await start(page);
+  const chooser = page.waitForEvent("filechooser");
   await page.evaluate(() => Reflect.deleteProperty(globalThis, "showOpenFilePicker"));
   for (const [name, key] of [
     ["New", "N"],
@@ -45,7 +46,6 @@ test("Tab visits the start actions in order and O opens the browser picker", asy
     await expect(action).toBeInViewport({ ratio: 1 });
     await expect(action).toHaveAttribute("aria-keyshortcuts", key);
   }
-  const chooser = page.waitForEvent("filechooser");
   await page.keyboard.press("o");
   await (
     await chooser
