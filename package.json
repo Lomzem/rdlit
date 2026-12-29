@@ -80,7 +80,7 @@
     "measure:base": "bun run build:base && bun tests/base/measure.ts",
     "verify:compile": "bun scripts/verify-formal.ts Compile",
     "verify:settles": "bun scripts/verify-formal.ts CompileProgress",
-    "verify:edits": "bun scripts/verify-formal.ts Edits Inspector Resets Creation && bun test tests/compile/resets tests/compile/creation",
+    "verify:edits": "bun scripts/verify-formal.ts Edits Inspector Resets Creation Keyboard && bun test tests/compile/resets tests/compile/creation",
     "verify:commits": "bun scripts/verify-formal.ts EditsProgress EditsReload EditsFields",
     "verify:changes": "bun scripts/verify-formal.ts Changes ChangesRevert ChangesProgress",
     "replay:compile": "bun test tests/compile/boxes tests/compile/edits tests/compile/inspector tests/compile/late tests/compile/replay tests/compile/settle",
