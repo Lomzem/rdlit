@@ -311,8 +311,8 @@ export class MapState {
   readonly showsStrip = $derived.by(() => {
     const { arranging, strips, selected, source } = this.host;
     const notice = strips.length > 0;
-    if (this.host.hasPanel || this.insertAfter !== undefined) return false;
-    if (arranging.isActive) return true;
+    if (this.host.hasPanel) return false;
+    if (arranging.isActive) return arranging.hasStrip;
     if (this.focused && !notice && source === "closed") return true;
     if (notice || !selected || this.searching || (this.rows?.of(selected.node) ?? -1) < 0) {
       return false;

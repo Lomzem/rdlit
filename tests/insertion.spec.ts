@@ -207,6 +207,7 @@ for (const width of [390, 900]) {
     else await page.getByRole("button", { name: "Full source" }).click();
     await expect(editor(page)).toBeFocused();
     await expect(form(page)).toBeHidden();
+    await expect(strip(page)).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(name).toBeFocused();
     await expect(name).toHaveValue("DMA0_CTRL");
