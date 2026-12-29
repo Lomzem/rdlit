@@ -140,7 +140,7 @@ test("another register takes a whole form to the text, and drops a wrong one", a
   await registerIn(page, "CTRL").click();
   expect(await linesOf(page)).toBe(TEXT);
 
-  await registerIn(page, "CFG").click();
+  await openProperties(page, "CFG", "mode");
   await choose(page, "New enum");
   await box(page, "Value 0 name").fill("off");
   await box(page, "Value 1 name").fill("on");
@@ -314,38 +314,76 @@ test("P moves the focus into the properties, and Escape gives it back", async ({
   }
 });
 
-test("the source goes on and off, and the focus is in the same box of the form", async ({
-  page,
-}) => {
-  await open(page, TEXT);
-  await openProperties(page, "CFG", "mode");
-  await choose(page, "New enum");
-  await box(page, "Value 1 name").fill("on");
-  await page.keyboard.press("Control+e");
-  await expect(box(page, "Value 1 name")).not.toBeFocused();
-  await page.keyboard.press("Control+e");
-  await expect(box(page, "Value 1 name")).toBeFocused();
-  await expect(box(page, "Value 1 name")).toHaveValue("on");
-});
+for (const width of [960, 1440]) {
+  test.describe(`return from the source at ${width} px`, () => {
+    test.use({ viewport: { width, height: 900 } });
+    test("the source goes on and off, and the focus is in the same box of the form", async ({
+      page,
+    }) => {
+      await open(page, TEXT);
+      await openProperties(page, "CFG", "mode");
+      await choose(page, "New enum");
+      await box(page, "Value 1 name").fill("on");
+      await page.keyboard.press("Control+e");
+      await expect(page.getByRole("textbox", { name: "SystemRDL" })).toBeFocused();
+      await page.keyboard.press("Control+e");
+      await expect(box(page, "Value 1 name")).toBeFocused();
+      await expect(box(page, "Value 1 name")).toHaveValue("on");
+    });
 
-test("the source goes on and off, and the focus is in the same control of the properties", async ({
-  page,
-}) => {
-  await open(page, TEXT);
-  await openProperties(page, "CFG", "mode");
-  const panel = page.locator("[data-panel]");
-  for (const control of [box(page, "Description"), panel.locator("[data-key=counter]")]) {
-    await control.focus();
-    await page.keyboard.press("Control+e");
-    await expect(control).not.toBeFocused();
-    await page.keyboard.press("Control+e");
-    await expect(control).toBeFocused();
-  }
-  // The focus goes back to the panel only if it was there.
-  await box(page, "mode name").focus();
+    test("the source goes on and off, and the focus is in the same control of the properties", async ({
+      page,
+    }) => {
+      await open(page, TEXT);
+      await openProperties(page, "CFG", "mode");
+      const panel = page.locator("[data-panel]");
+      for (const control of [box(page, "Description"), panel.locator("[data-key=counter]")]) {
+        await control.focus();
+        await page.keyboard.press("Control+e");
+        await expect(page.getByRole("textbox", { name: "SystemRDL" })).toBeFocused();
+        if (width === 960) {
+          await registerIn(page, "STAT").click();
+          await page.getByRole("button", { name: "Close source", exact: true }).click();
+        } else await page.keyboard.press("Control+e");
+        await expect(control).toBeFocused();
+      }
+      // The focus goes back to the panel only if it was there.
+      await box(page, "mode name").focus();
+      await page.keyboard.press("Control+e");
+      await page.keyboard.press("Control+e");
+      await expect(box(page, "mode name")).toBeFocused();
+    });
+  });
+}
+
+test("widening the source refreshes the resets affected by an open enum", async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 900 });
+  await open(
+    page,
+    `enum rate_e { slow = 0; fast = 1; };
+addrmap top {
+  reg {
+    field { sw = rw; encode = rate_e; } FIELD_1[2:1];
+  } foo;
+};`,
+  );
+  await openProperties(page, "foo", "FIELD_1");
+  await choose(page, "Edit rate_e");
   await page.keyboard.press("Control+e");
-  await page.keyboard.press("Control+e");
-  await expect(box(page, "mode name")).toBeFocused();
+  const line = page.locator(".cm-line", { hasText: "FIELD_1" });
+  await line.click();
+  await page.keyboard.press("End");
+  await page.keyboard.insertText("\n    field { sw = rw; reset = rate_e::fast; } FIELD_2[4:3];");
+  await line.click();
+  await expect(registerIn(page, "foo")).toHaveAccessibleName(/FIELD_2/u);
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await box(page, "Value 1").fill("0x2");
+  const form = page.getByRole("group", { name: "Enum" });
+  await expect(form.getByRole("status")).toHaveText("+ FIELD_2");
+  await form.getByRole("button", { name: "Set", exact: true }).click();
+  await expect(page.locator(".cm-line", { hasText: "rate_e {" })).toContainText("fast = 2");
+  await expect(form).toHaveCount(0);
 });
 
 function stallWorker(page: Page, ms = 1200) {
@@ -355,6 +393,70 @@ function stallWorker(page: Page, ms = 1200) {
     while (Date.now() < end);
   }, ms);
 }
+
+test("only requested fields load enum choices, and a new source revision replaces them", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, TEXT);
+  const worker = page.workers()[0];
+  if (!worker) throw new Error("Missing compiler");
+  await worker.evaluate(() => {
+    addEventListener("message", ({ data }: MessageEvent<{ about?: string }>) => {
+      if (data.about === "enums") performance.mark("enum question");
+    });
+  });
+  const asked = () => worker.evaluate(() => performance.getEntriesByName("enum question").length);
+  await openProperties(page, "CTRL", "stop");
+  await encode(page).click();
+  await expect(page.getByRole("menuitem")).toHaveText(["rate_e", "New enum"]);
+  await page.keyboard.press("Escape");
+  expect(await asked()).toBe(1);
+
+  await box(page, "run name").click();
+  // Wait past the compiler's quiet period. A passive lookup would have reached the Worker.
+  await page.waitForTimeout(350);
+  expect(await asked()).toBe(1);
+  await encode(page).click();
+  await expect(page.getByRole("menuitem")).toHaveText(["rate_e", "New enum"]);
+  await page.keyboard.press("Escape");
+  expect(await asked()).toBe(2);
+  await box(page, "stop name").click();
+  await encode(page).click();
+  await expect(page.getByRole("menuitem")).toHaveText(["rate_e", "New enum"]);
+  await page.keyboard.press("Escape");
+  expect(await asked()).toBe(2);
+
+  await page.keyboard.press("Control+e");
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.insertText("enum extra_e { zero = 0; };\n");
+  await page.waitForTimeout(350);
+  expect(await asked()).toBe(2);
+  await page.keyboard.press("Control+e");
+  await expect(page.locator("[data-panel]")).toBeVisible();
+  expect(await asked()).toBe(2);
+  await encode(page).click();
+  await expect(page.getByRole("menuitem")).toHaveText(["extra_e", "rate_e", "New enum"]);
+  expect(await asked()).toBe(3);
+});
+
+test("encode waits for the new source even when the previous menu is cached", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, TEXT);
+  await openProperties(page, "CTRL", "stop");
+  await encode(page).click();
+  await expect(page.getByRole("menuitem")).toHaveText(["rate_e", "New enum"]);
+  await page.keyboard.press("Escape");
+  const free = stallWorker(page);
+  await page.keyboard.press("Control+e");
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.insertText("enum extra_e { zero = 0; };\n");
+  await page.keyboard.press("Control+e");
+  await encode(page).click();
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await free;
+  await expect(page.getByRole("menuitem")).toHaveText(["extra_e", "rate_e", "New enum"]);
+});
 
 test("clicking encode while enums load waits for the answer and opens the complete menu", async ({
   page,

@@ -127,6 +127,9 @@
     min-width: 0;
     height: 100%;
   }
+  span[role="cell"]:first-child {
+    --box: 0 4px 0 8px;
+  }
   span[role="cell"]:last-child {
     --box: 0 7px 0 4px;
     text-align: right;
@@ -163,6 +166,9 @@
     span,
     span[role="cell"]:last-child {
       --box: 0 1px;
+    }
+    span[role="cell"]:first-child {
+      --box: 0 1px 0 6px;
     }
     span[role="cell"]:last-child {
       --box: 0 7px 0 1px;

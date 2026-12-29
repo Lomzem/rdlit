@@ -12,7 +12,7 @@ import { propertyOf, type Box, type Editing } from "#features/edit";
 import { ChangeMarks } from "./change-marks.ts";
 import { find, queryOf, type Hits } from "./find.ts";
 import { focusControl } from "./cells.ts";
-import { formHeight, frameOf, panelRows, phoneDeclaration } from "./frame.ts";
+import { formHeight, frameOf, panelMetrics, phoneDeclaration, type PanelSpec } from "./frame.ts";
 import { loadFonts, measureIn, wrapLines, type Family } from "#lib/ui/measure.ts";
 import { hexOf } from "#lib/hex.ts";
 import { resetValue, valueText } from "./numbers.ts";
@@ -28,6 +28,11 @@ const MARKED: FocusOptions & { readonly focusVisible: boolean } = {
 };
 
 export type Step = "next" | "previous" | "first" | "last";
+
+type PanelScope =
+  | { readonly kind: "closed" }
+  | { readonly kind: "register"; readonly node: number }
+  | { readonly kind: "field"; readonly node: number };
 
 /** What the map needs from the screen around it. The selection belongs to the map and the source. */
 export interface MapHost {
@@ -132,11 +137,17 @@ export class MapState {
   #opener: Element | null = null;
   /** The control of the properties that had the focus last, if nothing else in the map had it since. */
   #panelControl: HTMLElement | undefined;
-  #panel = $state.raw<{ readonly node: number; readonly field: number }>();
+  #panel = $state.raw<PanelScope>({ kind: "closed" });
   /** The field with its properties open, -1 for the register, or `undefined`. */
-  readonly properties = $derived.by(() =>
-    this.#panel?.node === this.openNode ? this.#panel.field : undefined,
-  );
+  readonly properties = $derived.by(() => {
+    const node = this.openNode;
+    if (node < 0 || this.#panel.kind === "closed" || this.#panel.node !== node) return undefined;
+    if (this.#panel.kind === "register") return -1;
+    const count = this.host.sheet?.fieldCount(node) ?? 0;
+    if (count === 0) return -1;
+    const field = this.host.selected?.field ?? -1;
+    return field >= 0 && field < count ? field : undefined;
+  });
   /** What moves if the field with the open properties goes away. */
   readonly panelMoves = $derived.by(() => {
     const field = this.properties ?? -1;
@@ -150,16 +161,20 @@ export class MapState {
   readonly editsEnum = $derived.by(
     () =>
       this.properties !== undefined &&
+      this.properties >= 0 &&
       this.host.editing.enumeration.isFor(this.openNode, this.properties),
   );
-  readonly panelRows = $derived.by(() => {
+  readonly panelSpec = $derived.by((): PanelSpec | undefined => {
+    const field = this.properties;
+    if (field === undefined) return undefined;
+    if (field < 0) return { kind: "register" };
+    const hasMoves = this.panelMoves.length > 0;
     if (this.editsEnum) {
-      return panelRows({ values: this.host.editing.enumeration.rows.length });
+      return { kind: "enum", values: this.host.editing.enumeration.rows.length, hasMoves };
     }
-    // A phone has no room for the names beside the buttons.
-    const of = this.properties === -1 ? "register" : "field";
-    return panelRows(of) + Number(this.frame.phone && this.panelMoves.length > 0);
+    return { kind: "field", hasMoves };
   });
+  readonly panelMetrics = $derived.by(() => panelMetrics(this.frame, this.panelSpec));
 
   /** What else the value with the focus changes. */
   readonly shared = $derived.by(() => {
@@ -211,8 +226,7 @@ export class MapState {
     const words = wordsOf(sheet.width(this.openNode), sheet.isMsb0(this.openNode)).length;
     const fields = sheet.fieldCount(this.openNode);
     const lines = this.declaration.length;
-    const panel = this.properties === undefined ? 0 : this.panelRows;
-    return formHeight(this.frame, { fields, words, lines, panel });
+    return formHeight(this.frame, { fields, words, lines, panel: this.panelSpec });
   });
 
   readonly marks = $derived.by(() => {
@@ -334,7 +348,7 @@ export class MapState {
   /** Follows the focus to a value of the open register, or away from all of them. */
   followFocus({ target }: FocusEvent) {
     const isPanel = target instanceof HTMLElement && target.closest("[data-panel]") !== null;
-    this.#panelControl = isPanel ? target : undefined;
+    if (this.host.source !== "below") this.#panelControl = isPanel ? target : undefined;
     const control = target instanceof Element ? target.closest("[data-key]") : null;
     const key = control?.getAttribute("data-key") ?? "";
     const field = Number(
@@ -355,23 +369,70 @@ export class MapState {
     return tick();
   }
 
+  selectField(node: number, field: number) {
+    if (this.host.selected?.node === node && this.host.selected.field === field) return;
+    this.host.select({ node, field }, true);
+  }
+
+  /** The cursor may have moved while the source or Changes hid the register form. */
+  resumeInspection = () => untrack(() => this.followSelection());
+
+  /** The shared cursor can move through the map, the source or a restored selection. */
+  followSelection() {
+    if (this.#panel.kind === "closed") return;
+    const field = this.properties;
+    if (field === undefined) {
+      this.closeProperties();
+      return;
+    }
+    const { enumeration } = this.host.editing;
+    if (enumeration.isFor(this.openNode, field)) this.host.ask();
+    else enumeration.leave();
+  }
+
   /** A phone would show its keys for the first box, so the focus goes there only elsewhere. */
   showProperties(of: "register" | "field") {
+    const node = this.openNode;
+    if (node < 0) return this.settled();
     this.host.editing.enumeration.leave();
-    const field = of === "register" ? -1 : Math.max(0, this.host.selected?.field ?? 0);
-    if (this.properties === undefined) this.#opener = document.activeElement;
-    this.#showPanel(field);
+    if (this.properties === undefined && typeof document !== "undefined") {
+      this.#opener = document.activeElement;
+    }
+    const count = this.host.sheet?.fieldCount(node) ?? 0;
+    if (of === "register" || count === 0) {
+      this.#panel = { kind: "register", node };
+      this.host.ask();
+      return this.frame.phone ? this.settled() : this.focusBox({ field: -1, key: "desc" });
+    }
+    const current = this.host.selected?.field ?? -1;
+    const field = current >= 0 && current < count ? current : 0;
+    if (current !== field) this.host.select({ node, field }, true);
+    this.#panel = { kind: "field", node };
+    this.host.ask();
     return this.frame.phone ? this.settled() : this.focusBox({ field, key: "desc" });
   }
 
   #showPanel(field: number) {
-    this.#panel = { node: this.openNode, field };
+    const node = this.openNode;
+    if (node < 0) return;
+    if (field < 0) {
+      this.#panel = { kind: "register", node };
+    } else {
+      const count = this.host.sheet?.fieldCount(node) ?? 0;
+      if (count === 0) {
+        this.#panel = { kind: "register", node };
+      } else {
+        const clamped = Math.min(field, count - 1);
+        if (this.host.selected?.field !== clamped) this.host.select({ node, field: clamped }, true);
+        this.#panel = { kind: "field", node };
+      }
+    }
     this.host.ask();
   }
 
   closeProperties() {
     this.host.editing.enumeration.leave();
-    this.#panel = undefined;
+    this.#panel = { kind: "closed" };
   }
 
   /** The focus goes back to where it was before the properties. */
@@ -379,7 +440,11 @@ export class MapState {
     const opener = this.#opener;
     this.closeProperties();
     await this.settled();
-    const isThere = opener instanceof HTMLElement && opener.isConnected && opener !== document.body;
+    const isThere =
+      typeof HTMLElement !== "undefined" &&
+      opener instanceof HTMLElement &&
+      opener.isConnected &&
+      opener !== document.body;
     if (isThere) focusControl(opener);
     else await this.focusSelected();
   }
@@ -571,6 +636,7 @@ export class MapState {
 
   async #focus(node: number, field = -1, isMarked = false) {
     await tick();
+    if (typeof document === "undefined") return;
     const id = field < 0 ? `register-${node}` : `field-${field}`;
     const control = document.getElementById(id);
     if (control instanceof HTMLInputElement) focusControl(control);
@@ -603,6 +669,7 @@ export class MapState {
     if (key === "folder") this.editsFolder = true;
     if (key === "encode") this.#showPanel(field);
     await tick();
+    if (typeof document === "undefined") return;
     const form = document.querySelector(`[data-node="${this.openNode}"]`);
     const place = field < 0 ? "" : `[data-field-row="${field}"] `;
     const control = form?.querySelector<HTMLElement>(`${place}[data-key="${key}"]`);
@@ -613,18 +680,30 @@ export class MapState {
     focusControl(inside ?? control);
   }
 
-  /**
-   * Escape takes back a command that is on its way, then gives the box its value back, and then
-   * leaves the register.
-   */
-  async leaveBox(control: EventTarget | null) {
-    if (this.host.arranging.isBusy) {
-      this.host.arranging.cancel();
+  /** A box returns to the register heading. Escape on the heading button closes the register. */
+  async escapeRegister(control?: EventTarget | null) {
+    const { arranging, editing } = this.host;
+    if (arranging.isBusy) {
+      arranging.cancel();
       return;
     }
-    const isChanged = this.host.editing.cancel();
-    await tick();
-    if (isChanged && control instanceof HTMLInputElement) control.select();
+    if (editing.enumeration.close()) {
+      const field = this.properties;
+      if (field !== undefined && field >= 0) await this.focusBox({ field, key: "encode" });
+      return;
+    }
+    if (editing.cancel()) {
+      await tick();
+      if (control && control instanceof HTMLInputElement) control.select();
+      return;
+    }
+    if (this.properties !== undefined) {
+      if (control && control instanceof Element && control.closest("[data-row]"))
+        this.closeProperties();
+      else await this.hideProperties();
+      return;
+    }
+    if (control === undefined) await this.close();
     else await this.focusRegister(this.openNode);
   }
 
@@ -645,7 +724,12 @@ export class MapState {
     const selected = this.host.selected;
     const field = this.properties ?? -1;
     if (this.editsEnum) return this.focusBox({ field, key: "encode" });
-    if (this.#panelControl?.isConnected) focusControl(this.#panelControl);
+    const previous = this.#panelControl;
+    const key = previous?.dataset.key;
+    const control = previous?.isConnected
+      ? previous
+      : key && this.#viewport?.querySelector<HTMLElement>(`[data-panel] [data-key="${key}"]`);
+    if (control) focusControl(control);
     else if (selected) return this.#focus(selected.node, this.host.open ? selected.field : -1);
     return Promise.resolve();
   }
@@ -695,6 +779,7 @@ export class MapState {
 
   async close() {
     const { selected } = this.host;
+    this.closeProperties();
     this.host.closeRegister();
     if (selected) await this.#focus(selected.node);
   }

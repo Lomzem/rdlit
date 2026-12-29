@@ -1,0 +1,474 @@
+import { expect, type Page } from "@playwright/test";
+import { box, open, registerIn, strip, test, textOf } from "./chip.ts";
+
+const TWO_FIELDS = `addrmap top {
+  reg {
+    field { sw = w; hw = r; reset = 0x0; } FIELD_0[0:0];
+    field { sw = rw; hw = r; reset = 0x0; } FIELD_1[1:1];
+  } foo @ 0x0;
+  reg {
+    field { sw = rw; hw = r; reset = 0x0; } NEXT_F[7:0];
+  } NEXT @ 0x4;
+};
+`;
+
+const MULTI_FIELDS = `addrmap top {
+  reg {
+    field { sw = w; hw = r; reset = 0x0; } FIELD_0[0:0];
+    field { sw = rw; hw = r; reset = 0x0; } FIELD_1[1:1];
+  } R2 @ 0x0;
+  reg {
+    field { sw = rw; hw = r; reset = 0x0; } AFTER_R2[7:0];
+  } NEXT2 @ 0x4;
+  reg {
+    field { sw = w; hw = r; reset = 0x0; } F0[0:0];
+    field { sw = rw; hw = r; reset = 0x0; } F1[1:1];
+    field { sw = rw; hw = r; reset = 0x4; } PRESCALE[15:8];
+    field { sw = rw; hw = r; reset = 0x0; } IRQ_MASK[23:16];
+    field { sw = rw; hw = r; reset = 0x2; } MODE[27:24];
+    field { sw = rw; hw = r; reset = 0x1; } CTRL_EN[31:31];
+  } R6 @ 0x8;
+  reg {
+    field { sw = rw; hw = r; reset = 0x0; } AFTER_R6[7:0];
+  } NEXT6 @ 0xC;
+};
+`;
+
+const LONG_FIELD = "A_VERY_LONG_PERIPHERAL_CONFIGURATION_FIELD_NAME_50";
+const LONG_FIELD_TEXT = `addrmap top {
+  reg {
+    field { sw = rw; hw = r; onread = rclr; onwrite = woclr; } ${LONG_FIELD}[7:0] = 0x1;
+    field { sw = rw; hw = r; } SHORT[15:8] = 0x2;
+  } CFG @ 0x0;
+};
+`;
+
+function clippedIn(page: Page) {
+  return page.locator("[data-panel]").evaluate((element) => {
+    const right = element.getBoundingClientRect().right;
+    const parts = [
+      ...element.querySelectorAll<HTMLElement>("button, .line > span:first-child"),
+      ...document.querySelectorAll<HTMLElement>('[role="toolbar"][aria-label="Actions"] button'),
+    ];
+    return parts
+      .filter((part) => {
+        const boxRect = part.getBoundingClientRect();
+        return boxRect.x + boxRect.width > right + 0.5;
+      })
+      .map((part) => part.textContent.trim());
+  });
+}
+
+async function assertFlushWithNext(page: Page, nextRegister: string) {
+  const { formBottom, nextTop, overflow } = await page.evaluate((nextName) => {
+    const form = document.querySelector<HTMLElement>(".form");
+    const nextButton = [...document.querySelectorAll<HTMLElement>("button[id^=register-]")].find(
+      (button) => button.getAttribute("aria-label")?.startsWith(`${nextName},`),
+    );
+    const nextSection = nextButton?.closest("section");
+    if (!form || !nextSection) {
+      return { formBottom: NaN, nextTop: NaN, overflow: NaN };
+    }
+    const formRect = form.getBoundingClientRect();
+    const nextRect = nextSection.getBoundingClientRect();
+    return {
+      formBottom: formRect.bottom,
+      nextTop: nextRect.top,
+      overflow: form.scrollHeight - form.clientHeight,
+    };
+  }, nextRegister);
+  expect(overflow).toBeLessThanOrEqual(1);
+  expect(Math.abs(formBottom - nextTop)).toBeLessThanOrEqual(1.5);
+}
+
+test("changing fields commits complete enums and discards incomplete ones", async ({ page }) => {
+  await inspectFirstField(page);
+  const panel = page.getByRole("group", { name: "Field properties" });
+  await expect(panel.locator("button[aria-current=true]")).toHaveText("FIELD_1");
+  await expect(strip(page)).toContainText("Mask 0x00000002");
+
+  await page.getByRole("button", { name: /^encode/u }).click();
+  await page.getByRole("menuitem", { name: "New enum", exact: true }).click();
+  await box(page, "Enum name").fill("foo_e");
+  await box(page, "Value 0 name").fill("f");
+  await box(page, "Value 1 name").fill("b");
+
+  await box(page, "FIELD_0 reset").click();
+  await expect(page.getByRole("group", { name: "Enum" })).toHaveCount(0);
+  await expect(panel.locator("button[aria-current=true]")).toHaveText("FIELD_0");
+  await expect(page.locator("[data-row='1']")).toHaveAttribute("aria-current", "true");
+  await expect(strip(page)).toContainText("Mask 0x00000001");
+  await expect.poll(() => textOf(page)).toContain("enum foo_e");
+  await expect(panel.locator("button[aria-current=true]")).toHaveText("FIELD_0");
+
+  await page.getByRole("button", { name: /^encode/u }).click();
+  await page.getByRole("menuitem", { name: "New enum", exact: true }).click();
+  await box(page, "Value 0 name").fill("only_one");
+  await box(page, "FIELD_1 reset").click();
+  await expect(page.getByRole("group", { name: "Enum" })).toHaveCount(0);
+  await expect(panel.locator("button[aria-current=true]")).toHaveText("FIELD_1");
+  await expect(page.locator("[data-row='0']")).toHaveAttribute("aria-current", "true");
+  await expect(strip(page)).toContainText("Mask 0x00000002");
+});
+
+test("Enter on the last field dismisses its inspector until explicitly reopened", async ({
+  page,
+}) => {
+  await open(page, TWO_FIELDS);
+  await registerIn(page, "foo").click();
+  await box(page, "FIELD_0 name").click();
+  await page.getByRole("button", { name: "Properties", exact: true }).click();
+  await expect(page.locator("[data-panel]")).toBeVisible();
+
+  await box(page, "FIELD_0 name").click();
+  await page.keyboard.press("Enter");
+  await expect(registerIn(page, "foo")).toBeFocused();
+  await expect(page.locator("[data-panel]")).toHaveCount(0);
+
+  await box(page, "FIELD_1 name").click();
+  await expect(page.locator("[data-panel]")).toHaveCount(0);
+});
+
+async function inspectFirstField(page: Page) {
+  await open(page, TWO_FIELDS);
+  await registerIn(page, "foo").click();
+  await box(page, "FIELD_1 name").click();
+  await page.getByRole("button", { name: "Properties", exact: true }).click();
+}
+
+async function draftEnum(page: Page) {
+  await page.getByRole("button", { name: /^encode/u }).click();
+  await page.getByRole("menuitem", { name: "New enum", exact: true }).click();
+  await box(page, "Enum name").fill("flag_e");
+  await box(page, "Value 0 name").fill("off");
+  await box(page, "Value 1 name").fill("on");
+}
+
+for (const at of ["register name", "register button", "register button beside source"]) {
+  test(`Escape at the ${at} cancels a complete enum before closing properties`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await inspectFirstField(page);
+    if (at === "register button beside source") await page.keyboard.press("Control+e");
+    await draftEnum(page);
+    if (at === "register name") await box(page, "Register name").click();
+    else await registerIn(page, "foo").focus();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("group", { name: "Enum" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^encode/u })).toBeFocused();
+    if (at === "register button beside source") await page.keyboard.press("Control+e");
+    await box(page, "FIELD_0 name").click();
+    expect(await textOf(page)).not.toContain("flag_e");
+  });
+}
+
+test("Escape from a field cell reverts draft first, then closes Properties while keeping field focus", async ({
+  page,
+}) => {
+  await inspectFirstField(page);
+
+  await box(page, "FIELD_1 reset").click();
+  await page.keyboard.type("0x1");
+  await page.keyboard.press("Escape");
+  await expect(box(page, "FIELD_1 reset")).toHaveValue("0x0");
+  await expect(box(page, "FIELD_1 reset")).toBeFocused();
+  await expect(page.locator("[data-panel]")).toBeVisible();
+
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-panel]")).toHaveCount(0);
+  await expect(box(page, "FIELD_1 reset")).toBeFocused();
+});
+
+test("side-by-side source caret navigation leaves EnumForm and closes field panel on register line", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await inspectFirstField(page);
+  await page.keyboard.press("Control+e");
+  await page.getByRole("button", { name: /^encode/u }).click();
+  await page.getByRole("menuitem", { name: "New enum", exact: true }).click();
+  await box(page, "Enum name").fill("beside_e");
+  await box(page, "Value 0 name").fill("a");
+
+  await page.locator(".cm-line", { hasText: "FIELD_0" }).click();
+  await expect(page.locator("[data-panel] button[aria-current=true]")).toHaveText("FIELD_0");
+  await expect(page.getByRole("group", { name: "Enum" })).toHaveCount(0);
+
+  await page.locator(".cm-line", { hasText: "FIELD_1" }).click();
+  await expect(page.locator("[data-panel] button[aria-current=true]")).toHaveText("FIELD_1");
+  await expect(page.getByRole("group", { name: "Enum" })).toHaveCount(0);
+
+  await page.locator(".cm-line", { hasText: "reg {" }).first().click();
+  await expect(page.locator("[data-panel]")).toHaveCount(0);
+  await page.locator(".cm-line", { hasText: "FIELD_0" }).click();
+  await expect(page.locator("[data-panel]")).toHaveCount(0);
+});
+
+for (const visit of ["foo", "NEXT", "NEXT bits", "ArrowDown"]) {
+  test(`visiting ${visit} above the source preserves the field and its unsubmitted enum`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 960, height: 900 });
+    await inspectFirstField(page);
+    await draftEnum(page);
+    const incomplete = visit === "ArrowDown";
+    if (incomplete) await box(page, "Value 1 name").fill("");
+    await page.keyboard.press("Control+e");
+    const source = page.getByRole("textbox", { name: "SystemRDL" });
+    await expect(source).toBeFocused();
+    const next = registerIn(page, "NEXT");
+    if (visit === "ArrowDown") {
+      await registerIn(page, "foo").focus();
+      await page.keyboard.press("ArrowDown");
+      await expect(next).toBeFocused();
+    } else if (visit === "NEXT bits") await next.locator("[data-field]").click();
+    else await registerIn(page, visit).click();
+    await expect(source).not.toContainText("flag_e");
+    await page.keyboard.press("Control+e");
+    await expect(box(page, "Value 1 name")).toBeFocused();
+    await expect(box(page, "Value 1 name")).toHaveValue(incomplete ? "" : "on");
+    await expect(box(page, "Enum name")).toHaveValue("flag_e");
+    await expect(page.locator("[data-panel] button[aria-current=true]")).toHaveText("FIELD_1");
+    await page.keyboard.press("Escape");
+    expect(await textOf(page)).toBe(TWO_FIELDS);
+  });
+}
+
+test("widening after visiting another register leaves the enum on its original field", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 960, height: 900 });
+  await inspectFirstField(page);
+  await draftEnum(page);
+  await page.keyboard.press("Control+e");
+  await registerIn(page, "NEXT").click();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(page.locator("[data-panel]")).toHaveCount(0);
+  const lines = page.locator(".cm-line");
+  await expect(lines.filter({ hasText: "FIELD_1" })).toContainText("encode = flag_e;");
+  await expect(lines.filter({ hasText: "NEXT_F" })).not.toContainText("encode");
+  await page.keyboard.press("Control+e");
+  await box(page, "FIELD_1 name").click();
+  await expect(page.locator("[data-panel]")).toHaveCount(0);
+});
+
+test("widening the source resumes inspection at the caret without a hidden draft", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 960, height: 900 });
+  await inspectFirstField(page);
+  await page.getByRole("button", { name: /^encode/u }).click();
+  await page.getByRole("menuitem", { name: "New enum", exact: true }).click();
+  await box(page, "Value 0 name").fill("incomplete");
+  await page.keyboard.press("Control+e");
+  await page.locator(".cm-line", { hasText: "FIELD_0" }).click();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const active = page.locator("[data-panel] button[aria-current=true]");
+  await expect(active).toHaveText("FIELD_0");
+  await page.locator(".cm-line", { hasText: "FIELD_1" }).click();
+  await expect(active).toHaveText("FIELD_1");
+  await expect(page.getByRole("group", { name: "Enum" })).toHaveCount(0);
+});
+
+for (const narrow of [false, true]) {
+  test(`restoring the source selection finishes an enum on its own field ${narrow ? "after narrowing" : "beside the map"}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await inspectFirstField(page);
+    await page.keyboard.press("Control+e");
+    await page.locator(".cm-line", { hasText: "FIELD_0" }).click();
+    await expect(page.locator("[data-panel] button[aria-current=true]")).toHaveText("FIELD_0");
+    await draftEnum(page);
+    if (narrow) {
+      await page.setViewportSize({ width: 960, height: 900 });
+      await expect(page.locator("[data-panel]")).toHaveCount(0);
+      await page.locator(".cm-line", { hasText: "FIELD_1" }).click();
+    }
+    await page.keyboard.press("Control+e");
+    await expect(page.locator("[data-panel] button[aria-current=true]")).toHaveText("FIELD_1");
+    const declaration = page.getByLabel("Declaration");
+    await expect(declaration).toContainText(/encode = flag_e;[^}]*\} FIELD_0/u);
+    await expect(page.getByRole("group", { name: "Enum" })).toHaveCount(0);
+    const encode = page.getByRole("button", { name: /^encode/u });
+    await expect(encode).not.toContainText("flag_e");
+    await encode.click();
+    await expect(page.getByRole("menuitem", { name: "flag_e", exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(encode).toBeFocused();
+    await box(page, "FIELD_0 name").click();
+    await expect(page.getByRole("button", { name: /^encode/u })).toContainText("flag_e");
+  });
+}
+
+test("leaving Changes after moving to the register in the source keeps field properties closed", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 960, height: 900 });
+  await inspectFirstField(page);
+  await page.keyboard.press("Control+e");
+  await page.locator(".cm-line", { hasText: "reg {" }).first().click();
+  const changes = page.getByRole("button", { name: "Changes", exact: true });
+  await changes.click();
+  await expect(changes).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
+  await expect(registerIn(page, "foo")).toBeFocused();
+  await box(page, "FIELD_0 name").click();
+  await expect(page.getByRole("group", { name: "Field properties" })).toHaveCount(0);
+});
+
+test("a phone shows the full enum error and separates the mask and reset from the legend", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  await open(
+    page,
+    `enum mode_e { idle = 0; active = 1; };
+addrmap top { reg {
+  field { sw = rw; encode = mode_e; reset = 1; } MODE[3:0];
+} CFG; };`,
+  );
+  await registerIn(page, "CFG").click();
+  await box(page, "MODE name").click();
+  await page.getByRole("button", { name: "Properties", exact: true }).click();
+  await page.getByRole("button", { name: /^encode/u }).click();
+  await page.getByRole("menuitem", { name: "Edit mode_e" }).click();
+  await box(page, "Enum name").fill("");
+  await page.getByRole("button", { name: "Set", exact: true }).click();
+  const form = page.getByRole("group", { name: "Enum" });
+  await expect(form.getByRole("button", { name: "+ Value" })).toBeVisible();
+  const error = form.getByRole("alert");
+  await expect(error).toHaveText("Name required");
+  expect.soft(await error.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  const values = strip(page).getByText(/^0x[0-9a-f]{8}$/iu);
+  await expect(values).toHaveCount(2);
+  const bottom = await values.evaluateAll((items) =>
+    Math.max(...items.map((el) => el.getBoundingClientRect().bottom)),
+  );
+  const legend = strip(page).getByText(/idle/u);
+  expect(await legend.evaluate((el) => el.getBoundingClientRect().top)).toBeGreaterThanOrEqual(
+    bottom,
+  );
+});
+
+test("a 64-bit reset and mask stay inside the strip above the enum legend", async ({ page }) => {
+  await open(
+    page,
+    `enum mode_e { idle = 0; active = 1; };
+addrmap top { reg {
+  regwidth = 64;
+  field { sw = rw; encode = mode_e; reset = 1; } MODE[3:0];
+  field { sw = rw; reset = 0xab; } HI[63:56];
+} CFG; };`,
+  );
+  await registerIn(page, "CFG").click();
+  await box(page, "MODE name").click();
+  const footer = strip(page);
+  const values = footer.getByText(/^0x[0-9a-f]{16}$/iu);
+  const legend = footer.getByText(/idle/u);
+  for (const width of [390, 320, 430, 540, 719]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(values).toHaveCount(2);
+    await expect(legend).toBeVisible();
+    const bounds = await footer.evaluate((el) => el.getBoundingClientRect());
+    const top = await legend.evaluate((el) => el.getBoundingClientRect().top);
+    for (const value of await values.evaluateAll((items) =>
+      items.map((el) => el.getBoundingClientRect()),
+    )) {
+      expect.soft(value.left, `left at ${width}px`).toBeGreaterThanOrEqual(bounds.left);
+      expect.soft(value.right, `right at ${width}px`).toBeLessThanOrEqual(bounds.right);
+      expect.soft(value.bottom, `legend at ${width}px`).toBeLessThanOrEqual(top);
+    }
+  }
+});
+
+for (const width of [1440, 1100, 960, 390, 320]) {
+  test.describe(`virtual-list height and scope tabs at ${width} px`, () => {
+    test.use({ viewport: { width, height: 900 } });
+
+    test("the next register stays flush as the inspector changes scope and edits enums", async ({
+      page,
+    }) => {
+      await open(page, MULTI_FIELDS);
+
+      for (const [reg, field, next] of [
+        ["R2", "FIELD_1", "NEXT2"],
+        ["R6", "MODE", "NEXT6"],
+      ] as const) {
+        await registerIn(page, reg).click();
+        await assertFlushWithNext(page, next);
+
+        await box(page, `${field} name`).click();
+        await page.getByRole("button", { name: "Properties", exact: true }).click();
+        await expect(page.getByRole("group", { name: "Field properties" })).toBeVisible();
+        await assertFlushWithNext(page, next);
+
+        // Switch scope tab in place to Register and back to Field with zero table jump.
+        const entriesBefore = await page.locator(".entries").boundingBox();
+        await page.getByRole("button", { name: "Register properties" }).click();
+        await expect(page.getByRole("group", { name: "Register properties" })).toBeVisible();
+        const entriesReg = await page.locator(".entries").boundingBox();
+        expect(entriesReg?.y).toBe(entriesBefore?.y);
+        expect(entriesReg?.height).toBe(entriesBefore?.height);
+        await assertFlushWithNext(page, next);
+
+        await page.locator("[data-panel] .field-scope").click();
+        await expect(page.getByRole("group", { name: "Field properties" })).toBeVisible();
+        const entriesBack = await page.locator(".entries").boundingBox();
+        expect(entriesBack?.y).toBe(entriesBefore?.y);
+        expect(entriesBack?.height).toBe(entriesBefore?.height);
+        await assertFlushWithNext(page, next);
+
+        // Open Enum mode and verify exact height match.
+        await page.getByRole("button", { name: /^encode/u }).click();
+        await page.getByRole("menuitem", { name: "New enum", exact: true }).click();
+        await expect(page.getByRole("group", { name: "Enum" })).toBeVisible();
+        await assertFlushWithNext(page, next);
+
+        await page.keyboard.press("Escape");
+        await page.keyboard.press("Escape");
+        await assertFlushWithNext(page, next);
+      }
+    });
+
+    test("a long field name keeps Close in place and both active effects fit", async ({ page }) => {
+      await open(page, LONG_FIELD_TEXT);
+      await registerIn(page, "CFG").click();
+
+      await box(page, "SHORT name").click();
+      await page.getByRole("button", { name: "Properties", exact: true }).click();
+      const panel = page.locator("[data-panel]");
+      const close = panel.getByRole("button", { name: "Close" });
+      const shortClose = await close.boundingBox();
+
+      await box(page, `${LONG_FIELD} name`).click();
+      const fieldTab = panel.locator(".field-scope");
+      await expect(fieldTab).toHaveAttribute("title", LONG_FIELD);
+      await expect(fieldTab).toHaveCSS("text-overflow", "ellipsis");
+
+      const longClose = await close.boundingBox();
+      expect(longClose?.x).toBe(shortClose?.x);
+      expect(longClose?.width).toBe(shortClose?.width);
+      expect(await clippedIn(page)).toEqual([]);
+      await page.getByRole("button", { name: "Decode", exact: true }).click();
+      const word = box(page, "Hex value");
+      await expect(word).toHaveValue("0x00000201");
+      expect(await word.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+      await page.getByRole("button", { name: "Done", exact: true }).click();
+      if (width < 720) {
+        const remove = await panel.getByRole("button", { name: "Remove field" }).boundingBox();
+        expect(
+          (longClose?.x ?? 0) - (remove?.x ?? Infinity) - (remove?.width ?? 0),
+        ).toBeGreaterThanOrEqual(8);
+        expect(longClose?.width).toBeGreaterThanOrEqual(40);
+        await draftEnum(page);
+        const drop = await panel.getByRole("button", { name: "Remove off" }).boundingBox();
+        expect(drop?.width).toBeGreaterThanOrEqual(36);
+        expect(drop?.height).toBeGreaterThanOrEqual(36);
+        await panel.getByRole("button", { name: "Remove off" }).click();
+        await expect(box(page, "Value 0 name")).toHaveValue("on");
+      }
+    });
+  });
+}

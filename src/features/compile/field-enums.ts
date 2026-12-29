@@ -5,6 +5,8 @@ import type { Declaration, Sheet } from "./sheet.ts";
 /** What the text says about the enums of one field. It stays true for its own map. */
 export class FieldEnums {
   readonly #facts: EnumFacts;
+  #choices: readonly string[] | undefined;
+  #lastReset: { names: string[]; fields: readonly Declaration[] } | undefined;
 
   constructor(
     readonly sheet: Sheet,
@@ -26,8 +28,10 @@ export class FieldEnums {
 
   /** The names of the enums that fit in the field, and in the others that a choice changes with it. */
   get choices(): readonly string[] {
+    if (this.#choices) return this.#choices;
     const width = this.sheet.leastWidth(this.sheet.sharedBy(this.at, "encode").uses);
-    return this.#facts.choices.filter(({ bits }) => bits <= width).map(({ name }) => name);
+    this.#choices = this.#facts.choices.filter(({ bits }) => bits <= width).map(({ name }) => name);
+    return this.#choices;
   }
 
   /** All fields with the same enum, because one definition is for all of them. */
@@ -41,9 +45,25 @@ export class FieldEnums {
     const { resets } = this.#facts;
     const values = new Map(to.members.map(({ was, value }) => [was, value]));
     const changed = from.members.filter(({ name, value }) => (values.get(name) ?? value) !== value);
-    const places = new Set(changed.flatMap(({ name }) => resets.get(name) ?? []));
-    return [...places]
-      .toSorted((one, other) => one - other)
-      .map((place) => this.sheet.fieldAt(place));
+    if (changed.length === 0) return [];
+    const last = this.#lastReset;
+    if (
+      last &&
+      last.names.length === changed.length &&
+      changed.every(({ name }, i) => name === last.names[i])
+    ) {
+      return last.fields;
+    }
+    const names = changed.map(({ name }) => name);
+    // Each member's places are distinct and in map order. Only a union needs sorting.
+    const places =
+      names.length === 1 && names[0] !== undefined
+        ? (resets.get(names[0]) ?? [])
+        : [...new Set(names.flatMap((name) => resets.get(name) ?? []))].toSorted(
+            (one, other) => one - other,
+          );
+    const fields = places.map((place) => this.sheet.fieldAt(place));
+    this.#lastReset = { names, fields };
+    return fields;
   }
 }

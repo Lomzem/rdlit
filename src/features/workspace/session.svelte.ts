@@ -8,6 +8,7 @@ import {
   type Compiled,
   type Compiler,
   type Declaration,
+  type FieldEnums,
   type MapEdit,
   type Preview,
   type Question,
@@ -36,6 +37,8 @@ import { Tools } from "./tools.svelte.ts";
 /** An error can last for a moment while the user types, so it shows only after a pause. */
 const PAUSE = 950;
 const SOURCE_BESIDE_MAP = 1200;
+// Each answer can name every field in the map. Keep only a few recently inspected fields.
+const RECENT_ENUMS = 4;
 
 export interface Problem {
   readonly from: number;
@@ -91,6 +94,8 @@ export class Session implements MapHost {
 
   view: View;
   #compiled = $state.raw(UNREAD);
+  #recentEnums: FieldEnums[] = [];
+  #waitingForEnums: Declaration | undefined;
   selected = $state.raw<Declaration>();
   #chosen = $state.raw<readonly number[]>([]);
   caret = $state.raw<Caret>({ position: 0, line: 1, column: 1 });
@@ -99,6 +104,8 @@ export class Session implements MapHost {
   #showsSource = $state(false);
   #showsIssues = $state(false);
   #editor: Editor | undefined;
+  // A map edit puts the caret at the end of the inserted text, often outside the selected field.
+  #userCaret = false;
   #beforeSource: Before | undefined;
   #beforeSearch: Before | undefined;
   #beforeChanges: Before | undefined;
@@ -200,7 +207,7 @@ export class Session implements MapHost {
       elementOf: (container) => this.map.elementOf(container),
       declared: (declaration) => this.#compiler.declared(declaration),
       assignmentsTo: (nodes) => assignmentsTo(this.#compiled, nodes),
-      ask: this.ask,
+      ask: () => this.#compiler.ask(),
       change: (edits, settle) => this.#compiler.change(edits, settle),
       select: (node) => this.select({ node, field: -1 }, false),
       show: (node) => this.map.showRegister(node),
@@ -230,30 +237,47 @@ export class Session implements MapHost {
     Effect.runFork(Effect.ignore(this.#takeOver));
   }
 
-  /** The page needs what goes with a deletion, or the enums while the properties of a field are open. */
+  /** A field selection alone must not put an enum lookup ahead of the next source edit. */
   #question(): Question | undefined {
     const { sheet, arranging, map } = this;
     const { deleting } = arranging;
     if (deleting) return { about: "assignments", places: deleting };
     const { openNode: node, properties: field = -1 } = map;
     if (!sheet || node < 0 || field < 0) return undefined;
+    if (!map.editsEnum && this.#waitingForEnums !== this.selected) return undefined;
+    if (this.enumsOf({ node, field })) return undefined;
     return { about: "enums", places: [sheet.fieldPlace({ node, field })] };
   }
 
   readonly enumsOf = (field: Declaration) => {
-    const { enums, sheet } = this.#compiled;
-    return sheet && enums?.isOf(sheet, field) ? enums : undefined;
+    const { sheet, progress } = this.#compiled;
+    if (!sheet || progress !== "ready") return undefined;
+    return this.#recentEnums.find((answer) => answer.isOf(sheet, field));
   };
 
-  readonly ask = () => this.#compiler.ask();
+  readonly ask = () => {
+    const field = this.selected;
+    if (field && (this.map.properties ?? -1) >= 0 && !this.enumsOf(field)) {
+      this.#waitingForEnums = field;
+    }
+    this.#compiler.ask();
+  };
 
   #receive(compiled: Compiled) {
     const isNew = compiled.sheet !== this.#compiled.sheet;
+    if (isNew) this.#recentEnums = [];
+    const { enums } = compiled;
+    if (enums && enums !== this.#compiled.enums && enums.sheet === compiled.sheet) {
+      this.#recentEnums.unshift(enums);
+      if (this.#recentEnums.length > RECENT_ENUMS) this.#recentEnums.pop();
+    }
     this.#compiled = compiled;
+    if (this.#waitingForEnums && this.enumsOf(this.#waitingForEnums))
+      this.#waitingForEnums = undefined;
     if (isNew) this.#renew();
     this.changes.choice.update();
     this.#showsIssues = compiled.issues.length > 0 && (this.#showsIssues || this.#isPaused);
-    if (isNew && this.#editor) this.#followCaret();
+    if (isNew && this.#editor && this.#userCaret) this.#followCaret();
     else this.#update();
     if (isNew && this.open) void this.map.followField();
     this.#editor?.mark(this.problems);
@@ -302,7 +326,9 @@ export class Session implements MapHost {
     const { selected } = this.#cursor;
     const isSame =
       selected?.node === this.selected?.node && selected?.field === this.selected?.field;
-    if (!isSame) this.selected = selected;
+    if (isSame) return;
+    this.selected = selected;
+    if (this.source !== "below") this.map.followSelection();
   }
 
   /** The register and the field at a place, with the bars of the register. */
@@ -464,11 +490,12 @@ export class Session implements MapHost {
   }
 
   select(declaration: Declaration, open: boolean) {
-    if (declaration.node !== this.selected?.node) this.#leaveRegister();
+    if (this.source !== "below") {
+      if (declaration.node !== this.selected?.node) this.#leaveRegister();
+      this.#isOpen = open;
+    }
     this.#cursor.select(declaration);
-    this.#isOpen = open;
     this.#update();
-    this.ask();
     const { position } = this.#cursor;
     if (position !== undefined) this.#editor?.moveTo(position);
   }
@@ -494,6 +521,7 @@ export class Session implements MapHost {
 
   moveCaret(caret: Caret, isUser: boolean) {
     this.caret = caret;
+    this.#userCaret = isUser;
     if (isUser) this.#followCaret();
   }
 
@@ -596,12 +624,13 @@ export class Session implements MapHost {
 
   async hideSource() {
     if (!this.#showsSource) return;
-    this.#showsSource = false;
     const before = this.#beforeSource;
-    if (!before) return;
-    this.#cursor.restore();
-    this.#update();
-    await this.#restore(before);
+    if (before) {
+      this.#cursor.restore();
+      this.#update();
+    }
+    this.#showsSource = false;
+    if (before) await this.#restore(before);
   }
 
   toggleSource() {
@@ -646,8 +675,9 @@ export class Session implements MapHost {
     // They cover the map, and what it asks comes back after them.
     if (this.changes.isOpen) return this.changes.escape();
     if (this.arranging.isAsking) return this.map.cancelCommand();
+    if (this.open && this.editing.hasDraft) return this.map.escapeRegister();
     if (this.source !== "closed") return this.hideSource();
-    return this.open ? this.map.close() : this.files.dismiss();
+    return this.open ? this.map.escapeRegister() : this.files.dismiss();
   }
 
   /** Goes to the next error after the caret, and from the last one to the first. */

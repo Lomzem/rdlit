@@ -3,6 +3,7 @@ import { assert, integer, nat, property } from "fast-check";
 import type { Sheet } from "#features/compile";
 import { nodeNamed, sheetOf } from "../../../tests/support/sheet.ts";
 import { find, queryOf } from "./find.ts";
+import { formHeight, frameOf, panelMetrics, shownFields } from "./frame.ts";
 import { elementsOf, RowList, Rows } from "./rows.ts";
 
 const heights = { folder: 40, register: 30, word: 20, ruler: 10, hit: 16, branch: 24 };
@@ -115,4 +116,38 @@ test("a strip has its own bit numbers only if the ruler above the map has other 
     SWAPPED: 30,
     LONG: 60,
   });
+});
+
+test("shownFields shrinks 2-field dead void when the Inspector is open, and panelMetrics is monotonic", () => {
+  expect(shownFields(2, false)).toBe(4);
+  expect(shownFields(2, true)).toBe(2);
+  expect(shownFields(6, true)).toBe(6);
+  expect(shownFields(20, true)).toBe(10);
+
+  for (const width of [390, 900, 1100, 1440]) {
+    const frame = frameOf(width, 900, false, true);
+    const closed = panelMetrics(frame, undefined);
+    const reg = panelMetrics(frame, { kind: "register" });
+    const field = panelMetrics(frame, { kind: "field", hasMoves: false });
+    const fieldMoves = panelMetrics(frame, { kind: "field", hasMoves: true });
+    const enum2 = panelMetrics(frame, { kind: "enum", values: 2, hasMoves: false });
+    const enum12 = panelMetrics(frame, { kind: "enum", values: 12, hasMoves: false });
+
+    expect(closed.height).toBe(0);
+    expect(reg.height).toBeGreaterThan(0);
+    expect(field.height).toBe(reg.height + frame.fieldRow);
+    expect(fieldMoves.height).toBe(field.height + frame.fieldRow);
+    expect(enum2.height).toBeGreaterThan(field.height);
+    expect(enum12.enumRows).toBe(10);
+    expect(enum12.height).toBeGreaterThan(enum2.height);
+
+    const hClosed = formHeight(frame, { fields: 2, words: 1, lines: 8, panel: undefined });
+    const hField = formHeight(frame, {
+      fields: 2,
+      words: 1,
+      lines: 8,
+      panel: { kind: "field", hasMoves: false },
+    });
+    expect(hField).toBeGreaterThan(hClosed);
+  }
 });

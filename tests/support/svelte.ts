@@ -6,8 +6,9 @@ plugin({
   name: "svelte",
   setup(build) {
     const transpiler = new Transpiler({ loader: "ts" });
-    build.onLoad({ filter: /\.svelte\.ts$/u }, async ({ path }) => {
-      const code = transpiler.transformSync(await Bun.file(path).text());
+    build.onLoad({ filter: /\.svelte\.[jt]s$/u }, async ({ path }) => {
+      const source = await Bun.file(path).text();
+      const code = path.endsWith(".ts") ? transpiler.transformSync(source) : source;
       return { contents: compileModule(code, { filename: path }).js.code, loader: "js" };
     });
     build.onLoad({ filter: /\.svelte$/u }, async ({ path }) => {

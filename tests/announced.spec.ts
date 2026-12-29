@@ -84,7 +84,7 @@ function gapsOf(page: Page) {
 
 /** The line about the other things that change. It starts with a plus sign. */
 function others(page: Page, place: string) {
-  return page.locator(`${place} span[title]`, { hasText: /^\s*\+ / });
+  return page.locator(`${place} .others > span`, { hasText: /^\s*\+ / });
 }
 
 const SIZES = [
@@ -153,7 +153,9 @@ for (const viewport of SIZES) {
 
       await show("FIRST");
       const line = others(page, "[data-panel]");
-      await expect(line).toHaveAttribute("title", `+ ${NAMES[0]}, ${NAMES[1]}, 1 more`);
+      await expect
+        .poll(async () => (await line.getAttribute("title")) ?? (await line.textContent())?.trim())
+        .toBe(`+ ${NAMES[0]}, ${NAMES[1]}, 1 more`);
       const [announced, all, last] = [
         await edgesOf(line),
         await edgesOf(panel),

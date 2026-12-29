@@ -99,13 +99,13 @@ export class EnumForm {
   readonly also = $derived.by(() => {
     const sheet = this.#shownIn;
     if (!sheet) return [];
-    const names = this.#resets.map((field) => {
+    const node = this.#enums?.at.node ?? this.#node;
+    const names = new Set<string>();
+    for (const field of this.#resets) {
       const name = sheet.nameOf(field);
-      return field.node === (this.#enums?.at.node ?? this.#node)
-        ? name
-        : `${sheet.name(field.node)}.${name}`;
-    });
-    return othersIn([...new Set(names)]);
+      names.add(field.node === node ? name : `${sheet.name(field.node)}.${name}`);
+    }
+    return othersIn([...names]);
   });
   readonly #most = $derived.by(() => {
     const sheet = this.#shownIn;

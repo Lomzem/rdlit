@@ -38,14 +38,19 @@
 
   /** The registers that change with the value that has the focus. */
   const uses = $derived.by(() => {
-    const nodes = new Set(map.shared?.uses.map(({ node }) => node));
-    if (nodes.size < 2) return "";
-    const lines = new Set(
-      [...nodes]
-        .map((node) => rows.of(node))
-        .filter((row) => row >= 0)
-        .map((row) => Math.round((row / rows.length) * map.viewHeight)),
-    );
+    const fields = map.shared?.uses;
+    if (!fields || fields.length < 2) return "";
+    const lines = new Set<number>();
+    const height = map.viewHeight;
+    let first: number | undefined;
+    let several = false;
+    for (const { node } of fields) {
+      first ??= node;
+      if (first !== node) several = true;
+      const row = rows.of(node);
+      if (row >= 0) lines.add(Math.round((row / rows.length) * height));
+    }
+    if (!several) return "";
     return [...lines].map((y) => `M0 ${y}h32v3h-32z`).join("");
   });
 
