@@ -21,6 +21,7 @@ export function enumCommands(
   const assign = others.map((name) => ({
     ...scope,
     value: `enum ${name}`,
+    typeahead: name,
     label: from === "row" ? `Assign ${name}` : name,
     onselect: () => setEnum(name),
   }));

@@ -36,7 +36,18 @@
       ? binding || encode || "Enum"
       : (members.find((member) => member.value === decoded)?.name ?? "—"),
   );
-  const short = $derived(balancedName(value, width - 6, map.measureField));
+  // The numeric box always reserves three digits, even beside a long name.
+  const short = $derived(
+    value.length <= 3 ? value : balancedName(value, width - 6, map.measureField),
+  );
+
+  function measure(element: HTMLElement) {
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) width = entry.contentRect.width;
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }
 
   // In the table, arrows move to the next field. Enter and Space open the menu.
   function navigate(event: KeyboardEvent) {
@@ -52,10 +63,12 @@
     return map.focusBox({ field: index, key: "reset" });
   }
 
+  const { actions, assign } = $derived(enumCommands(map, index, known, encode, "row"));
   const commands = $derived.by((): readonly Command[] => {
     if (decoded !== undefined)
       return members.map(({ name, value: bits }) => ({
         label: name,
+        typeahead: name,
         value: name,
         key: hexOf(bits),
         onselect: () => {
@@ -92,19 +105,18 @@
         label: "Clear reset",
         onselect: () => set(undefined),
       });
-    const { actions, assign } = enumCommands(map, index, known, encode, "row");
     // Show a short current enum first. Keep the reset and enum actions above long lists.
-    if (variants.length <= 5) return grouped(variants, list, actions, assign);
+    if (variants.length <= 5) return grouped(variants, list, actions);
     const current = choices.filter((member) => member.type === preferred).length;
     const first = current <= 2 ? current : 0;
-    return grouped(variants.slice(0, first), list, actions, variants.slice(first), assign);
+    return grouped(variants.slice(0, first), list, actions, variants.slice(first));
   });
 </script>
 
 <span role="cell" class="reset">
   <span
     class="number"
-    bind:clientWidth={width}
+    {@attach value.length > 3 ? measure : undefined}
     style:--digits={Math.max(3, (value || source).length)}
   >
     <ValueBox
@@ -121,6 +133,9 @@
   {#if decoded === undefined || members.length}
     <CommandMenu
       {commands}
+      extra={
+        decoded === undefined && assign.length ? { label: "Assign", commands: assign } : undefined
+      }
       wrap
       after="none"
       isReady={decoded !== undefined || known !== undefined}

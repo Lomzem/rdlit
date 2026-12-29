@@ -3,7 +3,8 @@
 </script>
 
 <script lang="ts">
-  import type { Command } from "./commands.ts";
+  import CommandPages, { PAGE_SIZE } from "./command-pages.svelte";
+  import { grouped, type CommandGroup, type Command } from "./commands.ts";
   import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui-sdk/svelte/menu";
   import type { ComponentProps, Snippet } from "svelte";
 
@@ -11,6 +12,7 @@
 
   interface Props {
     commands: readonly Command[];
+    extra?: CommandGroup;
     trigger: Snippet<[TriggerProps]>;
     /** Where the focus goes after a command. */
     after?: "trigger" | "none";
@@ -24,6 +26,7 @@
 
   let {
     commands,
+    extra,
     trigger,
     after = "trigger",
     isMain = false,
@@ -68,6 +71,18 @@
   const ROOM = 20;
 </script>
 
+{#snippet items(list: readonly Command[])}
+  {#each list as { value, label, typeahead, key, disabled, startsGroup, onselect }, index (index)}
+    {#if index && startsGroup}<MenuSeparator />{/if}
+    <MenuItem {value} label={typeahead} {disabled} onSelect={() => choose(onselect)}>
+      <span class="label" title={label.length > ROOM ? label : undefined}>
+        {label}
+      </span>
+      {#if key}<kbd>{key}</kbd>{/if}
+    </MenuItem>
+  {/each}
+{/snippet}
+
 <svelte:window onkeydowncapture={isWanted ? cancel : undefined} />
 
 <span class={["menu", { main: isMain, wrap }]} onfocusout={leave}>
@@ -78,17 +93,14 @@
       sideOffset={isMain ? 8 : 0}
       finalFocus={isChosen ? after : "trigger"}
     >
-      {#each
-        commands as { value, label, typeahead, key, disabled, startsGroup, onselect }, index (index)
+      {#if
+        commands.length + (extra?.commands.length ?? 0) > PAGE_SIZE &&
+        (extra || commands.some((item) => item.typeahead))
       }
-        {#if startsGroup}<MenuSeparator />{/if}
-        <MenuItem {value} label={typeahead} {disabled} onSelect={() => choose(onselect)}>
-          <span class="label" title={label.length > ROOM ? label : undefined}>
-            {label}
-          </span>
-          {#if key}<kbd>{key}</kbd>{/if}
-        </MenuItem>
-      {/each}
+        <CommandPages {commands} {extra} {items} />
+      {:else}
+        {@render items(extra ? grouped(commands, extra.commands) : commands)}
+      {/if}
     </MenuContent>
   </Menu>
 </span>

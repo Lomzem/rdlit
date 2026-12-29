@@ -897,3 +897,116 @@ addrmap top {
   await page.keyboard.press("Control+z");
   await expect.poll(() => linesOf(page)).toBe(text);
 });
+
+const MANY =
+  Array.from({ length: 32 }, (_, index) => {
+    const members = Array.from(
+      { length: 36 },
+      (__, ordinal) => `op${index}_${ordinal} = ${ordinal};`,
+    );
+    return `enum ops${index}_e { ${members.join(" ")} };`;
+  }).join("\n") +
+  "\naddrmap top { reg { field {} plain[8]; field { encode = ops31_e; } opcode[8]; } CTRL; };\n";
+
+test("a large reset menu finds a distant member or encoding and Escape returns to the row", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 850 });
+  await open(page, MANY);
+  await registerIn(page, "CTRL").click();
+  const picker = resetMenu(page, "plain");
+  await picker.click();
+  const filter = page.getByRole("searchbox", { name: "Filter" });
+  await expect(filter).toBeVisible();
+  await page.keyboard.type("op29_34");
+  await expect(filter).toHaveValue("op29_34");
+  await page.keyboard.press("Escape");
+  await expect(filter).toHaveValue("");
+  await page.keyboard.press("Escape");
+  await expect(picker).toBeFocused();
+  await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeDisabled();
+  await picker.click();
+  await expect(filter).toBeVisible();
+  await page.keyboard.type("op29_34");
+  await page.keyboard.press("Enter");
+  await expect(picker).toContainText("ops29_e::op29_34");
+  await expect(box(page, "plain reset")).toBeFocused();
+  await expect.poll(() => linesOf(page)).toContain("reset = bit'(ops29_e::op29_34);");
+  await picker.click();
+  await page.getByRole("button", { name: "Assign", exact: true }).click();
+  await filter.fill("ops28_e");
+  await page.getByRole("menuitem", { name: "Assign ops28_e" }).click();
+  await expect.poll(() => linesOf(page)).toContain("encode = ops28_e;");
+  await expect(picker).toContainText("ops29_e::op29_34");
+});
+
+test("large lists can be paged with the pointer, including in Decode", async ({ page }) => {
+  await open(page, MANY);
+  await registerIn(page, "CTRL").click();
+  const picker = resetMenu(page, "opcode");
+  await picker.click();
+  const first = page.getByRole("menuitem", { name: /ops31_e::op31_0\b/u });
+  await expect(first).toBeInViewport();
+  const next = page.getByRole("button", { name: "Next page" });
+  await next.click();
+  await expect(first).toHaveCount(0);
+  await page.getByRole("button", { name: "Previous page" }).click();
+  await expect(first).toBeVisible();
+  await page.getByRole("button", { name: "Assign", exact: true }).click();
+  await next.click();
+  await page.getByRole("menuitem", { name: "Assign ops30_e", exact: true }).click();
+  await expect.poll(() => linesOf(page)).toContain("encode = ops30_e;");
+  const before = await linesOf(page);
+  await registerIn(page, "CTRL").focus();
+  await page.keyboard.press("d");
+  await page.getByRole("button", { name: /^opcode value enum/u }).click();
+  await expect(page.getByRole("button", { name: "Assign", exact: true })).toHaveCount(0);
+  await next.click();
+  await page.getByRole("menuitem", { name: /op30_25/u }).click();
+  await expect(box(page, "opcode value")).toHaveValue("0x19");
+  expect(await linesOf(page)).toBe(before);
+});
+
+test("a member named CLEAR wins over actions or substrings, and empty results do nothing", async ({
+  page,
+}) => {
+  const members = Array.from({ length: 24 }, (_, i) => `clear${i} = ${i};`).join(" ");
+  const text = `enum status_e { ${members} CLEAR = 31; };
+enum alternate_e { off = 0; };
+addrmap top { reg { field { encode = status_e; } F[8] = 0; } CTRL; };
+`;
+  await open(page, text);
+  await registerIn(page, "CTRL").click();
+  const picker = resetMenu(page, "F");
+  const filter = page.getByRole("searchbox", { name: "Filter" });
+  await picker.click();
+  await expect(filter).toBeVisible();
+  await page.keyboard.type("clear");
+  await expect(page.getByRole("menuitem").first()).toContainText("status_e::CLEAR");
+  await page.keyboard.press("Enter");
+  await expect(picker).toContainText("status_e::CLEAR");
+  await picker.click();
+  await expect(filter).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(filter).toBeFocused();
+  await page.keyboard.press("Tab");
+  const assign = page.getByRole("button", { name: "Assign", exact: true });
+  await expect(assign).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(assign).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Shift+Tab");
+  await expect(filter).toBeFocused();
+  await page.keyboard.type("missing");
+  await expect(page.getByRole("menuitem")).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  await expect(filter).toBeFocused();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(assign).toHaveAttribute("aria-pressed", "false");
+  await page.keyboard.press("Escape");
+  await expect(picker).toBeFocused();
+  await expect
+    .poll(() => linesOf(page))
+    .toBe(text.replace("F[8] = 0", "F[8] = bit'(status_e::CLEAR)"));
+});
