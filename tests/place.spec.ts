@@ -110,7 +110,12 @@ for (const width of [390, 1440]) {
 test("the pointer adds a register from a visible control on the target row", async ({ page }) => {
   await open(page, TEXT);
   const add = page.getByRole("button", { name: "Add register after CTRL" });
-  await registerIn(page, "CTRL").hover();
+  const register = registerIn(page, "CTRL");
+  await register.press("Enter");
+  await expect(page.getByRole("button", { name: "+ Field" })).toBeVisible();
+  await expect(add).toBeHidden();
+  await register.press("Escape");
+  await register.hover();
   await expect(add).toBeVisible();
   await add.click();
   await expect(box(page, "New address")).toHaveValue("0x0000_0014");

@@ -70,16 +70,25 @@ function fieldFor(name: string, text: string) {
   return sheet.fields(node)[fieldToOpen(sheet, node, queryOf(text))]?.name;
 }
 
-test("a single word opens the register before a field with the same name", () => {
+test("a register query opens the register before a field with the same name", () => {
   expect(fieldFor("DMA_CTRL", "burst")).toBe("burst_len");
   expect(fieldFor("DMA_CTRL", "ctrl")).toBeUndefined();
   expect(fieldFor("DMA_STATUS", "110")).toBeUndefined();
   expect(fieldFor("DMA_STATUS", "status")).toBeUndefined();
   expect(fieldFor("DMA_STATUS", "dma_status")).toBeUndefined();
+  expect(fieldFor("DMA_STATUS", "dma stat")).toBeUndefined();
+});
+
+test("only the last word chooses a field within an explicit register", () => {
+  expect(search("IRQ_MASK 1100").best).toBe("IRQ_MASK");
+  expect(fieldFor("IRQ_MASK", "IRQ_MASK 1100")).toBeUndefined();
+  expect(fieldFor("IRQ_MASK", "IRQ_MASK mod")).toBe("mode_ext");
 });
 
 test.each([
   ["DMA_STATUS", "DMA_STATUS status", "status"],
+  ["DMA_STATUS", "DMA_STATUS stat", "status"],
+  ["DMA_STATUS", "DMA_STATUS.stat", "status"],
   ["IRQ_MASK", "IRQ_MASK mode", "mode"],
   ["IRQ_MASK", "IRQ_MASK.mode", "mode"],
 ])("Enter in %s opens the named field in %s", (name, text, field) => {
@@ -109,7 +118,7 @@ test("a dotted path follows the register hierarchy in order, with or without the
 });
 
 test("an exact field name comes before a longer one", () => {
-  expect(matchingField(["enable_all", "enable"], queryOf("enable"))).toBe(1);
+  expect(matchingField("CTRL", ["enable_all", "enable"], queryOf("enable"))).toBe(1);
 });
 
 test("the mark covers the match, also over the two parts of an address", () => {

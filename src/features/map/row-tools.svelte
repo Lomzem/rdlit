@@ -25,17 +25,17 @@
   >
     {isChosen ? "✓" : "□"}
   </button>
-{/if}
-{#if !map.searching && !arranging.hasQuestion}
-  <button
-    class="insert"
-    aria-label="Add register after {sheet.name(node)}"
-    title="Add register after {sheet.name(node)}"
-    tabindex="-1"
-    onclick={() => arranging.askRegister(node)}
-  >
-    +
-  </button>
+  {#if !map.searching && !arranging.hasQuestion}
+    <button
+      class="insert"
+      aria-label="Add register after {sheet.name(node)}"
+      title="Add register after {sheet.name(node)}"
+      tabindex="-1"
+      onclick={() => arranging.askRegister(node)}
+    >
+      +
+    </button>
+  {/if}
 {/if}
 
 <style>

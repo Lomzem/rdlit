@@ -61,6 +61,10 @@ function markEntries(sheet: Sheet, term: string, found: Uint8Array) {
   }
 }
 
+function targetsField(name: string, query: Query) {
+  return query.scope !== "" || query.terms.at(-2) === name;
+}
+
 function rankOf(name: string, address: string, fields: string, hasField: boolean, query: Query) {
   const { terms, digits, whole, last } = query;
   if (digits && address.includes(digits)) {
@@ -93,14 +97,19 @@ export function find(sheet: Sheet, query: Query): Hits {
   let [count, best, bestRank] = [0, -1, Infinity];
   for (const [entry, node] of searchNode.entries()) {
     if ((found[entry] ?? 0) < words.length) continue;
+    const name = part(entry, NAME);
     const fields = part(entry, FIELDS);
     const target = query.scope ? pathTarget(sheet, node, query) : undefined;
-    const isField = target !== "register" && words.some((term) => fields.includes(term));
+    const isField =
+      target !== "register" &&
+      (targetsField(name, query)
+        ? fields.includes(query.last)
+        : words.some((term) => fields.includes(term)));
     if (target === "miss" || (target === "field" && !isField)) continue;
     nodes[count] = node;
     hasField[count] = Number(isField);
     if (bestRank > 0) {
-      const rank = rankOf(part(entry, NAME), part(entry, ADDRESS), fields, isField, query);
+      const rank = rankOf(name, part(entry, ADDRESS), fields, isField, query);
       if (rank < bestRank) [best, bestRank] = [count, rank];
     }
     count += 1;
@@ -108,12 +117,15 @@ export function find(sheet: Sheet, query: Query): Hits {
   return { nodes: nodes.subarray(0, count), hasField: hasField.subarray(0, count), best };
 }
 
-export function matchingField(names: readonly string[], { terms, whole, last, scope }: Query) {
+export function matchingField(register: string, names: readonly string[], query: Query) {
+  const { terms, whole, last } = query;
   if (terms.length === 0) return -1;
   const fields = names.map(packed);
   const exact = fields.indexOf(last);
   if (exact >= 0) return exact;
-  if (scope) return fields.findIndex((name) => name.includes(last));
+  if (targetsField(packed(register), query)) {
+    return fields.findIndex((name) => name.includes(last));
+  }
   const rules = [
     (name: string) => name === whole,
     (name: string) => terms.every((term) => name.includes(term)),
@@ -130,14 +142,15 @@ export function matchingField(names: readonly string[], { terms, whole, last, sc
 export function fieldToOpen(sheet: Sheet, node: number, query: Query) {
   const address = digitsOf(sheet.address(node)).toLowerCase();
   if (query.digits && address.includes(query.digits)) return -1;
-  const name = packed(sheet.name(node));
+  const register = sheet.name(node);
+  const name = packed(register);
   if (query.scope) {
     if (pathTarget(sheet, node, query) !== "field") return -1;
-  } else if (query.terms.every((term) => name.includes(term))) {
-    if (query.terms.at(-2) !== name) return -1;
-    return sheet.fields(node).findIndex((field) => packed(field.name) === query.last);
+  } else if (!targetsField(name, query) && query.terms.every((term) => name.includes(term))) {
+    return -1;
   }
   return matchingField(
+    register,
     sheet.fields(node).map((field) => field.name),
     query,
   );

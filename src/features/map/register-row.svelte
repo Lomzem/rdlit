@@ -52,7 +52,7 @@
   const hit = $derived.by(() => {
     if (!map.searching) return undefined;
     const names = fields.map((field) => field.name);
-    return fields[matchingField(names, map.parsed)];
+    return fields[matchingField(sheet.name(node), names, map.parsed)];
   });
   const activeField = $derived(isSelected ? (map.host.selected?.field ?? -1) : -1);
 
