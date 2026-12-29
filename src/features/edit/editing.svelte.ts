@@ -303,6 +303,7 @@ export class Editing {
   cancel() {
     const isThere = this.#draft !== undefined;
     this.#draft = undefined;
+    if (isThere && this.#sent.length > 0) this.#showPreview();
     return isThere;
   }
 
@@ -457,7 +458,7 @@ export class Editing {
 
   #showPreview() {
     if (this.#host.showsPreview?.() === false) {
-      this.#changes = [];
+      if (this.#changes.length > 0) this.#changes = [];
       return;
     }
     const { box } = this;

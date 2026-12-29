@@ -590,6 +590,13 @@ test("Declaration shows a pending edit when opened and drops it on undo", async 
   const declaration = page.getByLabel("Declaration");
   await expect(declaration).toBeVisible();
   await expect(declaration).toContainText("FLAG[15:12]");
+  const reset = box(page, "LEVEL reset");
+  await reset.fill("18");
+  await expect(declaration).toContainText("LEVEL[7:0] = 0x12;");
+  await page.keyboard.press("Escape");
+  await expect(reset).toHaveValue("0x5");
+  await expect(declaration).toContainText("LEVEL[7:0] = 0x5;");
+  await expect(declaration).toContainText("FLAG[15:12]");
   await page.keyboard.press("Control+z");
   await expect(box(page, "FLAG bits")).toHaveValue("12");
   await expect(declaration).toContainText("FLAG[12:12]");
