@@ -6,6 +6,7 @@
   import { grouped } from "#lib/ui/commands.ts";
   import { enumCommands } from "./enum-commands.ts";
   import type { MapState } from "./map.svelte.ts";
+  import { moveInFields } from "./cells.ts";
   import { balancedName } from "./strip.ts";
 
   interface Props {
@@ -36,6 +37,15 @@
       : (members.find((member) => member.value === decoded)?.name ?? "—"),
   );
   const short = $derived(balancedName(value, width - 6, map.measureField));
+
+  // In the table, arrows move to the next field. Enter and Space open the menu.
+  function navigate(event: KeyboardEvent) {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    if (moveInFields(event)) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }
 
   function set(next: ResetValue) {
     editing.setReset(index, next);
@@ -82,11 +92,12 @@
         label: "Clear reset",
         onselect: () => set(undefined),
       });
-    const actions = enumCommands(map, index, known, encode, "row");
-    // Keep the five reset and enum actions within reach when the list scrolls.
-    return variants.length > 5
-      ? grouped(list, actions, variants)
-      : grouped(variants, list, actions);
+    const { actions, assign } = enumCommands(map, index, known, encode, "row");
+    // Show a short current enum first. Keep the reset and enum actions above long lists.
+    if (variants.length <= 5) return grouped(variants, list, actions, assign);
+    const current = choices.filter((member) => member.type === preferred).length;
+    const first = current <= 2 ? current : 0;
+    return grouped(variants.slice(0, first), list, actions, variants.slice(first), assign);
   });
 </script>
 
@@ -122,6 +133,7 @@
         <button
           {...props}
           tabindex="-1"
+          onkeydowncapture={navigate}
           data-key="{box.key}-menu"
           disabled={disabled || (!editing.canEdit && decoded === undefined)}
           class={{ bound: decoded === undefined && binding !== "" }}
@@ -156,6 +168,7 @@
     height: 100%;
   }
   button {
+    --arrow: 12px;
     display: flex;
     flex: 0 1 auto;
     align-items: center;
@@ -174,7 +187,7 @@
   }
   .variant {
     flex: 0 0 auto;
-    max-width: calc(100% - 12px);
+    max-width: calc(100% - var(--arrow));
   }
   .bound {
     color: var(--focus);
@@ -191,7 +204,8 @@
   }
   .arrow {
     flex: none;
-    padding-left: 3px;
+    width: var(--arrow);
+    text-align: right;
   }
   @media (width <= 1100px) {
     button {

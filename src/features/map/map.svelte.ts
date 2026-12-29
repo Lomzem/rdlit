@@ -667,6 +667,16 @@ export class MapState {
     if (isDraft && next instanceof HTMLInputElement) next.setSelectionRange(caret, caret);
   }
 
+  editEnum(field: number, isNew: boolean, from: "row" | "panel") {
+    if (from === "row") {
+      this.#opener = document.querySelector(
+        `[data-node="${this.openNode}"] [data-row="${field}"] [data-key=reset-menu]`,
+      );
+    }
+    this.host.editing.enumeration.show(field, isNew);
+    return this.focusBox({ field, key: "encode" });
+  }
+
   /** Puts the focus into a value of the open register, or into the form of an enum. */
   async focusBox({ field, key }: Box | { readonly field: number; readonly key: "encode" }) {
     if (key === "folder") this.editsFolder = true;

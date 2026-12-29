@@ -50,6 +50,7 @@ export function moveInFields(event: KeyboardEvent): boolean | "end" {
   if (!next) return event.key === "Enter" ? "end" : true;
   const key = control.dataset.key;
   const same = next.querySelector<HTMLElement>(`[data-key="${key}"]`);
-  focusControl(same ?? next.querySelector("input"));
+  const fallback = key === "value-menu" ? "[data-key=value]" : "input";
+  focusControl(same ?? next.querySelector<HTMLElement>(fallback));
   return true;
 }

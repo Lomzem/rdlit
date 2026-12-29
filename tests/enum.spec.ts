@@ -781,3 +781,119 @@ test("the reset menu can assign and edit an escaped local enum", async ({ page }
   expect(final).toContain("enum \\reg { \\field = 2; };");
   expect(final).toContain("sw = rw; // access");
 });
+
+test("vertical navigation leaves closed reset and decode menus closed", async ({ page }) => {
+  await open(page, BINDINGS);
+  await registerIn(page, "CTRL").click();
+  const worker = page.workers()[0];
+  if (!worker) throw new Error("Missing compiler");
+  await worker.evaluate(() => {
+    addEventListener("message", ({ data }: MessageEvent<{ about?: string }>) => {
+      if (data.about === "resets") performance.mark("reset question");
+    });
+  });
+  const requests = () =>
+    worker.evaluate(() => performance.getEntriesByName("reset question").length);
+  const flag = resetMenu(page, "flag"),
+    mode = resetMenu(page, "mode");
+  await flag.focus();
+  for (const cached of [false, true]) {
+    if (cached) {
+      await page.keyboard.press("Space");
+      await expect(page.getByRole("menu")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(flag).toBeFocused();
+    }
+    await page.keyboard.press("ArrowDown");
+    await expect(mode).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(flag).toBeFocused();
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    expect(await requests()).toBe(cached ? 1 : 0);
+  }
+  await registerIn(page, "CTRL").focus();
+  await page.keyboard.press("d");
+  const decoded = page.getByRole("button", { name: /^flag value enum/u });
+  await decoded.focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("button", { name: /^mode value enum/u })).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(decoded).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(box(page, "state value")).toBeFocused();
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  expect(await linesOf(page)).toBe(BINDINGS);
+});
+
+test("the row that opened the enum form takes focus when properties close", async ({ page }) => {
+  await open(page, BINDINGS);
+  await registerIn(page, "CTRL").click();
+  const picker = resetMenu(page, "mode");
+  for (const name of ["Edit mode_e", "New enum"]) {
+    await picker.click();
+    await page.getByRole("menuitem", { name }).click();
+    await expect(box(page, "Enum name")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(encode(page)).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(picker).toBeFocused();
+  }
+});
+
+test("a local reset and a shared encoding show their own scope", async ({ page }) => {
+  const text = `enum mode_e { off = 0; on = 1; };
+enum alt_e { a = 0; b = 1; };
+reg port_t { field { encode = mode_e; } mode[2] = 0; };
+addrmap top { port_t CFG; port_t STAT; port_t AUX; CFG.mode->reset = 1; };
+`;
+  await open(page, text);
+  await registerIn(page, "CFG").click();
+  await resetMenu(page, "mode").click();
+  for (const name of [/Assign alt_e/u, /Remove encoding/u]) {
+    await expect(page.getByRole("menuitem", { name })).toContainText("port_t × 3");
+  }
+  await expect(strip(page)).not.toContainText("port_t");
+  await page.keyboard.press("Escape");
+  await registerIn(page, "STAT").click();
+  await resetMenu(page, "mode").click();
+  await expect(strip(page)).toContainText("port_t × 2");
+});
+
+test("the encoded members stay in view before a long list of assignments", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 850 });
+  const enums = Array.from({ length: 12 }, (_, i) => `enum mode${i}_e { off = 0; on = 1; };`).join(
+    "\n",
+  );
+  await open(
+    page,
+    `${enums}\naddrmap top {reg { field { encode = mode11_e; } F[2] = 1; } CTRL; };`,
+  );
+  await registerIn(page, "CTRL").click();
+  await resetMenu(page, "F").click();
+  await expect(page.getByRole("menuitem", { name: /mode11_e::on/u })).toBeInViewport({ ratio: 1 });
+});
+
+test("an equal name and value in a new scope bind the chosen declaration", async ({ page }) => {
+  const text = `enum mode_e { off = 0; on = 1; };
+addrmap top {
+  default reset = mode_e::on;
+  reg {
+    enum mode_e { off = 0; on = 1; };
+    field {} F[2];
+  } CTRL;
+};
+`;
+  await open(page, text);
+  await registerIn(page, "CTRL").click();
+  await box(page, "F reset").focus();
+  const picker = resetMenu(page, "F");
+  await picker.focus();
+  expect(await linesOf(page)).toBe(text);
+  await picker.click();
+  await page.getByRole("menuitem", { name: /mode_e::on/u }).click();
+  await expect
+    .poll(() => linesOf(page))
+    .toBe(text.replace("field {}", "field { reset = bit'(mode_e::on); }"));
+  await page.keyboard.press("Control+z");
+  await expect.poll(() => linesOf(page)).toBe(text);
+});

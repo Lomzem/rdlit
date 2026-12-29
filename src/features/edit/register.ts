@@ -253,7 +253,9 @@ export function resetTrial(
   const reset = typeof value === "object" ? value.value : value;
   const resetSource = typeof value === "object" ? resetName(value) : "";
   const notation = note === undefined ? {} : { note };
-  if (reset === field.reset && resetSource === field.resetSource) return { register, ...notation };
+  // A default can name an outer enum. Only the worker knows which declaration the selection binds.
+  if (typeof value !== "object" && reset === field.reset && !field.resetSource)
+    return { register, ...notation };
   const most = largest(field.msb - field.lsb + 1);
   if (reset !== undefined && reset > most) return unset(register, `Max ${hexOf(most)}`);
   return {
