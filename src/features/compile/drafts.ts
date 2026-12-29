@@ -13,7 +13,7 @@ import type {
 import { codeOf, softwareOf } from "./access.ts";
 import { digitsOf } from "./columns.ts";
 import { softwareIn } from "./instances.ts";
-import { TITLE } from "./sheet.ts";
+import { DISPLAY_NAME } from "./sheet.ts";
 
 /** What a change does to software for the old map. The numbers are the values in the columns. */
 export const SEVERITIES = ["ordinary", "breaking", "unknown"] as const;
@@ -35,7 +35,7 @@ export interface Draft {
 /** What a change of the text would have to change, in the words of `Sheet.sharedBy`. */
 export function propertyIn({ cause }: Draft) {
   if (typeof cause !== "object") return cause === "software" ? "sw" : "";
-  if (cause.kind === "property") return cause.name === "name" ? TITLE : cause.name;
+  if (cause.kind === "property") return cause.name === "name" ? DISPLAY_NAME : cause.name;
   return cause.kind === "resized" ? "bits" : cause.kind;
 }
 
@@ -116,12 +116,12 @@ const PROPERTY_LABELS: Readonly<Record<string, string>> = {
   hw: "HW",
   reset: "Reset",
   encode: "Enum",
-  name: "Title",
+  name: "Display name",
   desc: "Description",
 };
 
 export const LABELS: Readonly<Record<Exclude<Difference["kind"], "property">, string>> = {
-  name: "Name",
+  name: "Identifier",
   parent: "Parent",
   address: "Address",
   memEntries: "Entries",

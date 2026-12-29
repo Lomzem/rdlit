@@ -74,8 +74,8 @@ export function timesText(name: string, count: number) {
 
 /** They belong to an instance. The other values belong to its type. */
 const OF_INSTANCE = new Set(["name", "address", "bits"]);
-/** The property `name` is a title, and not the name of the instance. */
-export const TITLE = "title";
+/** The instance identifier uses "name", so the SystemRDL property needs a separate key. */
+export const DISPLAY_NAME = "displayName";
 
 const EFFECTS = ["onwrite", "onread"] as const;
 const SOFTWARE_PARTS = ["sw", ...EFFECTS] as const;
@@ -592,7 +592,7 @@ export class Sheet {
   #ownPlace(owns: Uint32Array, place: number, property: string) {
     if (OF_INSTANCE.has(property)) return undefined;
     const names = this.#string(owns[place]).split(SEPARATOR);
-    const own = property === TITLE ? "name" : property;
+    const own = property === DISPLAY_NAME ? "name" : property;
     const forms = isEffect(own) ? EFFECT_PROPERTIES[own] : [own];
     return names.find((name) => forms.some((form) => form === name.split("@")[0]));
   }

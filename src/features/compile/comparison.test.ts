@@ -46,6 +46,20 @@ const LINES = (text: string) => `reg { desc = "${text}"; ${FIELD} A; } R;`;
 const INNER = `regfile { ${FIELD_REG} X; } inner[2] += 0x10;`;
 const REG = `reg { ${FIELD} A[7:0] = 1; ${FIELD} B[15:8] = 0; }`;
 
+test("only an identifier change renames a register", () => {
+  const before = map(`${REG} OLD;`);
+  const renamed = compared(before, map(`${REG} NEW;`));
+  expect(renamed?.row(0)).toMatchObject({
+    name: "NEW",
+    differences: [{ label: "Identifier", old: "OLD", now: "NEW", isRename: true }],
+  });
+  const withName = before.replace("reg {", 'reg { name = "New title";');
+  expect(compared(before, withName)?.row(0)).toMatchObject({
+    name: "OLD",
+    differences: [{ label: "Display name", now: "New title", isRename: false }],
+  });
+});
+
 describe("the differences between two texts", () => {
   test.each([
     ["the same text", `${REG} R;`, `${REG} R;`, []],
@@ -76,7 +90,6 @@ describe("the differences between two texts", () => {
       `${REG.replace("sw = rw", "sw = r").replace("[15:8]", "[16:9]")} R;`,
       [["R", "!SW.A rw → r", "!Bits.B 15:8 → 16:9"]],
     ],
-    ["a name", `${REG} OLD;`, `${REG} NEW;`, [["NEW", "Name OLD → NEW"]]],
     [
       "write-one-to-clear counts as one difference, however the text says it",
       `${REG} R;`,

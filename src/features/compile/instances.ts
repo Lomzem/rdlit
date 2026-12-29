@@ -52,8 +52,17 @@ export function softwareCode(field: FieldInstance) {
 }
 
 /** The folder can also have the name of what is around the register, and then this has none. */
-export const NODE_SETTINGS = ["desc", "accesswidth", "shared", "doc_group"];
-export const FIELD_SETTINGS = ["desc", "encode", "onread", "onwrite", "we", "counter", "intr"];
+export const NODE_SETTINGS = ["name", "desc", "accesswidth", "shared", "doc_group"];
+export const FIELD_SETTINGS = [
+  "name",
+  "desc",
+  "encode",
+  "onread",
+  "onwrite",
+  "we",
+  "counter",
+  "intr",
+];
 
 /** What the form of the properties shows. Most declarations set none of them. */
 export function settingsOf(instance: Instance, names: readonly string[]) {

@@ -77,7 +77,7 @@ export class Undoing {
   /** A register that gets its old name stays open. */
   #follow(key: string, difference: Difference | undefined, place: number) {
     const { review } = this.#host;
-    if (difference?.label === "Name" && difference.after < 0) {
+    if (difference?.isRename && difference.after < 0) {
       const around = key.slice(0, key.length - difference.now.length);
       review.rename(key, around + difference.old);
     }

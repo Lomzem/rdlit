@@ -506,6 +506,22 @@ ${lines}};
 
 const BASE = " sw = rw; hw = r; ";
 
+test.each([
+  ["register", "", "Channel"],
+  ["field", ".EN", "Enable"],
+])("a shared %s display name leaves the override alone", (_kind, suffix, original) => {
+  const text = `reg r_t { name = "Channel"; field { name = "Enable"; } EN; };
+addrmap top { r_t A; r_t B; r_t C; C${suffix}->name = "Local"; };`;
+  const path = (register: string) => register + suffix;
+  const sheet = read(text);
+  const shared = sheet?.sharedBy(find(sheet, path("A")), "displayName");
+  expect(shared?.uses.map(({ node }) => sheet?.name(node))).toEqual(["A", "B"]);
+  const rename: Wanted = { kind: "property", property: "name", value: { text: "New" } };
+  expect(edit(text, path("A"), rename)).toBe(text.replace(original, "New"));
+  expect(edit(text, path("C"), rename)).toBe(text.replace("Local", "New"));
+  expect(edit(text, path("C"), { ...rename, value: undefined })).toBe("Set elsewhere");
+});
+
 test.each<[string, string, string, string, string]>([
   [
     "goes beside an access from outside",
