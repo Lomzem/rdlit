@@ -86,6 +86,9 @@
       grid-template-columns: minmax(0, 1fr);
       grid-template-rows: 45px 44px;
     }
+    .new {
+      height: 44px;
+    }
     h1 {
       font-size: 16px;
     }

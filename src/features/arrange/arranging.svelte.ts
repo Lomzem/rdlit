@@ -54,7 +54,7 @@ export interface ArrangeHost {
   readonly editing: Editing;
 }
 
-/** What the lower strip asks. Without one of these it shows the chosen registers, if there are any. */
+/** What a command asks. Without one of these it shows the chosen registers, if there are any. */
 export type Prompt =
   | {
       readonly kind: "add";
@@ -114,7 +114,7 @@ export class Arranging {
   readonly #isEager = $derived(this.#prompt?.kind === "delete" && this.#prompt.isEager);
   /** A command is on its way to the text, so a second Enter does nothing. */
   readonly isBusy = $derived(this.#drop !== undefined || this.#isEager);
-  /** Whether the strip has a question. It takes the keys of the map until it goes. */
+  /** Whether a command has a question. It takes the keys of the map until it goes. */
   readonly hasQuestion = $derived.by(
     () => this.push !== undefined || (this.#prompt !== undefined && this.#prompt.kind !== "said"),
   );
@@ -161,7 +161,7 @@ export class Arranging {
     const plan = this.#plan;
     return typeof plan === "object" ? this.#pushText(plan) : undefined;
   });
-  /** What is wrong with the question in the strip. */
+  /** What is wrong with the command. */
   readonly error = $derived.by(() => {
     if (this.#refusal !== undefined) return this.#refusal;
     return typeof this.#plan === "string" ? this.#plan : undefined;
@@ -253,10 +253,12 @@ export class Arranging {
     return [{ text: also.length > 0 ? `${uses} ` : uses, isName: false }, ...also];
   });
 
-  /** Whether the strip has something to show. */
+  /** Whether a command is active. */
   readonly isActive = $derived(
     this.#prompt !== undefined || this.chosen.length > 0 || this.push !== undefined,
   );
+
+  readonly hasStrip = $derived(this.isActive && this.#prompt?.kind !== "add");
 
   readonly #isMoving = $derived(this.#prompt?.kind === "folder");
   readonly #folders = $derived.by(() => {

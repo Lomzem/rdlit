@@ -131,11 +131,23 @@ export class Rows {
   readonly #openRow: number;
   readonly #formHeight: number;
 
-  constructor(list: RowList, open: { readonly node: number; readonly height: number }) {
+  readonly #insertAt: number;
+  readonly #insertHeight: number;
+  readonly insertTop: number;
+
+  constructor(
+    list: RowList,
+    open: { readonly node: number; readonly height: number },
+    insert?: { readonly after: number; readonly height: number },
+  ) {
     this.#list = list;
     const row = list.rowOfNode[open.node] ?? -1;
     this.#openRow = row < 0 ? list.nodes.length : row;
     this.#formHeight = row < 0 ? 0 : open.height;
+    const after = insert ? this.of(insert.after) : -1;
+    this.#insertAt = after < 0 || this.elements(after) ? this.length : after + 1;
+    this.#insertHeight = insert?.height ?? 0;
+    this.insertTop = this.#baseTop(this.#insertAt);
   }
 
   get length() {
@@ -164,10 +176,14 @@ export class Rows {
     return this.#list.folders[row] ?? false;
   }
 
-  /** The top of the row with its folder. */
-  top(row: number) {
+  #baseTop(row: number) {
     const { tops } = this.#list;
     return (tops[row] ?? tops.at(-1) ?? 0) + (row > this.#openRow ? this.#formHeight : 0);
+  }
+
+  /** The top of the row with its folder. */
+  top(row: number) {
+    return this.#baseTop(row) + (row >= this.#insertAt ? this.#insertHeight : 0);
   }
 
   /** The top of the row below its folder. */
@@ -176,7 +192,7 @@ export class Rows {
   }
 
   bottom(row: number) {
-    return this.top(row + 1);
+    return row + 1 === this.#insertAt ? this.insertTop : this.top(row + 1);
   }
 
   /** The height of a row without its folder and its form. */
@@ -185,8 +201,12 @@ export class Rows {
   }
 
   at(offset: number) {
-    const isAfter = offset >= this.bottom(this.#openRow);
-    const place = isAfter ? offset - this.#formHeight : offset;
+    if (offset >= this.insertTop && offset < this.insertTop + this.#insertHeight) {
+      return Math.max(0, this.#insertAt - 1);
+    }
+    const base = offset < this.insertTop ? offset : offset - this.#insertHeight;
+    const isAfter = base >= this.#baseTop(this.#openRow + 1);
+    const place = isAfter ? base - this.#formHeight : base;
     const row = Math.max(0, Math.min(this.length, countUpTo(this.#list.tops, place)) - 1);
     return isAfter ? row : Math.min(row, this.#openRow);
   }

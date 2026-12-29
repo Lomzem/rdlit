@@ -284,6 +284,9 @@
       grid-row: 2;
       grid-column: 1 / -1;
     }
+    header:has(+ main :global(.count #add-register)) > :global(.find) {
+      max-width: calc(100% - 104px);
+    }
     .actions button {
       width: 38px;
       height: 44px;

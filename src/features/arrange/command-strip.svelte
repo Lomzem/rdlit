@@ -13,10 +13,6 @@
 
   let { arranging, nameOf, onundo, oncancel, measure }: Props = $props();
 
-  let boxes = $state<Record<"name" | "address", HTMLInputElement | undefined>>({
-    name: undefined,
-    address: undefined,
-  });
   let apply = $state<HTMLButtonElement>();
 
   const { prompt, chosen, push } = $derived(arranging);
@@ -29,24 +25,11 @@
     if (control instanceof HTMLInputElement) control.select();
   };
 
-  async function add() {
-    await arranging.addRegister();
-    const box = arranging.wrong && boxes[arranging.wrong.wrong];
-    box?.focus();
-    box?.select();
-  }
-
   /** The first Enter only shows what the second one does. */
   function enterAddress(event: KeyboardEvent) {
     if (event.key !== "Enter") return;
     event.preventDefault();
     apply?.focus();
-  }
-
-  function enterRegister(event: KeyboardEvent) {
-    if (event.key !== "Enter") return;
-    event.preventDefault();
-    add();
   }
 
   /** A draft in the open register stays while the user goes to the strip, and ends after it. */
@@ -62,37 +45,9 @@
 
 <div class="strip" role="group" aria-label="Command" data-keeps-draft onfocusout={leave}>
   <div class={["fact", { wrong: push && !prompt }]} aria-live="polite">
-    {#if prompt?.kind === "add"}
-      <span>Register</span>
-      <input
-        bind:this={boxes.name}
-        aria-label="Register name"
-        aria-invalid={arranging.wrong?.wrong === "name" ? "true" : undefined}
-        autocomplete="off"
-        spellcheck="false"
-        value={prompt.name}
-        oninput={({ currentTarget }) => arranging.answer({ name: currentTarget.value })}
-        onkeydown={enterRegister}
-        {@attach takeFocus}
-      />
-      <span>@</span>
-      <input
-        bind:this={boxes.address}
-        aria-label="New address"
-        aria-invalid={arranging.wrong?.wrong === "address" ? "true" : undefined}
-        autocomplete="off"
-        spellcheck="false"
-        value={prompt.address}
-        oninput={({ currentTarget }) => arranging.answer({ address: currentTarget.value })}
-        onkeydown={enterRegister}
-      />
-      {#if arranging.wrong ?? arranging.error}
-        <small role="alert">{arranging.wrong?.error ?? arranging.error}</small>
-      {/if}
-    {:else if prompt?.kind === "move"}
+    {#if prompt?.kind === "move"}
       <span>Move {chosen.length}</span><span>→</span>
       <input
-        class="destination"
         aria-label="Destination address"
         aria-invalid={arranging.error === undefined ? undefined : "true"}
         autocomplete="off"
@@ -126,10 +81,7 @@
     {/if}
   </div>
   <div class="actions">
-    {#if prompt?.kind === "add"}
-      <button onclick={add}>Add</button>
-      {@render cancel()}
-    {:else if prompt?.kind === "move"}
+    {#if prompt?.kind === "move"}
       <button
         bind:this={apply}
         disabled={arranging.error !== undefined}
@@ -260,9 +212,6 @@
     }
     .fact {
       gap: 0 14px;
-    }
-    input:not(.destination) {
-      width: 106px;
     }
     .actions {
       flex-wrap: wrap;

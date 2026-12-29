@@ -83,7 +83,9 @@ for (const width of [390, 1440]) {
       await registerIn(page, "CTRL").focus();
       await page.keyboard.press("n");
       await expect(box(page, "New address")).toHaveValue("0x0000_0014");
-      await expect(strip(page)).not.toContainText("+ ");
+      await expect(
+        page.getByRole("form", { name: "Add register" }).getByRole("status"),
+      ).toHaveCount(0);
       await page.keyboard.type("IRQ");
       await page.keyboard.press("Enter");
       await expect(registerIn(page, "IRQ")).toHaveAttribute("aria-expanded", "true");
@@ -98,17 +100,18 @@ for (const width of [390, 1440]) {
 
       await registerIn(page, "LEVEL").focus();
       await page.keyboard.press("n");
-      await expect(strip(page)).toContainText("+ CTRL, LOAD");
+      await expect(
+        page.getByRole("form", { name: "Add register" }).getByRole("status"),
+      ).toContainText("+ CTRL, LOAD");
     });
   });
 }
 
-test("the pointer adds a register in the gap below another one", async ({ page }) => {
+test("the pointer adds a register from a visible control on the target row", async ({ page }) => {
   await open(page, TEXT);
   const add = page.getByRole("button", { name: "Add register after CTRL" });
-  await expect(add).toHaveCSS("opacity", "0");
-  await add.hover();
-  await expect(add).toHaveCSS("opacity", "1");
+  await registerIn(page, "CTRL").hover();
+  await expect(add).toBeVisible();
   await add.click();
   await expect(box(page, "New address")).toHaveValue("0x0000_0014");
 });

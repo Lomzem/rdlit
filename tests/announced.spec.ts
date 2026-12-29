@@ -244,7 +244,7 @@ for (const viewport of SIZES) {
       await registerIn(page, "B").focus();
       await page.keyboard.press("n");
       const offer = await box(page, "New address").inputValue();
-      await box(page, "Register name").fill("NEW");
+      await box(page, "New register name").fill("NEW");
       await page.keyboard.press("Enter");
       await expect(registerIn(page, "NEW")).toHaveAccessibleName(new RegExp(`^NEW, ${offer}`, "u"));
     });
@@ -258,7 +258,7 @@ for (const viewport of SIZES) {
       await registerIn(page, "R0").focus();
       if (width > 720) await page.getByRole("button", { name: "Add register after R0" }).click();
       else await page.keyboard.press("n");
-      await expect(box(page, "Register name")).toBeFocused();
+      await expect(box(page, "New register name")).toBeFocused();
       await page.keyboard.press("Enter");
       const added = registerIn(page, "REG_60");
       await expect(added).toBeInViewport({ ratio: 1 });

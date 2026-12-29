@@ -172,7 +172,7 @@ test("a value that the text refuses after the register closed shows its reason b
   });
   await expect(strip(page)).toContainText("Used elsewhere");
   await page.keyboard.press("n");
-  await expect(box(page, "Register name")).toBeVisible();
+  await expect(box(page, "New register name")).toBeVisible();
 });
 
 test("a field comes by key, takes the lowest free bit, and goes from its properties", async ({
@@ -201,16 +201,18 @@ test("a field comes by key, takes the lowest free bit, and goes from its propert
   await expect(fieldIn(page, "GATE")).toBeVisible();
 });
 
-test("a new register asks for its name and its address below the map", async ({ page }) => {
+test("a new register keeps a duplicate name error beside its fields", async ({ page }) => {
   await open(page, TEXT);
   await registerIn(page, "LOAD").focus();
   await page.keyboard.press("n");
-  await expect(box(page, "Register name")).toBeFocused();
+  await expect(box(page, "New register name")).toBeFocused();
   await expect(box(page, "New address")).toHaveValue("0x0000_0018");
-  await box(page, "Register name").fill("CTRL");
+  await box(page, "New register name").fill("CTRL");
   await page.keyboard.press("Enter");
-  await expect(strip(page)).toContainText("Name in use");
-  await expect(box(page, "Register name")).toBeFocused();
+  await expect(page.getByRole("form", { name: "Add register" }).getByRole("alert")).toContainText(
+    "Name in use",
+  );
+  await expect(box(page, "New register name")).toBeFocused();
   await page.keyboard.type("STATUS");
   await page.keyboard.press("Enter");
   await expect(box(page, "Register name")).toHaveValue("STATUS");

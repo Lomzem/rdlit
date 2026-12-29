@@ -19,7 +19,7 @@ async function openPaste(page: Page) {
 
 const BOXES: Readonly<Record<string, (page: Page) => Promise<unknown>>> = {
   Find: (page) => page.keyboard.press("/"),
-  "Register name": (page) => page.keyboard.press("n"),
+  "New register name": (page) => page.keyboard.press("n"),
   "New address": async (page) => {
     await page.keyboard.press("n");
     await box(page, "New address").focus();

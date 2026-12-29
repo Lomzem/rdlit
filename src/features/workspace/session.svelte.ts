@@ -427,7 +427,7 @@ export class Session implements MapHost {
    */
   readonly strips = $derived.by((): readonly Strip[] => {
     const { fact, answer } = this.files;
-    const isAsked = this.arranging.isActive || this.changes.hasStrip;
+    const isAsked = this.arranging.hasStrip || this.changes.hasStrip;
     const showsProblem = this.isBroken && !isAsked && !(fact && answer);
     return [
       ...(fact && !(isAsked && answer) ? (["file"] as const) : []),
