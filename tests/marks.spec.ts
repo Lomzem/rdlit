@@ -3,6 +3,7 @@ import {
   chip,
   dropFile,
   editor,
+  fileIn,
   open,
   registerIn,
   start,
@@ -46,16 +47,23 @@ test.describe("an error marks the registers that it belongs to", () => {
   });
 });
 
-test("a text with an error that is pasted into a new file has a map", async ({ page, context }) => {
+test("a new file ignores blank paste and maps the next paste even with an error", async ({
+  page,
+  context,
+}) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await start(page);
   await page.getByRole("button", { name: "New" }).click();
+  await expect(page.getByRole("button", { name: "+ Register", exact: true })).toBeVisible();
+  await page.evaluate(() => navigator.clipboard.writeText(" \t\n"));
+  await page.keyboard.press("Control+v");
+  await expect(fileIn(page)).toHaveAccessibleName("new.rdl");
   await page.evaluate(
     (text) => navigator.clipboard.writeText(text),
     `addrmap top { ${REGISTER} GOOD; reg { field { sw = rx; } on; } BAD; };`,
   );
-  await expect(page.getByRole("button", { name: "+ Register", exact: true })).toBeVisible();
   await page.keyboard.press("Control+v");
+  await expect(fileIn(page)).toHaveAccessibleName("new.rdl, unsaved");
   await expect(editor(page)).toHaveCount(0);
   await expect(page.locator("[role=status]").filter({ hasText: "rx" })).toBeVisible();
   await expect(registerIn(page, "GOOD")).toBeVisible();

@@ -46,7 +46,8 @@
     )
       return;
     const text = event.clipboardData?.getData("text/plain");
-    if (text && session.document.edit([{ from: 0, to: 0, insert: text }])) event.preventDefault();
+    if (text?.trim() && session.document.edit([{ from: 0, to: 0, insert: text }]))
+      event.preventDefault();
   }
 
   function titleOf(shortcut: Shortcut) {
