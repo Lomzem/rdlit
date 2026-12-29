@@ -11,7 +11,7 @@ import { accessOf, ACCESSES, codeOf } from "./access.ts";
 import { BREAK, digitsOf, KINDS, packed, type Columns } from "./columns.ts";
 import { notesOf } from "./differences.ts";
 import { resetName } from "./edits.ts";
-import { resetMember, type Names } from "./enum-facts.ts";
+import type { Names } from "./enum-facts.ts";
 import { hintsOf } from "./hints.ts";
 import { FITS, levelOf, PLACED, stepOf } from "./layout.ts";
 import {
@@ -173,11 +173,9 @@ function widthOf(node: Node) {
   return node.kind === "mem" ? Number((node.size * 8n) / node.memEntries) : 0;
 }
 
-type Source = Pick<Project["documents"][number], "text" | "nodes">;
-
 class Packer {
   readonly #map: RegisterMap;
-  readonly #source: Source;
+  readonly #text: string;
   readonly #words: Vocabulary;
   readonly #nodes = new Rows(NODE_COLUMNS);
   readonly #fields = new Rows(FIELD_COLUMNS);
@@ -190,9 +188,9 @@ class Packer {
   readonly #nodeInstances: Node[] = [];
   readonly #fieldInstances: FieldInstance[] = [];
 
-  constructor(map: RegisterMap, source: Source, words: Vocabulary) {
+  constructor(map: RegisterMap, text: string, words: Vocabulary) {
     this.#map = map;
-    this.#source = source;
+    this.#text = text;
     this.#words = words;
   }
 
@@ -215,7 +213,7 @@ class Packer {
   /** `A[4]` tells only the width. */
   #isRanged(field: FieldInstance) {
     const place = this.#map.source(field)?.range;
-    return place !== undefined && RANGE.test(this.#source.text.slice(place.start, place.end));
+    return place !== undefined && RANGE.test(this.#text.slice(place.start, place.end));
   }
 
   add(node: Node, around: Around) {
@@ -292,7 +290,7 @@ class Packer {
     const words = this.#words;
     const code = codeOf(softwareIn(field));
     const encode = known(field, "encode");
-    const member = resetMember(this.#map, field, this.#source);
+    const member = this.#map.resetMember(field);
     this.#fieldInstances.push(field);
     this.#fields.add({
       ...spansIn(this.#map, field),
@@ -359,8 +357,8 @@ interface Packing extends Piece {
   readonly top: Top | undefined;
 }
 
-function pieceOf(map: RegisterMap, source: Source, words: Vocabulary, tops: readonly Top[]) {
-  const packer = new Packer(map, source, words);
+function pieceOf(map: RegisterMap, text: string, words: Vocabulary, tops: readonly Top[]) {
+  const packer = new Packer(map, text, words);
   for (const { around, statements } of tops) {
     for (const statement of statements) packer.add(statement, around);
   }
@@ -435,15 +433,14 @@ function withAssignments<Name extends string>(
 const WASTE = 4096;
 
 /** The rows of the next map with those of the last one, where the text and the instances allow. */
-function repacked(old: Packing, map: RegisterMap, source: Source, top: Top): Packing | undefined {
+function repacked(old: Packing, map: RegisterMap, text: string, top: Top): Packing | undefined {
   const { words } = old;
   if (!old.top || words.size > 2 * old.firstSize + WASTE) return undefined;
   // The same rows mean something else inside another map.
   if (JSON.stringify(top.around) !== JSON.stringify(old.top.around)) return undefined;
-  const { text } = source;
   const cut = cutBetween(old.text, text);
   const { gap, statements } = changedIn(old, old.top.statements, top.statements, cut);
-  const piece = pieceOf(map, source, words, [{ ...top, statements }]);
+  const piece = pieceOf(map, text, words, [{ ...top, statements }]);
   const fieldGap = { start: fieldAt(old, gap.start), end: fieldAt(old, gap.end) };
   const by = {
     row: piece.nodes.length - (gap.end - gap.start),
@@ -472,14 +469,14 @@ function repacked(old: Packing, map: RegisterMap, source: Source, top: Top): Pac
   };
 }
 
-function packingOf(map: RegisterMap, source: Source, previous: Packing | undefined): Packing {
+function packingOf(map: RegisterMap, text: string, previous: Packing | undefined): Packing {
   const tops = map.roots.filter(isNode).map(topOf);
   const top = tops.length === 1 ? tops[0] : undefined;
-  const next = previous && top && repacked(previous, map, source, top);
+  const next = previous && top && repacked(previous, map, text, top);
   if (next) return next;
   const words = new Vocabulary();
-  const piece = pieceOf(map, source, words, tops);
-  return { ...piece, text: source.text, words, firstSize: words.size, top };
+  const piece = pieceOf(map, text, words, tops);
+  return { ...piece, text, words, firstSize: words.size, top };
 }
 
 /** What only the whole map tells, beside the rows. */
@@ -577,7 +574,7 @@ export interface Packed {
 }
 
 function pack(map: RegisterMap, facts: Facts, previous?: Packed): Packed {
-  const packing = packingOf(map, facts.documents[0] ?? { text: "", nodes: [] }, previous?.packing);
+  const packing = packingOf(map, facts.documents[0]?.text ?? "", previous?.packing);
   const { nodeInstances, fieldInstances } = packing;
   const columns = columnsOf(packing, facts);
   return {

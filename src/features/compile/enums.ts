@@ -8,6 +8,7 @@ import {
   type EnumNode,
   type FieldInstance,
   type Project,
+  type SyntaxNode,
 } from "@lomzem/rdl";
 import { withChanges, type Change } from "#features/documents";
 import { lineBreakAt } from "#lib/line-break.ts";
@@ -23,7 +24,7 @@ import {
   type EnumContent,
   type MapEdit,
 } from "./edits.ts";
-import { enumOf, resetSelection, type Names } from "./enum-facts.ts";
+import { enumOf, type Names } from "./enum-facts.ts";
 import { declarationOf, known } from "./instances.ts";
 import { commandRefusal } from "./refusals.ts";
 
@@ -246,6 +247,20 @@ function fieldAt(analysis: Analysis, at: Declared): FieldInstance | undefined {
   return undefined;
 }
 
+function isLongReset(node: SyntaxNode | undefined) {
+  if (node?.kind !== "assignment" && node?.kind !== "instance") return false;
+  if (node.kind === "assignment" && node.property !== "reset") return false;
+  const ast = (node.kind === "assignment" ? node.expression : node.reset)?.ast;
+  return (
+    ast?.kind === "cast" &&
+    ast.target.kind === "identifier" &&
+    !ast.target.escaped &&
+    ast.target.name === "longint" &&
+    ast.operand.kind === "select" &&
+    ast.operand.operator === "::"
+  );
+}
+
 function changed(
   project: Project,
   source: Source,
@@ -284,7 +299,7 @@ function changed(
     analysis.references.some(({ definition: declared, range }) => {
       if (!widened.has(declared.start)) return false;
       const place = pathTo(source.nodes, { from: range.start, to: range.end }).at(-1);
-      return resetSelection(place)?.isLong;
+      return isLongReset(place);
     })
   )
     return "Reset too wide";
