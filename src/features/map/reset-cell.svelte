@@ -1,5 +1,11 @@
 <script lang="ts">
-  import { resetName, type Field, type Sheet, type ResetValue } from "#features/compile";
+  import {
+    resetName,
+    type Field,
+    type Sheet,
+    type ResetMember,
+    type ResetValue,
+  } from "#features/compile";
   import { bitsIn, ValueBox } from "#features/edit";
   import { hexOf } from "#lib/hex.ts";
   import CommandMenu, { type Command } from "#lib/ui/command-menu.svelte";
@@ -78,9 +84,14 @@
       }));
     if (!known) return [];
     const preferred = type || encode;
-    const choices = known.resetChoices.toSorted(
-      (a, b) => Number(b.type === preferred) - Number(a.type === preferred),
-    );
+    const available = known.resetChoices;
+    const compact = available.length <= 5;
+    // Keep the current name on the first page, even in an enum with hundreds of members.
+    const rank = (member: ResetMember) => {
+      if (member.type !== preferred) return 0;
+      return !compact && member.name === variant ? 2 : 1;
+    };
+    const choices = available.toSorted((a, b) => rank(b) - rank(a));
     const variants = choices.map((member) => {
       const name = resetName(member);
       return {
@@ -106,7 +117,7 @@
         onselect: () => set(undefined),
       });
     // Show a short current enum first. Keep the reset and enum actions above long lists.
-    if (variants.length <= 5) return grouped(variants, list, actions);
+    if (compact) return grouped(variants, list, actions);
     const current = choices.filter((member) => member.type === preferred).length;
     const first = current <= 2 ? current : 0;
     return grouped(variants.slice(0, first), list, actions, variants.slice(first));

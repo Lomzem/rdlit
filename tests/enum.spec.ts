@@ -933,6 +933,7 @@ test("a large reset menu finds a distant member or encoding and Escape returns t
   await expect(box(page, "plain reset")).toBeFocused();
   await expect.poll(() => linesOf(page)).toContain("reset = bit'(ops29_e::op29_34);");
   await picker.click();
+  await expect(page.getByRole("menuitem", { name: /ops29_e::op29_34/u })).toBeInViewport();
   await page.getByRole("button", { name: "Assign", exact: true }).click();
   await filter.fill("ops28_e");
   await page.getByRole("menuitem", { name: "Assign ops28_e" }).click();
