@@ -62,8 +62,10 @@ test("Keyboard trace keeps the highlighted field through shortcuts, draft cancel
     );
     if (commands !== "closed") {
       await expect(page.getByRole("combobox", { name: "Commands" })).toBeFocused();
-      if (commands === "reset")
-        await expect(page.getByRole("option", { selected: true })).toContainText(/reset/iu);
+      if (commands === "reset") {
+        const results = page.getByRole("listbox", { name: "Commands" });
+        await expect(results.getByRole("option", { selected: true })).toContainText(/reset/iu);
+      }
     } else if (focus === "menu") {
       await expect(page.locator('[role="menu"]:focus-within')).toBeVisible();
     } else {
