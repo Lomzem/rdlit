@@ -4,9 +4,10 @@ import type {
   FieldInstance,
   RegisterMap,
   SymbolReference,
+  SyntaxNode,
 } from "@lomzem/rdl";
 import { pathTo, resetName, type ResetMember } from "./edits.ts";
-import { known, type PlacedMap } from "./instances.ts";
+import { known } from "./instances.ts";
 import type { Packed } from "./pack.ts";
 import { countUpTo } from "./sheet.ts";
 
@@ -16,7 +17,7 @@ type DeclaredEnum = Names["enums"][number];
 
 /** The library converts an enum reset to an integer. The effective expression retains its name. */
 export function resetMember(
-  map: PlacedMap,
+  map: RegisterMap,
   field: FieldInstance,
   source: Pick<SourceDocument, "text" | "nodes">,
 ) {
@@ -24,17 +25,31 @@ export function resetMember(
   const range = map.propertySource(field, "reset")?.range;
   if (!range || !source.text.slice(range.start, range.end).includes("::")) return undefined;
   const node = pathTo(source.nodes, { from: range.start, to: range.end }).at(-1);
+  const member = resetSelection(node);
+  if (!member?.isLong) return member;
+  // Unlike bit', longint' can discard high bits of the selected member.
+  const visible = map.enumsFor(field, "reset")?.find(({ name }) => name === member.type);
+  const value = visible?.definition.members.find(({ name }) => name === member.name)?.value;
+  return value === field.reset ? member : undefined;
+}
+
+export function resetSelection(node: SyntaxNode | undefined) {
   if (node?.kind !== "assignment" && node?.kind !== "instance") return undefined;
+  if (node.kind === "assignment" && node.property !== "reset") return undefined;
   const ast = (node.kind === "assignment" ? node.expression : node.reset)?.ast;
-  const isLong =
-    ast?.kind === "cast" &&
-    ast.target.kind === "identifier" &&
-    ast.target.name === "longint" &&
-    !ast.target.escaped;
-  const select = isLong ? ast.operand : ast;
+  const cast =
+    ast?.kind === "cast" && ast.target.kind === "identifier" && !ast.target.escaped
+      ? ast.target.name
+      : undefined;
+  const select = ast?.kind === "cast" && (cast === "longint" || cast === "bit") ? ast.operand : ast;
   if (select?.kind !== "select" || select.operator !== "::" || select.base.kind !== "identifier")
     return undefined;
-  return { type: select.base.name, name: select.name, at: select.base.range.start };
+  return {
+    type: select.base.name,
+    name: select.name,
+    at: select.base.range.start,
+    isLong: cast === "longint",
+  };
 }
 
 export function hasResetMember(

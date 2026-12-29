@@ -228,6 +228,12 @@ export function findIn(
   return instance?.kind === "instance" && isAt(instance, own) ? { instance, component } : undefined;
 }
 
+/** An unsized RDL literal holds at most 64 bits. Size larger ones to the written hex digits. */
+export function sizedHex(value: bigint) {
+  const hex = hexOf(value);
+  return value >> 64n ? `${(hex.length - 2) * 4}'h${hex.slice(2)}` : hex;
+}
+
 /** A number in the notation of the one that it replaces, with the same groups of digits. */
 export function numberLike(before: string, value: bigint) {
   const size = before.split("_").at(-1)?.length ?? 0;
@@ -237,11 +243,11 @@ export function numberLike(before: string, value: bigint) {
           (digits.length - at - 1) % size === 0 ? `${digit}_` : digit,
         )
       : digits;
-  if (/^[\d_]+$/u.test(before)) return grouped(value.toString());
+  if (!(value >> 64n) && /^[\d_]+$/u.test(before)) return grouped(value.toString());
   const [, prefix = "", digits = ""] = /^(0x|\d+'h)([\da-f_]+)$/iu.exec(before) ?? [];
   const width = /^\d+/u.exec(prefix)?.[0];
   const isTooWide = width !== undefined && prefix !== "0x" && value >> BigInt(width) > 0n;
-  if (!prefix || isTooWide) return hexOf(value);
+  if (!prefix || isTooWide || (prefix === "0x" && value >> 64n)) return sizedHex(value);
   const written = value.toString(16);
   const cased = /[a-f]/u.test(digits) ? written : written.toUpperCase();
   const least = digits.startsWith("0") ? digits.replaceAll("_", "").length : 0;
@@ -316,12 +322,11 @@ function resetCommands(target: Target, value: ResetValue): Translated {
       .enumsFor(shown, "reset")
       ?.find((one) => one.name === value.type && one.nameRange.start === value.definition);
     const member = visible?.definition.members.find((one) => one.name === value.name);
-    if (!member || member.value !== value.value) return STALE;
-    if (value.value < 0n || value.value >> 64n) return "Reset too wide";
+    if (!member || member.value !== value.value || value.value < 0n) return STALE;
   }
   const next =
     typeof value === "object"
-      ? { word: `longint'(${identifier(value.type)}::${identifier(value.name)})` }
+      ? { word: `bit'(${identifier(value.type)}::${identifier(value.name)})` }
       : value;
   const { reset } = target.instance;
   if (!reset || overrideOf(target, "reset")) {
@@ -604,7 +609,10 @@ function commandsFor(
   }
   if (edit.kind === "property") {
     const lineBreak = lineBreakAt(source.text, edit.at.own.from);
-    return propertyCommands(target, edit.property, withBreaks(edit.value, lineBreak));
+    const value = withBreaks(edit.value, lineBreak);
+    if (edit.property === "encode" && typeof value === "object" && "word" in value)
+      return propertyCommands(target, "encode", { word: identifier(value.word) });
+    return propertyCommands(target, edit.property, value);
   }
   if (edit.kind === "software") return softwareCommands(target, edit.from, edit.to);
   if (edit.kind === "restore") return restoreCommands(source, edit, component);

@@ -139,6 +139,9 @@
     overflow-wrap: anywhere;
   }
   .wrap kbd {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    text-align: right;
     margin-left: auto;
     padding-left: 8px;
   }

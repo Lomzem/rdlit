@@ -10,12 +10,12 @@ import {
   type Project,
 } from "@lomzem/rdl";
 import { withChanges, type Change } from "#features/documents";
-import { hexOf } from "#lib/hex.ts";
 import { lineBreakAt } from "#lib/line-break.ts";
 import {
   commandsOf,
   isComponent,
   numberLike,
+  sizedHex,
   pathTo,
   STALE,
   NOT_WRITTEN,
@@ -23,7 +23,7 @@ import {
   type EnumContent,
   type MapEdit,
 } from "./edits.ts";
-import { enumOf, type Names } from "./enum-facts.ts";
+import { enumOf, resetSelection, type Names } from "./enum-facts.ts";
 import { declarationOf, known } from "./instances.ts";
 import { commandRefusal } from "./refusals.ts";
 
@@ -129,7 +129,7 @@ function startWithComments({ text, comments }: Source, start: number) {
 }
 
 function memberText({ name, value }: EnumContent["members"][number]) {
-  return `${name} = ${hexOf(value)};`;
+  return `${name} = ${sizedHex(value)};`;
 }
 
 /** The new enum stands before the register, so that the other fields of the register can have it. */
@@ -225,7 +225,7 @@ function writtenValues(node: EnumNode, now: ReadonlyMap<string, bigint>): readon
     if (wanted === undefined) continue;
     const place = nameRange?.end;
     if (!value && wanted !== next && place !== undefined) {
-      changes.push({ from: place, to: place, insert: ` = ${hexOf(wanted)}` });
+      changes.push({ from: place, to: place, insert: ` = ${sizedHex(wanted)}` });
     }
     next = wanted + 1n;
   }
@@ -270,6 +270,24 @@ function changed(
   const kept = new Map(
     to.members.flatMap((one) => (one.was === undefined ? [] : [[one.was, one]])),
   );
+  // An imported longint cast can silently truncate a member even on a wider field.
+  const widened = new Set(
+    node.members.flatMap(({ name, nameRange }) => {
+      const next = kept.get(name)?.value;
+      return next !== undefined && next !== values.get(name) && next >> 64n
+        ? [nameRange?.start]
+        : [];
+    }),
+  );
+  if (
+    widened.size &&
+    analysis.references.some(({ definition: declared, range }) => {
+      if (!widened.has(declared.start)) return false;
+      const place = pathTo(source.nodes, { from: range.start, to: range.end }).at(-1);
+      return resetSelection(place)?.isLong;
+    })
+  )
+    return "Reset too wide";
   const gone = node.members.filter(({ name }) => !kept.has(name));
   const user =
     gone.length > 0 ? userOf(source, analysis, { name: node.name, members: gone }) : undefined;

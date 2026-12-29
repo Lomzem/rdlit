@@ -15,17 +15,15 @@ export function largest(bits: number) {
   return (1n << BigInt(bits)) - 1n;
 }
 
-const MOST_BITS = 64;
-
 /** Reads `31`, `0x1F`, `8'h1F` and, if only hex is possible, `1F`. Spaces and `_` have no meaning. */
 export function parseNumber(typed: string, radix: "any" | "hex" = "any"): Parsed<bigint> {
   const text = typed.replaceAll(/[_\s]/gu, "");
   const [, size, sized] = /^(\d+)'h([\da-f]+)$/iu.exec(text) ?? [];
   if (size !== undefined) {
     const bits = Number(size);
-    if (bits < 1 || bits > MOST_BITS) return { error: `Width 1–${MOST_BITS}` };
+    if (bits < 1 || !Number.isSafeInteger(bits)) return { error: "Positive width" };
     const value = BigInt(`0x${sized}`);
-    return value > largest(bits) ? { error: `Max ${hexOf(largest(bits))}` } : { value };
+    return value.toString(2).length > bits ? { error: `Max ${hexOf(largest(bits))}` } : { value };
   }
   const isHex = radix === "hex" || /^0x/iu.test(text);
   const digits = text.replace(/^0x/iu, "");

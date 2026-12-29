@@ -50,7 +50,8 @@ export function enumTrial(
     return { wrong: { row, key, error, isEmpty: text === "" } };
   };
 
-  const own = parseName(name);
+  // A name from the source may be an escaped keyword. Keeping it takes no rewrite.
+  const own = name === from?.name ? { value: name } : parseName(name);
   if ("error" in own) return wrong(-1, "name", own.error);
   if (own.value !== from?.name && used.includes(own.value)) return wrong(-1, "name", "Name in use");
   const members: EnumContent["members"][number][] = [];
@@ -59,7 +60,7 @@ export function enumTrial(
     if ("error" in value) return wrong(row, "value", value.error);
     if (value.value > most) return wrong(row, "value", `Max ${hexOf(most)}`);
     if (values.has(value.value)) return wrong(row, "value", "Value in use");
-    const member = parseName(typed);
+    const member = typed === was ? { value: typed } : parseName(typed);
     if ("error" in member) return wrong(row, "name", member.error);
     if (names.has(member.value)) return wrong(row, "name", "Name in use");
     values.add(value.value);

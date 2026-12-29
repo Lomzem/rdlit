@@ -572,7 +572,7 @@ for (const width of [390, 1440]) {
       await expect(reset).toHaveValue("0x0");
       await expect(picker).toContainText("mode_e::off");
       await box(page, "flag name").focus();
-      const bound = BINDINGS.replace("mode[2] = 0", "mode[2] = longint'(mode_e::off)");
+      const bound = BINDINGS.replace("mode[2] = 0", "mode[2] = bit'(mode_e::off)");
       await expect.poll(() => linesOf(page)).toBe(bound);
       await page.keyboard.press("Control+z");
       await expect.poll(() => linesOf(page)).toBe(BINDINGS);
@@ -606,9 +606,7 @@ for (const width of [390, 1440]) {
       await expect(picker).toContainText("flag_e::busy");
       await expect
         .poll(() => linesOf(page))
-        .toBe(
-          BINDINGS.replace("field {} state", "field { reset = longint'(flag_e::busy); } state"),
-        );
+        .toBe(BINDINGS.replace("field {} state", "field { reset = bit'(flag_e::busy); } state"));
       await picker.click();
       await page.getByRole("menuitem", { name: "Assign flag_e" }).click();
       await expect.poll(() => linesOf(page)).toMatch(/encode = flag_e;\s*\} state/u);
@@ -636,7 +634,7 @@ test("a new enum from the reset menu can supply the first reset", async ({ page 
   await expect(box(page, "mode reset")).toHaveValue("");
   await picker.click();
   await page.getByRole("menuitem", { name: /mode_e::run/u }).click();
-  await expect.poll(() => linesOf(page)).toContain("reset = longint'(mode_e::run)");
+  await expect.poll(() => linesOf(page)).toContain("reset = bit'(mode_e::run)");
   await box(page, "mode reset").fill("1");
   await page.keyboard.press("Enter");
   await expect.poll(() => linesOf(page)).toContain("reset = 0x1;");
@@ -726,4 +724,60 @@ test("a signal reset stays distinct from no reset and from zero", async ({ page 
   await page.keyboard.press("Enter");
   await expect(reset).toHaveValue("0x0");
   await expect.poll(() => linesOf(page)).toContain("reset = 0x0");
+});
+
+test("a 128-bit member and its number keep every bit", async ({ page }) => {
+  const raw = "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF";
+  const text = `enum wide_e { high = 128'h${raw}; };
+addrmap top { reg { regwidth = 128; field { encode = wide_e; } F[128] = 128'h${raw}; } A; };
+`;
+  await open(page, text);
+  await registerIn(page, "A").click();
+  const picker = resetMenu(page, "F");
+  await picker.click();
+  const high = page.getByRole("menuitem", { name: /wide_e::high/u });
+  await expect(high).toBeVisible();
+  expect(await high.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await high.click();
+  await expect
+    .poll(() => linesOf(page))
+    .toBe(text.replace(`F[128] = 128'h${raw}`, "F[128] = bit'(wide_e::high)"));
+  const reset = box(page, "F reset");
+  await expect(reset).toHaveValue(`0x${raw}`);
+  await picker.click();
+  await page.getByRole("menuitem", { name: /Use number/u }).click();
+  await expect.poll(() => linesOf(page)).toBe(text);
+  await reset.fill("128'h10000000000000001");
+  await page.keyboard.press("Enter");
+  await expect(reset).toHaveValue("0x10000000000000001");
+  await expect.poll(() => linesOf(page)).toContain("F[128] = 128'h10000000000000001;");
+});
+
+test("the reset menu can assign and edit an escaped local enum", async ({ page }) => {
+  const text = `addrmap top {
+  enum \\reg { \\field = 0; };
+  reg {
+    field {
+      sw = rw; // access
+    } F[2];
+  } CTRL;
+};
+`;
+  await open(page, text);
+  await registerIn(page, "CTRL").click();
+  const picker = resetMenu(page, "F");
+  await picker.click();
+  await page.getByRole("menuitem", { name: "Assign reg" }).click();
+  await expect.poll(() => linesOf(page)).toContain("encode = \\reg;");
+  await picker.click();
+  await page.getByRole("menuitem", { name: /reg::field/u }).click();
+  await expect.poll(() => linesOf(page)).toContain("reset = bit'(\\reg::\\field);");
+  await picker.click();
+  await page.getByRole("menuitem", { name: "Edit reg" }).click();
+  await box(page, "Value 0").fill("2");
+  await page.keyboard.press("Enter");
+  await expect(box(page, "F reset")).toHaveValue("0x2");
+  const final = await linesOf(page);
+  expect(final).toContain("enum \\reg { \\field = 2; };");
+  expect(final).toContain("sw = rw; // access");
 });

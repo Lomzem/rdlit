@@ -176,7 +176,7 @@ function widthOf(node: Node) {
 type Source = Pick<Project["documents"][number], "text" | "nodes">;
 
 class Packer {
-  readonly #map: PlacedMap;
+  readonly #map: RegisterMap;
   readonly #source: Source;
   readonly #words: Vocabulary;
   readonly #nodes = new Rows(NODE_COLUMNS);
@@ -190,7 +190,7 @@ class Packer {
   readonly #nodeInstances: Node[] = [];
   readonly #fieldInstances: FieldInstance[] = [];
 
-  constructor(map: PlacedMap, source: Source, words: Vocabulary) {
+  constructor(map: RegisterMap, source: Source, words: Vocabulary) {
     this.#map = map;
     this.#source = source;
     this.#words = words;
@@ -359,7 +359,7 @@ interface Packing extends Piece {
   readonly top: Top | undefined;
 }
 
-function pieceOf(map: PlacedMap, source: Source, words: Vocabulary, tops: readonly Top[]) {
+function pieceOf(map: RegisterMap, source: Source, words: Vocabulary, tops: readonly Top[]) {
   const packer = new Packer(map, source, words);
   for (const { around, statements } of tops) {
     for (const statement of statements) packer.add(statement, around);

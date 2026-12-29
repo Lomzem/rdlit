@@ -44,7 +44,11 @@
   }
 </script>
 
-<div class={["strip", { open: isOpen }]} aria-live="polite" aria-atomic="true">
+<div
+  class={["strip", { open: isOpen, wide: isOpen && width > 64 }]}
+  aria-live="polite"
+  aria-atomic="true"
+>
   {#if isOpen}
     <div class={["caption", { cued: map.hiddenActions > 1 }]}>
       <span>Reset word <span class="number">{resetWord(fields, width)}</span></span>
@@ -117,6 +121,23 @@
     grid-template-columns: var(--name) minmax(0, 1fr);
     height: 100%;
     padding: 11px 0 6px;
+  }
+  .wide .caption > span {
+    display: flex;
+    white-space: nowrap;
+  }
+  .wide .caption .number {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  @media (width >= 720px) {
+    .strip.wide {
+      grid-template-columns: max-content minmax(0, 1fr);
+    }
+    .wide .caption {
+      min-width: var(--name);
+      max-width: 50vw;
+    }
   }
   .caption {
     display: flex;
@@ -280,6 +301,7 @@
       gap: 0 12px;
     }
     .open .caption > span {
+      max-width: 100%;
       display: flex;
       flex: 1 1 auto;
       flex-wrap: wrap;

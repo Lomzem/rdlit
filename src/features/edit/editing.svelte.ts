@@ -391,7 +391,8 @@ export class Editing {
   /** Gives a property of a field, or of the register for -1, one of its words, or none. */
   setProperty(field: number, property: string, word: string | undefined) {
     const place = { node: this.#node, field };
-    const edit = this.#editFor(place, { kind: "property", property, value: valueOf(word) });
+    const value = property === "encode" && word !== undefined ? { word } : valueOf(word);
+    const edit = this.#editFor(place, { kind: "property", property, value });
     if (!edit) {
       this.#host.refuse(STALE);
       return;

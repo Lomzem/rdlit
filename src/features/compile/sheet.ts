@@ -528,7 +528,10 @@ export class Sheet {
   }
 
   leastWidth(fields: readonly Declaration[]) {
-    return fields.reduce((width, field) => Math.min(width, this.fieldWidth(field)), 64);
+    return fields.reduce(
+      (width, field) => Math.min(width, this.fieldWidth(field)),
+      fields.length ? Infinity : 0,
+    );
   }
 
   /** The place of a field in the columns. */

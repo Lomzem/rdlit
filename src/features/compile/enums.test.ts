@@ -499,7 +499,7 @@ test.each([
   });
   expect(result).toMatchObject({
     refusal: "",
-    text: text.replace(/= 3;(?=[^3]*$)/u, "= longint'(speed_e::fast);"),
+    text: text.replace(/= 3;(?=[^3]*$)/u, "= bit'(speed_e::fast);"),
     undone: text,
   });
   expect(result.after?.fields(0)[0]).toMatchObject({ reset: 3n, resetSource: "speed_e::fast" });
@@ -569,7 +569,7 @@ addrmap top { t A; t B; B.F->reset = 1; };`;
     ],
   });
   expect(result.refusal).toBe("");
-  expect(result.text).toContain("longint'(state_e::run)");
+  expect(result.text).toContain("bit'(state_e::run)");
   expect(result.after?.fields(0)[0]).toMatchObject({ reset: 3n, resetSource: "state_e::run" });
   expect(result.after?.fields(1)[0]).toMatchObject({ reset: 1n, resetSource: "" });
   expect(result.undone).toBe(bound.text);
@@ -583,6 +583,69 @@ test("keywords in enum and member names keep their escapes in the reset", async 
     return [{ kind: "reset", at: declared(field), value }];
   });
   expect(result.refusal).toBe("");
-  expect(result.text).toContain("F = longint'(\\reg::\\field)");
+  expect(result.text).toContain("F = bit'(\\reg::\\field)");
   expect(result.after?.fields(0)[0]).toMatchObject({ reset: 1n, resetSource: "reg::field" });
+});
+
+test("a 128-bit reset can switch between a number and a member and follow a renumber", async () => {
+  const text = `enum wide_e { high = 128'h10000000000000001; };
+addrmap top { reg { regwidth = 128; field { encode = wide_e; } F[128] = 128'h10000000000000001; } A; };`;
+  const value = (1n << 64n) + 1n;
+  const bound = await edited(text, async (sheet, declared, enumsOf) => {
+    const field = fieldIn(sheet, "A.F");
+    const [choice] = (await enumsOf(field)).resetChoices;
+    expect(choice).toMatchObject({ type: "wide_e", name: "high", value });
+    return [{ kind: "reset", at: declared(field), value: choice }];
+  });
+  expect(bound.refusal).toBe("");
+  expect(bound.text).toContain("F[128] = bit'(wide_e::high)");
+  expect(bound.after?.fields(0)[0]).toMatchObject({ reset: value, resetSource: "wide_e::high" });
+  const next = (1n << 128n) - 1n;
+  const changed = await withEnum(bound.text, "A.F", {
+    name: "wide_e",
+    members: [{ name: "higher", was: "high", value: next }],
+  });
+  expect(changed.refusal).toBe("");
+  expect(changed.after?.fields(0)[0]).toMatchObject({ reset: next, resetSource: "wide_e::higher" });
+  const literal = await edited(changed.text, (sheet, declared) => [
+    { kind: "reset", at: declared(fieldIn(sheet, "A.F")), value: next },
+  ]);
+  expect(literal.refusal).toBe("");
+  expect(literal.text).toContain("F[128] = 128'hFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF;");
+  expect(literal.after?.fields(0)[0]).toMatchObject({ reset: next, resetSource: "" });
+  expect(literal.undone).toBe(changed.text);
+});
+
+test("a longint reset names a member only if all bits fit, including after edits", async () => {
+  const text = `enum wide_e { low = 128'h0; high = 128'h10000000000000001; };
+addrmap top { reg { regwidth = 128; field { encode = wide_e; } F[128] = longint'(wide_e::low); } A; };`;
+  const value = (1n << 64n) + 1n;
+  const changed = await withEnum(text, "A.F", {
+    name: "wide_e",
+    members: [
+      { name: "low", was: "low", value: value + 1n },
+      { name: "high", was: "high", value },
+    ],
+  });
+  expect(changed.before.fields(0)[0]).toMatchObject({ reset: 0n, resetSource: "wide_e::low" });
+  expect(changed).toMatchObject({ refusal: "Reset too wide", text });
+  const imported = await edited(text.replace("wide_e::low", "wide_e::high"), () => []);
+  expect(imported.before.fields(0)[0]).toMatchObject({ reset: 1n, resetSource: "" });
+});
+
+test("an override resolves an enum at the override even when the field shadows its name", async () => {
+  const text = `${SPEED} addrmap top {
+    reg { enum speed_e { stop = 0; }; field { encode = speed_e; } F[2] = 0; } A;
+    A.F->reset = 0;
+  };`;
+  const changed = await edited(text, async (sheet, declared, enumsOf) => {
+    const field = fieldIn(sheet, "A.F");
+    const choices = await enumsOf(field);
+    expect(choices.resetChoices).toContainEqual(FAST);
+    return [{ kind: "reset", at: declared(field), value: FAST }];
+  });
+  expect(changed).toMatchObject({
+    refusal: "",
+    text: text.replace("->reset = 0", "->reset = bit'(speed_e::fast)"),
+  });
 });
