@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { defineConfig } from "@playwright/test";
 
 /** Two checkouts can run their tests at the same time on different ports. */
@@ -10,7 +11,7 @@ export default defineConfig({
   testIgnore: ["base/**", "documents/**", "format/**"],
   fullyParallel: true,
   forbidOnly: true,
-  reporter: "list",
+  reporter: [["list"], [resolve(import.meta.dirname, "scripts/playwright-shard.ts")]],
   use: { baseURL: url },
   projects: [
     { name: "chromium", use: { browserName: "chromium", channel: "chromium" } },
