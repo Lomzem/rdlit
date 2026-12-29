@@ -619,8 +619,15 @@ test("a message goes with the next key, and Escape takes only the message", asyn
   await expect(box(page, "Address")).toBeVisible();
 });
 
-test("Declaration shows a pending edit when opened and drops it on undo", async ({ page }) => {
-  await open(page, TEXT);
+test("Declaration keeps earlier pending edits through Escape and Undo", async ({ page }) => {
+  const text = `addrmap top {
+  reg {
+    field { sw = rw; hw = r; } LEVEL[7:0] = 0x5;
+    field { sw = rw; hw = r; } FLAG[12:12] = 0x0;
+  } Q0 @ 0x0;
+};
+`;
+  await open(page, text);
   await registerIn(page, "Q0").click();
   const release = await holdReplies(page);
   await box(page, "FLAG bits").fill("15:12");
@@ -637,13 +644,22 @@ test("Declaration shows a pending edit when opened and drops it on undo", async 
   await expect(reset).toHaveValue("0x5");
   await expect(declaration).toContainText("LEVEL[7:0] = 0x5;");
   await expect(declaration).toContainText("FLAG[15:12]");
+  const address = box(page, "Address");
+  await address.fill("0x20");
+  await page.keyboard.press("Enter");
+  await expect(address).toHaveValue("0x0000_0020");
+  await expect(declaration).toContainText("Q0 @ 0x20;");
+  await page.keyboard.press("Control+z");
+  await expect(address).toHaveValue("0x0000_0000");
+  await expect(declaration).toContainText("Q0 @ 0x0;");
+  await expect(declaration).toContainText("FLAG[15:12]");
   await page.keyboard.press("Control+z");
   await expect(box(page, "FLAG bits")).toHaveValue("12");
   await expect(declaration).toContainText("FLAG[12:12]");
   await release();
   await box(page, "LEVEL reset").fill("9");
   await page.keyboard.press("Enter");
-  await expect.poll(() => textOf(page)).toBe(TEXT.replace("= 0x5", "= 0x9"));
+  await expect.poll(() => textOf(page)).toBe(text.replace("= 0x5", "= 0x9"));
 });
 
 test("the commands also work with the source beside the map", async ({ page }) => {

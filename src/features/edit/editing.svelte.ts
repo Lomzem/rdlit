@@ -296,8 +296,10 @@ export class Editing {
   /** Takes back a value that has no edit yet. */
   #dropWaiting() {
     const last = this.#sent.findLast(({ way }) => "known" in way);
+    if (!last) return false;
     this.#sent = this.#sent.filter((one) => one !== last);
-    return last !== undefined;
+    if (this.#sent.length > 0) this.#showPreview();
+    return true;
   }
 
   cancel() {
