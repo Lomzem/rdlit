@@ -159,6 +159,12 @@ function fieldShortcuts(session: Session) {
     },
     fieldName: jump(map, "field", "Field identifier", "i"),
     bits: jump(map, "bits", "Bits", "["),
+    bitRange: {
+      group: "Fields",
+      label: "Bit range",
+      at: "control",
+      keys: { "alt+ArrowDown": undefined },
+    },
     software: jump(map, "software", "Software access", "s"),
     hardware: jump(map, "hardware", "Hardware access", "h"),
     reset: jump(map, "reset", "Reset", "r"),
@@ -371,7 +377,11 @@ function focusOf({ target }: KeyboardEvent, session: Session): Focus {
     (target.closest("input:not([data-key])") && !session.arranging.isBusy)
   )
     return "local";
-  if (target.closest("input, select, code, [aria-label=Source], [aria-label=Declaration]"))
+  if (
+    target.closest(
+      "input, select, code, button[data-range], [aria-label=Source], [aria-label=Declaration]",
+    )
+  )
     return "editor";
   if (target.closest("[id^=register-]")) return "register";
   if (target.closest("[id^=change-]")) return "change";

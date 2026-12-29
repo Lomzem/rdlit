@@ -30,6 +30,10 @@
   function openRange(event: KeyboardEvent) {
     if (
       !editable ||
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.keyCode === 229 ||
+      event.getModifierState("AltGraph") ||
       !event.altKey ||
       event.ctrlKey ||
       event.metaKey ||

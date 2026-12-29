@@ -72,6 +72,33 @@ test("holding an arrow continues to move through the map", async ({ page }) => {
   await expect(registerIn(page, "DMA0_MASK")).toBeFocused();
 });
 
+test("the bit range button accepts Commands and its dialog owns the keyboard", async ({ page }) => {
+  await open(page, chip(2));
+  await registerIn(page, "DMA0_CTRL").press("Enter");
+  const button = page.getByRole("button", { name: "mode bit range" });
+  await button.press("r");
+  await expect(button).toBeFocused();
+  await button.press("Control+k");
+  const commands = page.getByRole("combobox", { name: "Commands" });
+  await expect(commands).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(button).toBeFocused();
+  const key = { key: "ArrowDown", altKey: true };
+  expect(await keydown(button, { ...key, isComposing: true })).toBe(true);
+  expect(await keydown(button, { ...key, modifierAltGraph: true })).toBe(true);
+  await page.keyboard.press("Alt+ArrowDown");
+  const dialog = page.getByRole("dialog", { name: "mode bit range" });
+  const msb = dialog.getByRole("spinbutton", { name: "MSB" });
+  await expect(msb).toBeFocused();
+  await page.keyboard.press("Control+k");
+  await page.keyboard.press("Control+e");
+  await expect(msb).toBeFocused();
+  await expect(commands).toHaveCount(0);
+  await expect(editor(page)).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(box(page, "mode bits")).toBeFocused();
+});
+
 test("Commands offers edits for the first register but moves only a selection", async ({
   page,
 }) => {

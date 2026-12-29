@@ -262,6 +262,13 @@ const effects: Readonly<Record<string, Effect>> = {
   },
   "Fields: Field identifier": jumpTo((page) => fieldIn(page, "dma0_ctrl_value")),
   "Fields: Bits": jumpTo((page) => box(page, "dma0_ctrl_value bits")),
+  "Fields: Bit range": async (page, [key = ""], act) => {
+    await registerIn(page, "DMA0_CTRL").press("[");
+    await expect(box(page, "dma0_ctrl_value bits")).toBeFocused();
+    await act(key);
+    const dialog = page.getByRole("dialog", { name: "dma0_ctrl_value bit range" });
+    await expect(dialog.getByRole("spinbutton", { name: "MSB" })).toBeFocused();
+  },
   "Fields: Software access": jumpTo((page) =>
     page.getByRole("combobox", { name: "dma0_ctrl_value SW" }),
   ),
