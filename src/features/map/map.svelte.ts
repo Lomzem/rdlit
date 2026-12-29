@@ -11,7 +11,7 @@ import type { Arranging } from "#features/arrange";
 import { propertyOf, type Box, type Editing } from "#features/edit";
 import { ChangeMarks } from "./change-marks.ts";
 import { find, queryOf, type Hits } from "./find.ts";
-import { focusControl } from "./cells.ts";
+import { focusControl, isListOpen } from "./cells.ts";
 import { formHeight, frameOf, panelMetrics, phoneDeclaration, type PanelSpec } from "./frame.ts";
 import { loadFonts, measureIn, wrapLines, type Family } from "#lib/ui/measure.ts";
 import { hexOf } from "#lib/hex.ts";
@@ -297,11 +297,12 @@ export class MapState {
     if (!this.rows) return [];
     const [first, end] = [this.#firstShown, this.#endShown];
     const shown = Array.from({ length: end - first }, (_, index) => first + index);
-    // The row with the focus stays, or the focus would go to the page.
-    const kept = this.rows.of(this.host.selected?.node ?? -1);
-    if (kept < 0 || (first <= kept && kept < end)) return shown;
+    const selected = this.rows.of(this.host.selected?.node ?? -1);
+    for (const row of [selected, this.focused?.row ?? -1]) {
+      if (row >= 0 && row < this.rows.length && !shown.includes(row)) shown.push(row);
+    }
     // In the order of the list, because an element that moves in the page loses the focus.
-    return kept < first ? [kept, ...shown] : [...shown, kept];
+    return shown.toSorted((a, b) => a - b);
   });
 
   /** The short view above the source has no room for commands. */
@@ -684,11 +685,22 @@ export class MapState {
 
   page = (event: KeyboardEvent) => {
     if (event.key !== "PageDown" && event.key !== "PageUp") return;
-    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !this.#viewport) return;
+    if (event.defaultPrevented || event.isComposing || !this.#viewport) return;
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    const { target } = event;
+    if (!(target instanceof HTMLElement) || target.isContentEditable) return;
+    if (isListOpen(event) || target.closest("textarea, [role=listbox]")) return;
+    if (target instanceof HTMLSelectElement && (target.multiple || target.size > 1)) return;
+    const down = event.key === "PageDown";
+    for (let el: HTMLElement | null = target; el && el !== this.#viewport; el = el.parentElement) {
+      const room = down ? el.scrollHeight - el.clientHeight - el.scrollTop : el.scrollTop;
+      if (room > 0 && ["auto", "scroll"].includes(getComputedStyle(el).overflowY)) return;
+    }
     event.preventDefault();
+    this.viewHeight = this.#viewport.clientHeight;
     const height = this.usableHeight;
     const page = Math.max(1, Math.floor(height / 2), height - this.frame.heights.register);
-    void this.#scrollTo(this.#viewport.scrollTop + (event.key === "PageDown" ? page : -page));
+    void this.#scrollTo(this.#viewport.scrollTop + (down ? page : -page));
   };
 
   /** Scrolls only if the register is not fully visible. */
