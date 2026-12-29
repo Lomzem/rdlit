@@ -429,7 +429,7 @@ test("a folder gets another path in the heading, and the register goes there", a
   await expect(box(page, "Group")).toBeFocused();
   await box(page, "Group").fill("Clock / PLL");
   await page.keyboard.press("Enter");
-  await expect(page.locator("h2").last()).toHaveText(/^Clock \/ PLL/u);
+  await expect(page.getByRole("heading", { name: "Clock / PLL", exact: true })).toBeVisible();
   await expect(box(page, "Register name")).toBeFocused();
   expect(await textOf(page)).toBe(TEXT.replace('{"Clock"}', '{"Clock", "PLL"}'));
 });
