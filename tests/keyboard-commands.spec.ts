@@ -186,3 +186,31 @@ test("commands follow the groups and the open register", async ({ page }) => {
   await page.keyboard.press("Enter");
   await expect(page.getByRole("textbox", { name: /^Group/u })).toBeFocused();
 });
+
+test("a partly folded map offers both Collapse all and Expand all", async ({ page }) => {
+  await open(page, chip(2).replace("0x20210004", "0x20220000"));
+  await search(page, "collapse");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Enter");
+  const first = registerIn(page, "DMA0_CTRL");
+  const second = registerIn(page, "DMA0_STATUS");
+  await expect(first).toBeVisible();
+  await expect(second).toBeHidden();
+  await expect(page.getByRole("button", { name: "Expand all" })).toBeVisible();
+
+  await search(page, "all");
+  await expect(page.getByRole("option", { name: "Expand all" })).toBeVisible();
+  await expect(page.getByRole("option", { name: "Collapse all" })).toBeVisible();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.type("collapse");
+  await page.keyboard.press("Enter");
+  await expect(first).toBeHidden();
+  await expect(second).toBeHidden();
+
+  await search(page, "all");
+  await expect(page.getByRole("option", { name: "Collapse all" })).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  await expect(first).toBeVisible();
+  await expect(second).toBeVisible();
+});

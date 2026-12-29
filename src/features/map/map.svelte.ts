@@ -707,6 +707,11 @@ export class MapState {
     return sections && [...this.#collapsed].some((key) => sections.keys.has(key));
   });
 
+  readonly hasExpanded = $derived.by(() => {
+    const keys = this.#sections?.keys;
+    return keys !== undefined && !keys.isSubsetOf(this.#collapsed);
+  });
+
   collapseAll() {
     if (
       !this.#sections ||

@@ -122,11 +122,14 @@
       map.rows?.length &&
       !map.searching
     ) {
-      available.push(
-        map.hasCollapsed
-          ? { value: "expand", label: "Expand all", onselect: () => map.expandAll() }
-          : { value: "collapse", label: "Collapse all", onselect: () => map.collapseAll() },
-      );
+      if (map.hasCollapsed)
+        available.push({ value: "expand", label: "Expand all", onselect: () => map.expandAll() });
+      if (map.hasExpanded)
+        available.push({
+          value: "collapse",
+          label: "Collapse all",
+          onselect: () => map.collapseAll(),
+        });
       if (map.canArrange)
         available.push({
           value: "group",
