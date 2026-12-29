@@ -1,6 +1,7 @@
 <script lang="ts">
   import CommandMenu, { type Command } from "#lib/ui/command-menu.svelte";
-  import { keyNames, type Shortcuts } from "./keys.ts";
+  import CommandPalette from "./command-palette.svelte";
+  import { keyNames, placesOf, type Shortcut, type Shortcuts } from "./keys.ts";
   import type { Session } from "./session.svelte.ts";
   import type { Workbench } from "./workbench.svelte.ts";
 
@@ -31,7 +32,7 @@
           },
         ]),
     {
-      value: "register",
+      value: "addRegister",
       label: "+ Register",
       key: keyNames(shortcuts.addRegister)[0],
       disabled: !session.canEdit || !session.sheet || session.arranging.hasQuestion,
@@ -46,7 +47,7 @@
     {
       value: "format",
       label: "Format…",
-      disabled: access !== "write" || tools.isBusy,
+      disabled: access !== "write" || tools.isBusy || tools.formatting !== undefined,
       onselect: () => tools.format(),
     },
   ]);
@@ -87,8 +88,8 @@
       value: "redo",
       label: "Redo",
       key: keyNames(shortcuts.redo)[0],
-      disabled: !canRedo,
-      onselect: () => session.document.redo(),
+      disabled: !canRedo || session.editing.hasDraft,
+      onselect: () => session.redo(),
     },
     {
       value: "keys",
@@ -104,6 +105,44 @@
         : { ...command, onselect: () => session.run(command.onselect) },
     ),
   );
+
+  const searchable = $derived.by(() => {
+    const places = placesOf("page", {
+      asked: session.arranging.hasQuestion,
+      covered: session.isCovered,
+      changes: session.changes.screen,
+    });
+    const available: Command[] = commands
+      .filter((item) => !item.disabled)
+      .map((item) => ({
+        ...item,
+        key: item.value === "format" ? keyNames(shortcuts.format)[0] : item.key,
+        typeahead: item.value === "theme" ? "theme" : item.label,
+      }));
+    const entries: [string, Shortcut][] = Object.entries(shortcuts);
+    for (const [value, shortcut] of entries) {
+      if (commands.some((item) => item.value === value)) continue;
+      const { at, label, keys, when } = shortcut;
+      const switchesView = shortcut === shortcuts.source || shortcut === shortcuts.map;
+      if (at !== "map" && at !== "page" && !switchesView) continue;
+      if (!places.includes(at) || when?.() === false) continue;
+      const [run, other] = Object.values(keys);
+      if (!run || other) continue;
+      available.push({
+        value,
+        label,
+        typeahead: label,
+        key: keyNames(shortcut)[0],
+        onselect: () => session.run(run),
+      });
+    }
+    return available;
+  });
+
+  async function select(value: string) {
+    if (session.editing.hasDraft && !(await session.editing.settleDraft())) return;
+    await searchable.find((command) => command.value === value)?.onselect();
+  }
 </script>
 
 <div class="file">
@@ -117,6 +156,15 @@
     {/snippet}
   </CommandMenu>
 </div>
+
+{#if tools.isShowingCommands}
+  <CommandPalette
+    commands={searchable}
+    toggle={shortcuts.commands}
+    onclose={() => (tools.isShowingCommands = false)}
+    onselect={select}
+  />
+{/if}
 
 <style>
   .file {

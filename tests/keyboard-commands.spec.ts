@@ -1,0 +1,125 @@
+import { readFile } from "node:fs/promises";
+import { expect, test, type Page } from "@playwright/test";
+import { chip, editor, fieldIn, fileIn, open, registerIn, start } from "./chip.ts";
+
+function commands(page: Page) {
+  return page.getByRole("combobox", { name: "Commands" });
+}
+
+async function search(page: Page, text: string) {
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type(text);
+  await expect(commands(page)).toHaveValue(text);
+}
+
+test("paste at startup, export JSON and return to Recent by keyboard", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await start(page);
+  await page.evaluate((text) => navigator.clipboard.writeText(text), chip(1));
+  await page.keyboard.press("Control+v");
+  await expect(registerIn(page, "DMA0_CTRL")).toBeVisible();
+  await search(page, "js");
+  await expect(page.getByRole("option", { selected: true })).toHaveAccessibleName("Export JSON");
+  const exported = page.waitForEvent("download");
+  await page.keyboard.press("Enter");
+  expect(JSON.parse(await readFile(await (await exported).path(), "utf8"))).toMatchObject({
+    complete: true,
+    roots: [{ children: [{ path: "chip.DMA0_CTRL" }] }],
+  });
+  await search(page, "rec");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Recent files" })).toBeVisible();
+});
+
+test("a narrow palette follows the arrows and Enter takes the selected export", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 420 });
+  await open(page, chip(1));
+  await page.keyboard.press("Control+k");
+  const active = page.getByRole("option", { selected: true });
+  await page.keyboard.press("ArrowUp");
+  await expect(active).toBeInViewport({ ratio: 1 });
+  await page.keyboard.type("export");
+  await expect(active).toHaveAccessibleName("Export SystemRDL");
+  await page.keyboard.press("ArrowDown");
+  await expect(active).toHaveAccessibleName("Export JSON");
+  await page.keyboard.press("ArrowUp");
+  await expect(active).toHaveAccessibleName("Export SystemRDL");
+  await page.keyboard.press("ArrowUp");
+  await expect(active).toBeInViewport({ ratio: 1 });
+  const exported = page.waitForEvent("download");
+  await page.keyboard.press("Enter");
+  expect((await exported).suggestedFilename()).toBe("chip.csv");
+});
+
+test("an unavailable command cannot run and Escape restores the source selection", async ({
+  page,
+}) => {
+  await open(page, chip(1));
+  await page.keyboard.press("Control+e");
+  await expect(editor(page)).toBeFocused();
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.press("Shift+End");
+  await search(page, "redo");
+  await page.keyboard.press("Enter");
+  await expect(commands(page)).toBeFocused();
+  await expect(page.getByRole("option")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(editor(page)).toBeFocused();
+  await page.keyboard.type("addrmap next {");
+  await expect(editor(page).locator(".cm-line").first()).toHaveText("addrmap next {");
+});
+
+test("Find leads to a field and commands preserve its invalid draft and selection", async ({
+  page,
+}) => {
+  await open(page, chip(1));
+  await search(page, "find");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("textbox", { name: "Find" })).toBeFocused();
+  await page.keyboard.type("mode");
+  await page.keyboard.press("Enter");
+  const field = fieldIn(page, "mode");
+  await expect(field).toBeFocused();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.type("9bad");
+  await expect(field).toHaveAttribute("aria-invalid", "true");
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Shift+ArrowRight");
+  await search(page, "js");
+  await page.keyboard.press("Escape");
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue("9bad");
+  await page.keyboard.type("x");
+  await expect(fieldIn(page, "xbad")).toHaveValue("xbad");
+  await page.keyboard.press("Meta+k");
+  await expect(commands(page)).toBeFocused();
+  await page.keyboard.press("Meta+k");
+  await expect(fieldIn(page, "xbad")).toBeFocused();
+  await expect(fieldIn(page, "xbad")).toHaveValue("xbad");
+  await expect(fileIn(page)).toHaveAccessibleName("chip.rdl");
+});
+
+test("an invalid field blocks a command that would move focus", async ({ page }) => {
+  await open(page, chip(1));
+  await page.keyboard.press("/");
+  await page.keyboard.type("mode");
+  await page.keyboard.press("Enter");
+  const field = fieldIn(page, "mode");
+  await expect(field).toBeFocused();
+  await page.keyboard.type("9bad");
+  await search(page, "find");
+  await page.keyboard.press("Enter");
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue("9bad");
+  await expect(field).toHaveAttribute("aria-invalid", "true");
+  await page.keyboard.press("Escape");
+  await search(page, "prope");
+  await expect(page.getByRole("option", { name: "Properties", selected: true })).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("group", { name: "Field properties" })).toBeVisible();
+});
