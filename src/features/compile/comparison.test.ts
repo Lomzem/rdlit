@@ -147,12 +147,12 @@ describe("the differences between two texts", () => {
     ],
     ["a signal", `${REG} R;`, `${REG} R; signal {} reset_n;`, [["reset_n", "Added — → reset_n"]]],
     [
-      "a folder that the map does not show as a container",
+      "a group on a register file reports its moved register",
       `regfile { ${REG} R0; } F @ 0;`,
       `regfile { doc_group = '{"Port"}; ${REG} R0; } F @ 0x100;`,
       [
         ["R0", "!Address 0x0000_0000 → 0x0000_0100"],
-        ["F", "Folder — → Port"],
+        ["F", "Group — → Port"],
       ],
     ],
   ])("%s", (_name, before, after, rows) => {

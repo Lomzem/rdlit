@@ -111,7 +111,7 @@ function propertyTexts(before: PropertyValue | undefined, after: PropertyValue |
 }
 
 const PROPERTY_LABELS: Readonly<Record<string, string>> = {
-  doc_group: "Folder",
+  doc_group: "Group",
   sw: "SW",
   hw: "HW",
   reset: "Reset",
