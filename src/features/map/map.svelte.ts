@@ -220,9 +220,23 @@ export class MapState {
       this.host.source === "closed",
   );
 
-  toggleDeclaration() {
+  async toggleDeclaration(button: HTMLButtonElement) {
     this.#declarationNode = this.showsDeclaration ? -1 : this.openNode;
-    return this.reveal(this.openNode);
+    if (!this.frame.stacked) {
+      await this.reveal(this.openNode);
+      return;
+    }
+    await tick();
+    const viewport = this.#viewport;
+    if (!viewport) return;
+    const top = viewport.getBoundingClientRect().top;
+    const toggle = button.getBoundingClientRect();
+    const source = viewport.querySelector("#declaration")?.getBoundingClientRect();
+    const height = this.usableHeight;
+    const room = height - 2 * this.frame.sourceRow;
+    const start = source && source.top - toggle.top > room ? source.top : toggle.top;
+    const overflow = (source ?? toggle).bottom - top - height;
+    viewport.scrollBy({ top: Math.min(start - top, Math.max(0, overflow)) });
   }
 
   /** The declaration of the open register. A phone breaks its lines here, so that the height is known. */
@@ -254,12 +268,12 @@ export class MapState {
     const openElement = (node: number) => this.openElement(node);
     return new RowList({ sheet, heights: this.#heights, openElement, hits: this.hits });
   });
-  readonly insertAfter = $derived.by(() => {
+  readonly adding = $derived.by(() => {
     const { prompt } = this.host.arranging;
-    return prompt?.kind === "add" ? prompt.after : undefined;
+    return prompt?.kind === "add" ? prompt : undefined;
   });
-  #axisScroll = $state<number>();
-  readonly atAxis = $derived(this.insertAfter !== undefined && this.#axisScroll !== undefined);
+  readonly insertAfter = $derived(this.adding?.after);
+  readonly atAxis = $derived(this.adding?.axisScroll !== undefined);
   insertHeight = $state(0);
   readonly rows = $derived.by(() => {
     if (!this.#list) return undefined;
@@ -344,7 +358,6 @@ export class MapState {
   focusInsertion = (input: HTMLInputElement) => {
     input.focus({ preventScroll: true });
     input.select();
-    return () => (this.#axisScroll = undefined);
   };
 
   revealInsertion = () => {
@@ -539,10 +552,9 @@ export class MapState {
   startInsertion(from: "axis" | "selection") {
     const after = this.searching ? this.target : this.host.selected?.node;
     const atAxis = from === "axis" || after === undefined || after < 0;
-    this.host.arranging.askRegister(after);
-    if (this.host.sheet?.size && this.insertAfter !== undefined && atAxis) {
-      this.#axisScroll = this.#viewport?.scrollTop ?? 0;
-    }
+    const scroll =
+      atAxis && this.host.sheet?.size ? (this.#viewport?.scrollTop ?? this.scrollTop) : undefined;
+    this.host.arranging.askRegister(after, scroll);
   }
 
   async #returnFromInsertion(after: number, scroll: number | undefined) {
@@ -558,11 +570,10 @@ export class MapState {
   /** Leaves the question of a command, and gives the focus back to its register. */
   cancelCommand() {
     const { arranging } = this.host;
-    if (this.insertAfter !== undefined) {
-      const after = this.insertAfter;
-      const scroll = this.#axisScroll;
+    if (this.adding) {
+      const { after, axisScroll } = this.adding;
       arranging.cancel();
-      void this.#returnFromInsertion(after, scroll);
+      void this.#returnFromInsertion(after, axisScroll);
       return;
     }
     if (arranging.push) {

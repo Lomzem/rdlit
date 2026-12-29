@@ -18,7 +18,7 @@
   const rows = $derived(map.rows);
   const selected = $derived(map.host.selected?.node ?? -1);
   const { arranging, source } = $derived(map.host);
-  const adding = $derived(arranging.prompt?.kind === "add" ? arranging.prompt : undefined);
+  const adding = $derived(map.adding);
   const isMoving = $derived(arranging.prompt?.kind === "folder");
   const heading = $derived(isMoving ? `Move ${arranging.chosen.length} to folder` : undefined);
   const count = $derived(

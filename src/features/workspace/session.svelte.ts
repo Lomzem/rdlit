@@ -554,6 +554,7 @@ export class Session implements MapHost {
   async #restore({ place, open, focus }: Before) {
     this.#isOpen = open && this.selected !== undefined;
     await this.map.restore(place);
+    if (this.map.adding) return;
     if (focus === "find") this.find?.focus();
     else if (focus === "map") await this.map.focusSelected();
   }
@@ -620,7 +621,7 @@ export class Session implements MapHost {
     this.files.closeComparison();
     this.changes.close();
     if (this.source === "below") await this.hideSource();
-    this.map.startInsertion("selection");
+    this.map.startInsertion("axis");
   }
 
   /** Shows the source at the selected register, or at the marked hit, or at the first in view. */

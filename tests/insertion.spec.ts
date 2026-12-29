@@ -157,6 +157,43 @@ for (const width of [320, 390, 820, 1440]) {
   });
 }
 
+for (const width of [390, 1440]) {
+  test(`at ${width}px, Changes preserves the draft and Escape restores the map`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await open(page, chip(160));
+    const viewport = page.locator("#registers");
+    const changes = page.getByRole("button", { name: "Changes", exact: true });
+    const name = box(page, "New register name");
+    const first = registerIn(page, "DMA0_CTRL");
+    for (const selected of [false, true]) {
+      if (selected) await first.press("Enter");
+      await viewport.evaluate((el) => el.scrollTo(0, 3600));
+      if (selected) await choose(page, "+ Register");
+      else await addButton(page).click();
+      await name.fill("KEEP_ME");
+      expect(await viewport.evaluate((el) => el.scrollTop)).toBe(3600);
+      await changes.click();
+      await changes.click();
+      await expect(name).toBeFocused();
+      await expect(name).toHaveValue("KEEP_ME");
+      await expect(form(page)).toBeInViewport({ ratio: 1 });
+      expect(await viewport.evaluate((el) => el.scrollTop)).toBe(3600);
+      await page.keyboard.press("Escape");
+      await expect(addButton(page)).toBeFocused();
+      expect(await viewport.evaluate((el) => el.scrollTop)).toBe(3600);
+      await viewport.evaluate((el) => el.scrollTo(0, 0));
+    }
+    await first.press("n");
+    await expectBetween(
+      page,
+      page.getByRole("toolbar", { name: "Actions" }),
+      registerIn(page, "DMA0_STATUS"),
+    );
+  });
+}
+
 test("the menu keeps an explicit split and a new register reaches its source", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await open(page, chip(2));

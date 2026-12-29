@@ -1,5 +1,14 @@
 import { expect, type Page } from "@playwright/test";
-import { chip, dropFile, editor, open, registerIn, start, test } from "./chip.ts";
+import {
+  chip,
+  dropFile,
+  editor,
+  open,
+  registerIn,
+  start,
+  strip as mapStrip,
+  test,
+} from "./chip.ts";
 
 const REGISTER = "reg { field { sw = rw; } value[8]; }";
 
@@ -152,6 +161,27 @@ test("a register that gets the focus from a program after a click is selected", 
   await page.keyboard.press("ArrowDown");
   await expect(registerIn(page, "DMA0_COUNT")).toBeFocused();
 });
+
+for (const width of [320, 820]) {
+  test(`at ${width}px, Declaration shows its first lines and keeps its button in view`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 568 });
+    await open(page, chip(4).replace("reg {", "reg {\n" + "// line\n".repeat(40)));
+    await registerIn(page, "DMA0_CTRL").press("Enter");
+    const toggle = page.getByRole("button", { name: "Declaration" });
+    const source = page.getByLabel("Declaration");
+    await toggle.click();
+    await expect(toggle).toBeInViewport({ ratio: 1 });
+    const top = await source.evaluate((el) => el.getBoundingClientRect().top);
+    const footer = await mapStrip(page).evaluate((el) => el.getBoundingClientRect().top);
+    expect(top).toBeGreaterThan(await toggle.evaluate((el) => el.getBoundingClientRect().bottom));
+    expect(footer - top).toBeGreaterThan(60);
+    await toggle.click();
+    await expect(source).toHaveCount(0);
+    await expect(toggle).toBeInViewport({ ratio: 1 });
+  });
+}
 
 test("a long declaration of a short register turns its pages", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });

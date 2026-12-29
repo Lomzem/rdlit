@@ -150,7 +150,7 @@
             class="disclosure"
             aria-expanded={map.showsDeclaration}
             aria-controls={map.showsDeclaration ? "declaration" : undefined}
-            onclick={() => map.toggleDeclaration()}
+            onclick={({ currentTarget }) => map.toggleDeclaration(currentTarget)}
           >
             <span aria-hidden="true">{map.showsDeclaration ? "⌄" : "›"}</span> Declaration
           </button>

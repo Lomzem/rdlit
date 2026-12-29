@@ -59,6 +59,7 @@ export type Prompt =
   | {
       readonly kind: "add";
       readonly after: number;
+      readonly axisScroll: number | undefined;
       readonly name: string;
       readonly address: string;
     }
@@ -398,7 +399,7 @@ export class Arranging {
   }
 
   /** Asks for a register after another one, or after the selected one. */
-  askRegister(after = this.#host.selected()?.node ?? -1) {
+  askRegister(after = this.#host.selected()?.node ?? -1, axisScroll?: number) {
     const sheet = this.#host.sheet();
     if (!sheet || !this.#host.editing.commit()) return;
     this.#host.choose([]);
@@ -411,7 +412,13 @@ export class Arranging {
       this.say(address, { isWrong: true });
       return;
     }
-    this.#ask({ kind: "add", after: place, name: `REG_${number}`, address: addressText(address) });
+    this.#ask({
+      kind: "add",
+      after: place,
+      axisScroll,
+      name: `REG_${number}`,
+      address: addressText(address),
+    });
   }
 
   /** A new value for one of the boxes of the question. */
