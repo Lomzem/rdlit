@@ -490,9 +490,11 @@ export class Session implements MapHost {
   }
 
   select(declaration: Declaration, open: boolean) {
-    if (declaration.node !== this.selected?.node) this.#leaveRegister();
+    if (this.source !== "below") {
+      if (declaration.node !== this.selected?.node) this.#leaveRegister();
+      this.#isOpen = open;
+    }
     this.#cursor.select(declaration);
-    this.#isOpen = open;
     this.#update();
     const { position } = this.#cursor;
     if (position !== undefined) this.#editor?.moveTo(position);

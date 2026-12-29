@@ -348,7 +348,7 @@ export class MapState {
   /** Follows the focus to a value of the open register, or away from all of them. */
   followFocus({ target }: FocusEvent) {
     const isPanel = target instanceof HTMLElement && target.closest("[data-panel]") !== null;
-    this.#panelControl = isPanel ? target : undefined;
+    if (this.host.source !== "below") this.#panelControl = isPanel ? target : undefined;
     const control = target instanceof Element ? target.closest("[data-key]") : null;
     const key = control?.getAttribute("data-key") ?? "";
     const field = Number(

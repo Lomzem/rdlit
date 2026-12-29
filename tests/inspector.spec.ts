@@ -205,21 +205,52 @@ test("side-by-side source caret navigation leaves EnumForm and closes field pane
   await expect(page.locator("[data-panel]")).toHaveCount(0);
 });
 
-test("a click on the register above the source preserves the field and its unsubmitted enum", async ({
+for (const visit of ["foo", "NEXT", "NEXT bits", "ArrowDown"]) {
+  test(`visiting ${visit} above the source preserves the field and its unsubmitted enum`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 960, height: 900 });
+    await inspectFirstField(page);
+    await draftEnum(page);
+    const incomplete = visit === "ArrowDown";
+    if (incomplete) await box(page, "Value 1 name").fill("");
+    await page.keyboard.press("Control+e");
+    const source = page.getByRole("textbox", { name: "SystemRDL" });
+    await expect(source).toBeFocused();
+    const next = registerIn(page, "NEXT");
+    if (visit === "ArrowDown") {
+      await registerIn(page, "foo").focus();
+      await page.keyboard.press("ArrowDown");
+      await expect(next).toBeFocused();
+    } else if (visit === "NEXT bits") await next.locator("[data-field]").click();
+    else await registerIn(page, visit).click();
+    await expect(source).not.toContainText("flag_e");
+    await page.keyboard.press("Control+e");
+    await expect(box(page, "Value 1 name")).toBeFocused();
+    await expect(box(page, "Value 1 name")).toHaveValue(incomplete ? "" : "on");
+    await expect(box(page, "Enum name")).toHaveValue("flag_e");
+    await expect(page.locator("[data-panel] button[aria-current=true]")).toHaveText("FIELD_1");
+    await page.keyboard.press("Escape");
+    expect(await textOf(page)).toBe(TWO_FIELDS);
+  });
+}
+
+test("widening after visiting another register leaves the enum on its original field", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 960, height: 900 });
   await inspectFirstField(page);
   await draftEnum(page);
   await page.keyboard.press("Control+e");
-  await expect(page.getByRole("textbox", { name: "SystemRDL" })).toBeFocused();
-  await registerIn(page, "foo").click();
+  await registerIn(page, "NEXT").click();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(page.locator("[data-panel]")).toHaveCount(0);
+  const lines = page.locator(".cm-line");
+  await expect(lines.filter({ hasText: "FIELD_1" })).toContainText("encode = flag_e;");
+  await expect(lines.filter({ hasText: "NEXT_F" })).not.toContainText("encode");
   await page.keyboard.press("Control+e");
-  await expect(box(page, "Value 1 name")).toBeFocused();
-  await expect(box(page, "Enum name")).toHaveValue("flag_e");
-  await expect(page.locator("[data-panel] button[aria-current=true]")).toHaveText("FIELD_1");
-  await page.keyboard.press("Escape");
-  expect(await textOf(page)).toBe(TWO_FIELDS);
+  await box(page, "FIELD_1 name").click();
+  await expect(page.locator("[data-panel]")).toHaveCount(0);
 });
 
 test("widening the source resumes inspection at the caret without a hidden draft", async ({

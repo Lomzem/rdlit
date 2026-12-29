@@ -341,7 +341,10 @@ for (const width of [960, 1440]) {
         await control.focus();
         await page.keyboard.press("Control+e");
         await expect(page.getByRole("textbox", { name: "SystemRDL" })).toBeFocused();
-        await page.keyboard.press("Control+e");
+        if (width === 960) {
+          await registerIn(page, "STAT").click();
+          await page.getByRole("button", { name: "Close source", exact: true }).click();
+        } else await page.keyboard.press("Control+e");
         await expect(control).toBeFocused();
       }
       // The focus goes back to the panel only if it was there.
