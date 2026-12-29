@@ -168,7 +168,7 @@
     padding: 7px 14px 8px;
     border-bottom: 1px solid var(--line);
   }
-  .form :global(:is([role="toolbar"], [data-panel]) :is(button, input, select)) {
+  .form :global(:is([role="toolbar"], [data-panel]) :is(button, input, select):focus-visible) {
     scroll-margin-bottom: calc(var(--strip-space) + 4px);
   }
   .form.alone {
