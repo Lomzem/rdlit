@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Sheet, Field } from "#features/compile";
   import { ValueBox } from "#features/edit";
+  import BitRange from "./bit-range.svelte";
   import ResetCell from "./reset-cell.svelte";
   import AccessSelect from "./access-select.svelte";
   import type { MapState } from "./map.svelte.ts";
@@ -20,26 +21,88 @@
   let { map, field, index, sheet, node, isStop, disabled }: Props = $props();
 
   let nameWidth = $state(0);
+  let rangeOpen = $state(false);
 
   const { editing } = $derived(map.host);
+  const bits = $derived({ field: index, key: "bits" } as const);
+  const editable = $derived(!disabled && editing.canEdit);
+
+  function openRange(event: KeyboardEvent) {
+    if (
+      !editable ||
+      !event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      event.key !== "ArrowDown"
+    )
+      return;
+    event.preventDefault();
+    event.stopPropagation();
+    rangeOpen = true;
+  }
   /** The label of the draft takes the place of the name. */
   const isCovered = $derived.by(() => {
-    const box = { field: index, key: "bits" } as const;
-    if (editing.textIn(box) === undefined) return false;
-    return editing.isWrong(box) || editing.also.length > 0;
+    if (editing.textIn(bits) === undefined) return false;
+    return editing.isWrong(bits) || editing.also.length > 0;
   });
   const short = $derived(balancedName(field.name, nameWidth - 10, map.measureField));
 </script>
 
-<span role="cell">
+<span
+  class={["bits", { long: field.bits.length > 5 }]}
+  role="cell"
+  tabindex="-1"
+  onkeydown={openRange}
+  aria-keyshortcuts={editable ? "Alt+ArrowDown" : undefined}
+>
   <ValueBox
     {editing}
-    box={{ field: index, key: "bits" }}
+    box={bits}
     value={field.bits}
     label="{field.name} bits"
     tabindex={-1}
     {disabled}
   />
+  {#if editable}
+    <button
+      data-range
+      data-keeps-draft={editing.textIn(bits) !== undefined || undefined}
+      tabindex="-1"
+      aria-label="{field.name} bit range"
+      aria-haspopup="dialog"
+      aria-expanded={rangeOpen}
+      title="Bit range · Alt+↓"
+      onclick={() => (rangeOpen = true)}
+    >
+      <svg
+        width="16"
+        height="16"
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5"
+        aria-hidden="true"
+      >
+        <path d="M1 5h3m3 0h8M1 11h8m3 0h3" />
+        <circle cx="5.5" cy="5" r="1.7" />
+        <circle cx="10.5" cy="11" r="1.7" />
+      </svg>
+    </button>
+    {#if rangeOpen}
+      <BitRange
+        {editing}
+        {sheet}
+        {node}
+        {field}
+        box={bits}
+        onfinish={() => {
+          rangeOpen = false;
+          void map.focusBox(bits);
+        }}
+      />
+    {/if}
+  {/if}
 </span>
 <span class={["field small", { covered: isCovered }]} role="cell">
   <span class="name" bind:clientWidth={nameWidth}>
@@ -85,8 +148,34 @@
     min-width: 0;
     height: 100%;
   }
-  span[role="cell"]:first-child {
-    --box: 0 4px 0 8px;
+  .bits {
+    --box: 0 3px 0 5px;
+    display: flex;
+    font: 12px var(--font-source);
+    text-align: right;
+  }
+  .long {
+    --box: 0;
+    font-size: 11px;
+  }
+  .bits :global(.box) {
+    flex: 1;
+    max-width: 55px;
+  }
+  button[data-keeps-draft] {
+    anchor-name: --draft;
+  }
+  button {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 24px;
+    color: var(--quiet);
+  }
+  button:hover,
+  button[aria-expanded="true"] {
+    color: var(--focus);
+    background: var(--hover);
   }
   .field {
     display: flex;
@@ -103,11 +192,18 @@
     span {
       --box: 0 1px;
     }
-    span[role="cell"]:first-child {
-      --box: 0 1px 0 6px;
-    }
   }
   @media (width < 720px) {
+    .bits {
+      --box: 0 2px;
+    }
+    .long {
+      --box: 0;
+      font-size: 10px;
+    }
+    .long button {
+      width: 20px;
+    }
     .small {
       font-size: 12px;
     }
