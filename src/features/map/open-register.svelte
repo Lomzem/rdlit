@@ -89,6 +89,7 @@
   onkeydown={keydown}
   style:--rows={shown}
   style:--access="{accessWidth}px"
+  style:--strip-space="{map.viewHeight - map.usableHeight}px"
   style:--height="{map.formHeight}px"
 >
   <div class="table-col">
@@ -163,6 +164,9 @@
     height: var(--height);
     padding: 7px 14px 8px;
     border-bottom: 1px solid var(--line);
+  }
+  .form :global(:is([role="toolbar"], [data-panel]) :is(button, input, select)) {
+    scroll-margin-bottom: calc(var(--strip-space) + 4px);
   }
   .form.alone {
     grid-template-columns: minmax(0, 1fr);

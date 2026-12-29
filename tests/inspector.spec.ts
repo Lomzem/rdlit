@@ -480,6 +480,21 @@ for (const width of [1440, 1100, 960, 390, 320]) {
   });
 }
 
+test("Tab keeps the field controls above the reset strip on a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 730 });
+  await inspectFirstField(page);
+  await page.getByRole("combobox", { name: "On write" }).focus();
+  const top = await strip(page).evaluate((el) => el.getBoundingClientRect().top);
+  for (const name of ["Hardware write enable", "Counter", "Interrupt"]) {
+    await page.keyboard.press("Tab");
+    const button = page.getByRole("button", { name, exact: true });
+    await expect(button).toBeFocused();
+    expect(await button.evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(
+      top,
+    );
+  }
+});
+
 test("the register and field have independent identifiers, display names and descriptions", async ({
   page,
 }) => {
