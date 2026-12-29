@@ -53,6 +53,7 @@ export class Workbench {
   isDark = $state(false);
   /** Whether the buttons work. The page has its first paint before that. */
   isReady = $state(false);
+  focusNew = false;
 
   /** The file that is on its way. Only the last one opens. */
   #opening: Fiber.Fiber<void> | undefined;
@@ -103,9 +104,10 @@ export class Workbench {
   /** The page shows the closed file until the next one is ready. */
   readonly #replace = Effect.fnUntraced(
     { self: this },
-    function* (opening: Opening) {
+    function* (opening: Opening & { focusNew?: boolean }) {
       if (!(yield* this.#leave)) return;
       this.unread = undefined;
+      this.focusNew = opening.focusNew === true;
       this.session = yield* this.#whileWaiting(
         opening,
         Effect.interruptible(openSession(opening)),
@@ -184,11 +186,12 @@ export class Workbench {
     this.#open(Effect.succeed({ name, source: id, reads: true }));
   }
 
-  create() {
+  create(focusNew = false) {
     this.#open(
       Effect.map(freeName("new"), (name) => ({
         name,
         source: { newFile: name },
+        focusNew,
       })),
     );
   }

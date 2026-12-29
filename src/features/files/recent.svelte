@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Effect } from "effect";
   import type { DocumentId, Summary } from "#features/documents";
-  import { numbersOf, Ruler, ThumbnailBars } from "#features/map";
+  import { ThumbnailBars } from "#features/map";
   import BottomStrip from "#lib/ui/bottom-strip.svelte";
   import VirtualList from "#lib/ui/virtual-list.svelte";
   import FileStrip from "./file-strip.svelte";
@@ -21,12 +21,26 @@
   let { fact, changes, onopen, onclose }: Props = $props();
 
   const recent = new RecentFiles();
-  const hasStrip = $derived(
-    recent.asked !== undefined || recent.inUse !== undefined || fact !== undefined,
-  );
-  const numbers = numbersOf(false);
+  const hasStrip = $derived(hasPrompt() || fact !== undefined);
   const number = new Intl.NumberFormat("en-US");
-  let width = $state(0);
+  let list = $state<HTMLElement>();
+
+  export function hasPrompt() {
+    return recent.asked !== undefined || recent.inUse !== undefined;
+  }
+
+  export function step(direction: 1 | -1) {
+    if (!list) return false;
+    const rows = [...list.querySelectorAll(".row")];
+    const at = rows.findIndex((row) => row.contains(document.activeElement));
+    const top = list.querySelector(".axis")?.getBoundingClientRect().bottom ?? 0;
+    const next =
+      at < 0 ? rows.find((row) => row.getBoundingClientRect().bottom > top) : rows[at + direction];
+    const file = next?.querySelector<HTMLButtonElement>(".file");
+    file?.focus({ preventScroll: true });
+    file?.scrollIntoView({ block: "nearest" });
+    return true;
+  }
 
   function refresh() {
     if (!document.hidden) Effect.runFork(recent.refresh);
@@ -37,15 +51,13 @@
     button.focus();
   }
 
-  function keydown({ key }: KeyboardEvent) {
-    if (key !== "Escape") return;
-    if (recent.asked || recent.inUse) recent.keep();
+  export function escape() {
+    if (hasPrompt()) recent.keep();
     else onclose();
   }
 </script>
 
 <svelte:document onvisibilitychange={refresh} />
-<svelte:window onkeydown={keydown} />
 
 {#snippet row(file: Summary)}
   {const { id, name, edited, opened } = $derived(file)}
@@ -76,11 +88,10 @@
 
 {#key changes}<div hidden {@attach refresh}></div>{/key}
 {#if recent.files.length > 0}
-  <div class={["recent", { above: hasStrip }]}>
+  <div class={["recent", { above: hasStrip }]} bind:this={list}>
     <div class="axis">
-      <h2 id="recent">Recent files</h2>
-      <span class="registers" aria-hidden="true">Registers</span>
-      <div class="ruler" bind:clientWidth={width}><Ruler {width} {numbers} /></div>
+      <h2 id="recent">Recent files <kbd aria-hidden="true">↑ ↓</kbd></h2>
+      <span aria-hidden="true">Registers</span>
     </div>
     <VirtualList
       items={recent.files}
@@ -121,33 +132,20 @@
   .above {
     height: calc(100% - var(--strip));
   }
-  .axis,
-  .file {
-    display: grid;
-    grid-template-columns: calc(var(--name) - var(--name-gap)) minmax(0, 1fr);
-    column-gap: var(--name-gap);
-  }
   .axis {
-    grid-template-columns: auto minmax(0, 1fr);
+    display: flex;
+    justify-content: space-between;
     align-items: center;
+    width: calc(var(--name) - var(--name-gap));
     height: var(--ruler);
     margin: 0 var(--edge) 0 var(--inset);
     background: var(--bg);
     color: var(--quiet);
     font-size: 14px;
   }
-  h2,
-  .registers {
-    grid-row: 1;
-    grid-column: 1;
-    width: calc(var(--name) - var(--name-gap));
-  }
-  .registers {
-    justify-self: end;
-    width: auto;
-  }
-  .ruler {
-    grid-column: 2;
+  kbd {
+    margin-left: 6px;
+    font: inherit;
   }
   .row {
     display: grid;
@@ -155,9 +153,9 @@
     margin-bottom: 10px;
   }
   .file {
+    display: grid;
     grid-template-rows: auto minmax(0, 1fr);
     grid-template-columns: auto minmax(20px, 1fr) auto minmax(0, calc(100% - var(--name)));
-    column-gap: 0;
     align-items: baseline;
     min-height: 72px;
     padding: 12px 0 12px var(--inset);
@@ -218,10 +216,7 @@
   }
   @media (width < 720px) {
     .axis {
-      grid-template-columns: minmax(0, 1fr);
-    }
-    .ruler {
-      display: none;
+      width: auto;
     }
     .row {
       margin-bottom: 4px;
@@ -234,7 +229,7 @@
       font-size: 16px;
     }
     .count {
-      margin-right: 0;
+      margin-right: 4px;
       font-size: 14px;
     }
     .bars {

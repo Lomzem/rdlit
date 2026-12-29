@@ -58,6 +58,13 @@
   function keepFocus(event: PointerEvent) {
     event.preventDefault();
   }
+
+  function focusNew(main: HTMLElement) {
+    if (!workbench.focusNew || session.progress === "reading") return;
+    workbench.focusNew = false;
+    if (document.activeElement === document.body && !showsSource && !session.isCovered)
+      main.querySelector<HTMLElement>("#add-register")?.focus();
+  }
 </script>
 
 <svelte:window
@@ -86,6 +93,17 @@
     onsearch={() => session.beginSearch()}
     onleave={() => session.endSearch()}
   />
+  <button
+    class="keys"
+    title={titleOf(shortcuts.keys)}
+    aria-label="Shortcut keys"
+    aria-keyshortcuts={keyNames(shortcuts.keys)[0]}
+    aria-expanded={tools.isShowingKeys}
+    onpointerdown={keepFocus}
+    onclick={() => tools.toggleKeys()}
+  >
+    <kbd aria-hidden="true">{keyNames(shortcuts.keys)[0]}</kbd> Keys
+  </button>
   <div class="actions">
     <button
       class="next"
@@ -142,7 +160,7 @@
     </button>
   </div>
 </header>
-<main tabindex="-1">
+<main tabindex="-1" {@attach focusNew}>
   <div class="contents" inert={tools.isShowingKeys}>
     {#if changes.isOpen}
       <ChangesScreen {changes} level={session.strips.length} />
@@ -195,7 +213,7 @@
 <style>
   header {
     display: grid;
-    grid-template-columns: var(--name) minmax(0, 1fr) auto;
+    grid-template-columns: var(--name) minmax(0, 1fr) auto auto;
     align-items: center;
     height: var(--header);
     margin: 0 var(--edge) 0 var(--inset);
@@ -204,6 +222,24 @@
   main {
     position: relative;
     height: calc(100dvh - var(--header));
+  }
+  .keys {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    justify-content: center;
+    width: 68px;
+    height: 42px;
+    color: var(--quiet);
+  }
+  .keys:hover {
+    background: var(--hover);
+  }
+  kbd {
+    width: 18px;
+    border: 1px solid var(--line);
+    font: 13px/18px var(--font-label);
+    text-align: center;
   }
   .actions {
     display: flex;
@@ -232,7 +268,7 @@
     font-size: 14px;
   }
   .actions .next[hidden] {
-    visibility: hidden;
+    display: none;
   }
   .actions .next:disabled {
     color: inherit;
@@ -256,6 +292,7 @@
     stroke-linejoin: round;
     stroke-width: 1.7;
   }
+  .keys[aria-expanded="true"],
   .changes[aria-pressed="true"],
   .source[aria-pressed="true"] {
     box-shadow: inset 0 -2px var(--focus);
@@ -267,9 +304,9 @@
   .source.broken[aria-pressed="true"] {
     box-shadow: inset 0 -2px var(--bad);
   }
-  @media (width <= 860px) {
+  @media (width <= 960px) {
     header {
-      grid-template-columns: minmax(108px, 1fr) minmax(100px, 1.15fr) auto;
+      grid-template-columns: minmax(0, 1fr) minmax(96px, 1.15fr) auto auto;
     }
     .actions {
       gap: 0;
@@ -278,14 +315,22 @@
   @media (width < 720px) {
     header {
       grid-template-columns: minmax(0, 1fr) auto;
-      grid-template-rows: 45px 44px;
+      grid-template-rows: 44px 44px;
+    }
+    header:has(+ main :global(.count #add-register)) {
+      --after-keys: 104px;
     }
     header > :global(.find) {
       grid-row: 2;
       grid-column: 1 / -1;
+      max-width: calc(100% - 68px - var(--after-keys, 0px));
     }
-    header:has(+ main :global(.count #add-register)) > :global(.find) {
-      max-width: calc(100% - 104px);
+    .keys {
+      grid-row: 2;
+      grid-column: 1 / -1;
+      justify-self: end;
+      height: 44px;
+      margin-right: var(--after-keys, 0px);
     }
     .actions button {
       width: 38px;
@@ -304,6 +349,16 @@
     }
     .more {
       display: none;
+    }
+  }
+  @media (width < 390px) {
+    header:has(.next:not([hidden])) {
+      --after-keys: 50px;
+    }
+    .actions .next {
+      position: absolute;
+      top: 44px;
+      right: var(--edge);
     }
   }
 </style>
