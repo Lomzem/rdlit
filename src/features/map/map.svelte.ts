@@ -358,19 +358,25 @@ export class MapState {
   };
 
   focusInsertion = (input: HTMLInputElement) => {
+    const viewport = this.#viewport;
+    if (!this.atAxis && viewport) {
+      // Replace a pending PageDown animation. Chromium can continue it after a scrollTop write.
+      viewport.scrollTo({ top: viewport.scrollTop, behavior: "smooth" });
+    }
     input.focus({ preventScroll: true });
     input.select();
   };
 
   revealInsertion = () => {
-    if (this.atAxis) return undefined;
-    const top = this.rows?.insertTop;
-    const row = this.rows?.of(this.insertAfter ?? -1) ?? -1;
-    const anchor = row < 0 ? top : this.rows?.bodyTop(row);
+    const { rows } = this;
+    if (this.atAxis || !rows) return undefined;
+    const top = rows.insertTop;
+    const row = rows.of(this.insertAfter ?? -1);
+    const anchor = row < 0 ? top : rows.bodyTop(row);
+    const rowTop = row < 0 ? top : rows.top(row);
     const height = this.#slotHeight;
     const available = this.viewHeight - this.stripCount * this.frame.strip;
     const phone = this.frame.phone;
-    if (top === undefined) return undefined;
     const reveal = () => {
       const viewport = this.#viewport;
       if (!viewport) return;
@@ -379,7 +385,7 @@ export class MapState {
       const limit = phone ? Math.min(visible, innerHeight / 2 - start) : visible;
       const room = Math.max(0, Math.min(available, limit) - height);
       const scroll = viewport.scrollTop;
-      const next = Math.max(top - room, Math.min(scroll, anchor ?? top));
+      const next = Math.max(top - room, scroll > anchor ? rowTop : scroll);
       if (next !== scroll) void this.#scrollTo(next);
     };
     untrack(reveal);

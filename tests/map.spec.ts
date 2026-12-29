@@ -77,7 +77,8 @@ test.describe("the focus stays on a register that leaves the view at the top", (
     await open(page, chip(400));
     const first = registerIn(page, "DMA0_CTRL");
     await first.focus();
-    const height = await page.locator("#registers").evaluate((view) => view.clientHeight);
+    const viewport = page.locator("#registers");
+    const height = await viewport.evaluate((view) => view.clientHeight);
     for (let press = 1; press <= 4; press += 1) {
       await page.keyboard.press("PageDown");
       await expect.poll(() => scrollTop(page)).toBeGreaterThan(press * height * 0.8);
@@ -94,9 +95,32 @@ test.describe("the focus stays on a register that leaves the view at the top", (
       expect(row.node).toBe((shown[index]?.node ?? 0) + 1);
       expect(row.top).toBeCloseTo(shown[index]?.bottom ?? 0, 0);
     }
+
+    const before = await scrollTop(page);
+    await page.keyboard.press("PageDown");
+    await page.waitForFunction(
+      (target) => (document.getElementById("registers")?.scrollTop ?? 0) > target,
+      before + height / 4,
+    );
     await page.keyboard.press("n");
-    await expect(page.getByRole("form", { name: "Add register" })).toBeInViewport({ ratio: 1 });
+    const form = page.getByRole("form", { name: "Add register" });
+    await form.waitFor();
+    await viewport.evaluate(async (view) => {
+      let previous;
+      do {
+        previous = view.scrollTop;
+        await new Promise(requestAnimationFrame);
+        await new Promise(requestAnimationFrame);
+      } while (view.scrollTop !== previous);
+    });
+    await expect(form).toBeInViewport({ ratio: 1 });
     await expect(first).toBeInViewport({ ratio: 1 });
+    await expect(viewport.getByRole("heading").first()).toBeInViewport({ ratio: 1 });
+
+    await page.mouse.move(700, 500);
+    await page.mouse.wheel(0, 600);
+    await expect(form).not.toBeInViewport();
+    await expect(form.getByRole("textbox", { name: "New register name" })).toBeFocused();
   });
 
   test("by the wheel, while it is open", async ({ page }) => {
