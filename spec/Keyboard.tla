@@ -36,7 +36,7 @@ Jump ==
 Local ==
     /\ key' \in CASE focus = "register" -> {"IME", "Prevented"}
                   [] focus = "name" -> {"r"}
-                  [] focus \in {"select", "menu"} -> {"i"}
+                  [] focus \in {"select", "menu", "trigger"} -> {"i"}
                   [] OTHER -> {}
     /\ focus' = CASE Mutant = "LocalKeys" -> "reset"
                   [] focus = "name" -> "draft"

@@ -72,6 +72,48 @@ test("holding an arrow continues to move through the map", async ({ page }) => {
   await expect(registerIn(page, "DMA0_MASK")).toBeFocused();
 });
 
+test("ArrowDown on + Value keeps the enum draft in the open register", async ({ page }) => {
+  await open(page, chip(2));
+  const register = registerIn(page, "DMA0_CTRL");
+  await register.press("e");
+  await expect(page.getByRole("menuitem", { name: "New enum" })).toBeVisible();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  const name = box(page, "Enum name");
+  await expect(name).toBeFocused();
+  await page.keyboard.type("my_mode_e");
+  for (let i = 0; i < 8; i++) await page.keyboard.press("Tab");
+  const add = page.getByRole("button", { name: "+ Value" });
+  await expect(add).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(register).toHaveAttribute("aria-expanded", "true");
+  await expect(add).toBeFocused();
+  await expect(name).toHaveValue("my_mode_e");
+  await page.keyboard.press("Enter");
+  await expect(box(page, "Value 2 name")).toBeFocused();
+});
+
+test("editor buttons cannot start register deletion or move focus to the map", async ({ page }) => {
+  await open(page, chip(2));
+  const register = registerIn(page, "DMA0_CTRL");
+  await register.press("p");
+  await expect(box(page, "Description")).toBeFocused();
+  for (const name of [
+    "Hardware write enable",
+    "+ Field",
+    "dma0_ctrl_value reset enum",
+    "Collapse register",
+  ]) {
+    const button = page.getByRole("button", { name, exact: true });
+    await button.press("Delete");
+    await expect(strip(page)).not.toContainText("Delete 1 register");
+    await page.keyboard.press("r");
+    await expect(button).toBeFocused();
+  }
+  await page.keyboard.press("Space");
+  await expect(register).toHaveAttribute("aria-expanded", "false");
+});
+
 test("the bit range button accepts Commands and its dialog owns the keyboard", async ({ page }) => {
   await open(page, chip(2));
   await registerIn(page, "DMA0_CTRL").press("Enter");
