@@ -37,6 +37,7 @@ export type BoxKey =
   | "reset"
   | "software"
   | "hardware"
+  | "displayName"
   | "desc"
   /** The folder of a register, as a path. */
   | "folder"
@@ -353,12 +354,12 @@ export function trialOf(sheet: Sheet, register: Register, box: Box, text: string
   if (box.key === "name") return nameTrial(sheet, register, text);
   if (box.key === "address") return finish(addressTrial(sheet, register, text));
   if (box.key === "folder") return folderTrial(sheet, register, text);
-  if (box.key === "desc") {
-    const { node } = register;
-    const before = sheet.settings({ node, field: box.field }).get("desc") ?? "";
+  if (box.key === "displayName" || box.key === "desc") {
+    const property = box.key === "displayName" ? "name" : "desc";
+    const before = sheet.settings({ node: register.node, field: box.field }).get(property) ?? "";
     if (text === before) return { register };
     const value = text === "" ? undefined : { text };
-    return { register, assignment: { kind: "property", property: "desc", value } };
+    return { register, assignment: { kind: "property", property, value } };
   }
   return fieldTrial(sheet, register, box, text);
 }

@@ -12,7 +12,9 @@
   const key = $derived(editing.box?.key);
   const isBand = $derived(key === "address");
   const isNumber = $derived(key === "reset");
-  const isStart = $derived(key === "name" || key === "field" || key === "desc");
+  const isStart = $derived(
+    key === "name" || key === "field" || key === "displayName" || key === "desc",
+  );
 </script>
 
 <div role="alert" class="alert">
