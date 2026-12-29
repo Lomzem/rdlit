@@ -1,5 +1,6 @@
 import type { Analysis, FieldInstance, RegisterMap, SymbolReference } from "@lomzem/rdl";
 import { known } from "./instances.ts";
+import { countUpTo } from "./sheet.ts";
 
 /** The names of a text. The library finds the references when something reads them. */
 export type Names = Pick<Exclude<Analysis, { status: "failed" }>, "enums" | "references">;
@@ -51,55 +52,99 @@ export function enumOf(
   return enums.find(({ name, nameRange }) => name === encode.name && starts.has(nameRange.start));
 }
 
-/** The fields with this enum, and those with a reset from it. */
-function usesOf(
-  map: RegisterMap,
-  { name, nameRange, source: { range } }: DeclaredEnum,
-  {
-    fields,
-    references,
-  }: { readonly fields: readonly FieldInstance[]; readonly references: Names["references"] },
-): Pick<EnumFacts, "uses" | "resets"> {
-  const own = inOrder(
-    references.filter(({ definition: { start } }) => range.start <= start && start < range.end),
+interface Uses {
+  readonly uses: number[];
+  readonly resets: Map<string, number[]>;
+}
+
+/** A macro can put several definitions at the same place. Match by declaration, not spelling. */
+function usesByField({ map, names, fields }: MapWithNames) {
+  const references = inOrder(names.references);
+  const definitions = [...new Set(references.map(({ definition }) => definition.start))].toSorted(
+    (a, b) => a - b,
   );
-  const isEnum = ({ definition }: SymbolReference) => definition.start === nameRange.start;
-  const uses: number[] = [];
-  const resets = new Map<string, number[]>();
-  for (const [place, field] of fields.entries()) {
-    const encode = known(field, "encode");
-    const has = encode?.kind === "enumType" && encode.name === name;
-    if (has && namedIn(map, { field, property: "encode" }, own).some(isEnum)) uses.push(place);
-    if (field.reset === undefined) continue;
-    for (const one of namedIn(map, { field, property: "reset" }, own)) {
-      if (!isEnum(one)) resets.set(one.name, [...(resets.get(one.name) ?? []), place]);
+  const owners = new Map<number, { declaration: DeclaredEnum; facts: Uses }[]>();
+  const all: Uses[] = [];
+  for (const one of names.enums) {
+    const facts: Uses = { uses: [], resets: new Map() };
+    all.push(facts);
+    const { start, end } = one.source.range;
+    for (let index = countUpTo(definitions, start - 1); index < definitions.length; index++) {
+      const at = definitions[index];
+      if (at === undefined || at >= end) break;
+      const group = owners.get(at) ?? [];
+      group.push({ declaration: one, facts });
+      owners.set(at, group);
     }
   }
-  return { uses, resets };
+  function addUse(field: FieldInstance, place: number) {
+    const encode = known(field, "encode");
+    if (encode?.kind !== "enumType") return;
+    for (const { definition } of namedIn(map, { field, property: "encode" }, references)) {
+      for (const {
+        declaration,
+        facts: { uses },
+      } of owners.get(definition.start) ?? []) {
+        const matches =
+          declaration.name === encode.name && declaration.nameRange.start === definition.start;
+        if (matches && uses.at(-1) !== place) uses.push(place);
+      }
+    }
+  }
+
+  function addReset(field: FieldInstance, place: number) {
+    if (field.reset === undefined) return;
+    for (const { definition, name } of namedIn(map, { field, property: "reset" }, references)) {
+      for (const {
+        declaration,
+        facts: { resets },
+      } of owners.get(definition.start) ?? []) {
+        if (declaration.nameRange.start === definition.start) continue;
+        const places = resets.get(name) ?? [];
+        if (places.at(-1) !== place) places.push(place);
+        resets.set(name, places);
+      }
+    }
+  }
+
+  fields.forEach(addUse);
+  fields.forEach(addReset);
+  const byField: Uses[] = [];
+  for (const facts of all) {
+    for (const place of facts.uses) byField[place] ??= facts;
+  }
+  return byField;
 }
 
 function bitsFor(value: bigint) {
   return value === 0n ? 0 : value.toString(2).length;
 }
 
-/** The first facts of a map take about as long as its analysis, so only a user who asks waits. */
-export function enumFactsOf(
-  { map, names, fields }: MapWithNames,
-  place: number,
-): EnumFacts | undefined {
-  const field = fields[place];
-  if (!field) return undefined;
-  if (names.enums.length === 0) return { choices: [], uses: [], resets: new Map() };
-  const choices = (map.enumsFor(field) ?? [])
-    .toSorted((one, other) => one.nameRange.start - other.nameRange.start)
-    .map(({ name, definition: { members } }) => ({
-      name,
-      bits: Math.max(0, ...members.map(({ value }) => bitsFor(value))),
-    }));
-  const own = enumOf(map, names, field);
-  const { references } = names;
-  const facts = own ? usesOf(map, own, { fields, references }) : { uses: [], resets: new Map() };
-  return { choices, ...facts };
+/** The library resolves references lazily. Only an encoded field needs the index. */
+export class EnumIndex {
+  readonly #packed: MapWithNames;
+  #byField: readonly Uses[] | undefined;
+
+  constructor(packed: MapWithNames) {
+    this.#packed = packed;
+  }
+
+  factsOf(place: number): EnumFacts | undefined {
+    const { map, fields } = this.#packed;
+    const field = fields[place];
+    if (!field) return undefined;
+    const choices = (map.enumsFor(field) ?? [])
+      .toSorted((one, other) => one.nameRange.start - other.nameRange.start)
+      .map(({ name, definition: { members } }) => ({
+        name,
+        bits: Math.max(0, ...members.map(({ value }) => bitsFor(value))),
+      }));
+    if (known(field, "encode")?.kind === "enumType") {
+      const facts = (this.#byField ??= usesByField(this.#packed))[place];
+      if (facts) return { choices, ...facts };
+    }
+    return { choices, uses: [], resets: new Map() };
+  }
 }
 
 interface MapWithNames {

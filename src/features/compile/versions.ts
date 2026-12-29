@@ -2,7 +2,7 @@ import type { Columns } from "./columns.ts";
 import { assignmentsTo } from "./deletions.ts";
 import { compare, type Compared as Rows, type ComparisonColumns } from "./compare.ts";
 import type { Row } from "./drafts.ts";
-import { enumFactsOf } from "./enum-facts.ts";
+import { EnumIndex } from "./enum-facts.ts";
 import type { MapEdit, NamedField, Revert } from "./edits.ts";
 import type { Packed } from "./pack.ts";
 import type { Fact, Question } from "./reader.ts";
@@ -25,6 +25,7 @@ export interface Shown {
 
 interface Version {
   readonly packed: Packed;
+  readonly enums: EnumIndex;
   readonly side: Side;
   /** What differs from each base. */
   readonly rows: Map<number, readonly Row[]>;
@@ -49,7 +50,12 @@ export class Versions {
 
   /** Compares a new map, which gets this number, with each base. */
   show(map: number, packed: Packed): Shown {
-    const version = { packed, side: new Side(packed), rows: new Map() };
+    const version = {
+      packed,
+      enums: new EnumIndex(packed),
+      side: new Side(packed),
+      rows: new Map(),
+    };
     this.#maps.set(map, version);
     const compared = Array.from(this.#bases, ([base, before]) =>
       this.#compare(version, base, before),
@@ -59,10 +65,10 @@ export class Versions {
 
   /** Nothing if this Worker did not make the map that the page shows. */
   factFor(map: number | undefined, { about, places }: Question): Fact | undefined {
-    const packed = this.#maps.get(map ?? -1)?.packed;
-    if (!packed) return undefined;
-    if (about === "assignments") return { assignments: assignmentsTo(packed, places) };
-    const enums = enumFactsOf(packed, places[0] ?? -1);
+    const version = this.#maps.get(map ?? -1);
+    if (!version) return undefined;
+    if (about === "assignments") return { assignments: assignmentsTo(version.packed, places) };
+    const enums = version.enums.factsOf(places[0] ?? -1);
     return enums && { enums };
   }
 

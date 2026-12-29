@@ -361,6 +361,48 @@ function stallWorker(page: Page, ms = 1200) {
   }, ms);
 }
 
+test("only requested fields load enum choices, and a new source revision replaces them", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, TEXT);
+  const worker = page.workers()[0];
+  if (!worker) throw new Error("Missing compiler");
+  await worker.evaluate(() => {
+    addEventListener("message", ({ data }: MessageEvent<{ about?: string }>) => {
+      if (data.about === "enums") performance.mark("enum question");
+    });
+  });
+  const asked = () => worker.evaluate(() => performance.getEntriesByName("enum question").length);
+  await openProperties(page, "CTRL", "stop");
+  await encode(page).click();
+  await expect(page.getByRole("menuitem")).toHaveText(["rate_e", "New enum"]);
+  await page.keyboard.press("Escape");
+  expect(await asked()).toBe(1);
+
+  await box(page, "run name").click();
+  await encode(page).click();
+  await expect(page.getByRole("menuitem")).toHaveText(["rate_e", "New enum"]);
+  await page.keyboard.press("Escape");
+  expect(await asked()).toBe(2);
+  await box(page, "stop name").click();
+  await encode(page).click();
+  await expect(page.getByRole("menuitem")).toHaveText(["rate_e", "New enum"]);
+  await page.keyboard.press("Escape");
+  expect(await asked()).toBe(2);
+
+  await page.keyboard.press("Control+e");
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.insertText("enum extra_e { zero = 0; };\n");
+  await page.keyboard.press("Control+e");
+  await expect(page.locator("[data-panel]")).toBeVisible();
+  await page.waitForTimeout(350);
+  expect(await asked()).toBe(2);
+  await encode(page).click();
+  await expect(page.getByRole("menuitem")).toHaveText(["extra_e", "rate_e", "New enum"]);
+  expect(await asked()).toBe(3);
+});
+
 test("clicking encode while enums load waits for the answer and opens the complete menu", async ({
   page,
 }) => {

@@ -387,7 +387,6 @@ export class MapState {
     }
     const { enumeration } = this.host.editing;
     if (!enumeration.isFor(this.openNode, field)) enumeration.leave();
-    if (field >= 0) this.host.ask();
   }
 
   /** A phone would show its keys for the first box, so the focus goes there only elsewhere. */
