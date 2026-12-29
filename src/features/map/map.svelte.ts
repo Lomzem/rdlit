@@ -956,6 +956,7 @@ export class MapState {
   /** A box returns to the register heading. Escape on the heading button closes the register. */
   async escapeRegister(control?: EventTarget | null) {
     const { arranging, editing } = this.host;
+    if (arranging.forget()) return;
     if (arranging.isBusy) {
       arranging.cancel();
       return;

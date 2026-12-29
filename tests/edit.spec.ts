@@ -508,10 +508,14 @@ test("a message goes with the next key, and Escape takes only the message", asyn
   await open(page, TEXT);
   await registerIn(page, "DIV").click();
   await page.getByRole("button", { name: "Properties", exact: true }).click();
-  await page.getByRole("button", { name: "Remove field" }).click();
+  const remove = page.getByRole("button", { name: "Remove field" });
+  await remove.click();
   await expect(strip(page)).toContainText("Last field · DIV");
   await page.keyboard.press("Escape");
   await expect(strip(page)).not.toContainText("Last field");
+  await expect(remove).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(remove).toBeHidden();
   await expect(box(page, "Address")).toBeVisible();
 });
 
