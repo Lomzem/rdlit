@@ -381,6 +381,9 @@ test("only requested fields load enum choices, and a new source revision replace
   expect(await asked()).toBe(1);
 
   await box(page, "run name").click();
+  // Wait past the compiler's quiet period. A passive lookup would have reached the Worker.
+  await page.waitForTimeout(350);
+  expect(await asked()).toBe(1);
   await encode(page).click();
   await expect(page.getByRole("menuitem")).toHaveText(["rate_e", "New enum"]);
   await page.keyboard.press("Escape");
@@ -394,13 +397,32 @@ test("only requested fields load enum choices, and a new source revision replace
   await page.keyboard.press("Control+e");
   await page.keyboard.press("Control+Home");
   await page.keyboard.insertText("enum extra_e { zero = 0; };\n");
+  await page.waitForTimeout(350);
+  expect(await asked()).toBe(2);
   await page.keyboard.press("Control+e");
   await expect(page.locator("[data-panel]")).toBeVisible();
-  await page.waitForTimeout(350);
   expect(await asked()).toBe(2);
   await encode(page).click();
   await expect(page.getByRole("menuitem")).toHaveText(["extra_e", "rate_e", "New enum"]);
   expect(await asked()).toBe(3);
+});
+
+test("encode waits for the new source even when the previous menu is cached", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, TEXT);
+  await openProperties(page, "CTRL", "stop");
+  await encode(page).click();
+  await expect(page.getByRole("menuitem")).toHaveText(["rate_e", "New enum"]);
+  await page.keyboard.press("Escape");
+  const free = stallWorker(page);
+  await page.keyboard.press("Control+e");
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.insertText("enum extra_e { zero = 0; };\n");
+  await page.keyboard.press("Control+e");
+  await encode(page).click();
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await free;
+  await expect(page.getByRole("menuitem")).toHaveText(["extra_e", "rate_e", "New enum"]);
 });
 
 test("clicking encode while enums load waits for the answer and opens the complete menu", async ({
