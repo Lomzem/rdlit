@@ -102,7 +102,7 @@
     onpointerdown={keepFocus}
     onclick={() => tools.toggleKeys()}
   >
-    <kbd aria-hidden="true">{keyNames(shortcuts.keys)[0]}</kbd> Keys
+    <kbd aria-hidden="true">{keyNames(shortcuts.keys)[0]}</kbd> <span>Keys</span>
   </button>
   <div class="actions">
     <button
@@ -243,7 +243,6 @@
   }
   kbd {
     width: 18px;
-    border: 1px solid var(--line);
     font: 13px/18px var(--font-label);
     text-align: center;
   }
@@ -325,19 +324,28 @@
     header {
       grid-template-columns: minmax(0, 1fr) auto;
       grid-template-rows: 44px 44px;
+      margin-right: var(--inset);
+      --keys-width: 68px;
+    }
+    header:has(+ main :global(.count #fold-all)) {
+      --after-keys: 44px;
     }
     header:has(+ main :global(.count #add-register)) {
-      --after-keys: 104px;
+      --after-keys: 96px;
+    }
+    header:has(+ main :global(.count #group-registers)) {
+      --after-keys: 182px;
     }
     header > :global(.find) {
       grid-row: 2;
       grid-column: 1 / -1;
-      max-width: calc(100% - 68px - var(--after-keys, 0px));
+      max-width: calc(100% - var(--keys-width) - var(--after-keys, 0px));
     }
     .keys {
       grid-row: 2;
       grid-column: 1 / -1;
       justify-self: end;
+      width: var(--keys-width);
       height: 44px;
       margin-right: var(--after-keys, 0px);
     }
@@ -361,12 +369,6 @@
     }
   }
   @media (width < 440px) {
-    header {
-      margin-right: var(--inset);
-    }
-    header:has(+ main :global(.count #add-register)) {
-      --after-keys: calc(104px + var(--reserve));
-    }
     header:has(.next:not([hidden])) {
       --after-keys: 50px;
     }
@@ -377,6 +379,15 @@
     }
   }
   @media (width < 380px) {
+    header {
+      --keys-width: 34px;
+    }
+    .keys span {
+      display: none;
+    }
+    .keys kbd {
+      font-size: 16px;
+    }
     .actions .save:has(.download) {
       display: grid;
       width: 38px;

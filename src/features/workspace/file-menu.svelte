@@ -14,7 +14,7 @@
   let { workbench, session, shortcuts }: Props = $props();
 
   const { name, edited, canRedo, savesTo, access } = $derived(session.view);
-  const { files, tools } = $derived(session);
+  const { files, map, tools } = $derived(session);
 
   let triggerButton: HTMLButtonElement;
 
@@ -115,12 +115,31 @@
       covered: session.isCovered,
       changes: session.changes.screen,
     });
-    const available: Command[] = commands
-      .filter((item) => !item.disabled)
-      .map((item) => ({
-        ...item,
-        typeahead: item.value === "theme" ? "theme" : item.label,
-      }));
+    const available = commands.filter((item) => !item.disabled);
+    if (
+      places.includes("map") &&
+      session.source !== "below" &&
+      map.rows?.length &&
+      !map.searching
+    ) {
+      available.push(
+        map.hasCollapsed
+          ? { value: "expand", label: "Expand all", onselect: () => map.expandAll() }
+          : { value: "collapse", label: "Collapse all", onselect: () => map.collapseAll() },
+      );
+      if (map.canArrange)
+        available.push({
+          value: "group",
+          label: "Group registers",
+          onselect: () => map.beginGroup(),
+        });
+      if (session.open && map.canJump("name"))
+        available.push({
+          value: "editGroup",
+          label: "Edit group",
+          onselect: () => map.editFolder(),
+        });
+    }
     const entries: [string, Shortcut][] = Object.entries(shortcuts);
     for (const [value, shortcut] of entries) {
       if (commands.some((item) => item.value === value)) continue;
@@ -133,12 +152,14 @@
       available.push({
         value,
         label,
-        typeahead: label,
         key: keyNames(shortcut)[0],
         onselect: run,
       });
     }
-    return available;
+    return available.map((item) => ({
+      ...item,
+      typeahead: item.value === "theme" ? "theme" : item.label,
+    }));
   });
 
   async function select(value: string) {

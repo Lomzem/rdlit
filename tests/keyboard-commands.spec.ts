@@ -155,3 +155,34 @@ test("Reset opens the selected field and Close asks before discarding a bad draf
   }
   await expect(page.getByRole("heading", { name: "Recent files" })).toBeVisible();
 });
+
+test("commands follow the groups and the open register", async ({ page }) => {
+  await open(page, chip(2));
+  const first = registerIn(page, "DMA0_CTRL");
+  const option = page.getByRole("option", { selected: true });
+  await search(page, "collapse");
+  await expect(option).toHaveAccessibleName("Collapse all");
+  await page.keyboard.press("Enter");
+  await expect(first).toBeHidden();
+  await search(page, "expand");
+  await expect(option).toHaveAccessibleName("Expand all");
+  await page.keyboard.press("Enter");
+  await expect(first).toBeVisible();
+
+  await search(page, "group");
+  await expect(page.getByRole("option", { name: "Edit group" })).toHaveCount(0);
+  await expect(option).toHaveAccessibleName("Group registers");
+  await page.keyboard.press("Enter");
+  const group = page.getByRole("button", { name: "Group registers" });
+  await expect(group).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
+  await expect(group).toHaveAttribute("aria-pressed", "false");
+
+  await page.keyboard.press("/");
+  await page.keyboard.type("mode");
+  await page.keyboard.press("Enter");
+  await expect(fieldIn(page, "mode")).toBeFocused();
+  await search(page, "edit gr");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("textbox", { name: /^Group/u })).toBeFocused();
+});
