@@ -91,6 +91,29 @@ test("Collapse all commits a register edit and Expand all leaves a flat map clos
   expect(await textOf(page)).toContain("UPDATED @ 0x0");
 });
 
+test("after Collapse all, move and delete require an explicit selection", async ({ page }) => {
+  await open(page, FLAT);
+  const first = registerIn(page, "FIRST");
+  await first.press("Enter");
+  await expect(first).toHaveAttribute("aria-expanded", "true");
+  await button(page, "Collapse all").click();
+  await expect(first).toBeHidden();
+  const expand = button(page, "Expand all");
+  await expect(expand).toBeFocused();
+  for (const key of ["Delete", "m", "@"]) {
+    await page.keyboard.press(key);
+    await expect(page.getByRole("group", { name: "Command", exact: true })).toHaveCount(0);
+    await expect(expand).toBeFocused();
+  }
+  await page.keyboard.press("Enter");
+  await first.press("Shift+ArrowDown");
+  await expect(strip(page)).toContainText("2 registers");
+  await button(page, "Collapse all").click();
+  await expect(expand).toBeFocused();
+  await page.keyboard.press("Delete");
+  await expect(strip(page)).toContainText("Delete 2 registers");
+});
+
 test("a refused collapse keeps the invalid draft visible and focused", async ({ page }) => {
   await open(page, FLAT);
   await registerIn(page, "FIRST").click();

@@ -312,6 +312,7 @@ export class MapState {
         : { after: this.insertAfter, height: this.#slotHeight };
     return new Rows(this.#list, { node: this.openNode, height: this.formHeight }, insert);
   });
+  readonly selectedRow = $derived.by(() => this.rows?.of(this.host.selected?.node ?? -1) ?? -1);
   /** Numbers, so that a scroll of a few pixels changes nothing. */
   readonly #firstShown = $derived.by(() =>
     Math.max(0, (this.rows?.at(this.scrollTop) ?? 0) - ROWS_ABOVE),
@@ -324,8 +325,11 @@ export class MapState {
     if (!this.rows) return [];
     const [first, end] = [this.#firstShown, this.#endShown];
     const shown = Array.from({ length: end - first }, (_, index) => first + index);
-    const selected = this.rows.of(this.host.selected?.node ?? -1);
-    for (const row of [selected, this.focused?.row ?? -1, this.rows.headerOf(this.focusedGroup)]) {
+    for (const row of [
+      this.selectedRow,
+      this.focused?.row ?? -1,
+      this.rows.headerOf(this.focusedGroup),
+    ]) {
       if (row >= 0 && row < this.rows.length && !shown.includes(row)) shown.push(row);
     }
     // In the order of the list, because an element that moves in the page loses the focus.
@@ -385,14 +389,12 @@ export class MapState {
 
   /** The strip names the parts of the selected register, or the bytes of a container. */
   readonly showsStrip = $derived.by(() => {
-    const { arranging, strips, selected, source } = this.host;
+    const { arranging, strips, source } = this.host;
     const notice = strips.length > 0;
     if (this.host.hasPanel) return false;
     if (arranging.isActive) return arranging.hasStrip;
     if (this.focused && !notice && source === "closed") return true;
-    if (notice || !selected || this.searching || (this.rows?.of(selected.node) ?? -1) < 0) {
-      return false;
-    }
+    if (notice || this.searching || this.selectedRow < 0) return false;
     return source === "closed" || (source === "beside" && this.openNode >= 0);
   });
 
@@ -1110,7 +1112,7 @@ export class MapState {
     const { rows } = this;
     if (!rows || rows.length === 0) return;
     const group = rows.headerOf(this.focusedGroup);
-    const at = group >= 0 ? group : (this.focused?.row ?? rows.of(this.host.selected?.node ?? -1));
+    const at = group >= 0 ? group : (this.focused?.row ?? this.selectedRow);
     const bottom = this.scrollTop + this.usableHeight;
     const offscreen =
       at >= 0 &&
@@ -1163,8 +1165,7 @@ export class MapState {
   }
 
   #topOfSelected() {
-    const row = this.rows?.of(this.host.selected?.node ?? -1) ?? -1;
-    return row < 0 ? undefined : this.rows?.bodyTop(row);
+    return this.selectedRow < 0 ? undefined : this.rows?.bodyTop(this.selectedRow);
   }
 
   get place(): Place {

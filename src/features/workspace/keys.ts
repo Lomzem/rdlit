@@ -48,8 +48,7 @@ function jump(map: MapState, target: Jump, label: string, key: string): Shortcut
 function mapShortcuts(session: Session) {
   const { arranging, changes, map } = session;
   const canArrange = () => map.canArrange;
-  const hasRegisters = () =>
-    canArrange() && (session.selected !== undefined || arranging.chosen.length > 0);
+  const hasRegisters = () => canArrange() && (map.selectedRow >= 0 || arranging.chosen.length > 0);
   const list = () => (changes.isOpen ? changes.review : map);
   return {
     find: {
