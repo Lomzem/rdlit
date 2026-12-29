@@ -245,6 +245,7 @@ test.describe("the focus stays on a register that leaves the view at the top", (
 test("Find opens the best hit at its field, and Escape goes back to the place before", async ({
   page,
 }) => {
+  await page.clock.install({ time: 0 });
   await open(page, chip(400));
   const first = await goToEnable(page);
   const place = await first.boundingBox();
@@ -253,6 +254,15 @@ test("Find opens the best hit at its field, and Escape goes back to the place be
   await page.keyboard.type("dma40 timer value");
   await expect(page.getByRole("button", { name: /^DMA/u })).toHaveCount(1);
   await page.keyboard.press("Escape");
+  await expect(first).toBeFocused();
+  expect(await first.boundingBox()).toEqual(place);
+
+  await page.keyboard.press("/");
+  await page.clock.pauseAt(60_000);
+  await page.keyboard.type("DMA0_CTRL");
+  await page.keyboard.press("Escape");
+  await page.clock.resume();
+  await expect(page.getByRole("textbox", { name: "Find" })).toHaveValue("");
   await expect(first).toBeFocused();
   expect(await first.boundingBox()).toEqual(place);
 
@@ -271,11 +281,14 @@ for (const [query, register] of [
   ["DMA0_MASK mode", "DMA0_MASK"],
 ] as const) {
   test(`Find opens and focuses the mode field for ${query}`, async ({ page }) => {
+    await page.clock.install({ time: 0 });
     await open(page, chip(16));
     await page.keyboard.press("/");
     await expect(page.getByRole("textbox", { name: "Find" })).toBeFocused();
+    await page.clock.pauseAt(60_000);
     await page.keyboard.type(query);
     await page.keyboard.press("Enter");
+    await page.clock.resume();
     await opened(page, register);
     await expect(fieldIn(page, "mode")).toBeFocused();
     const row = await expectFieldRow(page, "mode", {

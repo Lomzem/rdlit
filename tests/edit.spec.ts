@@ -4,6 +4,7 @@ import {
   editor,
   fieldIn,
   hold,
+  holdReplies,
   open,
   registerIn,
   start,
@@ -56,15 +57,18 @@ test("a value shows at once, reaches the text with Enter, and is one step of und
   await open(page, TEXT);
   await registerIn(page, "Q0").click();
   await page.getByRole("button", { name: "Declaration" }).click();
+  const declaration = page.getByLabel("Declaration");
   await box(page, "LEVEL reset").fill("18");
   await expect(strip(page)).toContainText("0x00000012");
-  await expect(page.getByLabel("Declaration")).toContainText("LEVEL[7:0] = 0x12;");
+  await expect(declaration).toContainText("LEVEL[7:0] = 0x12;");
   await expect(page.getByRole("button", { name: "Undo" })).toBeDisabled();
   await page.keyboard.press("Enter");
   await expect(registerIn(page, "Q0")).toBeFocused();
   await box(page, "FLAG name").fill("DONE");
+  await expect(declaration).toContainText("DONE[12:12]");
   await page.keyboard.press("Escape");
   await expect(box(page, "FLAG name")).toHaveValue("FLAG");
+  await expect(declaration).toContainText("FLAG[12:12]");
   await box(page, "FLAG name").fill("DONE");
   await page.keyboard.press("Enter");
   await expect(box(page, "LEVEL name")).toBeFocused();
@@ -575,19 +579,21 @@ test("a message goes with the next key, and Escape takes only the message", asyn
   await expect(box(page, "Address")).toBeVisible();
 });
 
-test("a value that the text does not have yet goes with undo", async ({ page }) => {
+test("Declaration shows a pending edit when opened and drops it on undo", async ({ page }) => {
   await open(page, TEXT);
   await registerIn(page, "Q0").click();
-  const [worker] = page.workers();
-  void worker?.evaluate(() => {
-    const end = Date.now() + 2000;
-    while (Date.now() < end);
-  });
+  const release = await holdReplies(page);
   await box(page, "FLAG bits").fill("15:12");
   await page.keyboard.press("Enter");
   await expect(box(page, "FLAG bits")).toHaveValue("15:12");
+  await page.getByRole("button", { name: "Declaration" }).click();
+  const declaration = page.getByLabel("Declaration");
+  await expect(declaration).toBeVisible();
+  await expect(declaration).toContainText("FLAG[15:12]");
   await page.keyboard.press("Control+z");
   await expect(box(page, "FLAG bits")).toHaveValue("12");
+  await expect(declaration).toContainText("FLAG[12:12]");
+  await release();
   await box(page, "LEVEL reset").fill("9");
   await page.keyboard.press("Enter");
   await expect.poll(() => textOf(page)).toBe(TEXT.replace("= 0x5", "= 0x9"));
