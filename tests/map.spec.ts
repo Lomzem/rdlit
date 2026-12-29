@@ -3,6 +3,7 @@ import {
   chip,
   dropFile,
   editor,
+  expectFieldRow,
   fieldIn,
   open,
   openRecent,
@@ -37,7 +38,7 @@ test("a file opens as a map, and nothing of it leaves the page", async ({ page, 
   const control = registerIn(page, "DMA0_CTRL");
   await expect(control).toHaveAccessibleName(/0x2021_0000, .*mode \[3:1\]/u);
   await control.press("Enter");
-  await expect(page.getByRole("row", { name: "3:1 mode rw r 0x2" })).toBeVisible();
+  await expectFieldRow(page, "mode", { bits: "3:1", sw: "rw", hw: "r", reset: "0x2" });
   await page.keyboard.press("Escape");
   await expect(page.getByRole("table")).toHaveCount(0);
   await expect(control).toBeFocused();

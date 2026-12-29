@@ -106,6 +106,24 @@ export function fieldIn(page: Page, name: string) {
   return page.getByRole("textbox", { name: `${name} name`, exact: true });
 }
 
+export async function expectFieldRow(
+  page: Page,
+  name: string,
+  values: { bits: string; sw: string; hw: string; reset: string },
+) {
+  const field = fieldIn(page, name);
+  const row = page.getByRole("row").filter({ has: field });
+  await expect(row).toBeVisible();
+  await expect(field).toHaveValue(name);
+  const control = (role: "textbox" | "combobox", label: string) =>
+    row.getByRole(role, { name: `${name} ${label}`, exact: true });
+  await expect(control("textbox", "bits")).toHaveValue(values.bits);
+  await expect(control("combobox", "SW")).toHaveValue(values.sw);
+  await expect(control("combobox", "HW")).toHaveValue(values.hw);
+  await expect(control("textbox", "reset")).toHaveValue(values.reset);
+  return row;
+}
+
 export function editor(page: Page) {
   return page.getByRole("textbox", { name: "SystemRDL" });
 }
