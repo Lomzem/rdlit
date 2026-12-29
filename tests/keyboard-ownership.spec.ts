@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { box, chip, editor, open, registerIn, strip } from "./chip.ts";
+import { box, chip, editor, open, registerIn, strip, textOf } from "./chip.ts";
 
 test("typeahead changes access and keeps focus in the select", async ({ page }) => {
   await open(page, chip(3));
@@ -185,6 +185,72 @@ test("Commands offers edits for the first register but moves only a selection", 
   await expect(box(page, "Register name")).toHaveValue("DMA0_CTRL");
   await page.keyboard.press("Control+k");
   await expect(moves).toHaveCount(3);
+});
+
+for (const key of ["Shift+ArrowDown", "Shift+ArrowUp"]) {
+  test(`${key} after Collapse all cannot select a hidden register`, async ({ page }) => {
+    const source = chip(3);
+    await open(page, source);
+    const first = registerIn(page, "DMA0_CTRL");
+    await first.press("Enter");
+    await expect(first).toHaveAttribute("aria-expanded", "true");
+    await page.getByRole("button", { name: "Collapse all" }).press("Enter");
+    await expect(page.getByRole("button", { name: "Expand all" })).toBeFocused();
+    await expect(first).toBeHidden();
+    await page.keyboard.press(key);
+    const group = page.getByRole("button", { name: "chip, 3 registers" });
+    await expect(group).toBeFocused();
+    await expect(page.getByRole("button", { name: "Group registers" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    await page.keyboard.press("Delete");
+    await expect(page.getByRole("group", { name: "Command", exact: true })).toHaveCount(0);
+    await expect(group).toBeFocused();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("ArrowDown");
+    await expect(first).toBeFocused();
+    await page.keyboard.press("Shift+ArrowDown");
+    await expect(registerIn(page, "DMA0_STATUS")).toBeFocused();
+    await expect(strip(page)).toContainText("2 registers");
+    await page.keyboard.press("Escape");
+    expect(await textOf(page)).toBe(source);
+  });
+}
+
+test("a group heading cannot jump to a hidden or previously focused register", async ({ page }) => {
+  const source = chip(3).replace("0x20210008", "0x20220000");
+  await open(page, source);
+  await page.getByRole("button", { name: "Collapse all" }).press("Enter");
+  const first = page.getByRole("button", { name: "chip, 2 registers" });
+  const second = page.getByRole("button", { name: "chip, 1 register" });
+  await page.keyboard.press("Home");
+  await expect(first).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(second).toBeFocused();
+  await page.keyboard.press("F2");
+  await expect(second).toBeFocused();
+  await expect(first).toHaveAttribute("aria-expanded", "false");
+  await page.keyboard.press("Control+k");
+  await expect(page.getByRole("combobox", { name: "Commands" })).toBeFocused();
+  await expect(page.getByRole("option", { name: "Register identifier" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(second).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("ArrowDown");
+  const last = registerIn(page, "DMA0_MASK");
+  await expect(last).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(first).toBeFocused();
+  for (const key of ["F2", "r", "Shift+ArrowUp", "Delete"]) {
+    await page.keyboard.press(key);
+    await expect(first).toBeFocused();
+  }
+  await page.keyboard.press("ArrowDown");
+  await expect(last).toBeFocused();
+  await page.keyboard.press("F2");
+  await expect(box(page, "Register name")).toHaveValue("DMA0_MASK");
+  expect(await textOf(page)).toBe(source);
 });
 
 test("switching panes reveals the selected register and respects an invalid edit", async ({

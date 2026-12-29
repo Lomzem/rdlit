@@ -368,12 +368,18 @@ export class MapState {
   /** The short view above the source has no room for commands. */
   readonly canArrange = $derived.by(() => this.host.canEdit && this.host.source !== "below");
 
+  shortcutRegister(node = this.host.selected?.node) {
+    if (this.focused || this.focusedGroup >= 0 || node === undefined) return undefined;
+    if ((this.rows?.of(node) ?? -1) < 0 || !this.host.sheet?.isRegister(node)) return undefined;
+    return node;
+  }
+
   #jumpNode(target: Jump) {
     const { selected, sheet, source, arranging, broken, canEdit } = this.host;
-    if (!sheet || source === "below" || this.focused || this.searching) return undefined;
+    if (!sheet || source === "below" || this.searching) return undefined;
     if (arranging.isBusy || arranging.isAsking) return undefined;
-    const node = selected?.node ?? this.firstVisibleNode;
-    if (node === undefined || !sheet.isRegister(node) || broken.has(node)) return undefined;
+    const node = this.shortcutRegister(selected?.node ?? this.firstVisibleNode);
+    if (node === undefined || broken.has(node)) return undefined;
     if (target === "decode" || target === "properties") return node;
     if (!canEdit) return undefined;
     if (target === "bitRange" && (selected?.field ?? -1) < 0) return undefined;

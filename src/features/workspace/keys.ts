@@ -30,9 +30,10 @@ export interface Shortcut {
 /** Goes to the next register, and chooses the ones from the start of the range to it. */
 async function extend(session: Session, to: "next" | "previous") {
   const { arranging, map } = session;
-  arranging.startRange();
+  if (map.shortcutRegister() !== undefined) arranging.startRange();
   await map.step(to);
-  if (session.selected) arranging.extendTo(session.selected.node);
+  const node = map.shortcutRegister();
+  if (node !== undefined) arranging.extendTo(node);
 }
 
 function jump(map: MapState, target: Jump, label: string, key: string): Shortcut {
@@ -48,7 +49,8 @@ function jump(map: MapState, target: Jump, label: string, key: string): Shortcut
 function mapShortcuts(session: Session) {
   const { arranging, changes, map } = session;
   const canArrange = () => map.canArrange;
-  const hasRegisters = () => canArrange() && (map.selectedRow >= 0 || arranging.chosen.length > 0);
+  const hasRegisters = () =>
+    canArrange() && (map.shortcutRegister() !== undefined || arranging.chosen.length > 0);
   const list = () => (changes.isOpen ? changes.review : map);
   return {
     find: {
