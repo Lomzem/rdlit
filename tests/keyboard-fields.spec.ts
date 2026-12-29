@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page } from "@playwright/test";
-import { box, chip, strip, fieldIn, open, registerIn, test, textOf } from "./chip.ts";
+import { box, chip, strip, fieldIn, holdReplies, open, registerIn, test, textOf } from "./chip.ts";
 
 async function keys(page: Page, ...sequence: string[]) {
   for (const key of sequence) await page.keyboard.press(key);
@@ -144,23 +144,6 @@ test("a jump reveals a distant field above the strip on a short phone", async ({
   await keys(page, "Escape", "Escape");
   await visibleFocus(page, registerIn(page, "LAST"));
 });
-
-async function holdReplies(page: Page) {
-  const [worker] = page.workers();
-  if (!worker) throw new Error("Missing compiler");
-  const release = await worker.evaluateHandle(() => {
-    const post = postMessage;
-    const replies: unknown[][] = [];
-    globalThis.postMessage = (...args: unknown[]) => {
-      replies.push(args);
-    };
-    return () => {
-      globalThis.postMessage = post;
-      for (const args of replies) Reflect.apply(post, globalThis, args);
-    };
-  });
-  return () => release.evaluate((send) => send());
-}
 
 test("a field name can start before the add finishes and continue in the new box", async ({
   page,

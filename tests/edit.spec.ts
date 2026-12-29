@@ -592,7 +592,10 @@ test("on a phone, a label of a value leaves the overview free, and its other not
   await expect(strip(page)).not.toContainText("dec");
   await registerIn(page, "Q0").focus();
   await page.keyboard.press("m");
-  await box(page, "Find").press("Tab");
+  const group = box(page, "Group name");
+  await expect(group).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(group).not.toBeFocused();
   await expect(page.locator(".find kbd")).toBeHidden();
 });
 

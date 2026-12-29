@@ -136,6 +136,23 @@ export async function typeFirst(page: Page, text: string) {
   await page.keyboard.type(text);
 }
 
+export async function holdReplies(page: Page) {
+  const [worker] = page.workers();
+  if (!worker) throw new Error("Missing compiler");
+  const release = await worker.evaluateHandle(() => {
+    const post = postMessage;
+    const replies: unknown[][] = [];
+    globalThis.postMessage = (...args: unknown[]) => {
+      replies.push(args);
+    };
+    return () => {
+      globalThis.postMessage = post;
+      for (const args of replies) Reflect.apply(post, globalThis, args);
+    };
+  });
+  return () => release.evaluate((send) => send());
+}
+
 function canClose() {
   return dispatchEvent(new Event("beforeunload", { cancelable: true }));
 }
@@ -158,7 +175,8 @@ export async function choose(page: Page, command: string) {
     return page.getByRole("menuitem", { name: command }).click();
   }
   await openCommands(page);
-  return page.getByRole("option", { name: command, exact: true }).click();
+  const commands = page.getByRole("listbox", { name: "Commands" });
+  return commands.getByRole("option", { name: command, exact: true }).click();
 }
 
 /** The panel that shows a new layout. */
