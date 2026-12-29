@@ -614,7 +614,9 @@ export class MapState {
   async resize(width: number, height: number) {
     const node = this.host.selected?.node ?? -1;
     const isInView = this.#isInView(node);
+    const wasBelow = this.host.source === "below";
     [this.width, this.height] = [width, height];
+    if (wasBelow && this.host.open) this.followSelection();
     if (isInView) await this.show(node);
   }
 

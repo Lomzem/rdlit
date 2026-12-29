@@ -205,6 +205,24 @@ test("side-by-side source caret navigation leaves EnumForm and closes field pane
   await expect(page.locator("[data-panel]")).toHaveCount(0);
 });
 
+test("widening the source resumes inspection at the caret without a hidden draft", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 960, height: 900 });
+  await inspectFirstField(page);
+  await page.getByRole("button", { name: /^encode/u }).click();
+  await page.getByRole("menuitem", { name: "New enum", exact: true }).click();
+  await box(page, "Value 0 name").fill("incomplete");
+  await page.keyboard.press("Control+e");
+  await page.locator(".cm-line", { hasText: "FIELD_0" }).click();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const active = page.locator("[data-panel] button[aria-current=true]");
+  await expect(active).toHaveText("FIELD_0");
+  await page.locator(".cm-line", { hasText: "FIELD_1" }).click();
+  await expect(active).toHaveText("FIELD_1");
+  await expect(page.getByRole("group", { name: "Enum" })).toHaveCount(0);
+});
+
 test("restoring the source selection finishes an enum on the field where it was typed", async ({
   page,
 }) => {
