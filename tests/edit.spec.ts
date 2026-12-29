@@ -466,17 +466,18 @@ addrmap top {
 `;
   await open(page, text);
   await registerIn(page, "R").click();
-  await page.getByRole("button", { name: "slow" }).click();
-  await page.getByRole("menuitem", { name: "fast" }).click();
+  await page.getByRole("button", { name: "SPEED reset enum speed_e" }).click();
+  await page.getByRole("menuitem", { name: /speed_e::fast/u }).click();
   await expect(box(page, "SPEED reset")).toBeFocused();
   await expect(box(page, "SPEED reset")).toHaveValue("0x3");
-  expect(await textOf(page)).toBe(text.replace("= 0x0; }", "= 0x3; }"));
+  expect(await textOf(page)).toBe(text.replace("= 0x0; }", "= bit'(speed_e::fast); }"));
   await registerIn(page, "R").focus();
   await page.keyboard.press("d");
-  await page.getByRole("button", { name: "fast" }).click();
+  await page.getByRole("button", { name: "SPEED value enum fast" }).click();
   await page.getByRole("menuitem", { name: "slow" }).click();
   await expect(box(page, "Hex value")).toHaveValue("0x00000000");
   await expect(box(page, "SPEED value")).toBeFocused();
+  expect(await textOf(page)).toContain("= bit'(speed_e::fast);");
 });
 
 test("an address of a register that another compiler puts elsewhere changes in the text", async ({

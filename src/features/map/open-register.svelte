@@ -116,7 +116,8 @@
               {map}
               {field}
               {index}
-              members={sheet.members(node, index)}
+              {sheet}
+              {node}
               isStop={index === Math.max(0, selected)}
               disabled={isBroken}
             />
@@ -172,7 +173,7 @@
     /* The longest access code, `rw11crs`, with a gap behind it. */
     --code: 48px;
     display: grid;
-    grid-template-columns: 13% minmax(0, 1fr) max(var(--code), 11%) 11% 16%;
+    grid-template-columns: 13% minmax(0, 1fr) max(var(--code), 11%) 10% 33%;
     align-items: center;
     height: var(--row);
     font-size: 14px;
@@ -189,7 +190,7 @@
     text-align: right;
   }
   .wide .cells {
-    grid-template-columns: 13% minmax(0, 1fr) max(var(--code), 10%) 10% 28%;
+    grid-template-columns: 13% minmax(0, 1fr) max(var(--code), 10%) 10% 39%;
   }
   .labels {
     align-items: end;
@@ -279,7 +280,7 @@
       grid-template-columns: 42% minmax(0, 1fr);
     }
     .cells {
-      grid-template-columns: 14% minmax(0, 1fr) max(var(--code), 9%) 9% 15%;
+      grid-template-columns: 14% minmax(0, 1fr) max(var(--code), 9%) 9% 34%;
     }
     .cells > * {
       padding-inline: 1px;
@@ -306,7 +307,7 @@
       padding: 7px 4px 8px;
     }
     .cells {
-      grid-template-columns: 13% minmax(0, 1fr) max(var(--code), 9%) 9% 14%;
+      grid-template-columns: 13% minmax(0, 1fr) max(var(--code), 9%) 9% 38%;
     }
     .labels {
       height: 30px;

@@ -2,7 +2,7 @@
   import { addressParts, sharedText, type Sheet } from "#features/compile";
   import type { MapState } from "./map.svelte.ts";
   import { hexOf } from "#lib/hex.ts";
-  import { maskOf, otherFact, resetWord } from "./numbers.ts";
+  import { maskOf, otherFact, resetOf, resetWord } from "./numbers.ts";
 
   let { map, sheet, node }: { map: MapState; sheet: Sheet; node: number } = $props();
 
@@ -19,6 +19,9 @@
   const isShortened = $derived(map.openName(node) !== name);
   const selected = $derived(map.host.selected?.field ?? -1);
   const field = $derived(fields[selected]);
+  const encode = $derived(
+    selected < 0 ? undefined : sheet.settings({ node, field: selected }).get("encode"),
+  );
   const members = $derived(selected < 0 ? [] : sheet.members(node, selected));
   const width = $derived(sheet.width(node));
   const others = $derived.by(() => {
@@ -41,7 +44,11 @@
   }
 </script>
 
-<div class={["strip", { open: isOpen }]} aria-live="polite" aria-atomic="true">
+<div
+  class={["strip", { open: isOpen, wide: isOpen && width > 64 }]}
+  aria-live="polite"
+  aria-atomic="true"
+>
   {#if isOpen}
     <div class={["caption", { cued: map.hiddenActions > 1 }]}>
       <span>Reset word <span class="number">{resetWord(fields, width)}</span></span>
@@ -76,6 +83,9 @@
       {#if isOpen}
         {#if isShortened}<span class="item whole">{name}</span>{/if}
         {#if notation && !notation.isInside}<span class="item">{notation.text}</span>{/if}
+        {#if field?.resetSource && map.host.editing.word === undefined}
+          <span class="item whole">{resetOf(field)}</span>
+        {/if}
         {#each map.otherValues as { value, name: use }, index (index)}
           <span class="item"><span class="number">{value}</span>{use}</span>
         {/each}
@@ -83,6 +93,7 @@
           <span class="item">{otherFact(fact)}</span>
         {/each}
         {#each hints as fact, index (index)}<span class="item">{fact}</span>{/each}
+        {#if encode}<span class="item whole">{encode}</span>{/if}
         {#each members as { name, value }, index (index)}
           <span class="item"><span class="number">{hexOf(value)}</span>{name}</span>
         {/each}
@@ -110,6 +121,23 @@
     grid-template-columns: var(--name) minmax(0, 1fr);
     height: 100%;
     padding: 11px 0 6px;
+  }
+  .wide .caption > span {
+    display: flex;
+    white-space: nowrap;
+  }
+  .wide .caption .number {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  @media (width >= 720px) {
+    .strip.wide {
+      grid-template-columns: max-content minmax(0, 1fr);
+    }
+    .wide .caption {
+      min-width: var(--name);
+      max-width: 50vw;
+    }
   }
   .caption {
     display: flex;
@@ -273,6 +301,7 @@
       gap: 0 12px;
     }
     .open .caption > span {
+      max-width: 100%;
       display: flex;
       flex: 1 1 auto;
       flex-wrap: wrap;

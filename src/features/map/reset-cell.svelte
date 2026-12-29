@@ -1,0 +1,239 @@
+<script lang="ts">
+  import {
+    resetName,
+    type Field,
+    type Sheet,
+    type ResetMember,
+    type ResetValue,
+  } from "#features/compile";
+  import { bitsIn, ValueBox } from "#features/edit";
+  import { hexOf } from "#lib/hex.ts";
+  import CommandMenu, { type Command } from "#lib/ui/command-menu.svelte";
+  import { grouped, PAGE_SIZE } from "#lib/ui/commands.ts";
+  import { enumCommands } from "./enum-commands.ts";
+  import type { MapState } from "./map.svelte.ts";
+  import { moveInFields } from "./cells.ts";
+  import { balancedName } from "./strip.ts";
+
+  interface Props {
+    map: MapState;
+    sheet: Sheet;
+    node: number;
+    field: Field;
+    index: number;
+    disabled: boolean;
+  }
+  let { map, sheet, node, field, index, disabled }: Props = $props();
+  let width = $state(0);
+  const { editing } = $derived(map.host);
+  const at = $derived({ node, field: index });
+  const encode = $derived(sheet.settings(at).get("encode"));
+  const known = $derived(map.host.enumsOf(at, "resets"));
+  const decoded = $derived(editing.word === undefined ? undefined : bitsIn(editing.word, field));
+  const box = $derived({ field: index, key: decoded === undefined ? "reset" : "value" } as const);
+  const number = $derived(decoded ?? field.reset);
+  const value = $derived(number === undefined ? "" : hexOf(number));
+  const source = $derived(field.resetSource);
+  const binding = $derived(field.reset === undefined ? "" : source);
+  const [type, variant] = $derived(binding.split("::"));
+  const members = $derived(decoded === undefined ? [] : sheet.members(node, index));
+  const label = $derived(
+    decoded === undefined
+      ? binding || encode || "Enum"
+      : (members.find((member) => member.value === decoded)?.name ?? "—"),
+  );
+  // The numeric box always reserves three digits, even beside a long name.
+  const short = $derived(
+    value.length <= 3 ? value : balancedName(value, width - 6, map.measureField),
+  );
+
+  function measure(element: HTMLElement) {
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) width = entry.contentRect.width;
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }
+
+  function set(next: ResetValue) {
+    editing.setReset(index, next);
+    return map.focusBox({ field: index, key: "reset" });
+  }
+
+  const { actions, assign } = $derived(enumCommands(map, index, known, encode, "row"));
+  const commands = $derived.by((): readonly Command[] => {
+    if (decoded !== undefined) {
+      const ordered =
+        members.length <= PAGE_SIZE
+          ? members
+          : members.toSorted((a, b) => Number(b.value === decoded) - Number(a.value === decoded));
+      return ordered.map(({ name, value: bits }) => ({
+        label: name,
+        typeahead: name,
+        value: name,
+        key: hexOf(bits),
+        onselect: () => {
+          editing.set({ field: index, key: "value" }, hexOf(bits));
+          return map.focusBox({ field: index, key: "value" });
+        },
+      }));
+    }
+    if (!known) return [];
+    const preferred = type || encode;
+    const available = known.resetChoices;
+    const compact = available.length <= 5;
+    // Keep the current name on the first page, even in an enum with hundreds of members.
+    const rank = (member: ResetMember) => {
+      if (member.type !== preferred) return 0;
+      return !compact && member.name === variant ? 2 : 1;
+    };
+    const choices = available.toSorted((a, b) => rank(b) - rank(a));
+    const variants = choices.map((member) => {
+      const name = resetName(member);
+      return {
+        value: name,
+        label: name,
+        typeahead: member.name,
+        key: hexOf(member.value),
+        onselect: () => set(member),
+      };
+    });
+    const list: Command[] = [];
+    if (binding)
+      list.push({
+        value: "literal",
+        label: "Use number",
+        key: value,
+        onselect: () => set(field.reset),
+      });
+    if (value || source)
+      list.push({
+        value: "clear",
+        label: "Clear reset",
+        onselect: () => set(undefined),
+      });
+    // Show a short current enum first. Keep the reset and enum actions above long lists.
+    if (compact) return grouped(variants, list, actions);
+    const current = choices.filter((member) => member.type === preferred).length;
+    const first = current <= 2 ? current : 0;
+    return grouped(variants.slice(0, first), list, actions, variants.slice(first));
+  });
+</script>
+
+<span role="cell" class="reset">
+  <span
+    class="number"
+    {@attach value.length > 3 ? measure : undefined}
+    style:--digits={Math.max(3, (value || source).length)}
+  >
+    <ValueBox
+      {editing}
+      {box}
+      {value}
+      {short}
+      label="{field.name} {box.key}"
+      placeholder={field.reset === undefined && source ? source : "—"}
+      tabindex={-1}
+      {disabled}
+    />
+  </span>
+  {#if decoded === undefined || members.length}
+    <CommandMenu
+      searchChoices
+      onarrow={(event) => !!moveInFields(event)}
+      {commands}
+      extra={
+        decoded === undefined && assign.length ? { label: "Assign", commands: assign } : undefined
+      }
+      wrap
+      after="none"
+      isReady={decoded !== undefined || known !== undefined}
+      onopen={() => {
+        map.selectField(node, index);
+        if (decoded === undefined) map.host.ask("resets");
+      }}
+    >
+      {#snippet trigger({ props })}
+        <button
+          {...props}
+          tabindex="-1"
+          data-key="{box.key}-menu"
+          disabled={disabled || (!editing.canEdit && decoded === undefined)}
+          class={{ bound: decoded === undefined && binding !== "" }}
+          title={label}
+          aria-label="{field.name} {box.key} enum{label === 'Enum' ? '' : ` ${label}`}"
+        >
+          {#if decoded === undefined && binding}
+            <span class="choice">{type}::</span><span class="variant">{variant}</span>
+          {:else}
+            <span class="choice">{label}</span>
+          {/if}
+          <span class="arrow">⌄</span>
+        </button>
+      {/snippet}
+    </CommandMenu>
+  {/if}
+</span>
+
+<style>
+  .reset {
+    display: flex;
+    align-items: center;
+    justify-content: end;
+    min-width: 0;
+    height: 100%;
+    text-align: right;
+  }
+  .number {
+    --box: 0 3px;
+    flex: 1 0 min(calc(var(--digits) * 1ch + 7px), 60%);
+    min-width: 0;
+    height: 100%;
+  }
+  button {
+    --arrow: 12px;
+    display: flex;
+    flex: 0 1 auto;
+    align-items: center;
+    gap: 0;
+    min-width: 0;
+    height: 100%;
+    padding: 0 6px 0 3px;
+    color: var(--quiet);
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .choice,
+  .variant {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .variant {
+    flex: 0 0 auto;
+    max-width: calc(100% - var(--arrow));
+  }
+  .bound {
+    color: var(--focus);
+    font-weight: 500;
+  }
+  button:hover:not(:disabled),
+  button[aria-expanded="true"] {
+    color: var(--focus);
+    background: var(--hover);
+  }
+  button:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+  }
+  .arrow {
+    flex: none;
+    width: var(--arrow);
+    text-align: right;
+  }
+  @media (width <= 1100px) {
+    button {
+      font-size: 12px;
+      padding-inline: 1px 3px;
+    }
+  }
+</style>

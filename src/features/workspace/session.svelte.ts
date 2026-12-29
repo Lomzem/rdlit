@@ -95,7 +95,7 @@ export class Session implements MapHost {
   view: View;
   #compiled = $state.raw(UNREAD);
   #recentEnums: FieldEnums[] = [];
-  #waitingForEnums: Declaration | undefined;
+  #waitingForEnums: { field: Declaration; about: "enums" | "resets" } | undefined;
   selected = $state.raw<Declaration>();
   #chosen = $state.raw<readonly number[]>([]);
   caret = $state.raw<Caret>({ position: 0, line: 1, column: 1 });
@@ -242,23 +242,31 @@ export class Session implements MapHost {
     const { sheet, arranging, map } = this;
     const { deleting } = arranging;
     if (deleting) return { about: "assignments", places: deleting };
-    const { openNode: node, properties: field = -1 } = map;
-    if (!sheet || node < 0 || field < 0) return undefined;
-    if (!map.editsEnum && this.#waitingForEnums !== this.selected) return undefined;
-    if (this.enumsOf({ node, field })) return undefined;
-    return { about: "enums", places: [sheet.fieldPlace({ node, field })] };
+    const field = this.selected;
+    if (!sheet || !this.open || !field || field.field < 0) return undefined;
+    const pending = this.#waitingForEnums;
+    if (!map.editsEnum && pending?.field !== field) return undefined;
+    const about = map.editsEnum ? "enums" : pending?.about;
+    if (!about || this.enumsOf(field, about)) return undefined;
+    return { about, places: [sheet.fieldPlace(field)] };
   }
 
-  readonly enumsOf = (field: Declaration) => {
+  readonly enumsOf = (field: Declaration, about: "enums" | "resets" = "enums") => {
     const { sheet, progress } = this.#compiled;
     if (!sheet || progress !== "ready") return undefined;
-    return this.#recentEnums.find((answer) => answer.isOf(sheet, field));
+    return this.#recentEnums.find(
+      (answer) => (about === "resets" || answer.hasUses) && answer.isOf(sheet, field),
+    );
   };
 
-  readonly ask = () => {
+  readonly ask = (about: "enums" | "resets" = "enums") => {
     const field = this.selected;
-    if (field && (this.map.properties ?? -1) >= 0 && !this.enumsOf(field)) {
-      this.#waitingForEnums = field;
+    if (
+      field &&
+      (about === "resets" || (this.map.properties ?? -1) >= 0) &&
+      !this.enumsOf(field, about)
+    ) {
+      this.#waitingForEnums = { field, about };
     }
     this.#compiler.ask();
   };
@@ -272,7 +280,10 @@ export class Session implements MapHost {
       if (this.#recentEnums.length > RECENT_ENUMS) this.#recentEnums.pop();
     }
     this.#compiled = compiled;
-    if (this.#waitingForEnums && this.enumsOf(this.#waitingForEnums))
+    if (
+      this.#waitingForEnums &&
+      this.enumsOf(this.#waitingForEnums.field, this.#waitingForEnums.about)
+    )
       this.#waitingForEnums = undefined;
     if (isNew) this.#renew();
     this.changes.choice.update();

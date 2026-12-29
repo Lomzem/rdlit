@@ -260,7 +260,7 @@ export class Findings {
       this.#show({ assignments: { sheet, nodes: places, count } });
     } else if (fact && "enums" in fact) {
       const at = sheet.fieldAt(places[0] ?? 0);
-      this.#show({ enums: new FieldEnums(sheet, at, fact.enums) });
+      this.#show({ enums: new FieldEnums(sheet, at, fact.enums, about === "enums") });
     }
   }
 

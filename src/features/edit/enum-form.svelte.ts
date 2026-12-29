@@ -122,6 +122,7 @@ export class EnumForm {
   readonly error = $derived(this.#open?.refusal ?? this.#wrong?.error);
   readonly rows = $derived(this.#open?.draft.rows ?? []);
   readonly #next = $derived(this.#open && nextValue(this.rows, this.#most));
+  readonly isWaiting = $derived(this.#from !== undefined && !this.#enums);
   readonly canAdd = $derived(this.#next !== undefined);
   readonly isTyped = $derived(this.#open !== undefined && this.#open.draft !== this.#open.first);
   readonly name = $derived(this.#open?.draft.name ?? "");
@@ -184,6 +185,7 @@ export class EnumForm {
   commit() {
     const open = this.#open;
     if (!open) return true;
+    if (this.isWaiting) return false;
     const { node, box, draft } = open;
     const { to } = this.#trial;
     if (!to) {

@@ -89,7 +89,7 @@ export interface Columns {
    * an assignment to it that starts at this place of the text. `SEPARATOR` stands between them.
    */
   readonly fieldOwnId: Uint32Array;
-  /** The signal or the field that gives the reset, or empty. */
+  /** The enum member, signal or field that gives the reset, or empty. */
   readonly resetSourceId: Uint32Array;
   /** The enum of the field plus one, or 0. */
   readonly enumeration: Uint32Array;

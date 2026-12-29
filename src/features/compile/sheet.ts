@@ -19,7 +19,7 @@ export interface Field {
   readonly software: string;
   readonly hardware: string;
   readonly reset: bigint | undefined;
-  /** The signal or the field that gives the reset, or empty. */
+  /** The enum member, signal or field that gives the reset, or empty. */
   readonly resetSource: string;
 }
 
@@ -528,7 +528,10 @@ export class Sheet {
   }
 
   leastWidth(fields: readonly Declaration[]) {
-    return fields.reduce((width, field) => Math.min(width, this.fieldWidth(field)), 64);
+    return fields.reduce(
+      (width, field) => Math.min(width, this.fieldWidth(field)),
+      fields.length ? Infinity : 0,
+    );
   }
 
   /** The place of a field in the columns. */

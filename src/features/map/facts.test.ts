@@ -71,7 +71,7 @@ addrmap top {
       "31 zero w0c readWrite w 0x0 0x80000000",
       "21 stat wrc readWrite r 0x0 0x00200000",
       "20 lock w1 write r 0x0 0x00100000",
-      "18:16 state rw readWrite rw 0x5 0x00070000 IDLE=0x0 RUN=0x1 HALT=0x5",
+      "18:16 state rw readWrite rw state_e::HALT 0x5 0x00070000 IDLE=0x0 RUN=0x1 HALT=0x5",
       "15:12 key w write r 0xA 0x0000F000",
       "9 latch w1crs clear r 0x1 0x00000200",
       "8 armed rs read w 0x0 0x00000100",

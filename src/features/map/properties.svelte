@@ -1,7 +1,9 @@
 <script lang="ts">
   import { Others, ValueBox } from "#features/edit";
   import type { Sheet } from "#features/compile";
-  import CommandMenu, { type Command } from "#lib/ui/command-menu.svelte";
+  import { grouped, PAGE_SIZE } from "#lib/ui/commands.ts";
+  import CommandMenu from "#lib/ui/command-menu.svelte";
+  import { enumCommands } from "./enum-commands.ts";
   import EnumForm from "./enum-form.svelte";
   import type { MapState } from "./map.svelte.ts";
 
@@ -34,38 +36,12 @@
   const encode = $derived(settings.get("encode"));
   const isEnum = $derived(field >= 0 && map.editsEnum);
 
-  function setEnum(name: string | undefined) {
-    editing.setProperty(field, "encode", name);
-    return map.focusBox({ field, key: "encode" });
-  }
-
-  function editEnum(isNew: boolean) {
-    editing.enumeration.show(field, isNew);
-    return map.focusBox({ field, key: "encode" });
-  }
-
   const known = $derived(field < 0 ? undefined : map.host.enumsOf({ node, field }));
-  const enums = $derived.by((): readonly Command[] => {
-    const others = known?.choices.filter((name) => name !== encode) ?? [];
-    return [
-      ...others.map((name) => ({
-        value: `enum ${name}`,
-        label: name,
-        onselect: () => setEnum(name),
-      })),
-      {
-        value: "new",
-        label: "New enum",
-        startsGroup: others.length > 0,
-        onselect: () => editEnum(true),
-      },
-      ...(encode === undefined
-        ? []
-        : [
-            { value: "edit", label: `Edit ${encode}`, onselect: () => editEnum(false) },
-            { value: "none", label: "None", onselect: () => setEnum(undefined) },
-          ]),
-    ];
+  const enums = $derived.by(() => {
+    const { assign, actions } = enumCommands(map, field, known, encode, "panel");
+    return assign.length + actions.length > PAGE_SIZE
+      ? grouped(actions, assign)
+      : grouped(assign, actions);
   });
 
   /** The first value, then the next ones, then none. */
@@ -133,6 +109,7 @@
         <span class="value">
           {#key field}
             <CommandMenu
+              searchChoices
               commands={enums}
               after="none"
               isReady={known !== undefined}

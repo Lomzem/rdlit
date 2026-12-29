@@ -60,9 +60,9 @@ export interface MapHost {
   readonly arranging: Arranging;
   /** Whether the document takes edits. */
   readonly canEdit: boolean;
-  readonly enumsOf: (field: Declaration) => FieldEnums | undefined;
+  readonly enumsOf: (field: Declaration, about?: "enums" | "resets") => FieldEnums | undefined;
   /** Asks what the page needs, such as the enums of the field in `properties`. */
-  readonly ask: () => void;
+  readonly ask: (about?: "enums" | "resets") => void;
   readonly undo: () => void;
 }
 
@@ -349,7 +349,10 @@ export class MapState {
   followFocus({ target }: FocusEvent) {
     const isPanel = target instanceof HTMLElement && target.closest("[data-panel]") !== null;
     if (this.host.source !== "below") this.#panelControl = isPanel ? target : undefined;
-    const control = target instanceof Element ? target.closest("[data-key]") : null;
+    // A menu takes focus from its trigger. Keep the shared fields in view as the user chooses.
+    const element = target instanceof Element ? target : undefined;
+    const trigger = element?.closest("[role=menu]")?.getAttribute("aria-labelledby");
+    const control = (trigger ? document.getElementById(trigger) : element)?.closest("[data-key]");
     const key = control?.getAttribute("data-key") ?? "";
     const field = Number(
       control?.closest("[data-field-row]")?.getAttribute("data-field-row") ?? -1,
@@ -662,6 +665,16 @@ export class MapState {
     const caret = control instanceof HTMLInputElement ? control.selectionStart : 0;
     this.host.editing.keepDraft(() => focusControl(next));
     if (isDraft && next instanceof HTMLInputElement) next.setSelectionRange(caret, caret);
+  }
+
+  editEnum(field: number, isNew: boolean, from: "row" | "panel") {
+    if (from === "row") {
+      this.#opener = document.querySelector(
+        `[data-node="${this.openNode}"] [data-row="${field}"] [data-key=reset-menu]`,
+      );
+    }
+    this.host.editing.enumeration.show(field, isNew);
+    return this.focusBox({ field, key: "encode" });
   }
 
   /** Puts the focus into a value of the open register, or into the form of an enum. */

@@ -6,6 +6,7 @@ import {
   type ElementOf,
   type Field,
   type MapEdit,
+  type ResetValue,
   type PropertyValue,
   type Settle,
   type Sheet,
@@ -20,6 +21,7 @@ import {
   decodeTrial,
   partOf,
   propertyOf,
+  resetTrial,
   trialOf,
   type Assignment,
   type Box,
@@ -85,6 +87,7 @@ interface Meaning {
 }
 
 interface Sent extends Draft {
+  readonly fromMenu?: boolean;
   /** What the box of an address shows until the map has it. */
   readonly address: bigint | undefined;
   readonly way: Way;
@@ -156,7 +159,11 @@ export class Editing {
       if (sent.node !== node) continue;
       const { address } = sent;
       if (sent.box.key !== "address") {
-        register = trialOf(sheet, register, sent.box, sent.text).register;
+        const assignment = "assignment" in sent.way && sent.way.assignment;
+        register =
+          assignment && assignment.kind === "reset"
+            ? resetTrial(register, sent.box.field, assignment.value).register
+            : trialOf(sheet, register, sent.box, sent.text).register;
       } else if (address !== undefined) register = { ...register, address };
     }
     return register;
@@ -371,10 +378,21 @@ export class Editing {
     return this.commit();
   }
 
+  setReset(field: number, value: ResetValue) {
+    const box = { field, key: "reset" } as const;
+    const placed = this.#placed(box);
+    if (!placed || !this.#committed || this.word !== undefined || !this.canEdit) return;
+    this.leave();
+    const trial = resetTrial(this.#committed, field, value);
+    if (trial.error) this.#host.refuse(trial.error);
+    else this.#send({ ...placed, box, text: "", room: 0 }, trial, true);
+  }
+
   /** Gives a property of a field, or of the register for -1, one of its words, or none. */
   setProperty(field: number, property: string, word: string | undefined) {
     const place = { node: this.#node, field };
-    const edit = this.#editFor(place, { kind: "property", property, value: valueOf(word) });
+    const value = property === "encode" && word !== undefined ? { word } : valueOf(word);
+    const edit = this.#editFor(place, { kind: "property", property, value });
     if (!edit) {
       this.#host.refuse(STALE);
       return;
@@ -478,7 +496,7 @@ export class Editing {
     return trial.error === undefined;
   }
 
-  #send(draft: Draft, { assignment, movedFields = [], register }: Trial) {
+  #send(draft: Draft, { assignment, movedFields = [], register }: Trial, fromMenu = false) {
     if (!assignment) return;
     const edit = this.#editFor({ node: draft.node, field: draft.box.field }, assignment);
     if (!edit) {
@@ -486,7 +504,10 @@ export class Editing {
       return;
     }
     const way: Way = { assignment, edit };
-    this.#sent = [...this.#sent, { ...draft, address: register.address, movedFields, way }];
+    this.#sent = [
+      ...this.#sent,
+      { ...draft, address: register.address, movedFields, way, fromMenu },
+    ];
     this.#host.change([edit], (ending) => {
       const sent = this.#sent.find((one) => one.way === way);
       this.#sent = this.#sent.filter((one) => one !== sent);
@@ -501,7 +522,7 @@ export class Editing {
    * types in another one, only the reason shows.
    */
   #refuse(sent: Sent | undefined, refusal: string) {
-    if (!sent || this.#draft || sent.node !== this.#node || !this.#host.isOpen()) {
+    if (!sent || sent.fromMenu || this.#draft || sent.node !== this.#node || !this.#host.isOpen()) {
       this.#host.refuse(refusal);
       return;
     }

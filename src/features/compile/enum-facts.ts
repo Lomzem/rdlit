@@ -1,15 +1,34 @@
 import type { Analysis, FieldInstance, RegisterMap, SymbolReference } from "@lomzem/rdl";
+import type { ResetMember } from "./edits.ts";
 import { known } from "./instances.ts";
+import type { Packed } from "./pack.ts";
 import { countUpTo } from "./sheet.ts";
 
 /** The names of a text. The library finds the references when something reads them. */
 export type Names = Pick<Exclude<Analysis, { status: "failed" }>, "enums" | "references">;
 type DeclaredEnum = Names["enums"][number];
 
+export function hasResetMember(
+  { map, fields }: Pick<Packed, "map" | "fields">,
+  place: number,
+  wanted: ResetMember,
+) {
+  const field = fields[place];
+  if (!field || field.reset !== wanted.value) return false;
+  const member = map.resetMember(field);
+  return (
+    member?.definition.start === wanted.definition.from &&
+    member.definition.end === wanted.definition.to &&
+    member.type === wanted.type &&
+    member.name === wanted.name
+  );
+}
+
 /** What the text says about the enums of one field. The fields are places in the columns. */
 export interface EnumFacts {
   /** The enums that the field can name, in the order of the text, with the bits for each. */
   readonly choices: readonly { readonly name: string; readonly bits: number }[];
+  readonly resetChoices: readonly ResetMember[];
   /** The fields that have the same enum. */
   readonly uses: readonly number[];
   /** The fields whose reset is one of its values, by the names of the values. */
@@ -129,21 +148,28 @@ export class EnumIndex {
     this.#packed = packed;
   }
 
-  factsOf(place: number): EnumFacts | undefined {
+  factsOf(place: number, needsUses = true): EnumFacts | undefined {
     const { map, fields } = this.#packed;
     const field = fields[place];
     if (!field) return undefined;
-    const choices = (map.enumsFor(field) ?? [])
-      .toSorted((one, other) => one.nameRange.start - other.nameRange.start)
-      .map(({ name, definition: { members } }) => ({
-        name,
-        bits: Math.max(0, ...members.map(({ value }) => bitsFor(value))),
-      }));
-    if (known(field, "encode")?.kind === "enumType") {
+    const visible = (map.enumsFor(field) ?? []).toSorted(
+      (one, other) => one.nameRange.start - other.nameRange.start,
+    );
+    const resetChoices = (map.enumsFor(field, "reset") ?? []).flatMap(
+      ({ name: type, nameRange, definition: { members } }) => {
+        const definition = { from: nameRange.start, to: nameRange.end };
+        return members.map(({ name, value }) => ({ type, name, value, definition }));
+      },
+    );
+    const choices = visible.map(({ name, definition: { members } }) => ({
+      name,
+      bits: Math.max(0, ...members.map(({ value }) => bitsFor(value))),
+    }));
+    if (needsUses && known(field, "encode")?.kind === "enumType") {
       const facts = (this.#byField ??= usesByField(this.#packed))[place];
-      if (facts) return { choices, ...facts };
+      if (facts) return { choices, resetChoices, ...facts };
     }
-    return { choices, uses: [], resets: new Map() };
+    return { choices, resetChoices, uses: [], resets: new Map() };
   }
 }
 

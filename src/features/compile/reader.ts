@@ -37,7 +37,7 @@ export interface BaseRequest extends Known {
 /** Something that takes too long to find for each map, so the page asks when the user needs it. */
 export interface Question {
   /** The enums for a field, or how many assignments a deletion of some nodes takes with it. */
-  readonly about: "enums" | "assignments";
+  readonly about: "enums" | "resets" | "assignments";
   /** Where the field or the nodes are in the columns of the map that the page shows. */
   readonly places: readonly number[];
 }

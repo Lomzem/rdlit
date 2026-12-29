@@ -8,14 +8,16 @@ import {
   type EnumNode,
   type FieldInstance,
   type Project,
+  type ExpressionNode,
+  type SyntaxNode,
 } from "@lomzem/rdl";
 import { withChanges, type Change } from "#features/documents";
-import { hexOf } from "#lib/hex.ts";
 import { lineBreakAt } from "#lib/line-break.ts";
 import {
   commandsOf,
   isComponent,
   numberLike,
+  sizedHex,
   pathTo,
   STALE,
   NOT_WRITTEN,
@@ -129,7 +131,7 @@ function startWithComments({ text, comments }: Source, start: number) {
 }
 
 function memberText({ name, value }: EnumContent["members"][number]) {
-  return `${name} = ${hexOf(value)};`;
+  return `${name} = ${sizedHex(value)};`;
 }
 
 /** The new enum stands before the register, so that the other fields of the register can have it. */
@@ -225,7 +227,7 @@ function writtenValues(node: EnumNode, now: ReadonlyMap<string, bigint>): readon
     if (wanted === undefined) continue;
     const place = nameRange?.end;
     if (!value && wanted !== next && place !== undefined) {
-      changes.push({ from: place, to: place, insert: ` = ${hexOf(wanted)}` });
+      changes.push({ from: place, to: place, insert: ` = ${sizedHex(wanted)}` });
     }
     next = wanted + 1n;
   }
@@ -244,6 +246,21 @@ function fieldAt(analysis: Analysis, at: Declared): FieldInstance | undefined {
     if (instance.path.split(".").slice(drop, -1).join(".") === at.around) return instance;
   }
   return undefined;
+}
+
+function unwrapped(ast: ExpressionNode | undefined) {
+  while (ast?.kind === "parenthesized") ast = ast.expression;
+  return ast;
+}
+
+function isLongReset(node: SyntaxNode | undefined) {
+  if (node?.kind !== "assignment" && node?.kind !== "instance") return false;
+  if (node.kind === "assignment" && node.property !== "reset") return false;
+  const ast = unwrapped((node.kind === "assignment" ? node.expression : node.reset)?.ast);
+  if (ast?.kind !== "cast" || ast.target.kind !== "identifier" || ast.target.escaped) return false;
+  if (ast.target.name !== "longint" && ast.target.name !== "longint unsigned") return false;
+  const operand = unwrapped(ast.operand);
+  return operand?.kind === "select" && operand.operator === "::";
 }
 
 function changed(
@@ -270,6 +287,24 @@ function changed(
   const kept = new Map(
     to.members.flatMap((one) => (one.was === undefined ? [] : [[one.was, one]])),
   );
+  // An imported longint cast can silently truncate a member even on a wider field.
+  const widened = new Set(
+    node.members.flatMap(({ name, nameRange }) => {
+      const next = kept.get(name)?.value;
+      return next !== undefined && next !== values.get(name) && next >> 64n
+        ? [nameRange?.start]
+        : [];
+    }),
+  );
+  if (
+    widened.size &&
+    analysis.references.some(({ definition: declared, range }) => {
+      if (!widened.has(declared.start)) return false;
+      const place = pathTo(source.nodes, { from: range.start, to: range.end }).at(-1);
+      return isLongReset(place);
+    })
+  )
+    return "Reset too wide";
   const gone = node.members.filter(({ name }) => !kept.has(name));
   const user =
     gone.length > 0 ? userOf(source, analysis, { name: node.name, members: gone }) : undefined;

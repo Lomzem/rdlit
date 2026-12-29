@@ -6,12 +6,14 @@ import type { Declaration, Sheet } from "./sheet.ts";
 export class FieldEnums {
   readonly #facts: EnumFacts;
   #choices: readonly string[] | undefined;
+  #resetChoices: EnumFacts["resetChoices"] | undefined;
   #lastReset: { names: string[]; fields: readonly Declaration[] } | undefined;
 
   constructor(
     readonly sheet: Sheet,
     readonly at: Declaration,
     facts: EnumFacts,
+    readonly hasUses = true,
   ) {
     this.#facts = facts;
   }
@@ -32,6 +34,16 @@ export class FieldEnums {
     const width = this.sheet.leastWidth(this.sheet.sharedBy(this.at, "encode").uses);
     this.#choices = this.#facts.choices.filter(({ bits }) => bits <= width).map(({ name }) => name);
     return this.#choices;
+  }
+
+  get resetChoices() {
+    if (this.#resetChoices) return this.#resetChoices;
+    const width = this.sheet.leastWidth(this.sheet.sharedBy(this.at, "reset").uses);
+    const limit = 1n << BigInt(width);
+    this.#resetChoices = this.#facts.resetChoices.filter(
+      ({ value }) => value >= 0n && value < limit,
+    );
+    return this.#resetChoices;
   }
 
   /** All fields with the same enum, because one definition is for all of them. */

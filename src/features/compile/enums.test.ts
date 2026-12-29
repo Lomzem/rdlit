@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { EditQueue } from "./edit-queue.ts";
 import { edited } from "../../../tests/support/edited.ts";
 import { enumEdit } from "../../../tests/support/enums.ts";
 import type { EnumContent } from "./edits.ts";
@@ -480,4 +481,214 @@ addrmap top { reg { \`PAIR } R; };
     ],
   });
   expect(changed).toMatchObject({ refusal: "", text: text.replace("y = 1", "y = 2") });
+});
+
+const SPEED = "enum speed_e { slow = 0; fast = 3; too_big = 4; };";
+const FAST = { type: "speed_e", name: "fast", definition: { from: 5, to: 12 }, value: 3n };
+
+test.each([
+  ["a property", "field { reset = 3; } F[2];", ""],
+  ["a shorthand", "field {} F[2] = 3;", ""],
+  ["an override", "field {} F[2] = 0;", "A.F->reset = 3;"],
+])("a reset in %s can bind a fitting member without an encoding", async (_, body, override) => {
+  const text = `${SPEED} addrmap top { reg { ${body} } A; ${override} };`;
+  const result = await edited(text, async (sheet, declared, enumsOf) => {
+    const field = fieldIn(sheet, "A.F");
+    const { resetChoices } = await enumsOf(field);
+    expect(resetChoices).toEqual([{ ...FAST, name: "slow", value: 0n }, FAST]);
+    return [{ kind: "reset", at: declared(field), value: FAST }];
+  });
+  expect(result).toMatchObject({
+    refusal: "",
+    text: text.replace(/= 3;(?=[^3]*$)/u, "= bit'(speed_e::fast);"),
+    undone: text,
+  });
+  expect(result.after?.fields(0)[0]).toMatchObject({ reset: 3n, resetSource: "speed_e::fast" });
+});
+
+test("only an effective direct reset names an enum member in the map", async () => {
+  const text = `${SPEED} addrmap top {
+    reg {
+      field { reset = speed_e /*mode*/ :: fast; } A[2];
+      field {} B[2] = speed_e::fast + 0;
+      field {} C[2] = speed_e::fast;
+      field {} D[2] = 3;
+      field {} E[2];
+      field {} F[2] = 1'(speed_e::fast);
+    } R;
+    R.C->reset = 3;
+    R.D->reset = speed_e::fast;
+  };`;
+  const { before } = await edited(text, () => []);
+  expect(
+    before.fields(0).map(({ name, reset, resetSource }) => [name, reset, resetSource]),
+  ).toEqual([
+    ["F", 1n, ""],
+    ["E", undefined, ""],
+    ["D", 3n, "speed_e::fast"],
+    ["C", 3n, ""],
+    ["B", 3n, ""],
+    ["A", 3n, "speed_e::fast"],
+  ]);
+});
+
+test("the Worker refuses a stale value or a shadowed member even when the number matches", async () => {
+  const text = `${SPEED} field f_t {}; addrmap top {
+    ${SPEED} reg { f_t F[2] = 3; } A;
+  };`;
+  const [choices] = await enumsIn(text, "A.F");
+  const from = text.lastIndexOf("speed_e");
+  const definition = { from, to: from + "speed_e".length };
+  expect(choices?.resetChoices.map((one) => one.definition)).toEqual([definition, definition]);
+  for (const value of [FAST, { ...FAST, definition, value: 2n }]) {
+    const result = await edited(text, (sheet, declared) => [
+      { kind: "reset", at: declared(fieldIn(sheet, "A.F")), value },
+    ]);
+    expect(result.refusal).not.toBe("");
+    expect(result.text).toBe(text);
+  }
+});
+
+test("a bound reset follows enum edits, while an overridden reset stays literal", async () => {
+  const text = `enum mode_e { off = 0; on = 1; };
+reg t { field { encode = mode_e; } F[2] = 1; };
+addrmap top { t A; t B; B.F->reset = 1; };`;
+  const bound = await edited(text, (sheet, declared) => [
+    {
+      kind: "reset",
+      at: declared(fieldIn(sheet, "A.F")),
+      value: { type: "mode_e", name: "on", value: 1n, definition: { from: 5, to: 11 } },
+    },
+  ]);
+  expect(bound.refusal).toBe("");
+  const result = await withEnum(bound.text, "A.F", {
+    name: "state_e",
+    members: [
+      { name: "off", was: "off", value: 0n },
+      { name: "run", was: "on", value: 3n },
+    ],
+  });
+  expect(result.refusal).toBe("");
+  expect(result.text).toContain("bit'(state_e::run)");
+  expect(result.after?.fields(0)[0]).toMatchObject({ reset: 3n, resetSource: "state_e::run" });
+  expect(result.after?.fields(1)[0]).toMatchObject({ reset: 1n, resetSource: "" });
+  expect(result.undone).toBe(bound.text);
+});
+
+test("keywords in enum and member names keep their escapes in the reset", async () => {
+  const text = "enum \\reg { \\field = 1; }; addrmap top { reg { field {} F = 0; } A; };";
+  const result = await edited(text, async (sheet, declared, enumsOf) => {
+    const field = fieldIn(sheet, "A.F");
+    const [value] = (await enumsOf(field)).resetChoices;
+    return [{ kind: "reset", at: declared(field), value }];
+  });
+  expect(result.refusal).toBe("");
+  expect(result.text).toContain("F = bit'(\\reg::\\field)");
+  expect(result.after?.fields(0)[0]).toMatchObject({ reset: 1n, resetSource: "reg::field" });
+});
+
+test("a 128-bit reset can switch between a number and a member and follow a renumber", async () => {
+  const text = `enum wide_e { high = 128'h10000000000000001; };
+addrmap top { reg { regwidth = 128; field { encode = wide_e; } F[128] = 128'h10000000000000001; } A; };`;
+  const value = (1n << 64n) + 1n;
+  const bound = await edited(text, async (sheet, declared, enumsOf) => {
+    const field = fieldIn(sheet, "A.F");
+    const [choice] = (await enumsOf(field)).resetChoices;
+    expect(choice).toMatchObject({ type: "wide_e", name: "high", value });
+    return [{ kind: "reset", at: declared(field), value: choice }];
+  });
+  expect(bound.refusal).toBe("");
+  expect(bound.text).toContain("F[128] = bit'(wide_e::high)");
+  expect(bound.after?.fields(0)[0]).toMatchObject({ reset: value, resetSource: "wide_e::high" });
+  const next = (1n << 128n) - 1n;
+  const changed = await withEnum(bound.text, "A.F", {
+    name: "wide_e",
+    members: [{ name: "higher", was: "high", value: next }],
+  });
+  expect(changed.refusal).toBe("");
+  expect(changed.after?.fields(0)[0]).toMatchObject({ reset: next, resetSource: "wide_e::higher" });
+  const literal = await edited(changed.text, (sheet, declared) => [
+    { kind: "reset", at: declared(fieldIn(sheet, "A.F")), value: next },
+  ]);
+  expect(literal.refusal).toBe("");
+  expect(literal.text).toContain("F[128] = 128'hFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF;");
+  expect(literal.after?.fields(0)[0]).toMatchObject({ reset: next, resetSource: "" });
+  expect(literal.undone).toBe(changed.text);
+});
+
+test.each([
+  "longint'(wide_e::low)",
+  "(longint unsigned'((wide_e::low)))",
+  "((longint'(wide_e::low)))",
+])("%s names a member only if all bits fit, including after edits", async (expression) => {
+  const text = `enum wide_e { low = 128'h0; high = 128'h10000000000000001; };
+addrmap top { reg { regwidth = 128; field { encode = wide_e; } F[128] = ${expression}; } A; };`;
+  const value = (1n << 64n) + 1n;
+  const changed = await withEnum(text, "A.F", {
+    name: "wide_e",
+    members: [
+      { name: "low", was: "low", value: value + 1n },
+      { name: "high", was: "high", value },
+    ],
+  });
+  expect(changed.before.fields(0)[0]).toMatchObject({ reset: 0n, resetSource: "wide_e::low" });
+  expect(changed).toMatchObject({ refusal: "Reset too wide", text });
+  const imported = await edited(text.replace("wide_e::low", "wide_e::high"), () => []);
+  expect(imported.before.fields(0)[0]).toMatchObject({ reset: 1n, resetSource: "" });
+});
+
+test("an override resolves an enum at the override even when the field shadows its name", async () => {
+  const text = `${SPEED} addrmap top {
+    reg { enum speed_e { stop = 0; }; field { encode = speed_e; } F[2] = 0; } A;
+    A.F->reset = 0;
+  };`;
+  const changed = await edited(text, async (sheet, declared, enumsOf) => {
+    const field = fieldIn(sheet, "A.F");
+    const choices = await enumsOf(field);
+    expect(choices.resetChoices).toContainEqual(FAST);
+    return [{ kind: "reset", at: declared(field), value: FAST }];
+  });
+  expect(changed).toMatchObject({
+    refusal: "",
+    text: text.replace("->reset = 0", "->reset = bit'(speed_e::fast)"),
+  });
+});
+
+test("a batch can rename a field before an enum and bind a later reset to it", async () => {
+  const text = `addrmap top {
+    reg { field {} A[2] = 0; } R1;
+    enum mode_e { off = 0; on = 1; };
+    reg { field {} B[2] = 0; } R2;
+  };`;
+  const result = await edited(text, async (sheet, declared, enumsOf) => {
+    const field = fieldIn(sheet, "R2.B");
+    const on = (await enumsOf(field)).resetChoices.find(({ name }) => name === "on");
+    expect(on).toBeDefined();
+    return [
+      { kind: "name", at: declared(fieldIn(sheet, "R1.A")), name: "LONG_NAME" },
+      { kind: "reset", at: declared(field), value: on },
+    ];
+  });
+  expect(result.refusal).toBe("");
+  expect(result.text).toBe(
+    text.replace("A[2]", "LONG_NAME[2]").replace("B[2] = 0", "B[2] = bit'(mode_e::on)"),
+  );
+  expect(result.undone).toBe(text);
+});
+
+test("a queued reset survives removal of the optional escape from its enum name", async () => {
+  const text = "enum \\x { on = 1; }; addrmap top { reg { field {} F; } A; };";
+  await edited(text, async (sheet, declared, enumsOf) => {
+    const field = fieldIn(sheet, "A.F");
+    const [value] = (await enumsOf(field)).resetChoices;
+    const queue = new EditQueue(() => undefined);
+    queue.add({ edits: [{ kind: "reset", at: declared(field), value }], settle: () => undefined });
+    queue.follow([{ from: 5, to: 6, insert: "" }]);
+    const [pending] = queue.first?.pending.edits ?? [];
+    expect(pending).toMatchObject({
+      kind: "reset",
+      value: { type: "x", name: "on", definition: { from: 5, to: 6 } },
+    });
+    return [];
+  });
 });

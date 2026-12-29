@@ -10,6 +10,7 @@ import type { Change } from "#features/documents";
 import { deletionOf } from "./deletions.ts";
 import { moved } from "./drift.ts";
 import { commandsOf, FOLDER, instancesFor, STALE, type MapEdit, type SimpleEdit } from "./edits.ts";
+import { hasResetMember } from "./enum-facts.ts";
 import { enumStep } from "./enums.ts";
 import { enumStray } from "./enum-strays.ts";
 import { packedOf, type Packed } from "./pack.ts";
@@ -106,7 +107,7 @@ function misplaced(edit: MapEdit, sheet: Sheet, changes: readonly Change[]) {
 }
 
 /** Another part of the text can set the same value again, and that one wins. */
-function hasEffect(edit: MapEdit, sheet: Sheet, changes: readonly Change[]) {
+function hasEffect(edit: MapEdit, sheet: Sheet, changes: readonly Change[], packed: Packed) {
   if (edit.kind === "delete" || edit.kind === "restore" || edit.kind === "assign") {
     return true;
   }
@@ -128,7 +129,14 @@ function hasEffect(edit: MapEdit, sheet: Sheet, changes: readonly Change[]) {
     const bits = field && sheet.numbered(node, field);
     return bits?.msb === edit.to.msb && bits.lsb === edit.to.lsb;
   }
-  if (edit.kind === "reset") return field?.reset === edit.value;
+  if (edit.kind === "reset") {
+    if (typeof edit.value !== "object")
+      return field?.reset === edit.value && field?.resetSource === "";
+    const definition = moved(edit.value.definition, changes);
+    return (
+      !!definition && hasResetMember(packed, sheet.fieldPlace(found), { ...edit.value, definition })
+    );
+  }
   if (edit.kind === "software") return field?.software === edit.to;
   if (edit.kind === "folder") {
     const { path } = edit;
@@ -192,7 +200,7 @@ export function change(
   const sheet = new Sheet(packed.columns);
   const other = edits.map((edit) => misplaced(edit, sheet, changes)).find(Boolean);
   if (other !== undefined) return other;
-  if (!edits.every((edit) => hasEffect(edit, sheet, changes))) return "Set elsewhere";
+  if (!edits.every((edit) => hasEffect(edit, sheet, changes, packed))) return "Set elsewhere";
   return { project: step.project, analysis, changes, packed, assignments };
 }
 

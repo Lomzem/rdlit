@@ -11,6 +11,7 @@ import {
   type Project,
   type SyntaxNode,
 } from "@lomzem/rdl";
+import { identifier } from "#lib/rdl-name.ts";
 import { hexOf } from "#lib/hex.ts";
 import { lineBreakAt } from "#lib/line-break.ts";
 import { EFFECT_PROPERTIES, softwareOf } from "./access.ts";
@@ -63,6 +64,20 @@ export interface EnumContent {
   }[];
 }
 
+export interface ResetMember {
+  readonly type: string;
+  readonly name: string;
+  readonly value: bigint;
+  /** Range of the enum name in the source. Equal spellings can refer to different declarations. */
+  readonly definition: Span;
+}
+
+export type ResetValue = bigint | ResetMember | undefined;
+
+export function resetName({ type, name }: Pick<ResetMember, "type" | "name">) {
+  return `${type}::${name}`;
+}
+
 /** One change, in the terms of the map. The numbers in `at` are places in the current text. */
 export type MapEdit =
   | { readonly kind: "name"; readonly at: Declared; readonly name: string }
@@ -81,7 +96,7 @@ export type MapEdit =
       readonly from: Bits;
       readonly to: Bits;
     })
-  | { readonly kind: "reset"; readonly at: Declared; readonly value: bigint | undefined }
+  | { readonly kind: "reset"; readonly at: Declared; readonly value: ResetValue }
   | {
       readonly kind: "software";
       readonly at: Declared;
@@ -213,6 +228,12 @@ export function findIn(
   return instance?.kind === "instance" && isAt(instance, own) ? { instance, component } : undefined;
 }
 
+/** An unsized RDL literal holds at most 64 bits. Size larger ones to the written hex digits. */
+export function sizedHex(value: bigint) {
+  const hex = hexOf(value);
+  return value >> 64n ? `${(hex.length - 2) * 4}'h${hex.slice(2)}` : hex;
+}
+
 /** A number in the notation of the one that it replaces, with the same groups of digits. */
 export function numberLike(before: string, value: bigint) {
   const size = before.split("_").at(-1)?.length ?? 0;
@@ -222,11 +243,11 @@ export function numberLike(before: string, value: bigint) {
           (digits.length - at - 1) % size === 0 ? `${digit}_` : digit,
         )
       : digits;
-  if (/^[\d_]+$/u.test(before)) return grouped(value.toString());
+  if (!(value >> 64n) && /^[\d_]+$/u.test(before)) return grouped(value.toString());
   const [, prefix = "", digits = ""] = /^(0x|\d+'h)([\da-f_]+)$/iu.exec(before) ?? [];
   const width = /^\d+/u.exec(prefix)?.[0];
   const isTooWide = width !== undefined && prefix !== "0x" && value >> BigInt(width) > 0n;
-  if (!prefix || isTooWide) return hexOf(value);
+  if (!prefix || isTooWide || (prefix === "0x" && value >> 64n)) return sizedHex(value);
   const written = value.toString(16);
   const cased = /[a-f]/u.test(digits) ? written : written.toUpperCase();
   const least = digits.startsWith("0") ? digits.replaceAll("_", "").length : 0;
@@ -293,14 +314,38 @@ function propertyCommands(
   return [{ kind: "replaceExpression", target: override, expression }];
 }
 
-function resetCommands(target: Target, value: bigint | undefined): Translated {
+function resetCommands(target: Target, value: ResetValue): Translated {
+  if (target.map && typeof value === "object") {
+    const { shown, map } = target;
+    if (shown?.kind !== "field") return STALE;
+    const visible = map
+      .enumsFor(shown, "reset")
+      ?.find(
+        (one) =>
+          one.name === value.type &&
+          one.nameRange.start === value.definition.from &&
+          one.nameRange.end === value.definition.to,
+      );
+    const member = visible?.definition.members.find((one) => one.name === value.name);
+    if (!member || member.value !== value.value || value.value < 0n) return STALE;
+  }
+  const next =
+    typeof value === "object"
+      ? { word: `bit'(${identifier(value.type)}::${identifier(value.name)})` }
+      : value;
   const { reset } = target.instance;
   if (!reset || overrideOf(target, "reset")) {
-    return propertyCommands(target, "reset", value);
+    return propertyCommands(target, "reset", next);
   }
   const place = { target: target.instance, slot: "reset" } as const;
-  if (value === undefined) return [{ kind: "removeExpression", ...place }];
-  return [{ kind: "replaceExpression", ...place, expression: numberLike(reset.text, value) }];
+  if (next === undefined) return [{ kind: "removeExpression", ...place }];
+  return [
+    {
+      kind: "replaceExpression",
+      ...place,
+      expression: typeof next === "object" ? next.word : numberLike(reset.text, next),
+    },
+  ];
 }
 
 type Effect = keyof typeof EFFECT_PROPERTIES;
@@ -569,7 +614,10 @@ function commandsFor(
   }
   if (edit.kind === "property") {
     const lineBreak = lineBreakAt(source.text, edit.at.own.from);
-    return propertyCommands(target, edit.property, withBreaks(edit.value, lineBreak));
+    const value = withBreaks(edit.value, lineBreak);
+    if (edit.property === "encode" && typeof value === "object" && "word" in value)
+      return propertyCommands(target, "encode", { word: identifier(value.word) });
+    return propertyCommands(target, edit.property, value);
   }
   if (edit.kind === "software") return softwareCommands(target, edit.from, edit.to);
   if (edit.kind === "restore") return restoreCommands(source, edit, component);

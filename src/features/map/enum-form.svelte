@@ -67,7 +67,7 @@
 {/snippet}
 
 <div role="presentation" style:--digits="{longest}ch" onkeydown={keydown}>
-  <div role="group" aria-label="Enum" data-key="encode">
+  <div role="group" aria-label="Enum" aria-busy={form.isWaiting} data-key="encode">
     <div class="line head">
       <span>encode</span>
       {@render box({ row: -1, key: "name" }, form.name, "Enum name", "")}
@@ -88,7 +88,7 @@
       </div>
       <div class="enum-actions">
         {#if editing.canEdit}
-          <button class="primary" onclick={set}>Set</button>
+          <button class="primary" disabled={form.isWaiting} onclick={set}>Set</button>
           {#if form.canAdd}<button class="secondary" onclick={add}>+ Value</button>{/if}
         {/if}
         <button class="cancel" onclick={cancel}>Cancel</button>

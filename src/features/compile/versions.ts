@@ -68,7 +68,7 @@ export class Versions {
     const version = this.#maps.get(map ?? -1);
     if (!version) return undefined;
     if (about === "assignments") return { assignments: assignmentsTo(version.packed, places) };
-    const enums = version.enums.factsOf(places[0] ?? -1);
+    const enums = version.enums.factsOf(places[0] ?? -1, about === "enums");
     return enums && { enums };
   }
 
