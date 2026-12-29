@@ -211,6 +211,16 @@ export class Sheet {
     return this.settings({ node, field: -1 }).has("doc_group");
   }
 
+  group(node: number) {
+    return this.hasGroup(node) ? this.folder(node) : undefined;
+  }
+
+  mayClearGroup(node: number) {
+    const { typeNameId, nodeFrom, typeFrom, nodeOwnId } = this.#columns;
+    const inline = this.#string(typeNameId[node]) === "" && nodeFrom[node] === typeFrom[node];
+    return inline || this.#ownPlace(nodeOwnId, node, "doc_group") !== undefined;
+  }
+
   /** Equal numbers mean equal folders. */
   folderId(node: number) {
     return this.#columns.folderId[node] ?? 0;

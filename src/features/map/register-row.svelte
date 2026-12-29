@@ -139,7 +139,7 @@
           <ValueBox
             {editing}
             box={{ field: -1, key: "folder" }}
-            value={sheet.folder(node)}
+            value={sheet.group(node) ?? ""}
             label="Group"
           />
         </span>

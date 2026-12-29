@@ -421,12 +421,69 @@ test("the focus stays with a field that its new bits move to another row", async
   await expect(box(page, "LEVEL name")).toBeFocused();
 });
 
-test("a folder gets another path in the heading, and the register goes there", async ({ page }) => {
-  await open(page, TEXT);
-  await registerIn(page, "DIV").click();
+async function editGroup(page: Page) {
   await page.getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: "Edit group" }).click();
   await expect(box(page, "Group")).toBeFocused();
+  return box(page, "Group");
+}
+
+test("Edit group can add and clear a group with the map's name", async ({ page }) => {
+  const text = `${FIELD_TYPE}
+addrmap top {
+  f_t FIRST @ 0x0;
+  f_t LAST @ 0x4;
+};`;
+  await open(page, text);
+  await registerIn(page, "FIRST").click();
+  const group = await editGroup(page);
+  await expect(group).toHaveValue("");
+  await group.press("Enter");
+  await expect(box(page, "Register name")).toBeFocused();
+  await expect(page.getByRole("button", { name: "Undo" })).toBeDisabled();
+  expect(await textOf(page)).toBe(text);
+
+  await editGroup(page);
+  await group.fill("top");
+  await group.press("Enter");
+  await expect(page.getByRole("button", { name: "top, 1 register" })).toHaveCount(2);
+  const grouped = await textOf(page);
+  expect(grouped).toContain(`FIRST->doc_group = '{"top"};`);
+  expect(grouped).toContain("f_t FIRST @ 0x0;\n  f_t LAST @ 0x4;");
+
+  await editGroup(page);
+  await expect(group).toHaveValue("top");
+  await group.fill("");
+  await group.press("Enter");
+  await expect(page.getByRole("button", { name: "top, 2 registers" })).toBeVisible();
+  expect(await textOf(page)).not.toContain("->doc_group");
+  await page.keyboard.press("Control+z");
+  expect(await textOf(page)).toBe(grouped);
+  await page.keyboard.press("Control+z");
+  expect(await textOf(page)).toBe(text);
+});
+
+test("Ungroup is unavailable for a group inherited from a named type", async ({ page }) => {
+  const text = TEXT.replace("reg queue_t {", `reg queue_t { doc_group = '{"Queue"};`).replace(
+    "Q1.LEVEL->reset",
+    `Q1->doc_group = '{"Override"};\n  Q1.LEVEL->reset`,
+  );
+  await open(page, text);
+  await registerIn(page, "Q0").press("m");
+  await expect(box(page, "Group name")).toBeFocused();
+  const ungroup = page.getByRole("button", { name: "Ungroup" });
+  await expect(ungroup).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await registerIn(page, "Q1").press("m");
+  await ungroup.click();
+  await expect(strip(page)).toContainText("Set elsewhere");
+  expect(await textOf(page)).toBe(text);
+});
+
+test("a folder gets another path in the heading, and the register goes there", async ({ page }) => {
+  await open(page, TEXT);
+  await registerIn(page, "DIV").click();
+  await editGroup(page);
   await box(page, "Group").fill("Clock / PLL");
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: "Clock / PLL", exact: true })).toBeVisible();
@@ -439,8 +496,7 @@ test("a folder that the text cannot have comes back into its box with the reason
 }) => {
   await open(page, TEXT.replace("addrmap top {", `addrmap top {\n  default doc_group = '{"All"};`));
   await registerIn(page, "DIV").click();
-  await page.getByRole("button", { name: "More", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Edit group" }).click();
+  await editGroup(page);
   await box(page, "Group").fill("");
   await page.keyboard.press("Enter");
   await expect(box(page, "Group")).toBeFocused();

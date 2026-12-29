@@ -304,7 +304,7 @@ export class Arranging {
     const sheet = this.#host.sheet();
     const all = [
       ...this.#folders.map((folder) => folder.path),
-      ...this.chosen.filter((node) => sheet?.hasGroup(node)).map((node) => sheet?.folder(node)),
+      ...this.chosen.map((node) => sheet?.group(node)),
     ];
     return path === "" || all.includes(path) || all.includes(query) ? undefined : path;
   });
@@ -630,7 +630,9 @@ export class Arranging {
 
   readonly canUngroup = $derived.by(() => {
     const sheet = this.#host.sheet();
-    return sheet && this.chosen.some((node) => sheet.hasGroup(node));
+    if (!sheet) return false;
+    const grouped = this.chosen.filter((node) => sheet.hasGroup(node));
+    return grouped.length > 0 && grouped.every((node) => sheet.mayClearGroup(node));
   });
 
   moveTo(folder: string) {
@@ -643,9 +645,7 @@ export class Arranging {
       prompt?.kind === "drag" && prompt.isFolder ? `Merge ${prompt.from}` : `Move ${chosen.length}`;
     this.#host.select(first);
     const edits = chosen
-      .filter((node) =>
-        folder ? !sheet.hasGroup(node) || sheet.folder(node) !== folder : sheet.hasGroup(node),
-      )
+      .filter((node) => sheet.group(node) !== (folder || undefined))
       .map((node): MapEdit | undefined => {
         const at = this.#host.declared({ node, field: -1 });
         return at && { kind: "folder", at, path };

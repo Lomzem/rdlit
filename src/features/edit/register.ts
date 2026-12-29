@@ -317,9 +317,8 @@ export function pathOf(text: string) {
 }
 
 function folderTrial(sheet: Sheet, register: Register, text: string): Trial {
-  const path = pathOf(text);
-  if (text.trim() === sheet.folder(register.node)) return { register };
-  return { register, assignment: { kind: "folder", path } };
+  if (text.trim() === (sheet.group(register.node) ?? "")) return { register };
+  return { register, assignment: { kind: "folder", path: pathOf(text) } };
 }
 
 export function bitsIn(word: bigint, { msb, lsb }: Bits) {
