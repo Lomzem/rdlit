@@ -11,6 +11,7 @@ import {
   fileIn,
   open,
   openRecent,
+  registerIn,
   showRecent,
   start,
   typeFirst,
@@ -46,6 +47,26 @@ test("unsaved work stays in the list, and only a question removes it", async ({ 
   await expect(file).toHaveCount(0);
   await dropFile(page, chip(3));
   await expect(fileIn(page)).toHaveAccessibleName("chip.rdl");
+});
+
+test("Recent reopens a file after reload when read and write fields share bits", async ({
+  page,
+}) => {
+  await open(
+    page,
+    `addrmap chip {
+      reg {
+        field { sw = r; hw = w; } status_ok[7:4] = 0;
+        field { sw = w; hw = r; } clear_mask[7:4] = 0;
+      } STATUS @ 0x0;
+    };`,
+  );
+  await showRecent(page);
+  const file = page.getByRole("button", { name: "chip.rdl, 1 register" });
+  await expect(file).toBeVisible();
+  await page.reload();
+  await file.click();
+  await expect(registerIn(page, "STATUS")).toBeVisible();
 });
 
 test("a file without edits leaves the list at once, but not while a tab has it", async ({

@@ -13,7 +13,7 @@
     <span class={{ wide: isLarge && label !== undefined }}>
       {#if isLarge && label}<span class="bits">{label}</span>{/if}
       <span class="track">
-        {#each blocks as [column, bits, isRead] (column)}
+        {#each blocks as [column, bits, isRead], block (block)}
           <span
             class={["block", { read: isRead }]}
             style:--column={column}
