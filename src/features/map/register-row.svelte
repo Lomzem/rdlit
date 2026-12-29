@@ -123,12 +123,18 @@
         />
       </span>
       {#if map.editsFolder}
-        <span class="path" onfocusout={() => (map.editsFolder = false)}>
+        <span
+          class="path"
+          onfocusout={({ relatedTarget }) => {
+            if (!(relatedTarget instanceof Element && relatedTarget.closest("[data-keeps-draft]")))
+              map.editsFolder = false;
+          }}
+        >
           <ValueBox
             {editing}
             box={{ field: -1, key: "folder" }}
             value={sheet.folder(node)}
-            label="Folder"
+            label="Group"
           />
         </span>
       {/if}

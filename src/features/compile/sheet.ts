@@ -202,9 +202,13 @@ export class Sheet {
   depth(node: number) {
     let depth = 0;
     for (let around = this.parent(node); around >= 0; around = this.parent(around)) {
-      if (!this.isFlat(around)) depth += 1;
+      depth += 1;
     }
     return depth;
+  }
+
+  hasGroup(node: number) {
+    return this.settings({ node, field: -1 }).has("doc_group");
   }
 
   /** Equal numbers mean equal folders. */

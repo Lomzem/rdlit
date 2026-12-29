@@ -1,4 +1,5 @@
 import { countUpTo, type Sheet } from "#features/compile";
+import { Sections } from "./groups.ts";
 import type { Hits } from "./find.ts";
 import { needsNumbers, wordsOf } from "./strip.ts";
 
@@ -22,6 +23,8 @@ export interface Elements {
 
 export interface RowsInput {
   readonly sheet: Sheet;
+  readonly sections?: Sections;
+  readonly collapsed?: ReadonlySet<string>;
   readonly heights: RowHeights;
   /** The open element of a container, or -1. */
   readonly openElement: (node: number) => number;
@@ -57,6 +60,8 @@ export class RowList {
   readonly nodes: number[] = [];
   readonly elements: (Elements | undefined)[] = [];
   readonly folders: boolean[] = [];
+  readonly sections: Sections;
+  readonly headerRows = new Map<number, number>();
   readonly tops: number[] = [0];
   readonly rowOfNode: Int32Array;
   /** By the width of a register, because a map has few of them. The key is negative with `msb0`. */
@@ -64,40 +69,48 @@ export class RowList {
 
   constructor(readonly input: RowsInput) {
     const { sheet, hits } = input;
+    this.sections = input.sections ?? new Sections(sheet);
     this.rowOfNode = new Int32Array(sheet.size).fill(-1);
-    if (!hits) this.#addNodes(0, sheet.size, true);
+    if (!hits) this.#addNodes(0, sheet.size);
     else {
       for (const [at, node] of hits.nodes.entries()) {
-        this.#addRegister(node, true, hits.hasField[at] === 1);
+        const before = this.nodes.at(-1);
+        const heading =
+          before === undefined ||
+          sheet.folderId(before) !== sheet.folderId(node) ||
+          sheet.page(before) !== sheet.page(node);
+        this.#addRegister(node, heading, hits.hasField[at] === 1);
       }
     }
   }
 
-  #addNodes(from: number, to: number, isTop: boolean) {
+  #addNodes(from: number, to: number) {
     const { sheet, openElement, heights } = this.input;
     let node = from;
     while (node < to) {
-      if (sheet.isRegister(node)) this.#addRegister(node, isTop);
-      if (sheet.isRegister(node) || sheet.isFlat(node)) {
+      if (sheet.isRegister(node)) {
+        const group = this.sections.byNode[node];
+        const heading = group?.first === node;
+        if (heading) this.headerRows.set(node, this.nodes.length);
+        if (heading && this.input.collapsed?.has(group.key)) {
+          this.#add(node, undefined, true, 0);
+          node = group.end;
+          continue;
+        }
+        this.#addRegister(node, heading);
         node += 1;
         continue;
       }
       for (const elements of elementsOf(sheet.count(node), openElement(node))) {
         this.#add(node, elements, false, heights.branch);
-        if (elements.open) this.#addNodes(node + 1, sheet.end(node), false);
+        if (elements.open) this.#addNodes(node + 1, sheet.end(node));
       }
       node = sheet.end(node);
     }
   }
 
-  #addRegister(node: number, isTop: boolean, hasHit = false) {
-    const { sheet, heights } = this.input;
-    const before = this.elements.at(-1) ? undefined : this.nodes.at(-1);
-    const folder =
-      isTop &&
-      (before === undefined ||
-        sheet.folderId(before) !== sheet.folderId(node) ||
-        sheet.page(before) !== sheet.page(node));
+  #addRegister(node: number, folder: boolean, hasHit = false) {
+    const { heights } = this.input;
     this.#add(node, undefined, folder, this.#heightOf(node) + (hasHit ? heights.hit : 0));
   }
 
@@ -116,7 +129,7 @@ export class RowList {
 
   #add(node: number, elements: Elements | undefined, folder: boolean, height: number) {
     const top = this.tops.at(-1) ?? 0;
-    if (!elements || elements.open) this.rowOfNode[node] = this.nodes.length;
+    if (height > 0 && (!elements || elements.open)) this.rowOfNode[node] = this.nodes.length;
     this.nodes.push(node);
     this.elements.push(elements);
     this.folders.push(folder);
@@ -167,9 +180,16 @@ export class Rows {
     return this.#list.elements[row];
   }
 
-  /** One container has nothing to open, so it cannot have the focus. */
-  isHeading(row: number) {
-    return this.elements(row) !== undefined && this.#list.input.sheet.count(this.node(row)) === 1;
+  isCollapsed(row: number) {
+    return this.hasFolder(row) && this.of(this.node(row)) < 0;
+  }
+
+  headerOf(node: number) {
+    return this.#list.headerRows.get(node) ?? -1;
+  }
+
+  group(row: number) {
+    return this.#list.sections.byNode[this.node(row)];
   }
 
   hasFolder(row: number) {
@@ -188,7 +208,10 @@ export class Rows {
 
   /** The top of the row below its folder. */
   bodyTop(row: number) {
-    return this.top(row) + (this.hasFolder(row) ? this.#list.input.heights.folder : 0);
+    return (
+      this.top(row) +
+      (this.hasFolder(row) && !this.isCollapsed(row) ? this.#list.input.heights.folder : 0)
+    );
   }
 
   bottom(row: number) {

@@ -93,7 +93,13 @@
     {:else if prompt?.kind === "delete"}
       <button onclick={() => arranging.delete()} {@attach takeFocus}>Delete</button>
       {@render cancel()}
+    {:else if prompt?.kind === "pick"}
+      <button onclick={() => arranging.pickAll()}>Select all</button>
+      {@render cancel()}
     {:else if prompt?.kind === "folder"}
+      {#if arranging.canUngroup}
+        <button onclick={() => arranging.moveTo("")}>Ungroup</button>
+      {/if}
       <button onclick={oncancel}>Cancel <kbd>Esc</kbd></button>
     {:else if prompt?.kind === "drag"}
       <span class={{ wrong: arranging.isBadTarget }}>
@@ -111,7 +117,9 @@
       {#if chosen.length === 1}
         <button onclick={() => arranging.askRegister(chosen[0])}>+ After</button>
       {/if}
-      <button onclick={() => arranging.askFolder()}>Folder…</button>
+      <button aria-keyshortcuts="M" title="Group (M)" onclick={() => arranging.askFolder()}>
+        Group…
+      </button>
       <button onclick={() => arranging.askAddress()}>Address…</button>
       <button onclick={() => arranging.askDelete()}>Delete</button>
       <button aria-label="Cancel selection" onclick={oncancel}>×</button>
@@ -215,10 +223,11 @@
     }
     .actions {
       flex-wrap: wrap;
-      gap: 8px;
+      justify-content: space-between;
+      gap: 0;
     }
     .actions > * {
-      padding: 0 5px;
+      padding: 0 3px;
     }
     button {
       height: 44px;

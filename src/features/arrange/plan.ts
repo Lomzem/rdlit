@@ -475,13 +475,15 @@ function reachAround(sheet: Sheet, node: number) {
 export function destinationsOf(sheet: Sheet, chosen: readonly number[]): readonly Destination[] {
   const folders = new Map<string, number[]>();
   for (let node = 0; node < sheet.size; node += 1) {
-    if (!sheet.isRegister(node)) continue;
+    if (!sheet.isRegister(node) || !sheet.hasGroup(node)) continue;
     const path = sheet.folder(node);
     const known = folders.get(path);
     if (known) known.push(node);
     else folders.set(path, [node]);
   }
-  const [source, ...others] = new Set(chosen.map((node) => sheet.folder(node)));
+  const [source, ...others] = new Set(
+    chosen.map((node) => (sheet.hasGroup(node) ? sheet.folder(node) : undefined)),
+  );
   if (source !== undefined && others.length === 0) folders.delete(source);
   return [...folders].map(([path, members]) => destinationOf(sheet, path, members));
 }

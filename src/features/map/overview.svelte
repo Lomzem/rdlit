@@ -18,7 +18,10 @@
     );
     return Array.from({ length: count }, (_, index) => {
       const row = Math.floor((index * rows.length) / count);
-      return { top: index / count, node: rows.elements(row) ? undefined : rows.node(row) };
+      return {
+        top: index / count,
+        node: rows.elements(row) || rows.isCollapsed(row) ? undefined : rows.node(row),
+      };
     });
   });
   const view = $derived.by(() => {

@@ -20,7 +20,12 @@
   const { arranging, source } = $derived(map.host);
   const adding = $derived(map.adding);
   const isMoving = $derived(arranging.prompt?.kind === "folder");
-  const heading = $derived(isMoving ? `Move ${arranging.chosen.length} to folder` : undefined);
+  const heading = $derived(
+    isMoving
+      ? `Group ${arranging.chosen.length} register${arranging.chosen.length === 1 ? "" : "s"}`
+      : undefined,
+  );
+  const fold = $derived(map.hasCollapsed ? "Expand all" : "Collapse all");
   const count = $derived(
     map.hits && sheet
       ? `${map.hits.nodes.length.toLocaleString("en-US")} / ${sheet.registers.toLocaleString("en-US")}`
@@ -116,7 +121,15 @@
 />
 
 <div
-  class={["map", source, { moving: isMoving, anchored: map.atAxis }]}
+  class={[
+    "map",
+    source,
+    {
+      moving: isMoving,
+      anchored: map.atAxis,
+      picking: arranging.isPicking || arranging.chosen.length > 0,
+    },
+  ]}
   style:--name-size="{map.frame.nameSize}px"
   style:--open-size="{map.frame.openSize}px"
   style:--label-size="{map.frame.labelSize}px"
@@ -124,20 +137,56 @@
   {@attach source === "below" ? undefined : map.resumeInspection}
 >
   <div class={["axis", { blank: !sheet && !isMoving }]}>
-    <div class="count" bind:clientWidth={map.nameWidth}>
-      <span>{heading ?? (rows?.length || map.searching ? count : "")}</span>
-      {#if sheet && (rows?.length || map.searching) && map.canArrange && !isMoving}
-        <button
-          id="add-register"
-          class="add"
-          aria-label="+ Register"
-          aria-keyshortcuts="N"
-          disabled={arranging.hasQuestion}
-          onclick={() => map.startInsertion("axis")}
-        >
-          + Register <kbd aria-hidden="true">N</kbd>
-        </button>
-      {/if}
+    <div bind:clientWidth={map.nameWidth}>
+      <div class="count">
+        {#if heading || map.searching}
+          <span>{heading ?? count}</span>
+        {:else if sheet && rows?.length && source !== "below"}
+          <button
+            class="fold"
+            id="fold-all"
+            data-keeps-draft
+            title={fold}
+            aria-label={fold}
+            disabled={arranging.hasQuestion}
+            onclick={() => (map.hasCollapsed ? map.expandAll() : map.collapseAll())}
+          >
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+              <path
+                d={map.hasCollapsed ? "m4 6 4-4 4 4m-8 4 4 4 4-4" : "m4 2 4 4 4-4m-8 12 4-4 4 4"}
+              />
+            </svg>
+            <span>{fold}</span>
+          </button>
+          {#if map.canArrange}
+            <button
+              class="group"
+              id="group-registers"
+              title="Select registers to group"
+              aria-label="Group registers"
+              aria-pressed={arranging.isPicking || arranging.chosen.length > 0}
+              disabled={arranging.hasQuestion}
+              data-keeps-draft
+              onclick={() => map.beginGroup()}
+            >
+              Group
+            </button>
+          {/if}
+        {/if}
+        {#if sheet && (rows?.length || map.searching) && map.canArrange && !isMoving}
+          <button
+            id="add-register"
+            class="add"
+            aria-label="+ Register"
+            aria-keyshortcuts="N"
+            title="Add register (N)"
+            disabled={arranging.hasQuestion}
+            onclick={() => map.startInsertion("axis")}
+          >
+            + Register
+          </button>
+        {/if}
+      </div>
     </div>
     <div bind:clientWidth={map.barWidth}>
       <Ruler width={map.barWidth} numbers={numbersOf(sheet?.msb0 ?? false)} />
@@ -152,6 +201,7 @@
     style:--map-strips={map.stripCount}
     role="presentation"
     inert={isMoving}
+    aria-hidden={isMoving}
     bind:clientHeight={map.viewHeight}
     onkeydown={map.page}
     onscroll={(event) => {
@@ -198,6 +248,7 @@
           class="first"
           id="add-register"
           aria-keyshortcuts="N"
+          title="Add register (N)"
           onclick={() => map.startInsertion("axis")}
         >
           + Register
@@ -281,27 +332,52 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    padding: 0 var(--name-gap) 0 var(--count-gutter, var(--gutter));
+    padding-right: var(--name-gap);
     color: var(--quiet);
     font-size: 14px;
+  }
+  .count button {
+    border-radius: 4px;
+  }
+  .fold,
+  .group {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    height: 32px;
+    white-space: nowrap;
+    padding-inline: 5px;
+  }
+  .fold svg {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.6;
+  }
+  .fold:is(:hover, :focus-visible),
+  .group:is(:hover, :focus-visible, [aria-pressed="true"]) {
+    color: var(--focus);
+    background: var(--hover);
+  }
+  .group {
+    color: var(--fg);
+    font-weight: 500;
+  }
+  .picking :global(section > button[aria-pressed][tabindex="-1"]) {
+    visibility: visible;
   }
   .add {
     height: 32px;
     padding: 0 10px;
-    border: 1px solid var(--line-strong);
-    background: var(--input-bg);
-    color: var(--focus);
+    color: var(--fg);
     font-weight: 500;
     white-space: nowrap;
   }
   .add:hover:not(:disabled) {
     background: var(--hover);
-    border-color: var(--focus);
+    color: var(--focus);
   }
-  kbd {
-    margin-left: 5px;
-    color: var(--quiet);
-    font-size: 12px;
+  .beside .fold span {
+    display: none;
   }
   .viewport {
     position: relative;
@@ -471,17 +547,24 @@
       height: 0;
       padding: 0;
     }
-    .map:not(.moving) .count span,
-    kbd {
+    .map:not(.moving) .count span {
       display: none;
     }
-    .add {
+    .map:not(.moving) .count {
       position: absolute;
-      bottom: calc(100% + 1px);
-      right: var(--edge);
+      bottom: 100%;
+      right: var(--inset);
       height: 44px;
-      border: 0;
-      background: none;
+    }
+    .fold,
+    .group,
+    .add {
+      justify-content: center;
+      min-width: 44px;
+      height: 44px;
+      padding-inline: 6px;
+    }
+    .add {
       font-size: 15px;
       font-weight: 600;
     }

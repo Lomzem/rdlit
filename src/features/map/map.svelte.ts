@@ -16,6 +16,7 @@ import { formHeight, frameOf, panelMetrics, phoneDeclaration, type PanelSpec } f
 import { loadFonts, measureIn, wrapLines, type Family } from "#lib/ui/measure.ts";
 import { hexOf } from "#lib/hex.ts";
 import { resetValue, valueText } from "./numbers.ts";
+import { Sections, type Section } from "./groups.ts";
 import { elementsOf, RowList, Rows } from "./rows.ts";
 import { balancedName, wordsOf } from "./strip.ts";
 
@@ -110,6 +111,9 @@ export class MapState {
   #fontsLoaded = $state(false);
   /** The place of the marked hit, if an arrow key moved it. */
   #moved = $state.raw<{ readonly hits: object; readonly at: number }>();
+  #sections = $derived.by(() => this.host.sheet && new Sections(this.host.sheet));
+  #collapsed = $state.raw<ReadonlySet<string>>(new Set());
+  focusedGroup = $state(-1);
   #elements = $state.raw<ReadonlyMap<string, number>>(new Map());
   #viewport: HTMLElement | undefined;
   readonly resetMenus: { openChoices(): void }[] = [];
@@ -277,9 +281,17 @@ export class MapState {
 
   readonly #list = $derived.by(() => {
     const { sheet } = this.host;
-    if (!sheet) return undefined;
+    const sections = this.#sections;
+    if (!sheet || !sections) return undefined;
     const openElement = (node: number) => this.openElement(node);
-    return new RowList({ sheet, heights: this.#heights, openElement, hits: this.hits });
+    return new RowList({
+      sheet,
+      sections,
+      collapsed: this.#collapsed,
+      heights: this.#heights,
+      openElement,
+      hits: this.hits,
+    });
   });
   readonly adding = $derived.by(() => {
     const { prompt } = this.host.arranging;
@@ -311,7 +323,7 @@ export class MapState {
     const [first, end] = [this.#firstShown, this.#endShown];
     const shown = Array.from({ length: end - first }, (_, index) => first + index);
     const selected = this.rows.of(this.host.selected?.node ?? -1);
-    for (const row of [selected, this.focused?.row ?? -1]) {
+    for (const row of [selected, this.focused?.row ?? -1, this.rows.headerOf(this.focusedGroup)]) {
       if (row >= 0 && row < this.rows.length && !shown.includes(row)) shown.push(row);
     }
     // In the order of the list, because an element that moves in the page loses the focus.
@@ -470,12 +482,6 @@ export class MapState {
     return balancedName(name ?? "", room, this.measureOpenName);
   }
 
-  #path(node: number): string {
-    const sheet = this.host.sheet;
-    if (!sheet || node < 0) return "";
-    return `${this.#path(sheet.parent(node))}/${sheet.name(node)}`;
-  }
-
   /** The fields as the form shows them, so a draft shows in the bar too. */
   fieldsOf(node: number) {
     return this.host.editing.fieldsOf(node);
@@ -586,7 +592,9 @@ export class MapState {
     const [first, last] = [Math.min(...ends), Math.max(...ends)];
     if (!rows || first < 0) return [other];
     const between = Array.from({ length: last - first + 1 }, (_, index) => first + index);
-    return between.filter((row) => !rows.elements(row)).map((row) => rows.node(row));
+    return between
+      .filter((row) => !rows.elements(row) && !rows.isCollapsed(row))
+      .map((row) => rows.node(row));
   }
 
   /** Gives `true` if a click on a register chooses it for a command, and does not open it. */
@@ -596,7 +604,7 @@ export class MapState {
       this.isHeld = false;
       return true;
     }
-    const isMore = ctrlKey || metaKey || arranging.chosen.length > 0;
+    const isMore = ctrlKey || metaKey || arranging.isPicking || arranging.chosen.length > 0;
     if (!canEdit || !(shiftKey || isMore)) return false;
     if (shiftKey) arranging.extendTo(node);
     else arranging.toggle(node);
@@ -608,6 +616,7 @@ export class MapState {
     const atAxis = from === "axis" || after === undefined || after < 0;
     const scroll =
       atAxis && this.host.sheet?.size ? (this.#viewport?.scrollTop ?? this.scrollTop) : undefined;
+    if (!atAxis) this.#uncover(after);
     this.host.arranging.askRegister(after, scroll);
   }
 
@@ -624,6 +633,11 @@ export class MapState {
   /** Leaves the question of a command, and gives the focus back to its register. */
   cancelCommand() {
     const { arranging } = this.host;
+    if (arranging.isPicking) {
+      arranging.cancel();
+      document.getElementById("group-registers")?.focus({ preventScroll: true });
+      return;
+    }
     if (this.adding) {
       const { after, axisScroll } = this.adding;
       arranging.cancel();
@@ -656,19 +670,85 @@ export class MapState {
     focusControl(form?.querySelector<HTMLElement>(isOver ? "[data-decode]" : "[data-key=word]"));
   }
 
-  openElement(node: number) {
-    const chosen = this.#elements.get(this.#path(node)) ?? 0;
-    return Math.min(chosen, (this.host.sheet?.count(node) ?? 1) - 1);
+  #finishRegister() {
+    if (this.openNode < 0) return true;
+    const { editing } = this.host;
+    if (editing.enumeration.isTyped && !editing.enumeration.commit()) return false;
+    if (!editing.commit()) {
+      if (editing.box) void this.focusBox(editing.box);
+      return false;
+    }
+    this.#declarationNode = -1;
+    this.closeProperties();
+    this.host.closeRegister();
+    return true;
   }
 
-  toggleElement(node: number, element: number) {
-    const open = this.openElement(node) === element ? -1 : element;
-    this.#elements = new Map(this.#elements).set(this.#path(node), open);
+  beginGroup() {
+    const { arranging } = this.host;
+    if (arranging.isPicking) {
+      this.cancelCommand();
+      return;
+    }
+    if (arranging.chosen.length) {
+      arranging.askFolder();
+      return;
+    }
+    const open = this.openNode;
+    if (!this.#finishRegister()) return;
+    if (open >= 0) arranging.pick(open);
+    else arranging.beginPicking();
+  }
+
+  readonly hasCollapsed = $derived.by(() => {
+    const sections = this.#sections;
+    return sections && [...this.#collapsed].some((key) => sections.keys.has(key));
+  });
+
+  collapseAll() {
+    if (
+      !this.#sections ||
+      this.searching ||
+      this.host.arranging.hasQuestion ||
+      !this.#finishRegister()
+    )
+      return;
+    this.#collapsed = this.#sections.keys;
+    document.getElementById("fold-all")?.focus({ preventScroll: true });
+  }
+
+  expandAll() {
+    this.#collapsed = new Set();
+  }
+
+  toggleGroup(group: Section) {
+    this.#setClosed(group, !this.#collapsed.has(group.key));
+  }
+
+  #setClosed(section: Section, close: boolean) {
+    if (this.host.arranging.hasQuestion) return false;
+    const { first, end, key } = section;
+    if (close && this.openNode >= first && this.openNode < end && !this.#finishRegister())
+      return false;
+    const collapsed = new Set(this.#collapsed);
+    if (close) collapsed.add(key);
+    else collapsed.delete(key);
+    this.#collapsed = collapsed;
+    return true;
+  }
+
+  openElement(node: number) {
+    const key = this.#sections?.byNode[node]?.key;
+    return key && this.#collapsed.has(key) ? -1 : this.elementOf(node);
   }
 
   /** Opens or closes an element. The focus goes to its row, or to the run that has it then. */
   async chooseElement(node: number, element: number) {
-    this.toggleElement(node, element);
+    const section = this.#sections?.byNode[node];
+    if (!section) return;
+    const close = this.openElement(node) === element;
+    if (!this.#setClosed(section, close)) return;
+    if (!close) this.#elements = new Map(this.#elements).set(section.key, element);
     await tick();
     const runs = elementsOf(this.host.sheet?.count(node) ?? 1, this.openElement(node));
     const run = runs.find(({ first, last }) => first <= element && element <= last);
@@ -677,8 +757,9 @@ export class MapState {
 
   /** The element whose addresses the registers in a container show. A search shows the first ones. */
   elementOf(container: number) {
-    const isFirst = this.searching || this.host.sheet?.isFlat(container);
-    return isFirst ? 0 : Math.max(0, this.openElement(container));
+    const key = this.#sections?.byNode[container]?.key;
+    if (this.searching || !key) return 0;
+    return Math.min(this.#elements.get(key) ?? 0, (this.host.sheet?.count(container) ?? 1) - 1);
   }
 
   /** The address of a node inside the open elements around it. */
@@ -714,12 +795,13 @@ export class MapState {
   /** Opens the containers around a register, so that it has a row. */
   #uncover(node: number) {
     const sheet = this.host.sheet;
-    if (!sheet || this.rows?.of(node) !== -1) return;
-    const elements = new Map(this.#elements);
-    for (let around = sheet.parent(node); around >= 0; around = sheet.parent(around)) {
-      if (this.openElement(around) < 0) elements.set(this.#path(around), 0);
+    if (!sheet || this.searching || !this.#collapsed.size || this.rows?.of(node) !== -1) return;
+    const collapsed = new Set(this.#collapsed);
+    for (let at = node; at >= 0; at = sheet.parent(at)) {
+      const section = this.#sections?.byNode[at];
+      if (section) collapsed.delete(section.key);
     }
-    this.#elements = elements;
+    this.#collapsed = collapsed;
   }
 
   async #scrollTo(top: number) {
@@ -1019,7 +1101,8 @@ export class MapState {
   async #stepRow(to: Step) {
     const { rows } = this;
     if (!rows || rows.length === 0) return;
-    const at = this.focused?.row ?? rows.of(this.host.selected?.node ?? -1);
+    const group = rows.headerOf(this.focusedGroup);
+    const at = group >= 0 ? group : (this.focused?.row ?? rows.of(this.host.selected?.node ?? -1));
     const bottom = this.scrollTop + this.usableHeight;
     const offscreen =
       at >= 0 &&
@@ -1027,15 +1110,16 @@ export class MapState {
       this.openNode < 0 &&
       (rows.bottom(at) <= this.scrollTop || rows.bodyTop(at) >= bottom);
     const starts = { next: at + 1, previous: at - 1, first: 0, last: rows.length - 1 };
-    const isBack = to === "previous" || to === "last";
     let row = starts[to];
     if ((at < 0 || offscreen) && (to === "next" || to === "previous")) {
-      row = offscreen && isBack ? rows.at(bottom - 1) : this.firstVisible();
-    }
-    while (rows.isHeading(row)) row += isBack ? -1 : 1;
+      row = offscreen && to === "previous" ? rows.at(bottom - 1) : this.firstVisible();
+    } else if (group >= 0 && to === "next" && !rows.isCollapsed(group)) row = group;
     if (row < 0 || row >= rows.length) return;
     const elements = rows.elements(row);
-    if (!elements) await this.focusRegister(rows.node(row));
+    if (rows.isCollapsed(row)) {
+      await this.#revealRow(row);
+      document.getElementById(`group-${rows.node(row)}`)?.focus({ preventScroll: true });
+    } else if (!elements) await this.focusRegister(rows.node(row));
     else {
       const id = `branch-${rows.node(row)}-${elements.first}`;
       await this.#revealRow(row);
@@ -1061,7 +1145,7 @@ export class MapState {
     if (!rows) return 0;
     let row = rows.at(this.scrollTop);
     if (rows.bottom(row) - this.scrollTop < this.frame.heights.register / 2) row += 1;
-    while (rows.elements(row) && row < rows.length - 1) row += 1;
+    while (rows.elements(row)?.open && row < rows.length - 1) row += 1;
     return row;
   }
 
@@ -1084,6 +1168,7 @@ export class MapState {
   /** Edits can move the registers, so the selected one goes back to its place in the view. */
   async restore({ scrollTop, selectedTop, query }: Place) {
     this.query = query;
+    if (this.openNode >= 0) this.#uncover(this.openNode);
     await tick();
     const top = this.#topOfSelected();
     const isKept = top !== undefined && selectedTop !== undefined;

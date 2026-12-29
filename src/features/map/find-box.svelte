@@ -38,6 +38,7 @@
   }
 
   function keydown(event: KeyboardEvent) {
+    if (event.isComposing) return;
     if (folder) {
       folderKeydown(event);
       return;
@@ -59,9 +60,9 @@
   </svg>
   <input
     bind:this={input}
-    aria-label="Find"
+    aria-label={folder ? "Group name" : "Find"}
     aria-controls="registers"
-    placeholder={folder ? "Find folder" : "Find"}
+    placeholder={folder ? "Group name" : "Find"}
     autocomplete="off"
     spellcheck="false"
     value={folder?.query ?? map.query}
@@ -145,6 +146,10 @@
       width: 100%;
       height: 44px;
     }
+    :global(header:has(+ main .count .group)) .find {
+      width: calc(100% - 190px);
+    }
+
     input {
       font-size: 16px;
     }

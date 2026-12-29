@@ -56,6 +56,7 @@ export interface ArrangeHost {
 
 /** What a command asks. Without one of these it shows the chosen registers, if there are any. */
 export type Prompt =
+  | { readonly kind: "pick" }
   | {
       readonly kind: "add";
       readonly after: number;
@@ -121,12 +122,17 @@ export class Arranging {
   readonly #isEager = $derived(this.#prompt?.kind === "delete" && this.#prompt.isEager);
   /** A command is on its way to the text, so a second Enter does nothing. */
   readonly isBusy = $derived(this.#pending !== undefined || this.#isEager);
+  readonly isPicking = $derived(this.#prompt?.kind === "pick");
   /** Whether a command has a question. It takes the keys of the map until it goes. */
   readonly hasQuestion = $derived.by(
-    () => this.push !== undefined || (this.#prompt !== undefined && this.#prompt.kind !== "said"),
+    () =>
+      this.push !== undefined ||
+      (this.#prompt !== undefined && !this.isPicking && this.#prompt.kind !== "said"),
   );
   /** Whether the strip waits for an answer, or for a command to the chosen registers. */
-  readonly isAsking = $derived.by(() => this.chosen.length > 0 || this.hasQuestion);
+  readonly isAsking = $derived.by(
+    () => this.isPicking || this.chosen.length > 0 || this.hasQuestion,
+  );
   readonly chosen = $derived.by(() => this.#host.chosen());
 
   /** The chosen register with the lowest address, which the others follow. */
@@ -298,7 +304,7 @@ export class Arranging {
     const sheet = this.#host.sheet();
     const all = [
       ...this.#folders.map((folder) => folder.path),
-      ...this.chosen.map((node) => sheet?.folder(node)),
+      ...this.chosen.filter((node) => sheet?.hasGroup(node)).map((node) => sheet?.folder(node)),
     ];
     return path === "" || all.includes(path) || all.includes(query) ? undefined : path;
   });
@@ -322,6 +328,20 @@ export class Arranging {
   }
 
   // The chosen registers
+
+  beginPicking() {
+    this.#ask({ kind: "pick" });
+  }
+
+  pickAll() {
+    const sheet = this.#host.sheet();
+    if (!sheet) return;
+    const nodes = Array.from({ length: sheet.size }, (_, node) => node);
+    this.#isPicked = true;
+    this.#anchor = -1;
+    this.#ask(undefined);
+    this.#host.choose(nodes.filter((node) => sheet.isRegister(node)));
+  }
 
   pick(node: number) {
     this.#isPicked = true;
@@ -608,6 +628,11 @@ export class Arranging {
     this.#sendAndShow(edits, [`Delete ${plural(chosen.length)}`, ...this.losses].join(" · "));
   }
 
+  readonly canUngroup = $derived.by(() => {
+    const sheet = this.#host.sheet();
+    return sheet && this.chosen.some((node) => sheet.hasGroup(node));
+  });
+
   moveTo(folder: string) {
     const { chosen, first } = this;
     const sheet = this.#host.sheet();
@@ -618,12 +643,14 @@ export class Arranging {
       prompt?.kind === "drag" && prompt.isFolder ? `Merge ${prompt.from}` : `Move ${chosen.length}`;
     this.#host.select(first);
     const edits = chosen
-      .filter((node) => sheet.folder(node) !== folder)
+      .filter((node) =>
+        folder ? !sheet.hasGroup(node) || sheet.folder(node) !== folder : sheet.hasGroup(node),
+      )
       .map((node): MapEdit | undefined => {
         const at = this.#host.declared({ node, field: -1 });
         return at && { kind: "folder", at, path };
       });
-    this.#sendAndShow(edits, `${name} → ${folder}`);
+    this.#sendAndShow(edits, folder ? `${name} → ${folder}` : `Ungroup ${edits.length}`);
   }
 
   async addRegister(again?: () => boolean) {
