@@ -1,7 +1,7 @@
 const FAMILIES = {
-  label: ["400", '"Atkinson Hyperlegible Next"'],
-  active: ["500", '"Atkinson Hyperlegible Next"'],
-  source: ["400", '"Spline Sans Mono"'],
+  label: ["400", '"Host Grotesk"'],
+  active: ["500", '"Host Grotesk"'],
+  source: ["400", '"JetBrains Mono"'],
 } as const;
 export type Family = keyof typeof FAMILIES;
 
