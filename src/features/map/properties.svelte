@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Others, ValueBox } from "#features/edit";
   import type { Sheet } from "#features/compile";
-  import { grouped } from "#lib/ui/commands.ts";
+  import { grouped, PAGE_SIZE } from "#lib/ui/commands.ts";
   import CommandMenu from "#lib/ui/command-menu.svelte";
   import { enumCommands } from "./enum-commands.ts";
   import EnumForm from "./enum-form.svelte";
@@ -39,7 +39,9 @@
   const known = $derived(field < 0 ? undefined : map.host.enumsOf({ node, field }));
   const enums = $derived.by(() => {
     const { assign, actions } = enumCommands(map, field, known, encode, "panel");
-    return grouped(assign, actions);
+    return assign.length + actions.length > PAGE_SIZE
+      ? grouped(actions, assign)
+      : grouped(assign, actions);
   });
 
   /** The first value, then the next ones, then none. */
@@ -107,6 +109,7 @@
         <span class="value">
           {#key field}
             <CommandMenu
+              searchChoices
               commands={enums}
               after="none"
               isReady={known !== undefined}

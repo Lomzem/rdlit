@@ -965,6 +965,9 @@ test("large lists can be paged with the pointer, including in Decode", async ({ 
   await next.click();
   await page.getByRole("menuitem", { name: /op30_25/u }).click();
   await expect(box(page, "opcode value")).toHaveValue("0x19");
+  await page.getByRole("button", { name: /^opcode value enum/u }).click();
+  await expect(page.getByRole("menuitem", { name: /op30_25/u })).toBeInViewport();
+  await page.keyboard.press("Escape");
   expect(await linesOf(page)).toBe(before);
 });
 
@@ -1010,4 +1013,113 @@ addrmap top { reg { field { encode = status_e; } F[8] = 0; } CTRL; };
   await expect
     .poll(() => linesOf(page))
     .toBe(text.replace("F[8] = 0", "F[8] = bit'(status_e::CLEAR)"));
+});
+
+test("large Properties choices keep enum actions on page one and out of searches", async ({
+  page,
+}) => {
+  await open(page, MANY);
+  await openProperties(page, "CTRL", "opcode");
+  await encode(page).click();
+  for (const name of ["New enum", "Edit ops31_e", "None"]) {
+    await expect(page.getByRole("menuitem", { name, exact: true })).toBeInViewport();
+  }
+  const filter = page.getByRole("searchbox", { name: "Filter" });
+  await filter.fill("None");
+  await page.keyboard.press("Enter");
+  await expect(filter).toBeFocused();
+  await expect(page.getByRole("menuitem")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.getByRole("menuitem", { name: "None", exact: true }).click();
+  await expect.poll(() => linesOf(page)).not.toContain("encode = ops31_e;");
+});
+
+test("small reset menus ignore action initials and unmatched keys until explicit selection", async ({
+  page,
+}) => {
+  await open(page, BINDINGS);
+  await registerIn(page, "CTRL").click();
+  const picker = resetMenu(page, "flag");
+  for (const letter of ["c", "u", "r", "z"]) {
+    await picker.click();
+    await expect(page.getByRole("menu")).toBeVisible();
+    await page.keyboard.press(letter);
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("menu")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(picker).toBeFocused();
+  }
+  expect(await linesOf(page)).toBe(BINDINGS);
+  await picker.click();
+  const clear = page.getByRole("menuitem", { name: "Clear reset" });
+  await clear.focus();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowUp");
+  await expect(clear).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect.poll(() => linesOf(page)).toContain("flag[2];");
+});
+
+const PAGES =
+  "enum first_e { ready1_extra = 0; };\n" +
+  Array.from({ length: 18 }, (_, i) => `enum e${i}_t { ready${i} = 0; };`).join("\n") +
+  "\naddrmap top { reg { field {} mode[2]; } CTRL; };\n";
+
+for (const route of ["Tab", "PageDown", "Next page"]) {
+  test(`the menu keeps focus at the page boundary via ${route}`, async ({ page }) => {
+    await open(page, PAGES);
+    await registerIn(page, "CTRL").click();
+    const picker = resetMenu(page, "mode");
+    await picker.click();
+    const menu = page.getByRole("menu");
+    const filter = page.getByRole("searchbox", { name: "Filter" });
+    const next = page.getByRole("button", { name: "Next page" });
+    await expect(filter).toBeVisible();
+    if (route === "Tab") {
+      await next.focus();
+      await page.keyboard.press("Tab");
+      await expect(menu.locator(":focus")).toHaveCount(1);
+      await filter.focus();
+      await page.keyboard.press("Shift+Tab");
+      await expect(menu.locator(":focus")).toHaveCount(1);
+      await page.keyboard.press("z");
+      await expect(filter).toHaveValue("z");
+      await expect(box(page, "mode name")).toHaveValue("mode");
+      await page.keyboard.press("Escape");
+    } else {
+      if (route === "PageDown") {
+        await page.getByRole("menuitem").nth(10).focus();
+        await page.keyboard.press("PageDown");
+      } else {
+        await next.focus();
+        await page.keyboard.press("Enter");
+      }
+      await expect(next).toBeDisabled();
+      await expect(menu.locator(":focus")).toHaveCount(1);
+      await page.keyboard.press("ArrowDown");
+      await expect(menu.getByRole("menuitem").first()).toBeFocused();
+      await page.getByRole("button", { name: "Previous page" }).click();
+      await expect(next).toBeEnabled();
+      await expect(menu.locator(":focus")).toHaveCount(1);
+    }
+    await page.keyboard.press("Escape");
+    await expect(picker).toBeFocused();
+    await expect(menu).toHaveCount(0);
+    expect(await linesOf(page)).toBe(PAGES);
+  });
+}
+
+test("typing after visiting a result refines the existing filter", async ({ page }) => {
+  await open(page, PAGES);
+  await registerIn(page, "CTRL").click();
+  await resetMenu(page, "mode").click();
+  const filter = page.getByRole("searchbox", { name: "Filter" });
+  await filter.fill("ready1");
+  await expect(page.getByRole("menuitem").first()).toContainText("e1_t::ready1");
+  await expect(page.getByRole("menu").getByRole("separator")).toHaveCount(0);
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("7");
+  await expect(filter).toHaveValue("ready17");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => linesOf(page)).toContain("reset = bit'(e17_t::ready17)");
 });

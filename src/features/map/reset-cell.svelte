@@ -9,7 +9,7 @@
   import { bitsIn, ValueBox } from "#features/edit";
   import { hexOf } from "#lib/hex.ts";
   import CommandMenu, { type Command } from "#lib/ui/command-menu.svelte";
-  import { grouped } from "#lib/ui/commands.ts";
+  import { grouped, PAGE_SIZE } from "#lib/ui/commands.ts";
   import { enumCommands } from "./enum-commands.ts";
   import type { MapState } from "./map.svelte.ts";
   import { moveInFields } from "./cells.ts";
@@ -71,8 +71,12 @@
 
   const { actions, assign } = $derived(enumCommands(map, index, known, encode, "row"));
   const commands = $derived.by((): readonly Command[] => {
-    if (decoded !== undefined)
-      return members.map(({ name, value: bits }) => ({
+    if (decoded !== undefined) {
+      const ordered =
+        members.length <= PAGE_SIZE
+          ? members
+          : members.toSorted((a, b) => Number(b.value === decoded) - Number(a.value === decoded));
+      return ordered.map(({ name, value: bits }) => ({
         label: name,
         typeahead: name,
         value: name,
@@ -82,6 +86,7 @@
           return map.focusBox({ field: index, key: "value" });
         },
       }));
+    }
     if (!known) return [];
     const preferred = type || encode;
     const available = known.resetChoices;
@@ -143,6 +148,7 @@
   </span>
   {#if decoded === undefined || members.length}
     <CommandMenu
+      searchChoices
       {commands}
       extra={
         decoded === undefined && assign.length ? { label: "Assign", commands: assign } : undefined
@@ -167,7 +173,7 @@
           aria-label="{field.name} {box.key} enum{label === 'Enum' ? '' : ` ${label}`}"
         >
           {#if decoded === undefined && binding}
-            <span class="choice">{type}</span><span class="variant">::{variant}</span>
+            <span class="choice">{type}::</span><span class="variant">{variant}</span>
           {:else}
             <span class="choice">{label}</span>
           {/if}

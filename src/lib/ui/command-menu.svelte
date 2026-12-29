@@ -3,8 +3,9 @@
 </script>
 
 <script lang="ts">
-  import CommandPages, { PAGE_SIZE } from "./command-pages.svelte";
-  import { grouped, type CommandGroup, type Command } from "./commands.ts";
+  import { createTypeahead, isTypeaheadKey } from "@ui-sdk/core";
+  import CommandPages from "./command-pages.svelte";
+  import { PAGE_SIZE, grouped, type CommandGroup, type Command } from "./commands.ts";
   import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui-sdk/svelte/menu";
   import type { ComponentProps, Snippet } from "svelte";
 
@@ -13,6 +14,7 @@
   interface Props {
     commands: readonly Command[];
     extra?: CommandGroup;
+    searchChoices?: boolean;
     trigger: Snippet<[TriggerProps]>;
     /** Where the focus goes after a command. */
     after?: "trigger" | "none";
@@ -27,6 +29,7 @@
   let {
     commands,
     extra,
+    searchChoices = false,
     trigger,
     after = "trigger",
     isMain = false,
@@ -35,6 +38,12 @@
     onopen,
   }: Props = $props();
 
+  const paged = $derived(
+    searchChoices && commands.length + (extra?.commands.length ?? 0) > PAGE_SIZE,
+  );
+  const small = $derived(extra ? grouped(commands, extra.commands) : commands);
+  let search: ReturnType<typeof createTypeahead> | undefined;
+  let unmatched = false;
   let isWanted = $state(false);
   const isOpen = $derived(isWanted && isReady);
 
@@ -45,6 +54,8 @@
     isWanted = next;
     if (!next) return;
     isChosen = false;
+    search = undefined;
+    unmatched = false;
     onopen?.();
   }
 
@@ -53,11 +64,34 @@
     if (!isReady) isWanted = false;
   }
 
-  function cancel(event: KeyboardEvent) {
-    if (event.key !== "Escape") return;
-    // The menu takes focus after it renders. Until then Escape still belongs to it.
-    if (event.target instanceof Element && event.target.closest("[role=menu]")) return;
-    isWanted = false;
+  function keydown(event: KeyboardEvent) {
+    const { target, key } = event;
+    if (!(target instanceof HTMLElement)) return;
+    const menu = target.closest("[role=menu]");
+    if (!menu) {
+      // The menu takes focus after it renders. Until then Escape still belongs to it.
+      if (key !== "Escape") return;
+      isWanted = false;
+    } else if (searchChoices && !paged) {
+      if (key === "Enter" || key === " ") {
+        if (!unmatched) return;
+      } else if (isTypeaheadKey(event)) {
+        const items = Array.from(menu.querySelectorAll<HTMLElement>("[role=menuitem]"));
+        const match = (search ??= createTypeahead())(
+          key,
+          small.map((item) => item.typeahead ?? ""),
+          items.indexOf(target),
+        );
+        unmatched = match < 0;
+        items[match]?.focus();
+      } else {
+        if (["ArrowDown", "ArrowUp", "Home", "End"].includes(key)) {
+          search?.reset();
+          unmatched = false;
+        }
+        return;
+      }
+    } else return;
     event.preventDefault();
     event.stopPropagation();
   }
@@ -74,7 +108,12 @@
 {#snippet items(list: readonly Command[])}
   {#each list as { value, label, typeahead, key, disabled, startsGroup, onselect }, index (index)}
     {#if index && startsGroup}<MenuSeparator />{/if}
-    <MenuItem {value} label={typeahead} {disabled} onSelect={() => choose(onselect)}>
+    <MenuItem
+      {value}
+      label={searchChoices ? (typeahead ?? "") : typeahead}
+      {disabled}
+      onSelect={() => choose(onselect)}
+    >
       <span class="label" title={label.length > ROOM ? label : undefined}>
         {label}
       </span>
@@ -83,7 +122,7 @@
   {/each}
 {/snippet}
 
-<svelte:window onkeydowncapture={isWanted ? cancel : undefined} />
+<svelte:window onkeydowncapture={isWanted ? keydown : undefined} />
 
 <span class={["menu", { main: isMain, wrap }]} onfocusout={leave}>
   <Menu presentation="popover" bind:open={() => isOpen, open}>
@@ -93,13 +132,10 @@
       sideOffset={isMain ? 8 : 0}
       finalFocus={isChosen ? after : "trigger"}
     >
-      {#if
-        commands.length + (extra?.commands.length ?? 0) > PAGE_SIZE &&
-        (extra || commands.some((item) => item.typeahead))
-      }
+      {#if paged}
         <CommandPages {commands} {extra} {items} />
       {:else}
-        {@render items(extra ? grouped(commands, extra.commands) : commands)}
+        {@render items(small)}
       {/if}
     </MenuContent>
   </Menu>

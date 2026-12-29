@@ -1,11 +1,6 @@
-<script lang="ts" module>
-  // About two phone screens of commands. The rest stay out of the DOM.
-  export const PAGE_SIZE = 16;
-</script>
-
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { matchesFor, type Command, type CommandGroup } from "./commands.ts";
+  import { PAGE_SIZE, matchesFor, type Command, type CommandGroup } from "./commands.ts";
 
   interface Props {
     commands: readonly Command[];
@@ -16,14 +11,23 @@
   let filter = $state<HTMLInputElement>();
   let alternate = $state(false);
   let query = $state("");
-  let start = $state(0);
+  let requested = $state(0);
   const all = $derived(alternate && extra ? extra.commands : commands);
   const matches = $derived(matchesFor(all, query));
+  const last = $derived(Math.max(0, Math.ceil(matches.length / PAGE_SIZE) - 1) * PAGE_SIZE);
+  const start = $derived(Math.min(requested, last));
   const end = $derived(Math.min(start + PAGE_SIZE, matches.length));
 
   function move(at: number) {
-    start = Math.max(0, at);
+    requested = Math.max(0, at);
     filter?.closest("[role=menu]")?.scrollTo(0, 0);
+  }
+
+  function page(at: number) {
+    // The next page can disable its button or remove the focused row.
+    if (at <= 0 || at >= last || !(document.activeElement instanceof HTMLButtonElement))
+      filter?.focus();
+    move(at);
   }
 
   function switchGroup() {
@@ -37,12 +41,13 @@
     if (!menu || !filter || !(event.target instanceof HTMLElement) || !menu.contains(event.target))
       return;
     const { key, target } = event;
+    const first = menu.querySelector<HTMLElement>("[role=menuitem]");
     if (key === "Tab") {
-      if (target === filter || target instanceof HTMLButtonElement) {
-        event.stopPropagation();
-        return;
-      }
-      filter.focus();
+      const stops = Array.from(menu.querySelectorAll<HTMLElement>("input,button:enabled"));
+      if (first) stops.push(first);
+      const active = target.matches("[role=menuitem]") ? first : target;
+      const index = active ? stops.indexOf(active) : -1;
+      stops[(index + stops.length + (event.shiftKey ? -1 : 1)) % stops.length]?.focus();
     } else if (key === "Escape") {
       if (!query) return;
       query = "";
@@ -50,9 +55,8 @@
       filter.focus();
     } else if (key === "PageDown" || key === "PageUp") {
       if (key === "PageUp" || end < matches.length)
-        move(start + (key === "PageUp" ? -PAGE_SIZE : PAGE_SIZE));
+        page(start + (key === "PageUp" ? -PAGE_SIZE : PAGE_SIZE));
     } else if (target === filter) {
-      const first = menu.querySelector<HTMLElement>("[role=menuitem]");
       if (key === "ArrowDown") first?.focus();
       else if (key === "Enter") {
         if (query.trim()) first?.click();
@@ -71,7 +75,7 @@
       !event.altKey
     ) {
       filter.focus();
-      query = key === "/" ? "" : key;
+      if (key !== "/") query += key;
       move(0);
     } else return;
     event.stopPropagation();
@@ -81,7 +85,7 @@
 
 <svelte:window onkeydowncapture={keydown} />
 
-<div class="tools">
+<div class={["tools", { filtered: !!query.trim() }]}>
   <input
     type="search"
     bind:this={filter}
@@ -99,14 +103,14 @@
     <button
       aria-label="Previous page"
       disabled={start === 0}
-      onclick={() => move(start - PAGE_SIZE)}
+      onclick={() => page(start - PAGE_SIZE)}
     >
       ‹
     </button>
     <span aria-live="polite">
       {matches.length ? `${start + 1}–${end} / ${matches.length}` : "0"}
     </span>
-    <button aria-label="Next page" disabled={end === matches.length} onclick={() => move(end)}>
+    <button aria-label="Next page" disabled={end === matches.length} onclick={() => page(end)}>
       ›
     </button>
   </div>
@@ -114,7 +118,7 @@
 {@render items(matches.slice(start, end))}
 
 <style>
-  .tools:has(input:focus:not(:placeholder-shown)) + :global([role="menuitem"]) {
+  .tools.filtered:has(input:focus) + :global([role="menuitem"]) {
     background: var(--track);
     color: var(--focus);
   }
@@ -168,5 +172,12 @@
   }
   .pages button {
     font-size: 20px;
+  }
+  @media (pointer: coarse), (width <= 600px) {
+    input,
+    button {
+      min-width: 44px;
+      height: 44px;
+    }
   }
 </style>

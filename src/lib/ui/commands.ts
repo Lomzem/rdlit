@@ -1,3 +1,6 @@
+// About two phone screens of commands. The rest stay out of the DOM.
+export const PAGE_SIZE = 16;
+
 export interface Command {
   readonly value: string;
   readonly label: string;
@@ -34,9 +37,10 @@ export function matchesFor(commands: readonly Command[], query: string) {
     const name = command.typeahead?.toLowerCase();
     if (!name) continue;
     const label = command.label.toLowerCase();
-    if (name === part || label === part) exact.push(command);
-    else if (name.startsWith(part)) prefix.push(command);
-    else if (label.includes(part)) remainder.push(command);
+    const result = command.startsGroup ? { ...command, startsGroup: false } : command;
+    if (name === part || label === part) exact.push(result);
+    else if (name.startsWith(part)) prefix.push(result);
+    else if (label.includes(part)) remainder.push(result);
   }
   return [...exact, ...prefix, ...remainder];
 }
