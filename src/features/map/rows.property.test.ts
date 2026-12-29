@@ -40,6 +40,28 @@ test("the rows follow each other without a gap, and each place belongs to one ro
   );
 });
 
+test("inserting after a row leaves its own height intact and shifts only the rows below it", () => {
+  const list = new RowList({ sheet, heights, openElement: () => 2, hits: undefined });
+  const all = list.nodes.map((_, row) => row);
+  return assert(
+    property(nat(500), nat(300), nat(), nat(), (height, extra, first, second) => {
+      const registers = all.filter((row) => !list.elements[row]);
+      const open = { node: list.nodes[registers[first % registers.length] ?? 0] ?? -1, height };
+      const after = registers[second % registers.length] ?? 0;
+      const before = new Rows(list, open);
+      const rows = new Rows(list, open, { after: before.node(after), height: extra });
+      expect(rows.insertTop).toBe(before.bottom(after));
+      expect(rows.height).toBe(before.height + extra);
+      for (const row of all) {
+        expect(rows.top(row)).toBe(before.top(row) + (row > after ? extra : 0));
+        expect(rows.bodyHeight(row)).toBe(before.bodyHeight(row));
+        expect(rows.at(rows.top(row))).toBe(row);
+        expect(rows.at(rows.bottom(row) - 1)).toBe(row);
+      }
+    }),
+  );
+});
+
 test("an open element of an array shows its registers, and the others stay together", () => {
   const list = (openElement: number) => {
     const rows = rowsOf(openElement, 0);
@@ -118,12 +140,14 @@ test("a strip has its own bit numbers only if the ruler above the map has other 
   });
 });
 
-test("shownFields shrinks 2-field dead void when the Inspector is open, and panelMetrics is monotonic", () => {
-  expect(shownFields(2, false)).toBe(4);
-  expect(shownFields(2, true)).toBe(2);
+test("only a visible declaration beside a short table needs extra rows", () => {
+  expect(shownFields(2)).toBe(2);
+  expect(shownFields(2, true)).toBe(4);
   expect(shownFields(6, true)).toBe(6);
   expect(shownFields(20, true)).toBe(10);
+});
 
+test("the inspector leaves room for its controls and enum rows", () => {
   for (const width of [390, 900, 1100, 1440]) {
     const frame = frameOf(width, 900, false, true);
     const closed = panelMetrics(frame, undefined);
@@ -141,11 +165,18 @@ test("shownFields shrinks 2-field dead void when the Inspector is open, and pane
     expect(enum12.enumRows).toBe(10);
     expect(enum12.height).toBeGreaterThan(enum2.height);
 
-    const hClosed = formHeight(frame, { fields: 2, words: 1, lines: 8, panel: undefined });
+    const hClosed = formHeight(frame, {
+      fields: 2,
+      words: 1,
+      lines: 8,
+      controls: true,
+      panel: undefined,
+    });
     const hField = formHeight(frame, {
       fields: 2,
       words: 1,
       lines: 8,
+      controls: true,
       panel: { kind: "field", hasMoves: false },
     });
     expect(hField).toBeGreaterThan(hClosed);

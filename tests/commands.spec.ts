@@ -170,7 +170,7 @@ test("a new register in an open element knows the addresses of that element", as
   await page.getByRole("button", { name: "PORT [1]" }).click();
   await registerIn(page, "CFG").focus();
   await page.keyboard.press("n");
-  const wrong = strip(page).getByRole("alert");
+  const wrong = page.getByRole("form", { name: "Add register" }).getByRole("alert");
   await box(page, "New address").fill("120");
   await page.keyboard.press("Enter");
   await expect(wrong).toHaveText("In use by CFG");

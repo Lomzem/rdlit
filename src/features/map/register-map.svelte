@@ -1,6 +1,7 @@
 <script lang="ts">
   import { addressParts } from "#features/compile";
   import { CommandStrip } from "#features/arrange";
+  import AddRegister from "./add-register.svelte";
   import FolderPicker from "./folder-picker.svelte";
   import type { MapState } from "./map.svelte.ts";
   import Overview from "./overview.svelte";
@@ -16,7 +17,8 @@
   const sheet = $derived(map.host.sheet);
   const rows = $derived(map.rows);
   const selected = $derived(map.host.selected?.node ?? -1);
-  const { arranging, canEdit, source } = $derived(map.host);
+  const { arranging, source } = $derived(map.host);
+  const adding = $derived(map.adding);
   const isMoving = $derived(arranging.prompt?.kind === "folder");
   const heading = $derived(isMoving ? `Move ${arranging.chosen.length} to folder` : undefined);
   const count = $derived(
@@ -101,7 +103,6 @@
 </script>
 
 <svelte:window
-  onresize={() => map.resize(innerWidth, innerHeight)}
   onmousedown={({ target }) => {
     map.isPressed = true;
     const isCommand = target instanceof Element && target.closest("[data-keeps-draft]") !== null;
@@ -115,19 +116,36 @@
 />
 
 <div
-  class={["map", source, { moving: isMoving }]}
+  class={["map", source, { moving: isMoving, anchored: map.atAxis }]}
   style:--name-size="{map.frame.nameSize}px"
   style:--open-size="{map.frame.openSize}px"
   style:--label-size="{map.frame.labelSize}px"
   {@attach map.keepAboveStrips}
   {@attach source === "below" ? undefined : map.resumeInspection}
 >
-  <div class={["axis", { blank: !rows?.length && !isMoving }]}>
-    <span class="count" bind:clientWidth={map.nameWidth}>{heading ?? count}</span>
+  <div class={["axis", { blank: !sheet && !isMoving }]}>
+    <div class="count" bind:clientWidth={map.nameWidth}>
+      <span>{heading ?? (rows?.length || map.searching ? count : "")}</span>
+      {#if sheet && (rows?.length || map.searching) && map.canArrange && !isMoving}
+        <button
+          id="add-register"
+          class="add"
+          aria-label="+ Register"
+          aria-keyshortcuts="N"
+          disabled={arranging.hasQuestion}
+          onclick={() => map.startInsertion("axis")}
+        >
+          + Register <kbd aria-hidden="true">N</kbd>
+        </button>
+      {/if}
+    </div>
     <div bind:clientWidth={map.barWidth}>
       <Ruler width={map.barWidth} numbers={numbersOf(sheet?.msb0 ?? false)} />
     </div>
   </div>
+  {#if adding && map.atAxis}
+    <AddRegister {map} prompt={adding} />
+  {/if}
   <div
     class="viewport"
     id="registers"
@@ -153,33 +171,50 @@
     {@attach map.attach}
   >
     {#if sheet && rows}
-      <div class="canvas" style:--height="{rows.height}px">
+      <div
+        class={["canvas", { adding: adding && !map.atAxis }]}
+        style:--map-height="{rows.height}px"
+        style:--map-top="{rows.insertTop}px"
+        style:--map-strips={map.stripCount}
+      >
+        {#if adding && !map.atAxis}
+          <div class="insertion" style:--map-top="{rows.insertTop}px">
+            <AddRegister {map} prompt={adding} />
+          </div>
+        {/if}
         {#each map.range as row (`${rows.node(row)}:${rows.elements(row)?.first ?? ""}`)}
           {const node = $derived(rows.node(row))}
-          <section style:--top="{rows.top(row)}px" data-node={node}>
+          <section style:--map-top="{rows.top(row)}px" data-node={node}>
             <Row {map} {sheet} {rows} {row} />
           </section>
         {/each}
       </div>
-      {#if map.searching && rows.length === 0}
+      {#if map.searching && rows.length === 0 && !adding}
         <div class="nothing">∅</div>
-      {:else if rows.length === 0 && canEdit && source === "closed"}
-        <div class="nothing">
-          <button class="first" onclick={() => arranging.askRegister()}>+ Register</button>
-        </div>
+      {:else if rows.length === 0 && map.canArrange && !adding}
+        <button
+          class="first"
+          id="add-register"
+          aria-keyshortcuts="N"
+          onclick={() => map.startInsertion("axis")}
+        >
+          + Register
+        </button>
       {/if}
     {/if}
   </div>
   <div class="reading" role="status" aria-label={reading ? "Reading" : undefined}>
     {reading ? "◷" : ""}
   </div>
-  {#if sheet && rows && rows.height > map.viewHeight && source !== "below" && !isMoving}
-    <div class="rail"><Overview {map} {sheet} {rows} /></div>
+  {#if sheet && rows?.length && rows.height > map.viewHeight && source !== "below" && !isMoving}
+    <div class="rail" style:--map-top="{map.atAxis ? map.insertHeight : 0}px">
+      <Overview {map} {sheet} {rows} />
+    </div>
   {/if}
   {#if isMoving && sheet}<FolderPicker {map} {sheet} />{/if}
   {#if map.showsStrip && sheet}
-    <div class={["foot", { command: arranging.isActive }]}>
-      {#if arranging.isActive}
+    <div class={["foot", { command: arranging.hasStrip }]} style:--map-strips={map.stripCount}>
+      {#if arranging.hasStrip}
         <CommandStrip
           {arranging}
           nameOf={(node) => sheet.name(node)}
@@ -206,6 +241,21 @@
 </div>
 
 <style>
+  @property --map-height {
+    syntax: "<length>";
+    inherits: false;
+    initial-value: 0px;
+  }
+  @property --map-top {
+    syntax: "<length>";
+    inherits: false;
+    initial-value: 0px;
+  }
+  @property --map-strips {
+    syntax: "<number>";
+    inherits: false;
+    initial-value: 0;
+  }
   .map {
     --margin: 24px;
     display: grid;
@@ -213,6 +263,9 @@
     grid-template-rows: var(--ruler) minmax(0, 1fr);
     height: 100%;
     padding: 0 var(--edge) 0 var(--inset);
+  }
+  .anchored {
+    grid-template-rows: var(--ruler) auto minmax(0, 1fr);
   }
   .axis {
     display: grid;
@@ -223,9 +276,30 @@
     visibility: hidden;
   }
   .count {
-    padding-left: var(--count-gutter, var(--gutter));
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0 var(--name-gap) 0 var(--count-gutter, var(--gutter));
     color: var(--quiet);
     font-size: 14px;
+  }
+  .add {
+    height: 32px;
+    padding: 0 10px;
+    border: 1px solid var(--line-strong);
+    background: var(--input-bg);
+    color: var(--focus);
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .add:hover:not(:disabled) {
+    background: var(--hover);
+    border-color: var(--focus);
+  }
+  kbd {
+    margin-left: 5px;
+    color: var(--quiet);
+    font-size: 12px;
   }
   .viewport {
     position: relative;
@@ -239,12 +313,13 @@
   .canvas {
     box-sizing: content-box;
     position: relative;
-    height: var(--height);
-    padding-bottom: calc(var(--strips) * var(--strip));
+    height: var(--map-height);
+    padding-bottom: calc(var(--map-strips) * var(--strip));
   }
+  .insertion,
   section {
     position: absolute;
-    inset: var(--top) 0 auto;
+    inset: var(--map-top) 0 auto;
   }
   .nothing {
     display: grid;
@@ -255,7 +330,7 @@
   }
   .rail {
     position: absolute;
-    top: var(--ruler);
+    top: calc(var(--ruler) + var(--map-top));
     right: calc(var(--inset) * 0.64);
     bottom: 0;
     width: 39px;
@@ -318,13 +393,21 @@
     content: "";
   }
   .command {
-    bottom: calc((var(--strips) - 1) * var(--strip));
+    bottom: calc((var(--map-strips) - 1) * var(--strip));
     z-index: 10;
   }
   .first {
-    color: var(--focus);
-    font-size: 15px;
-    font-weight: 400;
+    height: 44px;
+    padding: 0 16px;
+    color: var(--focus-ink);
+    background: var(--focus);
+    font-size: 16px;
+    font-weight: 600;
+    outline-color: var(--focus-ink);
+    outline-offset: -4px;
+  }
+  .first:hover {
+    background: color-mix(in srgb, var(--focus) 85%, var(--fg));
   }
   .bytes {
     display: flex;
@@ -365,7 +448,16 @@
     .map {
       --margin: 8px;
     }
-    .moving .axis > div {
+    .anchored {
+      grid-template-rows: auto var(--ruler) minmax(0, 1fr);
+    }
+    .anchored .axis {
+      grid-row: 2;
+    }
+    .canvas.adding {
+      min-height: calc(var(--map-top) + 100%);
+    }
+    .moving .axis > div:last-child {
       display: none;
     }
     .axis {
@@ -374,8 +466,21 @@
     }
     .count {
       height: 0;
-      overflow: hidden;
       padding: 0;
+    }
+    .map:not(.moving) .count span,
+    kbd {
+      display: none;
+    }
+    .add {
+      position: absolute;
+      bottom: calc(100% + 1px);
+      right: var(--edge);
+      height: 44px;
+      border: 0;
+      background: none;
+      font-size: 15px;
+      font-weight: 600;
     }
     .moving .count {
       height: auto;

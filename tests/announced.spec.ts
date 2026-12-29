@@ -22,6 +22,23 @@ addrmap top {
 };
 `;
 
+test("the phone shows the full count of shared registers beside an error", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await open(
+    page,
+    `regfile timer_rf { reg { ${FIELD} en; } CTRL; };
+    addrmap top { timer_rf T0 @ 0x0; timer_rf T1 @ 0x100; };`,
+  );
+  await registerIn(page, "CTRL").first().press("n");
+  await box(page, "New register name").fill("CTRL");
+  await page.keyboard.press("Enter");
+  const add = page.getByRole("form", { name: "Add register" });
+  await expect(add.getByRole("alert")).toBeInViewport();
+  const use = add.getByText("timer_rf × 2", { exact: true });
+  await expect(use).toBeVisible();
+  expect((await lettersOf(use)).right).toBeLessThanOrEqual((await edgesOf(use)).right + 1);
+});
+
 async function edgesOf(element: Locator) {
   const { x, y, width, height } = (await element.boundingBox()) ?? {
     x: NaN,
@@ -244,7 +261,7 @@ for (const viewport of SIZES) {
       await registerIn(page, "B").focus();
       await page.keyboard.press("n");
       const offer = await box(page, "New address").inputValue();
-      await box(page, "Register name").fill("NEW");
+      await box(page, "New register name").fill("NEW");
       await page.keyboard.press("Enter");
       await expect(registerIn(page, "NEW")).toHaveAccessibleName(new RegExp(`^NEW, ${offer}`, "u"));
     });
@@ -258,7 +275,7 @@ for (const viewport of SIZES) {
       await registerIn(page, "R0").focus();
       if (width > 720) await page.getByRole("button", { name: "Add register after R0" }).click();
       else await page.keyboard.press("n");
-      await expect(box(page, "Register name")).toBeFocused();
+      await expect(box(page, "New register name")).toBeFocused();
       await page.keyboard.press("Enter");
       const added = registerIn(page, "REG_60");
       await expect(added).toBeInViewport({ ratio: 1 });

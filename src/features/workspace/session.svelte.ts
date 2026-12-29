@@ -56,7 +56,6 @@ export interface Opening {
   readonly source: Source;
   /** The first edit of the document. */
   readonly pasted?: string;
-  readonly showSource?: boolean;
   /** Whether the user can expect the text of the disk, and not stored edits. */
   readonly recovers?: boolean;
   /** Whether a click opened it, so that the browser can ask for the file. */
@@ -116,7 +115,7 @@ export class Session implements MapHost {
   constructor(
     document: Document,
     scope: Scope.Closeable,
-    { showSource, recovers }: Pick<Opening, "showSource" | "recovers">,
+    { pasted, recovers }: Pick<Opening, "pasted" | "recovers">,
   ) {
     this.#scope = scope;
     this.#takeOver = document.takeOver;
@@ -191,8 +190,7 @@ export class Session implements MapHost {
       this.#update();
       this.#waitForPause();
     });
-    // Without a text there is no map to show.
-    this.#showsSource = showSource ?? document.text() === "";
+    this.#showsSource = pasted === "";
   }
 
   #makeArranging() {
@@ -429,7 +427,7 @@ export class Session implements MapHost {
    */
   readonly strips = $derived.by((): readonly Strip[] => {
     const { fact, answer } = this.files;
-    const isAsked = this.arranging.isActive || this.changes.hasStrip;
+    const isAsked = this.arranging.hasStrip || this.changes.hasStrip;
     const showsProblem = this.isBroken && !isAsked && !(fact && answer);
     return [
       ...(fact && !(isAsked && answer) ? (["file"] as const) : []),
@@ -556,6 +554,7 @@ export class Session implements MapHost {
   async #restore({ place, open, focus }: Before) {
     this.#isOpen = open && this.selected !== undefined;
     await this.map.restore(place);
+    if (this.map.adding) return;
     if (focus === "find") this.find?.focus();
     else if (focus === "map") await this.map.focusSelected();
   }
@@ -606,13 +605,23 @@ export class Session implements MapHost {
     this.changes.open("versions");
   }
 
-  /** The strip with the question has its place below the map. */
+  resize(width: number, height: number) {
+    if (
+      this.source === "beside" &&
+      width < SOURCE_BESIDE_MAP &&
+      this.map.insertAfter !== undefined
+    ) {
+      this.#showsSource = false;
+    }
+    return this.map.resize(width, height);
+  }
+
   async askRegister() {
     this.tools.endFormat();
     this.files.closeComparison();
     this.changes.close();
-    await this.hideSource();
-    this.arranging.askRegister();
+    if (this.source === "below") await this.hideSource();
+    this.map.startInsertion("axis");
   }
 
   /** Shows the source at the selected register, or at the marked hit, or at the first in view. */
@@ -685,6 +694,7 @@ export class Session implements MapHost {
     if (this.arranging.isBusy) return this.map.cancelCommand();
     // They cover the map, and what it asks comes back after them.
     if (this.changes.isOpen) return this.changes.escape();
+    if (this.source === "below" && this.arranging.prompt?.kind === "add") return this.hideSource();
     if (this.arranging.isAsking) return this.map.cancelCommand();
     if (this.open && this.editing.hasDraft) return this.map.escapeRegister();
     if (this.source !== "closed") return this.hideSource();

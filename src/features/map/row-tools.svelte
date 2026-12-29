@@ -5,7 +5,6 @@
   let { map, sheet, row }: { map: MapState; sheet: Sheet; row: number } = $props();
 
   const node = $derived(map.rows?.node(row) ?? 0);
-  const height = $derived(map.rows?.bodyHeight(row) ?? 0);
   const { arranging } = $derived(map.host);
   const isChosen = $derived(arranging.chosen.includes(node));
 
@@ -17,8 +16,8 @@
 
 {#if map.openNode !== node}
   <button
-    class={["pick", { chosen: isChosen }]}
-    style:--row-height="{height}px"
+    class={{ chosen: isChosen }}
+    style:--folder-height="{map.rows?.hasFolder(row) ? map.frame.heights.folder : 0}px"
     aria-label="Select {sheet.name(node)}"
     aria-pressed={isChosen}
     tabindex="-1"
@@ -27,68 +26,53 @@
     {isChosen ? "✓" : "□"}
   </button>
 {/if}
-{#if !map.searching}
+{#if !map.searching && !arranging.hasQuestion}
   <button
     class="insert"
     aria-label="Add register after {sheet.name(node)}"
+    title="Add register after {sheet.name(node)}"
     tabindex="-1"
     onclick={() => arranging.askRegister(node)}
   >
-    + Register
+    +
   </button>
 {/if}
 
 <style>
-  .pick {
+  button {
     position: absolute;
-    top: calc(100% - var(--row-height) + 6px);
-    left: -24px;
-    z-index: 1;
-    width: 24px;
+    bottom: 6px;
+    left: 0;
+    width: var(--gutter);
     height: 30px;
+    visibility: hidden;
     background: var(--bg);
     color: var(--focus);
     font-size: 20px;
-    opacity: 0;
     text-align: center;
   }
-  .pick:hover {
+  button:hover {
     background: var(--hover);
   }
-  :global(section:is(:hover, :focus-within)) .pick,
-  .chosen {
-    opacity: 1;
+  .insert {
+    left: calc(-1 * min(var(--inset), 24px));
+    width: min(var(--inset), 24px);
+    font-weight: 600;
   }
   .chosen {
-    background: none;
+    visibility: visible;
+    background: var(--hover);
     font-size: 16px;
   }
-  .insert {
-    position: absolute;
-    top: 100%;
-    left: 25%;
-    z-index: 4;
-    height: 16px;
-    padding: 0 8px;
-    background: var(--bg);
-    color: var(--focus);
-    font-size: 13px;
-    line-height: 16px;
-    opacity: 0;
-    transform: translateY(-50%);
-  }
-  .insert:hover {
-    opacity: 1;
+  @media (width >= 720px) and (hover: hover) {
+    :global(section:is(:hover, :focus-within)) button {
+      visibility: visible;
+    }
   }
   @media (width < 720px) {
-    .pick {
-      top: calc(100% - var(--row-height) + 2px);
-      right: 42px;
-      left: auto;
-      background: none;
-    }
-    .insert {
-      display: none;
+    .chosen {
+      top: var(--folder-height);
+      bottom: auto;
     }
   }
 </style>

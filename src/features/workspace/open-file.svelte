@@ -30,10 +30,25 @@
     if (showsSource) return "Source";
     return session.open ? "Fields" : "Map";
   });
-  /** How many strips cover the end of the page, with the one of the map. */
-  const strips = $derived(map.stripCount);
 
   const shownStrips = $derived(session.hasPanel ? session.panelStrips : session.strips);
+
+  function paste(event: ClipboardEvent) {
+    if (
+      event.defaultPrevented ||
+      showsSource ||
+      changes.isOpen ||
+      session.isCovered ||
+      session.arranging.isAsking ||
+      !session.canEdit ||
+      session.document.length() !== 0 ||
+      event.target instanceof HTMLInputElement
+    )
+      return;
+    const text = event.clipboardData?.getData("text/plain");
+    if (text?.trim() && session.document.edit([{ from: 0, to: 0, insert: text }]))
+      event.preventDefault();
+  }
 
   function titleOf(shortcut: Shortcut) {
     return `${shortcut.label} · ${keyNames(shortcut)[0]}`;
@@ -46,7 +61,9 @@
 </script>
 
 <svelte:window
+  onresize={() => session.resize(innerWidth, innerHeight)}
   onkeydown={keydown}
+  onpaste={paste}
   onfocus={() => {
     session.files.look();
     changes.refresh();
@@ -89,7 +106,11 @@
       onpointerdown={keepFocus}
       onclick={() => session.run(() => session.toggleSource())}
     >
-      <svg viewBox="0 0 24 24"><path d="m7 6-6 6 6 6m10-12 6 6-6 6M14 3l-4 18" /></svg>
+      <svg viewBox="0 0 24 24"><path d="m7 6-6 6 6 6m10-12 6 6-6 6M14 3l-4 18" /></svg><span
+        class="more"
+      >
+        Source
+      </span>
     </button>
     <button
       title={titleOf(shortcuts.undo)}
@@ -121,7 +142,7 @@
     </button>
   </div>
 </header>
-<main tabindex="-1" style:--strips={strips}>
+<main tabindex="-1">
   <div class="contents" inert={tools.isShowingKeys}>
     {#if changes.isOpen}
       <ChangesScreen {changes} level={session.strips.length} />
@@ -195,6 +216,14 @@
     height: 42px;
     place-items: center;
   }
+  @media (width >= 720px) {
+    .actions .source {
+      display: flex;
+      gap: 7px;
+      justify-content: center;
+      width: 90px;
+    }
+  }
   .actions .next {
     display: flex;
     justify-content: center;
@@ -254,6 +283,9 @@
     header > :global(.find) {
       grid-row: 2;
       grid-column: 1 / -1;
+    }
+    header:has(+ main :global(.count #add-register)) > :global(.find) {
+      max-width: calc(100% - 104px);
     }
     .actions button {
       width: 38px;

@@ -204,8 +204,7 @@ export class Workbench {
       Effect.zipWith(reading, freeName("untitled"), (pasted, name) => ({
         name,
         source: { newFile: name },
-        pasted,
-        showSource: true,
+        pasted: pasted.trim() ? pasted : "",
       })),
     );
   }

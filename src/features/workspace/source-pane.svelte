@@ -5,7 +5,7 @@
   let { session, proportional }: { session: Session; proportional: boolean } = $props();
 </script>
 
-<section class={session.source} aria-label="Source">
+<section class={session.source} aria-label="Source" style:--map-strips={session.map.stripCount}>
   <div class="bar">
     <span class="name">{session.view.name}</span>
     <span class="place">{session.caret.line}:{session.caret.column}</span>
@@ -34,7 +34,7 @@
     display: grid;
     position: absolute;
     right: var(--edge);
-    bottom: calc(var(--strips) * var(--strip));
+    bottom: calc(var(--map-strips) * var(--strip));
     z-index: 5;
     background: var(--bg);
   }

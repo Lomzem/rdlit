@@ -1,5 +1,15 @@
 import { expect, type Page } from "@playwright/test";
-import { chip, dropFile, editor, open, registerIn, start, test } from "./chip.ts";
+import {
+  chip,
+  dropFile,
+  editor,
+  fileIn,
+  open,
+  registerIn,
+  start,
+  strip as mapStrip,
+  test,
+} from "./chip.ts";
 
 const REGISTER = "reg { field { sw = rw; } value[8]; }";
 
@@ -37,16 +47,24 @@ test.describe("an error marks the registers that it belongs to", () => {
   });
 });
 
-test("a text with an error that is pasted into a new file has a map", async ({ page, context }) => {
+test("a new file ignores blank paste and maps the next paste even with an error", async ({
+  page,
+  context,
+}) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await start(page);
   await page.getByRole("button", { name: "New" }).click();
+  await expect(page.getByRole("button", { name: "+ Register", exact: true })).toBeVisible();
+  await page.evaluate(() => navigator.clipboard.writeText(" \t\n"));
+  await page.keyboard.press("Control+v");
+  await expect(fileIn(page)).toHaveAccessibleName("new.rdl");
   await page.evaluate(
     (text) => navigator.clipboard.writeText(text),
     `addrmap top { ${REGISTER} GOOD; reg { field { sw = rx; } on; } BAD; };`,
   );
-  await expect(editor(page)).toBeFocused();
   await page.keyboard.press("Control+v");
+  await expect(fileIn(page)).toHaveAccessibleName("new.rdl, unsaved");
+  await expect(editor(page)).toHaveCount(0);
   await expect(page.locator("[role=status]").filter({ hasText: "rx" })).toBeVisible();
   await expect(registerIn(page, "GOOD")).toBeVisible();
 });
@@ -152,11 +170,33 @@ test("a register that gets the focus from a program after a click is selected", 
   await expect(registerIn(page, "DMA0_COUNT")).toBeFocused();
 });
 
+for (const width of [320, 820]) {
+  test(`at ${width}px, Declaration shows its first lines and keeps its button in view`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 568 });
+    await open(page, chip(4).replace("reg {", "reg {\n" + "// line\n".repeat(40)));
+    await registerIn(page, "DMA0_CTRL").press("Enter");
+    const toggle = page.getByRole("button", { name: "Declaration" });
+    const source = page.getByLabel("Declaration");
+    await toggle.click();
+    await expect(toggle).toBeInViewport({ ratio: 1 });
+    const top = await source.evaluate((el) => el.getBoundingClientRect().top);
+    const footer = await mapStrip(page).evaluate((el) => el.getBoundingClientRect().top);
+    expect(top).toBeGreaterThan(await toggle.evaluate((el) => el.getBoundingClientRect().bottom));
+    expect(footer - top).toBeGreaterThan(60);
+    await toggle.click();
+    await expect(source).toHaveCount(0);
+    await expect(toggle).toBeInViewport({ ratio: 1 });
+  });
+}
+
 test("a long declaration of a short register turns its pages", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const lines = Array.from({ length: 40 }, (_, index) => `// line ${index}`).join("\n");
   await open(page, `addrmap top {\nreg {\n${lines}\nfield { sw = rw; } value[8];\n} A;\n};`);
   await registerIn(page, "A").click();
+  await page.getByRole("button", { name: "Declaration" }).click();
   const more = page.getByRole("button", { name: "More source" });
   await expect(more).toBeVisible();
   for (let turn = 0; turn < 12 && (await more.isVisible()); turn += 1) {

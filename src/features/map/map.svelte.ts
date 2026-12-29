@@ -212,9 +212,36 @@ export class MapState {
   readonly measureFact = $derived.by(() => this.#measure("label", this.frame.phone ? 14 : 15));
   readonly measureLabel = $derived.by(() => this.#measure("label", this.frame.labelSize));
 
+  #declarationNode = $state(-1);
+  readonly showsDeclaration = $derived.by(
+    () =>
+      this.openNode >= 0 &&
+      this.#declarationNode === this.openNode &&
+      this.host.source === "closed",
+  );
+
+  async toggleDeclaration(button: HTMLButtonElement) {
+    this.#declarationNode = this.showsDeclaration ? -1 : this.openNode;
+    if (!this.frame.stacked) {
+      await this.reveal(this.openNode);
+      return;
+    }
+    await tick();
+    const viewport = this.#viewport;
+    if (!viewport) return;
+    const top = viewport.getBoundingClientRect().top;
+    const toggle = button.getBoundingClientRect();
+    const source = viewport.querySelector("#declaration")?.getBoundingClientRect();
+    const height = this.usableHeight;
+    const room = height - 2 * this.frame.sourceRow;
+    const start = source && source.top - toggle.top > room ? source.top : toggle.top;
+    const overflow = (source ?? toggle).bottom - top - height;
+    viewport.scrollBy({ top: Math.min(start - top, Math.max(0, overflow)) });
+  }
+
   /** The declaration of the open register. A phone breaks its lines here, so that the height is known. */
   readonly declaration = $derived.by(() => {
-    if (this.openNode < 0) return [];
+    if (!this.showsDeclaration) return [];
     const text = this.host.declaration(this.openNode);
     if (!this.frame.phone) return text.split("\n");
     const character = this.#measure("source", 12)("0") || 7.2;
@@ -226,7 +253,8 @@ export class MapState {
     const words = wordsOf(sheet.width(this.openNode), sheet.isMsb0(this.openNode)).length;
     const fields = sheet.fieldCount(this.openNode);
     const lines = this.declaration.length;
-    return formHeight(this.frame, { fields, words, lines, panel: this.panelSpec });
+    const controls = this.host.canEdit || this.host.source === "closed";
+    return formHeight(this.frame, { fields, words, lines, controls, panel: this.panelSpec });
   });
 
   readonly marks = $derived.by(() => {
@@ -240,9 +268,23 @@ export class MapState {
     const openElement = (node: number) => this.openElement(node);
     return new RowList({ sheet, heights: this.#heights, openElement, hits: this.hits });
   });
-  readonly rows = $derived.by(
-    () => this.#list && new Rows(this.#list, { node: this.openNode, height: this.formHeight }),
-  );
+  readonly adding = $derived.by(() => {
+    const { prompt } = this.host.arranging;
+    return prompt?.kind === "add" && this.host.source !== "below" ? prompt : undefined;
+  });
+  readonly insertAfter = $derived(this.adding?.after);
+  readonly atAxis = $derived(this.adding?.axisScroll !== undefined);
+  insertHeight = $state(0);
+  /** Reserve the plain form until the browser measures it, including any errors or shared uses. */
+  readonly #slotHeight = $derived(this.insertHeight || (this.frame.phone ? 135 : 79));
+  readonly rows = $derived.by(() => {
+    if (!this.#list) return undefined;
+    const insert =
+      this.insertAfter === undefined || this.atAxis
+        ? undefined
+        : { after: this.insertAfter, height: this.#slotHeight };
+    return new Rows(this.#list, { node: this.openNode, height: this.formHeight }, insert);
+  });
   /** Numbers, so that a scroll of a few pixels changes nothing. */
   readonly #firstShown = $derived.by(() =>
     Math.max(0, (this.rows?.at(this.scrollTop) ?? 0) - ROWS_ABOVE),
@@ -270,7 +312,7 @@ export class MapState {
     const { arranging, strips, selected, source } = this.host;
     const notice = strips.length > 0;
     if (this.host.hasPanel) return false;
-    if (arranging.isActive) return true;
+    if (arranging.isActive) return arranging.hasStrip;
     if (this.focused && !notice && source === "closed") return true;
     if (notice || !selected || this.searching || (this.rows?.of(selected.node) ?? -1) < 0) {
       return false;
@@ -288,7 +330,7 @@ export class MapState {
   readonly stripCount = $derived.by(() => {
     const { arranging, strips, panelStrips, hasPanel } = this.host;
     if (hasPanel) return panelStrips.length;
-    return strips.length + Number(arranging.isActive) || Number(this.showsStrip);
+    return strips.length + Number(arranging.hasStrip) || Number(this.showsStrip);
   });
 
   /** A strip covers the end of the view while a register has the focus. */
@@ -315,11 +357,41 @@ export class MapState {
     return () => (this.#viewport = undefined);
   };
 
+  focusInsertion = (input: HTMLInputElement) => {
+    input.focus({ preventScroll: true });
+    input.select();
+  };
+
+  revealInsertion = () => {
+    if (this.atAxis) return undefined;
+    const top = this.rows?.insertTop;
+    const row = this.rows?.of(this.insertAfter ?? -1) ?? -1;
+    const anchor = row < 0 ? top : this.rows?.bodyTop(row);
+    const height = this.#slotHeight;
+    const available = this.viewHeight - this.stripCount * this.frame.strip;
+    const phone = this.frame.phone;
+    if (top === undefined) return undefined;
+    const reveal = () => {
+      const viewport = this.#viewport;
+      if (!viewport) return;
+      const start = viewport.getBoundingClientRect().top;
+      const visible = (window.visualViewport?.height ?? innerHeight) - start;
+      const limit = phone ? Math.min(visible, innerHeight / 2 - start) : visible;
+      const room = Math.max(0, Math.min(available, limit) - height);
+      const scroll = viewport.scrollTop;
+      const next = Math.max(top - room, Math.min(scroll, anchor ?? top));
+      if (next !== scroll) void this.#scrollTo(next);
+    };
+    untrack(reveal);
+    window.visualViewport?.addEventListener("resize", reveal);
+    return () => window.visualViewport?.removeEventListener("resize", reveal);
+  };
+
   /** One more strip covers the end of the view, but the selected register there stays in view. */
   keepAboveStrips = () => {
     const [before, now] = [this.#strips, Math.max(1, this.stripCount)];
     this.#strips = now;
-    if (now <= before) return;
+    if (now <= before || this.insertAfter !== undefined) return;
     untrack(() => {
       const node = this.host.selected?.node ?? -1;
       if (this.#isInView(node)) void this.show(node);
@@ -382,6 +454,7 @@ export class MapState {
 
   /** The shared cursor can move through the map, the source or a restored selection. */
   followSelection() {
+    if (this.#declarationNode !== this.openNode) this.#declarationNode = -1;
     if (this.#panel.kind === "closed") return;
     const field = this.properties;
     if (field === undefined) {
@@ -480,9 +553,33 @@ export class MapState {
     return true;
   }
 
+  startInsertion(from: "axis" | "selection") {
+    const after = this.searching ? this.target : this.host.selected?.node;
+    const atAxis = from === "axis" || after === undefined || after < 0;
+    const scroll =
+      atAxis && this.host.sheet?.size ? (this.#viewport?.scrollTop ?? this.scrollTop) : undefined;
+    this.host.arranging.askRegister(after, scroll);
+  }
+
+  async #returnFromInsertion(after: number, scroll: number | undefined) {
+    if (scroll !== undefined) await this.#scrollTo(scroll);
+    else if ((this.rows?.of(after) ?? -1) >= 0 && this.host.sheet?.isRegister(after)) {
+      await this.focusRegister(after);
+      return;
+    }
+    await tick();
+    document.getElementById("add-register")?.focus({ preventScroll: true });
+  }
+
   /** Leaves the question of a command, and gives the focus back to its register. */
   cancelCommand() {
     const { arranging } = this.host;
+    if (this.adding) {
+      const { after, axisScroll } = this.adding;
+      arranging.cancel();
+      void this.#returnFromInsertion(after, axisScroll);
+      return;
+    }
     if (arranging.push) {
       this.host.editing.cancel();
       void this.focusBox({ field: -1, key: "address" });
@@ -621,7 +718,7 @@ export class MapState {
     const node = this.host.selected?.node ?? -1;
     const isInView = this.#isInView(node);
     [this.width, this.height] = [width, height];
-    if (isInView) await this.show(node);
+    if (isInView && this.insertAfter === undefined) await this.show(node);
   }
 
   /** Puts a register below its folder at the top of the view. */
@@ -791,6 +888,7 @@ export class MapState {
   }
 
   async close() {
+    this.#declarationNode = -1;
     const { selected } = this.host;
     this.closeProperties();
     this.host.closeRegister();

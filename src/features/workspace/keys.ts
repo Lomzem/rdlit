@@ -79,7 +79,7 @@ function mapShortcuts(session: Session) {
       label: "+ Register",
       at: "map",
       when: canArrange,
-      keys: { n: () => arranging.askRegister() },
+      keys: { n: () => map.startInsertion("selection") },
     },
     moveToFolder: {
       group: "Map",

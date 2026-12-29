@@ -182,7 +182,7 @@ const effects: Readonly<Record<string, Effect>> = {
   "Map: + Register": async (page, [key = ""], act) => {
     await registerIn(page, "DMA0_MASK").focus();
     await act(key);
-    await expect(box(page, "Register name")).toBeFocused();
+    await expect(box(page, "New register name")).toBeFocused();
   },
   "Map: Move to folder": async (page, [key = ""], act) => {
     await registerIn(page, "DMA0_MASK").focus();

@@ -383,14 +383,14 @@ test("the changes take their keys while the map behind them asks something", asy
   await openChanged(page);
   await registerIn(page, "R1").focus();
   await page.keyboard.press("n");
-  await expect(box(page, "Register name")).toBeFocused();
+  await expect(box(page, "New register name")).toBeFocused();
   await page.getByRole("button", { name: "Changes" }).click();
   await page.keyboard.press("b");
   await expect(change(page, "R1")).toHaveAttribute("aria-expanded", "true");
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
   await expect(change(page, "R1")).toHaveCount(0);
-  await expect(box(page, "Register name")).toBeVisible();
+  await expect(box(page, "New register name")).toBeVisible();
 });
 
 test("an older text with an error shows where it is, and compares nothing", async ({ page }) => {
