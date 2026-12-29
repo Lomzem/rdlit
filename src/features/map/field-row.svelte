@@ -72,6 +72,7 @@
   {#if editable}
     <button
       data-range
+      data-key="bitRange"
       data-keeps-draft={editing.textIn(bits) !== undefined || undefined}
       tabindex="-1"
       aria-label="{field.name} bit range"

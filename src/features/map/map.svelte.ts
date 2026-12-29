@@ -35,6 +35,7 @@ export type Jump =
   | "address"
   | "field"
   | "bits"
+  | "bitRange"
   | "software"
   | "hardware"
   | "reset"
@@ -347,6 +348,7 @@ export class MapState {
     if (node === undefined || !sheet.isRegister(node) || broken.has(node)) return undefined;
     if (target === "decode" || target === "properties") return node;
     if (!canEdit) return undefined;
+    if (target === "bitRange" && (selected?.field ?? -1) < 0) return undefined;
     if (target === "name" || target === "address" || target === "addField") return node;
     return sheet.fieldCount(node) > 0 ? node : undefined;
   }
@@ -939,7 +941,7 @@ export class MapState {
   async focusBox({
     field,
     key,
-  }: Box | { readonly field: number; readonly key: "encode" | "reset-menu" }) {
+  }: Box | { readonly field: number; readonly key: "encode" | "reset-menu" | "bitRange" }) {
     if (key === "folder") this.editsFolder = true;
     if (key === "encode") this.#showPanel(field);
     await tick();
@@ -952,6 +954,7 @@ export class MapState {
       control?.querySelector<HTMLElement>("[data-last]") ??
       control?.querySelector("input");
     focusControl(inside ?? control);
+    if (key === "bitRange") control?.click();
     if (key === "reset-menu") this.resetMenus[field]?.openChoices();
   }
 

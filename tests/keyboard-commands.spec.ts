@@ -218,3 +218,16 @@ test("a partly folded map offers both Collapse all and Expand all", async ({ pag
   await expect(first).toBeVisible();
   await expect(second).toBeVisible();
 });
+
+test("Close and Recent find the same command to return to Recent files", async ({ page }) => {
+  await open(page, chip(1));
+  await search(page, "recent");
+  const option = page.getByRole("option");
+  await expect(option).toHaveCount(1);
+  const label = await option.innerText();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.type("close");
+  await expect(option).toHaveText([label]);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Recent files" })).toBeVisible();
+});

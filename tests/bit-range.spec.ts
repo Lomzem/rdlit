@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import { box, chip, open, registerIn, test, textOf } from "./chip.ts";
+import { box, chip, fieldIn, open, openRecent, registerIn, test, textOf } from "./chip.ts";
 
 async function show(page: Page) {
   await open(page, chip(1));
@@ -116,4 +116,49 @@ test("the keyboard edits a wide msb0 register in source order", async ({ page })
   await lsb.press("Enter");
   await expect(bits).toBeFocused();
   await expect.poll(() => textOf(page)).toBe(text.replace("64:95", "63:127"));
+});
+
+async function findRange(page: Page) {
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("bit range");
+  await expect(page.getByRole("combobox", { name: "Commands" })).toHaveValue("bit range");
+  return page.getByRole("option", { name: "Bit range" });
+}
+
+test("Commands opens Bit range only for a selected field and keeps its bits draft", async ({
+  page,
+}) => {
+  const bits = await show(page);
+  await expect(await findRange(page)).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("/");
+  await page.keyboard.type("mode");
+  await page.keyboard.press("Enter");
+  await expect(await findRange(page)).toContainText("Alt ↓");
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "mode bit range" });
+  const msb = dialog.getByRole("spinbutton", { name: "MSB" });
+  await expect(msb).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(bits).toBeFocused();
+  await page.keyboard.type("7:4");
+  await findRange(page);
+  await page.keyboard.press("Enter");
+  await expect(msb).toHaveValue("7");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Enter");
+  await expect(bits).toHaveValue("8:4");
+  await page.keyboard.press("Control+z");
+  await expect(bits).toHaveValue("3:1");
+});
+
+test("a read-only field has no Bit range command", async ({ page: writer, context }) => {
+  await open(writer, chip(1));
+  const page = await context.newPage();
+  await openRecent(page);
+  await expect(page.getByRole("button", { name: "Take over" })).toBeVisible();
+  await registerIn(page, "DMA0_CTRL").press("Enter");
+  await fieldIn(page, "mode").focus();
+  await expect(page.getByRole("row", { name: /mode/u })).toHaveAttribute("aria-current", "true");
+  await expect(await findRange(page)).toHaveCount(0);
 });

@@ -72,7 +72,7 @@
   const commands = $derived.by((): readonly Command[] => [
     ...shared,
     { value: "open", label: "Open…", onselect: () => workbench.pick() },
-    { value: "recent", label: "Recent", onselect: () => workbench.close() },
+    { value: "recent", label: "Recent · Close file", onselect: () => workbench.close() },
     { value: "paste", label: "Paste…", onselect: () => workbench.paste() },
     { value: "new", label: "New", onselect: () => workbench.create() },
     {
@@ -142,6 +142,13 @@
           label: "Edit group",
           onselect: () => map.editFolder(),
         });
+      if (map.canJump("bitRange"))
+        available.push({
+          value: "bitRange",
+          label: shortcuts.bitRange.label,
+          key: keyNames(shortcuts.bitRange)[0],
+          onselect: () => map.jump("bitRange"),
+        });
     }
     const entries: [string, Shortcut][] = Object.entries(shortcuts);
     for (const [value, shortcut] of entries) {
@@ -166,7 +173,10 @@
   });
 
   async function select(value: string) {
-    if (session.editing.hasDraft && !(await session.editing.settleDraft())) return;
+    const { editing, selected } = session;
+    const keepsBits =
+      value === "bitRange" && editing.box?.key === "bits" && editing.box.field === selected?.field;
+    if (!keepsBits && editing.hasDraft && !(await editing.settleDraft())) return;
     const command = searchable.find((item) => item.value === value);
     if (!command) return;
     if (value === "keys") await command.onselect();
