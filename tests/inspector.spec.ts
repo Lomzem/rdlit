@@ -321,6 +321,37 @@ addrmap top { reg {
   );
 });
 
+test("a 64-bit reset and mask stay inside the strip above the enum legend", async ({ page }) => {
+  await open(
+    page,
+    `enum mode_e { idle = 0; active = 1; };
+addrmap top { reg {
+  regwidth = 64;
+  field { sw = rw; encode = mode_e; reset = 1; } MODE[3:0];
+  field { sw = rw; reset = 0xab; } HI[63:56];
+} CFG; };`,
+  );
+  await registerIn(page, "CFG").click();
+  await box(page, "MODE name").click();
+  const footer = strip(page);
+  const values = footer.getByText(/^0x[0-9a-f]{16}$/iu);
+  const legend = footer.getByText(/idle/u);
+  for (const width of [390, 320, 430, 540, 719]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(values).toHaveCount(2);
+    await expect(legend).toBeVisible();
+    const bounds = await footer.evaluate((el) => el.getBoundingClientRect());
+    const top = await legend.evaluate((el) => el.getBoundingClientRect().top);
+    for (const value of await values.evaluateAll((items) =>
+      items.map((el) => el.getBoundingClientRect()),
+    )) {
+      expect.soft(value.left, `left at ${width}px`).toBeGreaterThanOrEqual(bounds.left);
+      expect.soft(value.right, `right at ${width}px`).toBeLessThanOrEqual(bounds.right);
+      expect.soft(value.bottom, `legend at ${width}px`).toBeLessThanOrEqual(top);
+    }
+  }
+});
+
 for (const width of [1440, 1100, 960, 390, 320]) {
   test.describe(`virtual-list height and scope tabs at ${width} px`, () => {
     test.use({ viewport: { width, height: 900 } });

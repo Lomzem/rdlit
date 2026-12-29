@@ -263,21 +263,31 @@
     .more {
       top: 32px;
     }
-  }
-  @media (width < 390px) {
     .strip.open {
-      grid-template-rows: 48px minmax(0, 1fr);
+      position: relative;
+      grid-template-rows: auto minmax(0, 1fr);
+      row-gap: 4px;
+    }
+    .open .caption {
+      flex-wrap: wrap;
+      gap: 0 12px;
     }
     .open .caption > span {
+      display: flex;
+      flex: 1 1 auto;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      column-gap: 6px;
       height: auto;
       line-height: 21px;
     }
     .open .caption > span > .number {
-      display: block;
       margin-left: 0;
+      white-space: nowrap;
     }
     .open .more {
-      top: 54px;
+      grid-row: 2;
+      top: 0;
     }
   }
 </style>
