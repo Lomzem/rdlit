@@ -309,6 +309,16 @@ function propertyCommands(
 }
 
 function resetCommands(target: Target, value: ResetValue): Translated {
+  if (target.map && typeof value === "object") {
+    const { shown, map } = target;
+    if (shown?.kind !== "field") return STALE;
+    const visible = map
+      .enumsFor(shown, "reset")
+      ?.find((one) => one.name === value.type && one.nameRange.start === value.definition);
+    const member = visible?.definition.members.find((one) => one.name === value.name);
+    if (!member || member.value !== value.value) return STALE;
+    if (value.value < 0n || value.value >> 64n) return "Reset too wide";
+  }
   const next =
     typeof value === "object"
       ? { word: `longint'(${identifier(value.type)}::${identifier(value.name)})` }

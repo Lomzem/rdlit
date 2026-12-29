@@ -513,6 +513,7 @@ test("only an effective direct reset names an enum member in the map", async () 
       field {} C[2] = speed_e::fast;
       field {} D[2] = 3;
       field {} E[2];
+      field {} F[2] = 1'(speed_e::fast);
     } R;
     R.C->reset = 3;
     R.D->reset = speed_e::fast;
@@ -521,6 +522,7 @@ test("only an effective direct reset names an enum member in the map", async () 
   expect(
     before.fields(0).map(({ name, reset, resetSource }) => [name, reset, resetSource]),
   ).toEqual([
+    ["F", 1n, ""],
     ["E", undefined, ""],
     ["D", 3n, "speed_e::fast"],
     ["C", 3n, ""],
@@ -533,6 +535,11 @@ test("the Worker refuses a stale value or a shadowed member even when the number
   const text = `${SPEED} field f_t {}; addrmap top {
     ${SPEED} reg { f_t F[2] = 3; } A;
   };`;
+  const [choices] = await enumsIn(text, "A.F");
+  expect(choices?.resetChoices.map((one) => one.definition)).toEqual([
+    text.lastIndexOf("speed_e"),
+    text.lastIndexOf("speed_e"),
+  ]);
   for (const value of [FAST, { ...FAST, definition: text.lastIndexOf("speed_e"), value: 2n }]) {
     const result = await edited(text, (sheet, declared) => [
       { kind: "reset", at: declared(fieldIn(sheet, "A.F")), value },

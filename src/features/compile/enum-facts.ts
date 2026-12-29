@@ -26,7 +26,12 @@ export function resetMember(
   const node = pathTo(source.nodes, { from: range.start, to: range.end }).at(-1);
   if (node?.kind !== "assignment" && node?.kind !== "instance") return undefined;
   const ast = (node.kind === "assignment" ? node.expression : node.reset)?.ast;
-  const select = ast?.kind === "cast" ? ast.operand : ast;
+  const isLong =
+    ast?.kind === "cast" &&
+    ast.target.kind === "identifier" &&
+    ast.target.name === "longint" &&
+    !ast.target.escaped;
+  const select = isLong ? ast.operand : ast;
   if (select?.kind !== "select" || select.operator !== "::" || select.base.kind !== "identifier")
     return undefined;
   return { type: select.base.name, name: select.name, at: select.base.range.start };
@@ -177,26 +182,27 @@ export class EnumIndex {
     this.#packed = packed;
   }
 
-  factsOf(place: number): EnumFacts | undefined {
+  factsOf(place: number, needsUses = true): EnumFacts | undefined {
     const { map, fields } = this.#packed;
     const field = fields[place];
     if (!field) return undefined;
     const visible = (map.enumsFor(field) ?? []).toSorted(
       (one, other) => one.nameRange.start - other.nameRange.start,
     );
-    const resetChoices = visible.flatMap(({ name: type, nameRange, definition }) =>
-      definition.members.map(({ name, value }) => ({
-        type,
-        name,
-        value,
-        definition: nameRange.start,
-      })),
+    const resetChoices = (map.enumsFor(field, "reset") ?? []).flatMap(
+      ({ name: type, nameRange, definition }) =>
+        definition.members.map(({ name, value }) => ({
+          type,
+          name,
+          value,
+          definition: nameRange.start,
+        })),
     );
     const choices = visible.map(({ name, definition: { members } }) => ({
       name,
       bits: Math.max(0, ...members.map(({ value }) => bitsFor(value))),
     }));
-    if (known(field, "encode")?.kind === "enumType") {
+    if (needsUses && known(field, "encode")?.kind === "enumType") {
       const facts = (this.#byField ??= usesByField(this.#packed))[place];
       if (facts) return { choices, resetChoices, ...facts };
     }

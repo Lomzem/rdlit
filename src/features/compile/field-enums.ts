@@ -12,6 +12,7 @@ export class FieldEnums {
     readonly sheet: Sheet,
     readonly at: Declaration,
     facts: EnumFacts,
+    readonly hasUses = true,
   ) {
     this.#facts = facts;
   }
