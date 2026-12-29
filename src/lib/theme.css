@@ -45,10 +45,10 @@
   --line-subtle: light-dark(#e0e2e4, #34373b);
   --line: light-dark(#c7cbcf, #484b50);
   --line-strong: light-dark(#83898e, #72777c);
-  --bit: light-dark(#afc4da, #94abc3);
-  --read: light-dark(#b4cdc1, #98b8ab);
-  --write: light-dark(#e1c598, #d9b988);
-  --bit-ink: #151e26;
+  --bit: light-dark(#3f5b78, #a8c0d9);
+  --read: light-dark(#386455, #abcdbd);
+  --write: light-dark(#9a4a12, #e3b484);
+  --bit-ink: light-dark(#fff, #171c21);
   --bit-edge: light-dark(#496581, #94abc3);
   --read-edge: light-dark(#436c5b, #98b8ab);
   --focus: light-dark(#b53b16, #ff885f);
@@ -98,7 +98,7 @@
   --peek: 135px;
   --edge: calc(var(--inset) + var(--reserve));
   /* The distance of an access mark from the edge of its bits. */
-  --stroke-edge: 2px;
+  --stroke-edge: 1px;
 }
 @media (width <= 1160px) {
   :root {
@@ -140,20 +140,12 @@
   }
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --stroke-edge: 1px;
-  }
-}
-
 /* A choice in the menu. Without one, the page follows the system. */
 :root[data-theme="light"] {
   color-scheme: light;
-  --stroke-edge: 2px;
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --stroke-edge: 1px;
 }
 
 @theme inline {

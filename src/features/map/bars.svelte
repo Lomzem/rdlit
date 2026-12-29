@@ -91,14 +91,18 @@
     grid-column: var(--column) / span var(--bits);
   }
   .track {
-    background: var(--track);
+    align-self: center;
+    height: 1px;
+    background: var(--line);
   }
   .block {
+    align-self: center;
     margin-right: 2px;
+    height: 22px;
     overflow: hidden;
     color: var(--bit-ink);
     font-size: var(--label-size);
-    line-height: 26px;
+    line-height: 22px;
     text-align: center;
     white-space: nowrap;
   }
@@ -116,21 +120,21 @@
     background: var(--bad);
   }
   [data-access="read"] {
-    line-height: 28px;
+    line-height: 24px;
   }
   [data-access="write"],
   [data-access="clear"] {
-    line-height: 24px;
+    line-height: 20px;
   }
   .block:hover,
   .active {
     outline: 2px solid var(--bit-ink);
-    outline-offset: -4px;
+    outline-offset: -2px;
   }
   .hit {
     --stroke-edge: 3px;
     outline: 2px solid var(--focus);
-    outline-offset: -2px;
+    outline-offset: 0;
   }
   .broken .block::before {
     position: absolute;

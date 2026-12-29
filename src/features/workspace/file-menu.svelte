@@ -238,8 +238,9 @@
   }
   .filename {
     min-width: 0;
-    font-size: 16px;
-    font-weight: 500;
+    font-size: 18px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
   }
   .name {
     overflow: hidden;

@@ -100,7 +100,7 @@
     stroke-width: 1.7;
   }
   input {
-    width: 32px;
+    width: 35px;
     min-width: 0;
     height: 100%;
     color: var(--fg);
@@ -111,7 +111,7 @@
     opacity: 1;
   }
   kbd {
-    font: inherit;
+    font: 13px var(--font-source);
   }
   button {
     display: none;

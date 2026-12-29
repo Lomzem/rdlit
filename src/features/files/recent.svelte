@@ -74,8 +74,10 @@
       ].join(", ")}
       onclick={() => onopen(id, name)}
     >
-      <span class="name">{name}</span>
-      <span class="dot">{edited ? "•" : ""}</span>
+      <span class="title">
+        <span class="name" title={name}>{name}</span>
+        {#if edited}<span class="dot">•</span>{/if}
+      </span>
       <span class="count">{thumbnail ? number.format(thumbnail.registers) : ""}</span>
       <time datetime={opened.toISOString()}>{time}</time>
       <span class="bars">
@@ -96,7 +98,7 @@
     <VirtualList
       items={recent.files}
       keyOf={({ id }) => id}
-      estimate={130}
+      estimate={82}
       {row}
       labelledby="recent"
     />
@@ -125,81 +127,94 @@
 
 <style>
   .recent {
+    --columns: minmax(0, 1fr) 88px minmax(0, 36%);
     display: grid;
     grid-template-rows: auto minmax(0, 1fr);
     height: 100%;
+    margin-inline: var(--margin);
   }
   .above {
     height: calc(100% - var(--strip));
   }
-  .axis {
-    display: flex;
-    justify-content: space-between;
+  .axis,
+  .file {
+    display: grid;
+    grid-template-columns: var(--columns);
     align-items: center;
-    width: calc(var(--name) - var(--name-gap));
-    height: var(--ruler);
-    margin: 0 var(--edge) 0 var(--inset);
-    background: var(--bg);
+  }
+  .axis {
+    margin-right: 44px;
+    height: 42px;
     color: var(--quiet);
-    font-size: 14px;
+    font-size: 13px;
+  }
+  h2 {
+    color: var(--fg);
+    font-size: 16px;
+    font-weight: 600;
   }
   kbd {
     margin-left: 6px;
-    font: inherit;
+    color: var(--quiet);
+    font: 13px var(--font-source);
   }
   .row {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) var(--edge);
-    margin-bottom: 10px;
+    grid-template-columns: minmax(0, 1fr) 44px;
+    align-items: center;
+    border-top: 1px solid var(--line-subtle);
   }
   .file {
-    display: grid;
-    grid-template-rows: auto minmax(0, 1fr);
-    grid-template-columns: auto minmax(20px, 1fr) auto minmax(0, calc(100% - var(--name)));
-    align-items: baseline;
-    min-height: 72px;
-    padding: 12px 0 12px var(--inset);
+    grid-template-rows: auto auto;
+    align-content: center;
+    min-height: 81px;
+    scroll-margin-block: 2px;
+    padding-block: 12px;
   }
-  .row:hover,
-  .file:focus-visible {
-    background: var(--hover);
+  .title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    padding-right: 12px;
+    font-size: 18px;
+    font-weight: 500;
   }
   .name {
     overflow: hidden;
-    font-size: 20px;
-    font-weight: 500;
-    line-height: 26px;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .dot {
-    padding-left: 8px;
     color: var(--focus);
-    font-size: 18px;
+  }
+  .file:is(:hover, :focus-visible) .name {
+    color: var(--focus);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .count,
+  .axis > span {
+    text-align: right;
   }
   .count {
-    margin-right: var(--name-gap);
-    color: var(--quiet);
-    font-size: 15px;
+    grid-row: 1 / 3;
+    grid-column: 2;
+    font: 14px var(--font-number);
   }
   time {
     grid-row: 2;
-    grid-column: 1 / span 2;
     color: var(--quiet);
-    font-size: 14px;
+    font-size: 13px;
   }
   .bars {
-    grid-row: 1 / span 2;
-    grid-column: 4;
-    align-self: start;
-    min-width: 0;
+    grid-row: 1 / 3;
+    grid-column: 3;
+    margin-left: 32px;
   }
   .remove {
-    justify-self: start;
-    align-self: start;
     width: 44px;
     height: 44px;
-    margin-top: 3px;
     color: var(--quiet);
     font-size: 20px;
     text-align: center;
@@ -209,35 +224,28 @@
   .row:focus-within .remove {
     opacity: 1;
   }
+  .remove:hover {
+    color: var(--bad);
+  }
   @media (hover: none) {
     .remove {
       opacity: 1;
     }
   }
   @media (width < 720px) {
-    .axis {
-      width: auto;
+    .recent {
+      --columns: minmax(0, 1fr) 64px;
     }
-    .row {
-      margin-bottom: 4px;
-    }
-    .file {
-      grid-template-columns: auto minmax(20px, 1fr) auto;
-      gap: 4px 0;
-    }
-    .name {
+    .title {
       font-size: 16px;
-    }
-    .count {
-      margin-right: 4px;
-      font-size: 14px;
     }
     .bars {
       grid-row: 3;
       grid-column: 1 / -1;
+      margin: 10px 0 0;
     }
-    .remove {
-      width: 100%;
+    .bars:empty {
+      display: none;
     }
   }
 </style>

@@ -223,9 +223,9 @@ export class MapState {
     });
   });
 
-  readonly measureName = $derived.by(() => this.#measure("label", this.frame.nameSize));
+  readonly measureName = $derived.by(() => this.#measure("active", this.frame.nameSize));
   readonly measureOpenName = $derived.by(() => this.#measure("active", this.frame.openSize));
-  readonly measureField = $derived.by(() => this.#measure("label", this.frame.fieldSize));
+  readonly measureField = $derived.by(() => this.#measure("source", this.frame.fieldSize));
   /** What else moves with a value, beside its box and in the properties. */
   readonly measureOthers = $derived.by(() => this.#measure("label", 13));
   /** The lower strip has other letters. */

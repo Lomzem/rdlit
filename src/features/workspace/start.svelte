@@ -46,121 +46,141 @@
 
 <svelte:window onkeydown={keydown} onpaste={paste} />
 
-<header>
-  <h1>rdlit</h1>
-  <div class={["actions", { ready }]}>
-    <button
-      class="new"
-      aria-keyshortcuts="N"
-      onclick={(event) => workbench.create(event.detail === 0)}
-    >
-      <kbd aria-hidden="true">N</kbd> New
-    </button>
-    <button aria-keyshortcuts="O" onclick={() => workbench.pick()}>
-      <kbd aria-hidden="true">O</kbd> Open…
-    </button>
-    <button aria-keyshortcuts="Control+V Meta+V" onclick={() => workbench.paste()}>
-      <kbd class="paste" aria-hidden="true">{pasteKey}</kbd> Paste…
-    </button>
-  </div>
-</header>
-<main class={{ dragging: isDragging }} tabindex="-1">
-  {#if !workbench.isRestoring}
-    <Recent
-      bind:this={recent}
-      fact={workbench.waiting ?? workbench.unread}
-      changes={workbench.ended}
-      onopen={(id, name) => workbench.open(id, name)}
-      onclose={() => (workbench.unread = undefined)}
-    />
-  {/if}
-</main>
+<div class="start">
+  <header>
+    <h1>rdlit</h1>
+    <div class={["actions", { ready }]}>
+      <button
+        class="new"
+        aria-keyshortcuts="N"
+        title="New · N"
+        onclick={(event) => workbench.create(event.detail === 0)}
+      >
+        New <kbd aria-hidden="true">N</kbd>
+      </button>
+      <button aria-keyshortcuts="O" title="Open · O" onclick={() => workbench.pick()}>
+        Open… <kbd aria-hidden="true">O</kbd>
+      </button>
+      <button
+        aria-keyshortcuts="Control+V Meta+V"
+        title="Paste · {pasteKey}"
+        onclick={() => workbench.paste()}
+      >
+        Paste… <kbd aria-hidden="true">{pasteKey}</kbd>
+      </button>
+    </div>
+  </header>
+  <main class={{ dragging: isDragging }} tabindex="-1">
+    {#if !workbench.isRestoring}
+      <Recent
+        bind:this={recent}
+        fact={workbench.waiting ?? workbench.unread}
+        changes={workbench.ended}
+        onopen={(id, name) => workbench.open(id, name)}
+        onclose={() => (workbench.unread = undefined)}
+      />
+    {/if}
+  </main>
+</div>
 
 <style>
-  header {
+  .start {
+    --margin: max(var(--inset), (100vw - 960px) / 2);
     display: grid;
-    grid-template-columns: var(--name) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    height: 100dvh;
+    padding-top: clamp(24px, 9vh, 96px);
+  }
+  header {
+    display: flex;
+    justify-content: space-between;
     align-items: center;
-    height: var(--header);
-    margin: 0 var(--edge) 0 var(--inset);
-    border-bottom: 1px solid var(--line);
+    margin: 0 var(--margin) clamp(24px, 6vh, 64px);
   }
   h1 {
-    font-size: 18px;
-    font-weight: 500;
+    font-size: 38px;
+    font-weight: 600;
+    line-height: 1.125;
+    letter-spacing: -0.045em;
   }
   .actions {
     display: flex;
-    gap: 28px;
+    gap: 26px;
     align-items: center;
-    color: var(--focus);
     font-size: 17px;
+    font-weight: 500;
   }
   .actions:not(.ready) {
     visibility: hidden;
   }
   button {
     display: flex;
-    gap: 7px;
+    gap: 8px;
     align-items: center;
-    height: 44px;
+    min-height: 44px;
     white-space: nowrap;
   }
   kbd {
-    min-width: 19px;
-    padding: 0 4px;
-    border: 1px solid var(--line);
+    min-width: 18px;
+    padding-inline: 3px;
+    border-bottom: 1px solid var(--line-strong);
     color: var(--quiet);
-    font: 13px/18px var(--font-label);
+    font: 12px/17px var(--font-source);
     text-align: center;
   }
-  .new kbd {
-    border-color: color-mix(in srgb, currentcolor 50%, transparent);
-    color: inherit;
+  .new,
+  button:hover {
+    color: var(--focus);
   }
-  .new {
-    height: 36px;
-    padding: 0 20px;
-    background: var(--focus);
-    color: var(--focus-ink);
-    font-weight: 500;
-    outline-color: var(--focus-ink);
-    outline-offset: -4px;
-  }
-  button:hover:not(.new) {
+  button:hover {
     text-decoration: underline;
-    text-underline-offset: 3px;
-  }
-  .new:hover {
-    background: color-mix(in srgb, var(--focus) 85%, var(--fg));
+    text-underline-offset: 4px;
   }
   main {
     position: relative;
-    height: calc(100dvh - var(--header));
   }
   .dragging {
     background: var(--hover);
   }
+  .start:not(:has(:global(#recent))) header {
+    flex-direction: column;
+    gap: 32px;
+    margin-block: max(0px, 36dvh - 110px) 0;
+  }
   @media (width < 720px) {
     header {
-      grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: 44px 44px;
-    }
-    .new {
-      height: 44px;
-      padding: 0 12px;
+      flex-direction: column;
+      align-items: start;
+      gap: 14px;
     }
     .actions {
-      gap: clamp(14px, 5vw, 28px);
+      width: 100%;
+      max-width: 350px;
+      justify-content: space-between;
+      gap: 0;
       font-size: 16px;
     }
-    h1 {
-      font-size: 16px;
+    button {
+      gap: 6px;
+    }
+    .start:not(:has(:global(#recent))) header {
+      align-items: center;
     }
   }
-  @media (width < 390px) {
-    .paste {
+  @media (width < 720px) and (hover: none) and (pointer: coarse) {
+    kbd {
       display: none;
+    }
+  }
+  @media (height <= 540px), (width < 720px) {
+    .start {
+      padding-top: 18px;
+    }
+    header {
+      margin-bottom: 16px;
+    }
+    h1 {
+      font-size: 32px;
     }
   }
 </style>

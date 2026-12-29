@@ -1,6 +1,6 @@
 const FAMILIES = {
   label: ["400", '"Host Grotesk"'],
-  active: ["500", '"Host Grotesk"'],
+  active: ["500", '"JetBrains Mono"'],
   source: ["400", '"JetBrains Mono"'],
 } as const;
 export type Family = keyof typeof FAMILIES;

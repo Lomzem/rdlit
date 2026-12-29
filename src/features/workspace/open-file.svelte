@@ -243,7 +243,7 @@
   }
   kbd {
     width: 18px;
-    font: 13px/18px var(--font-label);
+    font: 13px/18px var(--font-source);
     text-align: center;
   }
   .actions {
@@ -264,6 +264,9 @@
       justify-content: center;
       width: 90px;
     }
+  }
+  .actions button:enabled:hover:not(.save) {
+    background: var(--hover);
   }
   .actions .next {
     display: flex;
@@ -289,7 +292,18 @@
     display: block;
     width: auto;
     margin-left: 10px;
+    height: 34px;
+    padding-inline: 16px;
+    background: var(--fg);
+    color: var(--bg);
     font-size: 15px;
+    font-weight: 600;
+    outline-color: var(--bg);
+    outline-offset: -4px;
+  }
+  .actions .save:enabled:hover {
+    background: var(--focus);
+    color: var(--focus-ink);
   }
   svg {
     width: 20px;
@@ -318,6 +332,9 @@
     }
     .actions {
       gap: 0;
+    }
+    .actions .save {
+      padding-inline: 6px;
     }
   }
   @media (width < 720px) {

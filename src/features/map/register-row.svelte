@@ -23,9 +23,13 @@
   const address = $derived(addressParts(map.addressOf(node)));
   const [, offset] = $derived(markAddress(address, map.parsed));
   const fullName = $derived(`${sheet.name(node)} ${sheet.dimensions(node)}`.trim());
+  const displayName = $derived(sheet.settings({ node, field: -1 }).get("name"));
   const depth = $derived(map.searching ? 0 : sheet.depth(node));
   const nameRoom = $derived(map.nameWidth - map.frame.nameMargin - depth * map.frame.indent);
-  const name = $derived(shortName(fullName, nameRoom, map.measureName));
+  const displayRoom = $derived(
+    displayName ? Math.min(nameRoom / 3, map.measureOthers(displayName) + 10) : 0,
+  );
+  const name = $derived(shortName(fullName, nameRoom - displayRoom, map.measureName));
   /** What another compiler does with it. */
   const others = $derived.by(() => {
     const numbers = map.otherNumbersOf(node, { first: 0, last: sheet.count(node) - 1 });
@@ -38,6 +42,7 @@
     [
       fullName,
       address.join(""),
+      ...(displayName ? [displayName] : []),
       fields.map((field) => `${field.name} [${field.bits}]`).join(", "),
       ...(change ? [change.severity === "ordinary" ? "changed" : change.severity] : []),
       ...(change ? [change.text] : []),
@@ -186,8 +191,11 @@
           {others.length > 0 ? "≠" : ""}
         </span>
       {/if}
-      <span class="name">
-        {#if name === fullName}<Marked parts={markText(name, map.parsed)} />{:else}{name}{/if}
+      <span class="names" title={[fullName, displayName].filter(Boolean).join(" · ")}>
+        <span class="name">
+          {#if name === fullName}<Marked parts={markText(name, map.parsed)} />{:else}{name}{/if}
+        </span>
+        {#if displayName}<span class="display">{displayName}</span>{/if}
       </span>
       <span class="address"><Marked parts={offset} /></span>
       {#if hit}
@@ -218,10 +226,8 @@
   }
   .row.open {
     anchor-name: --open-row;
-    grid-template-columns: calc(var(--name) - 2px) minmax(0, 1fr);
-    border: 1px solid var(--line-strong);
-    border-bottom: 1px solid var(--line-subtle);
-    border-left: 2px solid var(--line-strong);
+    border-top: 1px solid var(--line-strong);
+    border-bottom: 1px solid var(--line);
     background: var(--head);
   }
   .selected,
@@ -230,9 +236,6 @@
   .target.row:focus-visible,
   .target.row:hover {
     background: var(--hover);
-  }
-  .marked {
-    box-shadow: inset 2px 0 var(--focus);
   }
   .chosen {
     box-shadow: -8px 0 var(--hover);
@@ -256,16 +259,31 @@
     align-items: center;
     padding-right: var(--name-gap);
   }
-  .name {
+  .names {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    min-width: 0;
+    padding-right: 6px;
+  }
+  .display {
     overflow: hidden;
-    font-size: var(--name-size);
+    color: var(--quiet);
+    font-size: 13px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .name {
+    flex: none;
+    max-width: 100%;
+    overflow: hidden;
+    font: 500 var(--name-size) var(--font-source);
     white-space: nowrap;
   }
   .selected .name,
   .chosen .name,
   .target:focus-visible .name {
     color: var(--focus);
-    font-weight: 500;
   }
   .selected .name,
   .marked .name,
@@ -331,9 +349,7 @@
     font-size: var(--address-size, 13px);
   }
   .heading .name {
-    color: var(--focus);
     font-size: var(--open-size);
-    font-weight: 500;
     text-overflow: ellipsis;
   }
   .path {
@@ -346,7 +362,7 @@
   .fold {
     width: 22px;
     height: 36px;
-    color: var(--focus);
+    color: var(--fg);
     text-align: center;
   }
   .broken .heading .name,
