@@ -93,8 +93,7 @@ export async function expectStrip(page: Page, fact: string | RegExp, actions: re
 }
 
 export async function showRecent(page: Page) {
-  await fileIn(page).click();
-  await page.getByRole("menuitem", { name: "Recent" }).click();
+  await page.getByRole("button", { name: "Close file" }).click();
   await page.getByRole("heading", { name: "Recent files" }).waitFor();
 }
 
@@ -128,10 +127,20 @@ export function untilStored(page: Page) {
   return expect.poll(() => page.evaluate(canClose)).toBe(true);
 }
 
-/** Runs a command of the menu. */
-export async function choose(page: Page, command: string) {
+export async function openCommands(page: Page) {
   await fileIn(page).click();
-  await page.getByRole("menuitem", { name: command }).click();
+  await page.getByRole("menuitem", { name: "Commands" }).click();
+  await expect(page.getByRole("combobox", { name: "Commands" })).toBeFocused();
+}
+
+export async function choose(page: Page, command: string) {
+  if (command === "Keys") return page.getByRole("button", { name: "Shortcut keys" }).click();
+  if (command.startsWith("Export ")) {
+    await fileIn(page).click();
+    return page.getByRole("menuitem", { name: command }).click();
+  }
+  await openCommands(page);
+  return page.getByRole("option", { name: command, exact: true }).click();
 }
 
 /** The panel that shows a new layout. */

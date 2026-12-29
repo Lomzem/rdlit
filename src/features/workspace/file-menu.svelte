@@ -16,11 +16,9 @@
   const { name, edited, canRedo, savesTo, access } = $derived(session.view);
   const { files, tools } = $derived(session);
 
-  const fileCommands = $derived.by((): readonly Command[] => [
-    { value: "open", label: "Open…", onselect: () => workbench.pick() },
-    { value: "recent", label: "Recent", onselect: () => workbench.close() },
-    { value: "paste", label: "Paste…", onselect: () => workbench.paste() },
-    { value: "new", label: "New", onselect: () => workbench.create() },
+  let triggerButton: HTMLButtonElement;
+
+  const shared = $derived.by((): readonly Command[] => [
     ...(savesTo === "download"
       ? []
       : [
@@ -31,27 +29,6 @@
             onselect: () => files.saveElsewhere(),
           },
         ]),
-    {
-      value: "addRegister",
-      label: "+ Register",
-      key: keyNames(shortcuts.addRegister)[0],
-      disabled: !session.canEdit || !session.sheet || session.arranging.hasQuestion,
-      onselect: () => session.askRegister(),
-    },
-    {
-      value: "compare",
-      label: "Compare with…",
-      disabled: !session.sheet,
-      onselect: () => session.compareWith(),
-    },
-    {
-      value: "format",
-      label: "Format…",
-      disabled: access !== "write" || tools.isBusy || tools.formatting !== undefined,
-      onselect: () => tools.format(),
-    },
-  ]);
-  const exportCommands = $derived.by((): readonly Command[] => [
     {
       value: "rdl",
       label: "Export SystemRDL",
@@ -71,13 +48,52 @@
       disabled: tools.isBusy,
       onselect: () => tools.export("csv"),
     },
-  ]);
-  const pageCommands = $derived.by((): readonly Command[] => [
     {
       value: "theme",
       label: workbench.isDark ? "Light" : "Dark",
       startsGroup: true,
       onselect: () => workbench.toggleTheme(),
+    },
+  ]);
+
+  const menu = $derived.by((): readonly Command[] => [
+    ...shared.map((command) => ({ ...command, onselect: () => session.run(command.onselect) })),
+    {
+      value: "commands",
+      label: shortcuts.commands.label,
+      key: keyNames(shortcuts.commands)[0],
+      onselect: () => {
+        triggerButton.focus({ preventScroll: true });
+        tools.toggleCommands();
+      },
+    },
+  ]);
+
+  const commands = $derived.by((): readonly Command[] => [
+    ...shared,
+    { value: "open", label: "Open…", onselect: () => workbench.pick() },
+    { value: "recent", label: "Recent", onselect: () => workbench.close() },
+    { value: "paste", label: "Paste…", onselect: () => workbench.paste() },
+    { value: "new", label: "New", onselect: () => workbench.create() },
+    {
+      value: "addRegister",
+      label: "+ Register",
+      key: keyNames(shortcuts.addRegister)[0],
+      disabled: !session.canEdit || !session.sheet || session.arranging.hasQuestion,
+      onselect: () => session.askRegister(),
+    },
+    {
+      value: "compare",
+      label: "Compare with…",
+      disabled: !session.sheet,
+      onselect: () => session.compareWith(),
+    },
+    {
+      value: "format",
+      label: "Format…",
+      key: keyNames(shortcuts.format)[0],
+      disabled: access !== "write" || tools.isBusy || tools.formatting !== undefined,
+      onselect: () => tools.format(),
     },
     {
       value: "redo",
@@ -93,14 +109,6 @@
       onselect: () => tools.toggleKeys(),
     },
   ]);
-  const commands = $derived(
-    [...fileCommands, ...exportCommands, ...pageCommands].map((command) =>
-      command.value === "keys"
-        ? command
-        : { ...command, onselect: () => session.run(command.onselect) },
-    ),
-  );
-
   const searchable = $derived.by(() => {
     const places = placesOf("page", {
       asked: session.arranging.hasQuestion,
@@ -111,7 +119,6 @@
       .filter((item) => !item.disabled)
       .map((item) => ({
         ...item,
-        key: item.value === "format" ? keyNames(shortcuts.format)[0] : item.key,
         typeahead: item.value === "theme" ? "theme" : item.label,
       }));
     const entries: [string, Shortcut][] = Object.entries(shortcuts);
@@ -128,7 +135,7 @@
         label,
         typeahead: label,
         key: keyNames(shortcut)[0],
-        onselect: () => session.run(run),
+        onselect: run,
       });
     }
     return available;
@@ -136,17 +143,36 @@
 
   async function select(value: string) {
     if (session.editing.hasDraft && !(await session.editing.settleDraft())) return;
-    await searchable.find((command) => command.value === value)?.onselect();
+    const command = searchable.find((item) => item.value === value);
+    if (!command) return;
+    if (value === "keys") await command.onselect();
+    else await session.run(command.onselect);
   }
 </script>
 
-<div class="file">
-  <CommandMenu {commands} isMain>
+<div class="file" data-keeps-draft>
+  <button
+    class="close"
+    aria-label="Close file"
+    title="Close file"
+    onpointerdown={(event) => event.preventDefault()}
+    onclick={() => workbench.close()}
+  >
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7" /></svg>
+    <span>Close</span>
+  </button>
+  <CommandMenu commands={menu} isMain>
     {#snippet trigger({ props })}
-      <button {...props} aria-label={edited ? `${name}, unsaved` : name}>
+      <button
+        {...props}
+        bind:this={triggerButton}
+        class="filename"
+        title={name}
+        aria-label={edited ? `${name}, unsaved` : name}
+      >
         <span class="name">{name}</span>
+        {#if edited}<span class="dot" aria-hidden="true">•</span>{/if}
         <span class="fold" aria-hidden="true">⌄</span>
-        <span class="dot" aria-hidden="true">{edited ? "•" : ""}</span>
       </button>
     {/snippet}
   </CommandMenu>
@@ -163,16 +189,35 @@
 
 <style>
   .file {
+    display: flex;
+    align-items: center;
+    gap: 14px;
     min-width: 0;
+    padding-right: 12px;
   }
   button {
     display: flex;
-    gap: 5px;
-    align-items: baseline;
-    max-width: 100%;
+    align-items: center;
+    gap: 6px;
     height: 44px;
-    line-height: 44px;
-    font-size: 18px;
+  }
+  .close {
+    flex: none;
+    color: var(--quiet);
+    font-size: 14px;
+  }
+  svg {
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke: currentcolor;
+    stroke-width: 1.7;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .filename {
+    min-width: 0;
+    font-size: 16px;
     font-weight: 500;
   }
   .name {
@@ -181,16 +226,28 @@
     white-space: nowrap;
   }
   .fold {
-    margin-left: 5px;
     color: var(--quiet);
   }
+  button:hover,
+  button:hover .fold,
   .dot {
-    width: 8px;
     color: var(--focus);
   }
-  @media (width < 720px) {
-    button {
-      font-size: 16px;
+  @media (width < 960px) {
+    .file {
+      gap: 4px;
+      padding-right: 0;
+    }
+    .close {
+      width: 34px;
+      justify-content: center;
+    }
+    .close span {
+      display: none;
+    }
+    .filename {
+      gap: 4px;
+      font-size: 14px;
     }
   }
 </style>

@@ -150,13 +150,19 @@
     </button>
     <button
       class="save"
+      aria-label={session.files.verb}
       title={titleOf(shortcuts.save)}
       aria-keyshortcuts="Control+S"
       disabled={!session.files.canSave}
       onpointerdown={keepFocus}
       onclick={() => session.run(() => session.files.save())}
     >
-      {session.files.verb}
+      {#if session.files.verb === "Download"}
+        <svg class="download" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" />
+        </svg>
+      {/if}
+      <span>{session.files.verb}</span>
     </button>
   </div>
 </header>
@@ -277,6 +283,9 @@
     width: 76px;
     font-size: 15px;
   }
+  .download {
+    display: none;
+  }
   .actions .save {
     display: block;
     width: auto;
@@ -351,14 +360,33 @@
       display: none;
     }
   }
-  @media (width < 390px) {
+  @media (width < 440px) {
+    header {
+      margin-right: var(--inset);
+    }
+    header:has(+ main :global(.count #add-register)) {
+      --after-keys: calc(104px + var(--reserve));
+    }
     header:has(.next:not([hidden])) {
       --after-keys: 50px;
     }
     .actions .next {
       position: absolute;
       top: 44px;
-      right: var(--edge);
+      right: var(--inset);
+    }
+  }
+  @media (width < 380px) {
+    .actions .save:has(.download) {
+      display: grid;
+      width: 38px;
+      margin-left: 0;
+    }
+    .download {
+      display: block;
+    }
+    .download + span {
+      display: none;
     }
   }
 </style>

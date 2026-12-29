@@ -203,7 +203,7 @@ for (const width of [390, 1100, 1440]) {
       expect(labels).toEqual(expect.arrayContaining(["desc", "encode", "we", "counter", "intr"]));
       await expect(encode(page)).toHaveAttribute("title", LONG);
       const name = await lettersOf(encode(page).locator("span").first());
-      const close = await page.getByRole("button", { name: "Close" }).boundingBox();
+      const close = await page.getByRole("button", { name: "Close", exact: true }).boundingBox();
 
       await choose(page, `Edit ${LONG}`);
       expect(await lettersOf(box(page, "Enum name"))).toEqual(name);
@@ -214,7 +214,9 @@ for (const width of [390, 1100, 1440]) {
       for (const label of ["desc", "encode"])
         expect(placeOf(during, label)).toEqual(placeOf(before, label));
       await page.keyboard.press("Escape");
-      expect(await page.getByRole("button", { name: "Close" }).boundingBox()).toEqual(close);
+      expect(await page.getByRole("button", { name: "Close", exact: true }).boundingBox()).toEqual(
+        close,
+      );
     });
   });
 }

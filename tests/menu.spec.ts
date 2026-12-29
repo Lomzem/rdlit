@@ -13,6 +13,7 @@ import {
   fileIn,
   formatPanel,
   open,
+  openCommands,
   openRecent,
   registerIn,
   test,
@@ -35,30 +36,30 @@ async function exported(page: Page, command: string) {
   return { name: file.suggestedFilename(), bytes: await readFile(await file.path()) };
 }
 
-test("the menu has the commands in their groups", async ({ page }) => {
+test("the file menu offers saving, exports, the theme and Commands", async ({
+  page,
+  browserName,
+}) => {
   await open(page, chip(1));
   await fileIn(page).click();
-  const items = page.locator("[role=menuitem], [role=separator]");
-  const names = await items.evaluateAll((all) =>
-    all.map((item) => (item.role === "separator" ? "-" : item.textContent.trim())),
-  );
-  expect(names.filter((name) => name !== "Save as…")).toEqual([
-    "Open…",
-    "Recent",
-    "Paste…",
-    "New",
-    "+ Register N",
-    "Compare with…",
-    "Format…",
-    "-",
+  await expect(page.getByRole("menuitem")).toHaveText([
+    ...(browserName === "firefox" ? [] : ["Save as…"]),
     "Export SystemRDL",
     "Export JSON",
     "Export CSV",
-    "-",
-    expect.stringMatching(/^(?:Light|Dark)$/u),
-    "Redo Ctrl Y",
-    "Keys ?",
+    /^(?:Light|Dark)\s*$/u,
+    "Commands Ctrl K",
   ]);
+});
+
+test("Commands opens from the file menu and Escape returns to the filename", async ({ page }) => {
+  await open(page, chip(1));
+  await openCommands(page);
+  await page.keyboard.type("js");
+  await expect(page.getByRole("option", { name: "Export JSON" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(fileIn(page)).toBeFocused();
+  await expect(page.getByRole("menu")).toHaveCount(0);
 });
 
 test("a low window shows every command of the menu", async ({ page }) => {
@@ -66,7 +67,7 @@ test("a low window shows every command of the menu", async ({ page }) => {
   await open(page, chip(1));
   await fileIn(page).click();
   await page.keyboard.press("End");
-  const last = page.getByRole("menuitem", { name: "Keys" });
+  const last = page.getByRole("menuitem", { name: "Commands" });
   await expect(last).toBeFocused();
   await expect(last).toBeInViewport({ ratio: 1 });
 });
@@ -210,8 +211,8 @@ test.describe("Format of a large file", () => {
     await page.keyboard.press("Control+Shift+f");
     await expect(working(page)).toContainText("Formatting chip.rdl…");
     expect(await rowTops(page)).toEqual(before);
-    await fileIn(page).click();
-    await expect(page.getByRole("menuitem", { name: "Format…" })).toBeDisabled();
+    await openCommands(page);
+    await expect(page.getByRole("option", { name: "Format…" })).toHaveCount(0);
     await page.keyboard.press("Escape");
     await page.keyboard.press("Control+Shift+f");
     expect(formatter.count()).toBe(1);
@@ -222,7 +223,7 @@ test.describe("Format of a large file", () => {
 
   for (const [way, stop] of [
     ["Escape", (page: Page) => page.keyboard.press("Escape")],
-    ["Close", (page: Page) => page.getByRole("button", { name: "Close" }).click()],
+    ["Close", (page: Page) => page.getByRole("button", { name: "Close", exact: true }).click()],
     ["an edit", (page: Page) => typeFirst(page, " ")],
   ] as const) {
     test(`${way} stops it before the first layout`, async ({ page }) => {
@@ -399,8 +400,8 @@ test.describe("Format does nothing", () => {
     await page.keyboard.press("Control+Shift+f");
     await expect(page.locator(".strip .flash")).toBeVisible();
     await expect(formatPanel(page)).toHaveCount(0);
-    await fileIn(page).click();
-    await expect(page.getByRole("menuitem", { name: "Format…" })).toBeDisabled();
+    await openCommands(page);
+    await expect(page.getByRole("option", { name: "Format…" })).toHaveCount(0);
   });
 });
 

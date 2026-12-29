@@ -123,3 +123,35 @@ test("an invalid field blocks a command that would move focus", async ({ page })
   await page.keyboard.press("Enter");
   await expect(page.getByRole("group", { name: "Field properties" })).toBeVisible();
 });
+
+test("Reset opens the selected field and Close asks before discarding a bad draft", async ({
+  page,
+}) => {
+  await open(page, chip(1));
+  await page.keyboard.press("/");
+  await page.keyboard.type("mode");
+  await page.keyboard.press("Enter");
+  await expect(fieldIn(page, "mode")).toBeFocused();
+  await search(page, "reset");
+  await page.keyboard.press("Enter");
+  const reset = page.getByRole("textbox", { name: "mode reset" });
+  await expect(reset).toBeFocused();
+  await page.keyboard.type("999");
+  await expect(reset).toHaveAttribute("aria-invalid", "true");
+
+  const close = page.getByRole("button", { name: "Close file" });
+  for (const discard of [false, true]) {
+    const question = page.waitForEvent("dialog");
+    const leaving = close.click();
+    const dialog = await question;
+    expect(dialog.message()).toBe("Discard edits?");
+    if (discard) await dialog.accept();
+    else await dialog.dismiss();
+    await leaving;
+    if (!discard) {
+      await expect(reset).toBeFocused();
+      await expect(reset).toHaveValue("999");
+    }
+  }
+  await expect(page.getByRole("heading", { name: "Recent files" })).toBeVisible();
+});

@@ -110,3 +110,19 @@ test("Tab reaches Remove and the discard question keeps its keys until Escape", 
   await expect(cancel).toHaveCount(0);
   await expect(file).toBeVisible();
 });
+
+test("Close beside the filename returns to Recent by keyboard", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await start(page);
+  await dropFile(page, chip(1));
+  await expect(registerIn(page, "DMA0_CTRL")).toBeVisible();
+  await page.keyboard.press("/");
+  await page.keyboard.press("Shift+Tab");
+  await expect(fileIn(page)).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  const close = page.getByRole("button", { name: "Close file" });
+  await expect(close).toBeFocused();
+  await expect(close).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Recent files" })).toBeVisible();
+});

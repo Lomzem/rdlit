@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import {
   chip,
+  choose,
   dropFile,
   editor,
   expectAboveStrips,
@@ -66,8 +67,7 @@ test("a new file that never had a text leaves nothing in the list", async ({ pag
   await start(page);
   await page.getByRole("button", { name: "New" }).click();
   await expect(page.getByRole("button", { name: "+ Register", exact: true })).toBeVisible();
-  await fileIn(page).click();
-  await page.getByRole("menuitem", { name: "Recent" }).click();
+  await page.getByRole("button", { name: "Close file" }).click();
   await expect(page.getByRole("button", { name: "Paste…" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Recent files" })).toHaveCount(0);
 });
@@ -159,8 +159,7 @@ test("a tab that reads along opens another file without a question", async ({
     asked.push(dialog.message());
     void dialog.accept();
   });
-  await fileIn(page).click();
-  await page.getByRole("menuitem", { name: "New" }).click();
+  await choose(page, "New");
   await expect(fileIn(page)).toHaveAccessibleName("new.rdl");
   expect(asked).toEqual([]);
   await untilStored(writer);
@@ -216,8 +215,7 @@ test("the browser storage does not work, and the edits exist only here", async (
   await type(page, "// mine\n");
   await expectStrip(page, "Browser storage unavailable", ["Save copy"]);
   const asked = page.waitForEvent("dialog");
-  await fileIn(page).click();
-  const leaving = page.getByRole("menuitem", { name: "Recent" }).click();
+  const leaving = page.getByRole("button", { name: "Close file" }).click();
   const dialog = await asked;
   expect(dialog.message()).toBe("Discard edits?");
   await dialog.dismiss();
@@ -244,7 +242,7 @@ test("without the file API, a download is no save until the user opens it", asyn
   await dropFile(page, content);
   await expect(fileIn(page)).toHaveAccessibleName("chip.rdl");
   await fileIn(page).click();
-  await expect(page.getByRole("menuitem", { name: "Recent" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Commands" })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Save as…" })).toHaveCount(0);
 });
 
