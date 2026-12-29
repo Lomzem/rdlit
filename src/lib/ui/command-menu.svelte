@@ -57,6 +57,8 @@
 
   function cancel(event: KeyboardEvent) {
     if (event.key !== "Escape") return;
+    // The menu takes focus after it renders. Until then Escape still belongs to it.
+    if (event.target instanceof Element && event.target.closest("[role=menu]")) return;
     isWanted = false;
     event.preventDefault();
     event.stopPropagation();
@@ -71,7 +73,7 @@
   const ROOM = 20;
 </script>
 
-<svelte:window onkeydowncapture={isWanted && !isReady ? cancel : undefined} />
+<svelte:window onkeydowncapture={isWanted ? cancel : undefined} />
 
 <span class={["menu", { main: isMain }]} onfocusout={leave}>
   <Menu presentation="popover" bind:open={() => isOpen, open}>

@@ -27,11 +27,10 @@
 
   function keydown(event: KeyboardEvent) {
     const isBox = event.target instanceof HTMLInputElement;
-    if (event.key !== "Escape" && !(event.key === "Enter" && isBox)) return;
+    if (event.key !== "Enter" || !isBox) return;
     event.preventDefault();
     event.stopPropagation();
-    if (event.key === "Escape") cancel();
-    else set();
+    set();
   }
 
   /** The focus goes to the name of the last value. */

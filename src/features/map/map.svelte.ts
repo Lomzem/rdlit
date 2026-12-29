@@ -369,12 +369,22 @@ export class MapState {
     return tick();
   }
 
-  /** Selects a field row, leaving any open enum draft so the Inspector follows cleanly. */
-  selectField(node: number, index: number) {
-    if (this.host.selected?.node === node && this.host.selected.field === index) return;
-    this.host.editing.enumeration.leave();
-    this.host.select({ node, field: index }, true);
-    if (this.#panel.kind === "field" && this.#panel.node === node) this.host.ask();
+  selectField(node: number, field: number) {
+    if (this.host.selected?.node === node && this.host.selected.field === field) return;
+    this.host.select({ node, field }, true);
+  }
+
+  /** The shared cursor can move through the map, the source or a restored selection. */
+  followSelection() {
+    if (this.#panel.kind === "closed") return;
+    const field = this.properties;
+    if (field === undefined) {
+      this.closeProperties();
+      return;
+    }
+    const { enumeration } = this.host.editing;
+    if (!enumeration.isFor(this.openNode, field)) enumeration.leave();
+    if (field >= 0) this.host.ask();
   }
 
   /** A phone would show its keys for the first box, so the focus goes there only elsewhere. */
@@ -667,18 +677,30 @@ export class MapState {
     focusControl(inside ?? control);
   }
 
-  /**
-   * Escape takes back a command that is on its way, then gives the box its value back, and then
-   * leaves the register.
-   */
-  async leaveBox(control: EventTarget | null) {
-    if (this.host.arranging.isBusy) {
-      this.host.arranging.cancel();
+  /** A box returns to the register heading. Escape on the heading button closes the register. */
+  async escapeRegister(control?: EventTarget | null) {
+    const { arranging, editing } = this.host;
+    if (arranging.isBusy) {
+      arranging.cancel();
       return;
     }
-    const isChanged = this.host.editing.cancel();
-    await tick();
-    if (isChanged && control instanceof HTMLInputElement) control.select();
+    if (editing.enumeration.close()) {
+      const field = this.properties;
+      if (field !== undefined && field >= 0) await this.focusBox({ field, key: "encode" });
+      return;
+    }
+    if (editing.cancel()) {
+      await tick();
+      if (control && control instanceof HTMLInputElement) control.select();
+      return;
+    }
+    if (this.properties !== undefined) {
+      if (control && control instanceof Element && control.closest("[data-row]"))
+        this.closeProperties();
+      else await this.hideProperties();
+      return;
+    }
+    if (control === undefined) await this.close();
     else await this.focusRegister(this.openNode);
   }
 
@@ -723,11 +745,6 @@ export class MapState {
     this.query = "";
     this.#uncover(node);
     await tick();
-    if (node === this.openNode) {
-      if (field >= 0) this.host.editing.enumeration.leave();
-    } else {
-      this.closeProperties();
-    }
     const before = this.rows?.bodyTop(this.rows.of(node)) ?? 0;
     const scrollTop = this.scrollTop;
     this.host.select({ node, field }, true);

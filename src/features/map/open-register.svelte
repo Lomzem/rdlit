@@ -62,35 +62,12 @@
     if (Math.abs(to.scrollTop - top) > 1) to.scrollTop = top;
   }
 
-  /** Strict innermost-first Escape stack: busy command -> EnumForm -> box draft -> Properties -> register. */
-  function leave({ target }: KeyboardEvent) {
-    if (map.host.arranging.isBusy) {
-      map.host.arranging.cancel();
-      return;
-    }
-    if (editing.enumeration.isOpen) {
-      const field = map.properties ?? 0;
-      editing.enumeration.close();
-      void map.focusBox({ field, key: "encode" });
-      return;
-    }
-    if (editing.box !== undefined) {
-      void map.leaveBox(target);
-      return;
-    }
-    if (map.properties !== undefined) {
-      void map.hideProperties();
-      return;
-    }
-    void map.leaveBox(target);
-  }
-
   function keydown(event: KeyboardEvent) {
     const isBox = event.target instanceof HTMLInputElement;
     if (isListOpen(event)) event.stopPropagation();
     else if (event.key === "Escape") {
       event.preventDefault();
-      leave(event);
+      void map.escapeRegister(event.target);
     } else if (event.key === "Enter" && !isBox) return;
     else if (event.key === "Enter" && !editing.commit()) event.preventDefault();
     else {

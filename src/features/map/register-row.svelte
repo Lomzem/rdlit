@@ -60,7 +60,7 @@
     const { target, key } = event;
     if (!(target instanceof HTMLInputElement) || (key !== "Enter" && key !== "Escape")) return;
     event.preventDefault();
-    if (key === "Escape") void map.leaveBox(target);
+    if (key === "Escape") void map.escapeRegister(target);
     else void map.enterHeading(target.dataset.key);
   }
 

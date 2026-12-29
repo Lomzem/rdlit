@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { Effect, Queue } from "effect";
-import { array, assert, constantFrom, integer, oneof, property, record } from "fast-check";
+import { array, assert, asyncProperty, constantFrom, integer, oneof, record } from "fast-check";
 import { Arranging } from "#features/arrange";
 import { startCompiler, type Declaration, type FieldEnums, type Sheet } from "#features/compile";
 import { Editing } from "#features/edit";
@@ -23,6 +23,7 @@ addrmap top {
     ${FIELD} X[1:0] = 0x0;
     ${FIELD} Y[5:4] = 0x1;
   } R1 @ 0x4;
+  reg {} R_EMPTY @ 0x8;
 };
 `;
 
@@ -69,6 +70,8 @@ const [REORDERED_SHEET, REDUCED_SHEET] = await Effect.runPromise(
 );
 
 const SHEETS = [BASE_SHEET, REORDERED_SHEET, REDUCED_SHEET] as const;
+const REGS = ["R0", "R1", "R_EMPTY"] as const;
+type Register = (typeof REGS)[number];
 
 type Action =
   | { readonly kind: "selectField"; readonly index: number }
@@ -80,7 +83,11 @@ type Action =
   | { readonly kind: "typeCell"; readonly text: string }
   | { readonly kind: "bitsReorder" }
   | { readonly kind: "removeField" }
-  | { readonly kind: "switchRegister"; readonly reg: 0 | 1; readonly field: number }
+  | { readonly kind: "switchRegister"; readonly reg: Register; readonly field: number }
+  | { readonly kind: "focusRegister" }
+  | { readonly kind: "leaveBox" }
+  | { readonly kind: "goBack" }
+  | { readonly kind: "besideCaret"; readonly reg: Register; readonly field: number }
   | { readonly kind: "closeRegister" }
   | { readonly kind: "toggleSource" }
   | { readonly kind: "deliverEnums" };
@@ -100,7 +107,15 @@ const actionArb = oneof(
   record({ kind: constantFrom("removeField" as const) }),
   record({
     kind: constantFrom("switchRegister" as const),
-    reg: constantFrom(0 as const, 1 as const),
+    reg: constantFrom(...REGS),
+    field: integer({ min: -1, max: 2 }),
+  }),
+  record({ kind: constantFrom("focusRegister" as const) }),
+  record({ kind: constantFrom("leaveBox" as const) }),
+  record({ kind: constantFrom("goBack" as const) }),
+  record({
+    kind: constantFrom("besideCaret" as const),
+    reg: constantFrom(...REGS),
     field: integer({ min: -1, max: 2 }),
   }),
   record({ kind: constantFrom("closeRegister" as const) }),
@@ -180,7 +195,12 @@ function makeArranging(state: HarnessState, editing: Editing) {
   });
 }
 
-function makeHost(state: HarnessState, editing: Editing, arranging: Arranging): MapHost {
+function makeHost(
+  state: HarnessState,
+  editing: Editing,
+  arranging: Arranging,
+  follow: () => void,
+): MapHost {
   const { shown } = state;
   return {
     get sheet() {
@@ -202,6 +222,7 @@ function makeHost(state: HarnessState, editing: Editing, arranging: Arranging): 
       if (declaration.node !== shown.selected?.node) editing.leave();
       shown.selected = declaration;
       shown.open = open;
+      if (shown.source !== "below") follow();
     },
     closeRegister: () => {
       editing.leave();
@@ -224,27 +245,22 @@ function makeHost(state: HarnessState, editing: Editing, arranging: Arranging): 
 function checkInvariants(shown: Shown, map: MapState, host: MapHost, editing: Editing) {
   const props = map.properties;
   const openNode = map.openNode;
-  // 1. No split-brain
   if (props !== undefined && props >= 0) {
     expect(host.open).toBe(true);
     expect(host.selected?.node).toBe(openNode);
     expect(host.selected?.field).toBe(props);
+    expect(props).toBeLessThan(shown.sheet?.fieldCount(openNode) ?? 0);
   }
-  // 2. Enum subordination
   if (map.editsEnum) {
     expect(props).toBeDefined();
     expect(props ?? -1).toBeGreaterThanOrEqual(0);
     expect(editing.enumeration.isFor(openNode, props ?? -1)).toBe(true);
   }
-  // 3. Closed cleanliness
   if (openNode < 0) {
     expect(props).toBeUndefined();
     expect(map.editsEnum).toBe(false);
   }
-  // 4. Valid owner bounds
-  if (props !== undefined && props >= 0) {
-    expect(props).toBeLessThan(shown.sheet?.fieldCount(openNode) ?? 0);
-  }
+  if (host.open) expect(editing.enumeration.isOpen).toBe(map.editsEnum);
 }
 
 function applySheet(
@@ -254,12 +270,12 @@ function applySheet(
   followName: string | undefined,
 ) {
   const { shown } = state;
+  const prevSheet = shown.sheet ?? BASE_SHEET;
   state.sheetIndex = nextIndex;
   const next = SHEETS[nextIndex] ?? BASE_SHEET;
   shown.sheet = next;
   if (!shown.selected) return;
-  const regName = shown.selected.node === nodeNamed(BASE_SHEET, "R0") ? "R0" : "R1";
-  const node = nodeNamed(next, regName);
+  const node = nodeNamed(next, prevSheet.name(shown.selected.node));
   const count = next.fieldCount(node);
   const found = followName
     ? next.fields(node).findIndex(({ name }) => name === followName)
@@ -271,7 +287,38 @@ function applySheet(
   );
 }
 
-function runAction(
+function targetField(sheet: Sheet, reg: Register, field: number) {
+  const node = nodeNamed(sheet, reg);
+  const count = sheet.fieldCount(node);
+  return { node, field: field >= 0 && count > 0 ? field % count : -1 };
+}
+
+async function runNavigation(
+  action: Extract<Action, { kind: "focusRegister" | "leaveBox" | "goBack" | "besideCaret" }>,
+  state: HarnessState,
+  map: MapState,
+  host: MapHost,
+) {
+  const { shown } = state;
+  const sheet = shown.sheet ?? BASE_SHEET;
+  if (action.kind === "focusRegister") {
+    if (map.openNode >= 0) await map.focusRegister(map.openNode);
+    return;
+  }
+  if (action.kind === "leaveBox") {
+    if (map.openNode >= 0) await map.escapeRegister(null);
+    return;
+  }
+  if (action.kind === "goBack") {
+    if (host.open) await map.escapeRegister();
+    return;
+  }
+  shown.source = "beside";
+  shown.selected = targetField(sheet, action.reg, action.field);
+  if (host.open) map.followSelection();
+}
+
+async function runAction(
   action: Action,
   state: HarnessState,
   map: MapState,
@@ -284,19 +331,25 @@ function runAction(
   switch (action.kind) {
     case "selectField": {
       const count = openNode >= 0 ? sheet.fieldCount(openNode) : 0;
-      if (count > 0) map.selectField(openNode, action.index % count);
+      if (count === 0) break;
+      const wasClosed = map.properties === undefined;
+      map.selectField(openNode, action.index % count);
+      if (wasClosed) expect(map.properties).toBeUndefined();
       break;
     }
     case "showProperties": {
-      void map.showProperties(action.scope);
-      // 5. Unselected open safety
-      if (action.scope === "field" && map.openNode >= 0 && sheet.fieldCount(map.openNode) > 0) {
-        expect(host.selected?.field ?? -1).toBeGreaterThanOrEqual(0);
+      await map.showProperties(action.scope);
+      if (action.scope === "field" && map.openNode >= 0) {
+        if (sheet.fieldCount(map.openNode) > 0) {
+          expect(host.selected?.field ?? -1).toBeGreaterThanOrEqual(0);
+        } else {
+          expect(map.properties).toBe(-1);
+        }
       }
       break;
     }
     case "toggleProperties":
-      void map.toggleProperties();
+      await map.toggleProperties();
       break;
     case "hideProperties":
       map.closeProperties();
@@ -328,25 +381,28 @@ function runAction(
       applySheet(state, editing, 2, "A");
       break;
     case "switchRegister": {
-      const node = nodeNamed(sheet, action.reg === 0 ? "R0" : "R1");
-      const count = sheet.fieldCount(node);
-      const field = action.field >= 0 ? action.field % count : -1;
-      if (node !== map.openNode) map.closeProperties();
-      else if (field >= 0) editing.enumeration.leave();
-      host.select({ node, field }, true);
+      if (shown.source === "below") break;
+      const { node, field } = targetField(sheet, action.reg, action.field);
+      await map.open(node, field);
       break;
     }
+    case "focusRegister":
+    case "leaveBox":
+    case "goBack":
+    case "besideCaret":
+      await runNavigation(action, state, map, host);
+      break;
     case "closeRegister":
-      map.closeProperties();
-      host.closeRegister();
+      if (host.open) await map.close();
       break;
     case "toggleSource":
       if (shown.source === "closed") {
         state.savedOpen = shown.open;
         shown.source = "below";
       } else {
+        if (shown.source === "below") shown.open = state.savedOpen;
         shown.source = "closed";
-        shown.open = state.savedOpen;
+        map.followSelection();
       }
       break;
     case "deliverEnums":
@@ -366,37 +422,37 @@ function makeHarness() {
   const state: HarnessState = { shown, sheetIndex: 0, asked: 0, savedOpen: true };
   const editing = makeEditing(shown);
   const arranging = makeArranging(state, editing);
-  const host = makeHost(state, editing, arranging);
+  const host = makeHost(state, editing, arranging, () => map.followSelection());
   const map = new MapState(host);
   return {
     shown,
     map,
     host,
     editing,
-    step: (action: Action) => {
-      runAction(action, state, map, host, editing);
+    step: async (action: Action) => {
+      await runAction(action, state, map, host, editing);
       checkInvariants(shown, map, host, editing);
     },
     check: () => checkInvariants(shown, map, host, editing),
   };
 }
 
-test("Shape A panel ownership holds all 5 invariants across random transition sequences", () => {
+test("the inspector and enum follow the selection through navigation and edits", () => {
   return assert(
-    property(array(actionArb, { minLength: 1, maxLength: 40 }), (actions) => {
+    asyncProperty(array(actionArb, { minLength: 1, maxLength: 40 }), async (actions) => {
       const harness = makeHarness();
       harness.check();
-      for (const action of actions) harness.step(action);
+      for (const action of actions) await harness.step(action);
     }),
     { numRuns: 200 },
   );
 });
 
-test("switching field rows closes enum draft and moves Inspector owner with zero split-brain", () => {
+test("switching rows ends the enum draft and moves the inspector to the new field", async () => {
   const { map, host, editing, check } = makeHarness();
   const r0 = nodeNamed(BASE_SHEET, "R0");
   map.selectField(r0, 0);
-  void map.showProperties("field");
+  await map.showProperties("field");
   expect(map.properties).toBe(0);
   editing.enumeration.show(0, true);
   editing.enumeration.type({ row: -1, key: "name" }, "foo");
@@ -410,16 +466,31 @@ test("switching field rows closes enum draft and moves Inspector owner with zero
   check();
 });
 
-test("typing in a field cell while an enum draft is open leaves the enum cleanly", () => {
+test("typing in a field cell while an enum draft is open leaves the enum cleanly", async () => {
   const { map, editing, check } = makeHarness();
   const r0 = nodeNamed(BASE_SHEET, "R0");
   map.selectField(r0, 0);
-  void map.showProperties("field");
+  await map.showProperties("field");
   editing.enumeration.show(0, true);
   expect(editing.enumeration.isOpen).toBe(true);
 
   editing.type({ field: 0, key: "reset" }, "0x1");
   expect(editing.enumeration.isOpen).toBe(false);
   expect(map.editsEnum).toBe(false);
+  check();
+});
+
+test("returning to the register ends field inspection until it is opened again", async () => {
+  const { map, editing, check } = makeHarness();
+  const r0 = nodeNamed(BASE_SHEET, "R0");
+  map.selectField(r0, 0);
+  await map.showProperties("field");
+  editing.enumeration.show(0, true);
+  await map.focusRegister(r0);
+  expect(map.properties).toBeUndefined();
+  expect(editing.enumeration.isOpen).toBe(false);
+  map.selectField(r0, 1);
+  expect(map.properties).toBeUndefined();
+  expect(editing.enumeration.isOpen).toBe(false);
   check();
 });

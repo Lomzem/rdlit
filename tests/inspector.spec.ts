@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import { box, open, registerIn, strip, test, textOf } from "./chip.ts";
 
-const SPLIT_BRAIN = `addrmap top {
+const TWO_FIELDS = `addrmap top {
   reg {
     field { sw = w; hw = r; reset = 0x0; } FIELD_0[0:0];
     field { sw = rw; hw = r; reset = 0x0; } FIELD_1[1:1];
@@ -78,18 +78,12 @@ async function assertFlushWithNext(page: Page, nextRegister: string) {
   expect(Math.abs(formBottom - nextTop)).toBeLessThanOrEqual(1.5);
 }
 
-test("clicking another field while EnumForm is open leaves cleanly with zero split-brain", async ({
-  page,
-}) => {
-  await open(page, SPLIT_BRAIN);
-  await registerIn(page, "foo").click();
-  await box(page, "FIELD_1 name").click();
-  await page.getByRole("button", { name: "Properties", exact: true }).click();
+test("changing fields commits complete enums and discards incomplete ones", async ({ page }) => {
+  await inspectFirstField(page);
   const panel = page.getByRole("group", { name: "Field properties" });
   await expect(panel.locator("button[aria-current=true]")).toHaveText("FIELD_1");
   await expect(strip(page)).toContainText("Mask 0x00000002");
 
-  // Complete enum draft -> clicking FIELD_0 Reset commits enum and switches Inspector to FIELD_0.
   await page.getByRole("button", { name: /^encode/u }).click();
   await page.getByRole("menuitem", { name: "New enum", exact: true }).click();
   await box(page, "Enum name").fill("foo_e");
@@ -102,8 +96,8 @@ test("clicking another field while EnumForm is open leaves cleanly with zero spl
   await expect(page.locator("[data-row='1']")).toHaveAttribute("aria-current", "true");
   await expect(strip(page)).toContainText("Mask 0x00000001");
   await expect.poll(() => textOf(page)).toContain("enum foo_e");
+  await expect(panel.locator("button[aria-current=true]")).toHaveText("FIELD_0");
 
-  // Incomplete enum draft -> clicking FIELD_1 Reset drops enum cleanly and retargets FIELD_1.
   await page.getByRole("button", { name: /^encode/u }).click();
   await page.getByRole("menuitem", { name: "New enum", exact: true }).click();
   await box(page, "Value 0 name").fill("only_one");
@@ -112,6 +106,122 @@ test("clicking another field while EnumForm is open leaves cleanly with zero spl
   await expect(panel.locator("button[aria-current=true]")).toHaveText("FIELD_1");
   await expect(page.locator("[data-row='0']")).toHaveAttribute("aria-current", "true");
   await expect(strip(page)).toContainText("Mask 0x00000002");
+});
+
+test("Enter on the last field dismisses its inspector until explicitly reopened", async ({
+  page,
+}) => {
+  await open(page, TWO_FIELDS);
+  await registerIn(page, "foo").click();
+  await box(page, "FIELD_0 name").click();
+  await page.getByRole("button", { name: "Properties", exact: true }).click();
+  await expect(page.locator("[data-panel]")).toBeVisible();
+
+  await box(page, "FIELD_0 name").click();
+  await page.keyboard.press("Enter");
+  await expect(registerIn(page, "foo")).toBeFocused();
+  await expect(page.locator("[data-panel]")).toHaveCount(0);
+
+  await box(page, "FIELD_1 name").click();
+  await expect(page.locator("[data-panel]")).toHaveCount(0);
+});
+
+async function inspectFirstField(page: Page) {
+  await open(page, TWO_FIELDS);
+  await registerIn(page, "foo").click();
+  await box(page, "FIELD_1 name").click();
+  await page.getByRole("button", { name: "Properties", exact: true }).click();
+}
+
+async function draftEnum(page: Page) {
+  await page.getByRole("button", { name: /^encode/u }).click();
+  await page.getByRole("menuitem", { name: "New enum", exact: true }).click();
+  await box(page, "Enum name").fill("flag_e");
+  await box(page, "Value 0 name").fill("off");
+  await box(page, "Value 1 name").fill("on");
+}
+
+for (const at of ["register name", "register button", "register button beside source"]) {
+  test(`Escape at the ${at} cancels a complete enum before closing properties`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await inspectFirstField(page);
+    if (at === "register button beside source") await page.keyboard.press("Control+e");
+    await draftEnum(page);
+    if (at === "register name") await box(page, "Register name").click();
+    else await registerIn(page, "foo").focus();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("group", { name: "Enum" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^encode/u })).toBeFocused();
+    if (at === "register button beside source") await page.keyboard.press("Control+e");
+    await box(page, "FIELD_0 name").click();
+    expect(await textOf(page)).not.toContain("flag_e");
+  });
+}
+
+test("Escape from a field cell reverts draft first, then closes Properties while keeping field focus", async ({
+  page,
+}) => {
+  await inspectFirstField(page);
+
+  await box(page, "FIELD_1 reset").click();
+  await page.keyboard.type("0x1");
+  await page.keyboard.press("Escape");
+  await expect(box(page, "FIELD_1 reset")).toHaveValue("0x0");
+  await expect(box(page, "FIELD_1 reset")).toBeFocused();
+  await expect(page.locator("[data-panel]")).toBeVisible();
+
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-panel]")).toHaveCount(0);
+  await expect(box(page, "FIELD_1 reset")).toBeFocused();
+});
+
+test("side-by-side source caret navigation leaves EnumForm and closes field panel on register line", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await inspectFirstField(page);
+  await page.keyboard.press("Control+e");
+  await page.getByRole("button", { name: /^encode/u }).click();
+  await page.getByRole("menuitem", { name: "New enum", exact: true }).click();
+  await box(page, "Enum name").fill("beside_e");
+  await box(page, "Value 0 name").fill("a");
+
+  await page.locator(".cm-line", { hasText: "FIELD_0" }).click();
+  await expect(page.locator("[data-panel] button[aria-current=true]")).toHaveText("FIELD_0");
+  await expect(page.getByRole("group", { name: "Enum" })).toHaveCount(0);
+
+  await page.locator(".cm-line", { hasText: "FIELD_1" }).click();
+  await expect(page.locator("[data-panel] button[aria-current=true]")).toHaveText("FIELD_1");
+  await expect(page.getByRole("group", { name: "Enum" })).toHaveCount(0);
+
+  await page.locator(".cm-line", { hasText: "reg {" }).first().click();
+  await expect(page.locator("[data-panel]")).toHaveCount(0);
+  await page.locator(".cm-line", { hasText: "FIELD_0" }).click();
+  await expect(page.locator("[data-panel]")).toHaveCount(0);
+});
+
+test("restoring the source selection finishes an enum on the field where it was typed", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await inspectFirstField(page);
+  await page.keyboard.press("Control+e");
+  await page.locator(".cm-line", { hasText: "FIELD_0" }).click();
+  await expect(page.locator("[data-panel] button[aria-current=true]")).toHaveText("FIELD_0");
+  await draftEnum(page);
+  await page.keyboard.press("Control+e");
+  await expect(page.locator("[data-panel] button[aria-current=true]")).toHaveText("FIELD_1");
+  await expect(page.getByLabel("Declaration")).toContainText("encode = flag_e");
+  const encode = page.getByRole("button", { name: /^encode/u });
+  await expect(encode).not.toContainText("flag_e");
+  await encode.click();
+  await expect(page.getByRole("menuitem", { name: "flag_e", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(encode).toBeFocused();
+  await box(page, "FIELD_0 name").click();
+  await expect(page.getByRole("button", { name: /^encode/u })).toContainText("flag_e");
 });
 
 for (const width of [1440, 1100, 390]) {

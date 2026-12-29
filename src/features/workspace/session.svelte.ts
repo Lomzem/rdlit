@@ -99,6 +99,8 @@ export class Session implements MapHost {
   #showsSource = $state(false);
   #showsIssues = $state(false);
   #editor: Editor | undefined;
+  // A map edit puts the caret at the end of the inserted text, often outside the selected field.
+  #userCaret = false;
   #beforeSource: Before | undefined;
   #beforeSearch: Before | undefined;
   #beforeChanges: Before | undefined;
@@ -253,7 +255,7 @@ export class Session implements MapHost {
     if (isNew) this.#renew();
     this.changes.choice.update();
     this.#showsIssues = compiled.issues.length > 0 && (this.#showsIssues || this.#isPaused);
-    if (isNew && this.#editor) this.#followCaret();
+    if (isNew && this.#editor && this.#userCaret) this.#followCaret();
     else this.#update();
     if (isNew && this.open) void this.map.followField();
     this.#editor?.mark(this.problems);
@@ -302,7 +304,9 @@ export class Session implements MapHost {
     const { selected } = this.#cursor;
     const isSame =
       selected?.node === this.selected?.node && selected?.field === this.selected?.field;
-    if (!isSame) this.selected = selected;
+    if (isSame) return;
+    this.selected = selected;
+    if (this.source !== "below") this.map.followSelection();
   }
 
   /** The register and the field at a place, with the bars of the register. */
@@ -468,7 +472,6 @@ export class Session implements MapHost {
     this.#cursor.select(declaration);
     this.#isOpen = open;
     this.#update();
-    this.ask();
     const { position } = this.#cursor;
     if (position !== undefined) this.#editor?.moveTo(position);
   }
@@ -494,6 +497,7 @@ export class Session implements MapHost {
 
   moveCaret(caret: Caret, isUser: boolean) {
     this.caret = caret;
+    this.#userCaret = isUser;
     if (isUser) this.#followCaret();
   }
 
@@ -646,9 +650,9 @@ export class Session implements MapHost {
     // They cover the map, and what it asks comes back after them.
     if (this.changes.isOpen) return this.changes.escape();
     if (this.arranging.isAsking) return this.map.cancelCommand();
+    if (this.open && this.editing.hasDraft) return this.map.escapeRegister();
     if (this.source !== "closed") return this.hideSource();
-    if (this.map.properties !== undefined) return this.map.hideProperties();
-    return this.open ? this.map.close() : this.files.dismiss();
+    return this.open ? this.map.escapeRegister() : this.files.dismiss();
   }
 
   /** Goes to the next error after the caret, and from the last one to the first. */
