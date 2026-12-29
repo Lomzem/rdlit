@@ -358,11 +358,6 @@ export class MapState {
   };
 
   focusInsertion = (input: HTMLInputElement) => {
-    const viewport = this.#viewport;
-    if (!this.atAxis && viewport) {
-      // Replace a pending PageDown animation. Chromium can continue it after a scrollTop write.
-      viewport.scrollTo({ top: viewport.scrollTop, behavior: "smooth" });
-    }
     input.focus({ preventScroll: true });
     input.select();
   };
@@ -686,6 +681,14 @@ export class MapState {
     await tick();
   }
 
+  page = (event: KeyboardEvent) => {
+    if (event.key !== "PageDown" && event.key !== "PageUp") return;
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !this.#viewport) return;
+    event.preventDefault();
+    const page = Math.floor((this.#viewport.clientHeight * 7) / 8);
+    void this.#scrollTo(this.#viewport.scrollTop + (event.key === "PageDown" ? page : -page));
+  };
+
   /** Scrolls only if the register is not fully visible. */
   async reveal(node: number) {
     this.#uncover(node);
@@ -876,7 +879,7 @@ export class MapState {
     const row = this.rows?.of(node) ?? -1;
     if (!this.rows || row < 0) return;
     const top = this.rows.bodyTop(row);
-    const keep = scrollTop + top - before;
+    const keep = scrollTop > before ? this.rows.top(row) : scrollTop + top - before;
     const fits = Math.min(top, this.rows.bottom(row) - this.usableHeight);
     await this.#scrollTo(isSearch ? top - this.frame.heights.folder : Math.max(keep, fits));
     await this.#focus(node, field);

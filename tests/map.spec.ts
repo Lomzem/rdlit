@@ -70,6 +70,41 @@ function scrollTop(page: Page) {
   return page.locator("#registers").evaluate((viewport) => viewport.scrollTop);
 }
 
+async function afterPageDown(page: Page, key: string) {
+  const before = await scrollTop(page);
+  await page.keyboard.press("PageDown");
+  await page.waitForFunction((position) => {
+    const view = document.getElementById("registers");
+    return view && view.scrollTop > position + view.clientHeight / 4;
+  }, before);
+  await page.keyboard.press(key);
+  await page.locator("#registers").evaluate(async (view) => {
+    let previous;
+    do {
+      previous = view.scrollTop;
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+    } while (view.scrollTop !== previous);
+  });
+}
+
+async function addAfterPageDown(page: Page, first: Locator) {
+  await afterPageDown(page, "n");
+  const form = page.getByRole("form", { name: "Add register" });
+  const name = form.getByRole("textbox", { name: "New register name" });
+  await expect(name).toBeFocused();
+  await expect(form).toBeInViewport({ ratio: 1 });
+  await expect(first).toBeInViewport({ ratio: 1 });
+  await expect(page.locator("#registers").getByRole("heading").first()).toBeInViewport({
+    ratio: 1,
+  });
+
+  await page.mouse.move(700, 500);
+  await page.mouse.wheel(0, 600);
+  await expect(form).not.toBeInViewport();
+  await expect(name).toBeFocused();
+}
+
 test.describe("the focus stays on a register that leaves the view at the top", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
@@ -96,31 +131,30 @@ test.describe("the focus stays on a register that leaves the view at the top", (
       expect(row.top).toBeCloseTo(shown[index]?.bottom ?? 0, 0);
     }
 
-    const before = await scrollTop(page);
-    await page.keyboard.press("PageDown");
-    await page.waitForFunction(
-      (target) => (document.getElementById("registers")?.scrollTop ?? 0) > target,
-      before + height / 4,
-    );
-    await page.keyboard.press("n");
-    const form = page.getByRole("form", { name: "Add register" });
-    await form.waitFor();
-    await viewport.evaluate(async (view) => {
-      let previous;
-      do {
-        previous = view.scrollTop;
-        await new Promise(requestAnimationFrame);
-        await new Promise(requestAnimationFrame);
-      } while (view.scrollTop !== previous);
-    });
-    await expect(form).toBeInViewport({ ratio: 1 });
-    await expect(first).toBeInViewport({ ratio: 1 });
-    await expect(viewport.getByRole("heading").first()).toBeInViewport({ ratio: 1 });
+    await addAfterPageDown(page, first);
+  });
 
-    await page.mouse.move(700, 500);
-    await page.mouse.wheel(0, 600);
-    await expect(form).not.toBeInViewport();
-    await expect(form.getByRole("textbox", { name: "New register name" })).toBeFocused();
+  test.describe("on a high-density display", () => {
+    test.use({ deviceScaleFactor: 2 });
+
+    test("by PageDown", async ({ page }) => {
+      await open(page, chip(400));
+      const first = registerIn(page, "DMA0_CTRL");
+      await first.focus();
+      await addAfterPageDown(page, first);
+    });
+
+    test("Home and Enter bring the register back after PageDown", async ({ page }) => {
+      await open(page, chip(400));
+      const first = registerIn(page, "DMA0_CTRL");
+      await first.focus();
+      for (const key of ["Home", "Enter"]) {
+        await afterPageDown(page, key);
+        await expect(first).toBeFocused();
+        await expect(first).toBeInViewport({ ratio: 1 });
+      }
+      await expect(first).toHaveAttribute("aria-expanded", "true");
+    });
   });
 
   test("by the wheel, while it is open", async ({ page }) => {

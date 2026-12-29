@@ -118,6 +118,7 @@
       id="register-{node}"
       aria-expanded="true"
       aria-label={label}
+      onkeydown={map.page}
       onclick={click}
     >
       <Bars {map} {sheet} {node} {fields} {changed} active={activeField} broken={isBroken} />
@@ -141,6 +142,7 @@
     aria-expanded="false"
     aria-label={label}
     draggable={map.canArrange && !isBroken}
+    onkeydown={map.page}
     onclick={click}
     onfocus={focus}
   >
