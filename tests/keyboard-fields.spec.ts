@@ -231,7 +231,9 @@ test("a focus change while opening the new row discards its pending name", async
   await page.keyboard.type("fSTALE");
   const other = fieldIn(page, "dma0_ctrl_value");
   await other.evaluate((input) => {
-    document.addEventListener("focusin", () => input.focus(), { once: true });
+    document.addEventListener("focusin", () => queueMicrotask(input.focus.bind(input)), {
+      once: true,
+    });
   });
   await release();
   await expect(other).toBeFocused();
