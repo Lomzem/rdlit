@@ -17,6 +17,7 @@
   const node = $derived(rows.node(row));
   const group = $derived(rows.group(row));
   const title = $derived(sheet.folder(node));
+  const address = $derived(addressParts(map.addressOf(node)).join(""));
   const amount = $derived((group?.end ?? 0) - node);
   const count = $derived(`${amount.toLocaleString("en-US")} register${amount === 1 ? "" : "s"}`);
   const { arranging } = $derived(map.host);
@@ -36,7 +37,9 @@
 {#snippet content()}
   <span class="path"><Marked parts={markText(title, map.parsed)} /></span>
   {#if !map.searching}<span class="amount">{amount.toLocaleString("en-US")}</span>{/if}
-  {#if prefix}
+  {#if !map.searching}
+    <span class="prefix" id="group-address-{node}">{address}</span>
+  {:else if prefix}
     <span class="prefix"><Marked parts={prefix} /></span>
   {/if}
 {/snippet}
@@ -48,6 +51,7 @@
       style:--indent="{sheet.depth(node) * map.frame.indent}px"
       aria-label="{title}, {count}"
       aria-expanded={!rows.isCollapsed(row)}
+      aria-describedby="group-address-{node}"
       title="{title}, {count}"
       data-keeps-draft
       onclick={() => map.toggleGroup(group)}
@@ -75,6 +79,7 @@
   }
   .folder {
     padding-top: 3px;
+    padding-right: calc(100% - var(--name) + var(--name-gap));
     border-top: 1px solid var(--line-subtle);
   }
   button {
@@ -107,6 +112,7 @@
   }
   .prefix {
     margin-left: auto;
+    white-space: nowrap;
   }
   .prefix,
   .amount {

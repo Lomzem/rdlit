@@ -336,9 +336,6 @@
     color: var(--quiet);
     font-size: 14px;
   }
-  .count button {
-    border-radius: 4px;
-  }
   .fold,
   .group {
     display: flex;
@@ -353,10 +350,13 @@
     stroke: currentColor;
     stroke-width: 1.6;
   }
-  .fold:is(:hover, :focus-visible),
-  .group:is(:hover, :focus-visible, [aria-pressed="true"]) {
-    color: var(--focus);
+  .count button:hover:not(:disabled),
+  .first:hover {
     background: var(--hover);
+  }
+  .count button:focus-visible,
+  .group[aria-pressed="true"] {
+    color: var(--focus);
   }
   .group {
     color: var(--fg);
@@ -371,10 +371,6 @@
     color: var(--fg);
     font-weight: 500;
     white-space: nowrap;
-  }
-  .add:hover:not(:disabled) {
-    background: var(--hover);
-    color: var(--focus);
   }
   .beside .fold span {
     display: none;
@@ -478,15 +474,10 @@
   .first {
     height: 44px;
     padding: 0 16px;
-    color: var(--focus-ink);
-    background: var(--focus);
+    color: var(--fg);
     font-size: 16px;
     font-weight: 600;
-    outline-color: var(--focus-ink);
     outline-offset: -4px;
-  }
-  .first:hover {
-    background: color-mix(in srgb, var(--focus) 85%, var(--fg));
   }
   .bytes {
     display: flex;
