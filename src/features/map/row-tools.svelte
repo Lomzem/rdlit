@@ -17,6 +17,7 @@
 {#if map.openNode !== node}
   <button
     class={{ chosen: isChosen }}
+    style:--folder-height="{map.rows?.hasFolder(row) ? map.frame.heights.folder : 0}px"
     aria-label="Select {sheet.name(node)}"
     aria-pressed={isChosen}
     tabindex="-1"
@@ -70,7 +71,8 @@
   }
   @media (width < 720px) {
     .chosen {
-      bottom: 50%;
+      top: var(--folder-height);
+      bottom: auto;
     }
   }
 </style>

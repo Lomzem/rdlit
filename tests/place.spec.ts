@@ -122,6 +122,11 @@ test.describe("with a finger", () => {
   test("a long touch leads to a register after the chosen one", async ({ page }) => {
     await open(page, TEXT);
     await hold(page, "CTRL");
+    const chosen = page.getByRole("button", { name: "Select CTRL" });
+    const mark = await chosen.evaluate((el) => el.getBoundingClientRect().top);
+    expect(mark).toBeGreaterThanOrEqual(
+      await registerIn(page, "CTRL").evaluate((el) => el.getBoundingClientRect().top),
+    );
     await page.getByRole("button", { name: "+ After" }).tap();
     await expect(box(page, "New address")).toHaveValue("0x0000_0014");
   });

@@ -94,6 +94,9 @@ test.describe("the focus stays on a register that leaves the view at the top", (
       expect(row.node).toBe((shown[index]?.node ?? 0) + 1);
       expect(row.top).toBeCloseTo(shown[index]?.bottom ?? 0, 0);
     }
+    await page.keyboard.press("n");
+    await expect(page.getByRole("form", { name: "Add register" })).toBeInViewport({ ratio: 1 });
+    await expect(first).toBeInViewport({ ratio: 1 });
   });
 
   test("by the wheel, while it is open", async ({ page }) => {
@@ -243,7 +246,7 @@ for (const denied of [true, false]) {
       navigator.clipboard.readText = () =>
         refuse
           ? Promise.reject(new DOMException("Denied", "NotAllowedError"))
-          : Promise.resolve("");
+          : Promise.resolve(" \t\n");
     }, denied);
     await page.getByRole("button", { name: "Paste…" }).click();
     await expect(editor(page)).toBeFocused();

@@ -22,6 +22,23 @@ addrmap top {
 };
 `;
 
+test("the phone shows the full count of shared registers beside an error", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await open(
+    page,
+    `regfile timer_rf { reg { ${FIELD} en; } CTRL; };
+    addrmap top { timer_rf T0 @ 0x0; timer_rf T1 @ 0x100; };`,
+  );
+  await registerIn(page, "CTRL").first().press("n");
+  await box(page, "New register name").fill("CTRL");
+  await page.keyboard.press("Enter");
+  const add = page.getByRole("form", { name: "Add register" });
+  await expect(add.getByRole("alert")).toBeInViewport();
+  const use = add.getByText("timer_rf × 2", { exact: true });
+  await expect(use).toBeVisible();
+  expect((await lettersOf(use)).right).toBeLessThanOrEqual((await edgesOf(use)).right + 1);
+});
+
 async function edgesOf(element: Locator) {
   const { x, y, width, height } = (await element.boundingBox()) ?? {
     x: NaN,

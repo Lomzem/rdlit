@@ -194,6 +194,28 @@ for (const width of [390, 1440]) {
   });
 }
 
+for (const width of [390, 900]) {
+  test(`at ${width}px, Escape from Source returns to the invalid draft`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await open(page, chip(40));
+    await addButton(page).click();
+    const name = box(page, "New register name");
+    await name.fill("DMA0_CTRL");
+    await name.press("Enter");
+    await expect(name).toHaveAttribute("aria-invalid", "true");
+    if (width === 390) await page.keyboard.press("Control+e");
+    else await page.getByRole("button", { name: "Full source" }).click();
+    await expect(editor(page)).toBeFocused();
+    await expect(form(page)).toBeHidden();
+    await page.keyboard.press("Escape");
+    await expect(name).toBeFocused();
+    await expect(name).toHaveValue("DMA0_CTRL");
+    await expect(form(page).getByRole("alert")).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press("Escape");
+    await expect(addButton(page)).toBeFocused();
+  });
+}
+
 test("the menu keeps an explicit split and a new register reaches its source", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await open(page, chip(2));

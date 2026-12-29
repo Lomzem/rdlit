@@ -139,6 +139,7 @@
   [role="status"] {
     display: flex;
     min-width: 0;
+    font-size: 15px;
   }
   @media (width < 720px) {
     form {
@@ -150,6 +151,9 @@
     }
     input {
       font-size: 16px;
+    }
+    [role="status"] {
+      font-size: 14px;
     }
     .actions {
       grid-column: 1 / -1;

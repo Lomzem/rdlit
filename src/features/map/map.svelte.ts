@@ -270,7 +270,7 @@ export class MapState {
   });
   readonly adding = $derived.by(() => {
     const { prompt } = this.host.arranging;
-    return prompt?.kind === "add" ? prompt : undefined;
+    return prompt?.kind === "add" && this.host.source !== "below" ? prompt : undefined;
   });
   readonly insertAfter = $derived(this.adding?.after);
   readonly atAxis = $derived(this.adding?.axisScroll !== undefined);
@@ -363,6 +363,8 @@ export class MapState {
   revealInsertion = () => {
     if (this.atAxis) return undefined;
     const top = this.rows?.insertTop;
+    const row = this.rows?.of(this.insertAfter ?? -1) ?? -1;
+    const anchor = row < 0 ? top : this.rows?.bodyTop(row);
     const height = this.insertHeight;
     const available = this.viewHeight - this.stripCount * this.frame.strip;
     const phone = this.frame.phone;
@@ -375,7 +377,7 @@ export class MapState {
       const limit = phone ? Math.min(visible, innerHeight / 2 - start) : visible;
       const room = Math.max(0, Math.min(available, limit) - height);
       const scroll = viewport.scrollTop;
-      const next = Math.max(top - room, Math.min(scroll, top));
+      const next = Math.max(top - room, Math.min(scroll, anchor ?? top));
       if (next !== scroll) void this.#scrollTo(next);
     };
     untrack(reveal);

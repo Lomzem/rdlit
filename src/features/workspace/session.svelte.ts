@@ -694,6 +694,7 @@ export class Session implements MapHost {
     if (this.arranging.isBusy) return this.map.cancelCommand();
     // They cover the map, and what it asks comes back after them.
     if (this.changes.isOpen) return this.changes.escape();
+    if (this.source === "below" && this.arranging.prompt?.kind === "add") return this.hideSource();
     if (this.arranging.isAsking) return this.map.cancelCommand();
     if (this.open && this.editing.hasDraft) return this.map.escapeRegister();
     if (this.source !== "closed") return this.hideSource();
