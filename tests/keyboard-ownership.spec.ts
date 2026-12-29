@@ -76,9 +76,9 @@ test("Commands offers edits for the first register but moves only a selection", 
   page,
 }) => {
   await open(page, chip(3));
-  const moves = page.getByRole("option", { name: /^(Move to folder|Move to address|Delete)$/u });
+  const moves = page.getByRole("option", { name: /^(Group…|Move to address|Delete)$/u });
   await page.keyboard.press("Control+k");
-  await expect(page.getByRole("option", { name: "Register name" })).toBeVisible();
+  await expect(page.getByRole("option", { name: "Register identifier" })).toBeVisible();
   await expect(moves).toHaveCount(0);
   await page.keyboard.press("Escape");
   await page.keyboard.press("F2");

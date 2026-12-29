@@ -146,7 +146,7 @@ const effects: Readonly<Record<string, Effect>> = {
     await expect(page.getByRole("table", { name: "Fields" })).toBeVisible();
     await expect(registerIn(page, "DMA0_MASK")).toHaveAttribute("aria-expanded", "true");
   },
-  "Map: Register name": jumpTo((page) => box(page, "Register name")),
+  "Map: Register identifier": jumpTo((page) => box(page, "Register name")),
   "Map: Address": jumpTo((page) => box(page, "Address")),
   "Map: Full source": async (page, [key = ""], act) => {
     await act(key);
@@ -213,10 +213,10 @@ const effects: Readonly<Record<string, Effect>> = {
     await expect(name).toBeFocused();
     await expect(name).not.toHaveValue("DATA");
   },
-  "Map: Move to folder": async (page, [key = ""], act) => {
+  "Map: Group…": async (page, [key = ""], act) => {
     await registerIn(page, "DMA0_MASK").focus();
     await act(key);
-    await expect(page.getByPlaceholder("Find folder")).toBeFocused();
+    await expect(page.getByPlaceholder("Group name")).toBeFocused();
   },
   "Map: Move to address": async (page, [key = ""], act) => {
     await registerIn(page, "DMA0_MASK").focus();
@@ -260,7 +260,7 @@ const effects: Readonly<Record<string, Effect>> = {
     await act(key);
     await expect(fieldIn(page, "mode")).toBeFocused();
   },
-  "Fields: Field name": jumpTo((page) => fieldIn(page, "dma0_ctrl_value")),
+  "Fields: Field identifier": jumpTo((page) => fieldIn(page, "dma0_ctrl_value")),
   "Fields: Bits": jumpTo((page) => box(page, "dma0_ctrl_value bits")),
   "Fields: Software access": jumpTo((page) =>
     page.getByRole("combobox", { name: "dma0_ctrl_value SW" }),

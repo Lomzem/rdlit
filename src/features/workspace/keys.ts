@@ -73,7 +73,7 @@ function mapShortcuts(session: Session) {
       keys: { Home: () => list().step("first"), End: () => list().step("last") },
     },
     open: { group: "Map", label: "Open register", at: "control", keys: { Enter: undefined } },
-    registerName: jump(map, "name", "Register name", "F2"),
+    registerName: jump(map, "name", "Register identifier", "F2"),
     address: jump(map, "address", "Address", "a"),
     select: {
       group: "Map",
@@ -108,7 +108,7 @@ function mapShortcuts(session: Session) {
     },
     moveToFolder: {
       group: "Map",
-      label: "Move to folder",
+      label: "Group…",
       at: "map",
       when: hasRegisters,
       keys: { m: () => arranging.askFolder() },
@@ -157,7 +157,7 @@ function fieldShortcuts(session: Session) {
       at: "control",
       keys: { "shift+Enter": undefined },
     },
-    fieldName: jump(map, "field", "Field name", "i"),
+    fieldName: jump(map, "field", "Field identifier", "i"),
     bits: jump(map, "bits", "Bits", "["),
     software: jump(map, "software", "Software access", "s"),
     hardware: jump(map, "hardware", "Hardware access", "h"),
