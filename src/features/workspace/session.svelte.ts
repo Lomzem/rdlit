@@ -671,8 +671,10 @@ export class Session implements MapHost {
       if (this.editing.commit()) this.#editor?.focus();
       return;
     }
-    if (this.selected) await this.map.focusSelected();
-    else {
+    if (this.selected) {
+      await this.map.show(this.selected.node);
+      await this.map.focusSelected();
+    } else {
       const node = this.map.firstVisibleNode;
       if (node !== undefined) await this.map.focusRegister(node);
     }

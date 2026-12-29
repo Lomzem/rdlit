@@ -1,5 +1,5 @@
 import { expect, test, type Locator } from "@playwright/test";
-import { box, chip, open, registerIn, strip } from "./chip.ts";
+import { box, chip, editor, open, registerIn, strip } from "./chip.ts";
 
 test("typeahead changes access and keeps focus in the select", async ({ page }) => {
   await open(page, chip(3));
@@ -70,6 +70,42 @@ test("holding an arrow continues to move through the map", async ({ page }) => {
   await expect(next).toBeFocused();
   await keydown(next, { key: "ArrowDown", repeat: true });
   await expect(registerIn(page, "DMA0_MASK")).toBeFocused();
+});
+
+test("Commands offers edits for the first register but moves only a selection", async ({
+  page,
+}) => {
+  await open(page, chip(3));
+  const moves = page.getByRole("option", { name: /^(Move to folder|Move to address|Delete)$/u });
+  await page.keyboard.press("Control+k");
+  await expect(page.getByRole("option", { name: "Register name" })).toBeVisible();
+  await expect(moves).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("F2");
+  await expect(box(page, "Register name")).toHaveValue("DMA0_CTRL");
+  await page.keyboard.press("Control+k");
+  await expect(moves).toHaveCount(3);
+});
+
+test("switching panes reveals the selected register and respects an invalid edit", async ({
+  page,
+}) => {
+  await open(page, chip(120));
+  const register = registerIn(page, "DMA0_STATUS");
+  await register.press("Control+e");
+  await expect(editor(page)).toBeFocused();
+  await page.locator("#registers").evaluate((map) => map.scrollTo(0, map.scrollHeight));
+  await expect(register).not.toBeInViewport();
+  await page.keyboard.press("Meta+\\");
+  await expect(register).toBeFocused();
+  await expect(register).toBeInViewport();
+  await page.keyboard.press("F2");
+  const name = box(page, "Register name");
+  await name.fill("9bad");
+  await page.keyboard.press("Control+\\");
+  await expect(name).toBeFocused();
+  await expect(name).toHaveValue("9bad");
+  await expect(name).toHaveAttribute("aria-invalid", "true");
 });
 
 test("Alt+R reverts a change only once and without extra modifiers", async ({ page }) => {

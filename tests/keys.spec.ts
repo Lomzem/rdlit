@@ -110,9 +110,14 @@ function jumpTo(control: (page: Page) => Locator): Effect {
   };
 }
 
-async function newEnum(page: Page) {
-  await registerIn(page, "DMA0_CTRL").press("e");
-  await page.getByRole("menuitem", { name: "New enum" }).press("Enter");
+async function newEnum(page: Page, key = "E") {
+  await registerIn(page, "DMA0_CTRL").focus();
+  await press(page, key);
+  const item = page.getByRole("menuitem", { name: "New enum" });
+  await expect(item).toBeVisible();
+  await page.keyboard.press("End");
+  await expect(item).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(box(page, "Enum name")).toBeFocused();
 }
 
@@ -264,7 +269,7 @@ const effects: Readonly<Record<string, Effect>> = {
     page.getByRole("combobox", { name: "dma0_ctrl_value HW" }),
   ),
   "Fields: Reset": jumpTo((page) => box(page, "dma0_ctrl_value reset")),
-  "Fields: Enum": jumpTo((page) => page.getByRole("menuitem", { name: "New enum" })),
+  "Fields: Enum": (page, [key = ""]) => newEnum(page, key),
   "Fields: Enum row": async (page, [next = "", previous = ""], act) => {
     await newEnum(page);
     await act(next);
