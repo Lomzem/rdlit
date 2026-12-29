@@ -59,6 +59,7 @@
   let isWanted = $state(false);
   let opening = $state(0);
   const isOpen = $derived(isWanted && isReady);
+  const isWaiting = $derived(searchChoices && isWanted && !isReady);
 
   /** Only a command can move the focus itself. Escape gives it back to the trigger. */
   let isChosen = $state(false);
@@ -75,6 +76,11 @@
     onopen?.();
   }
 
+  function consume(event: Event) {
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
   // A keyboard trigger normally asks the SDK to focus item one after mount.
   // That would replace a match typed while the worker was finding the choices.
   function openByKey(event: KeyboardEvent) {
@@ -83,8 +89,8 @@
       return;
     const arrow = key === "ArrowUp" || key === "ArrowDown";
     if (!arrow && key !== "Enter" && key !== " ") return;
-    event.preventDefault();
-    event.stopPropagation();
+    consume(event);
+    if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
     if (arrow && onarrow?.(event)) return;
     void controller.open({ focus: "none" });
     edge = key === "ArrowUp" ? "last" : "first";
@@ -95,14 +101,14 @@
     if (!isReady) isWanted = false;
   }
 
-  function findChoice(menu: Element, keys: string) {
+  function findChoice(menu: HTMLElement, keys: string) {
     const items = Array.from(menu.querySelectorAll<HTMLElement>("[role=menuitem]"));
     const names = small.map((item) => item.typeahead ?? "");
     let match = search ? items.findIndex((item) => item === document.activeElement) : -1;
     search ??= createTypeahead();
     for (const key of keys) match = search(key, names, match);
     unmatched = match < 0;
-    items[match]?.focus();
+    (items[match] ?? menu).focus({ preventScroll: unmatched });
   }
 
   // The SDK defers focus after a pointer press until the next frame. Page shortcuts are live until then.
@@ -135,21 +141,23 @@
   function keydown(event: KeyboardEvent) {
     const { target, key } = event;
     if (!(target instanceof HTMLElement)) return;
-    const menu = target.closest("[role=menu]");
+    const menu = target.closest<HTMLElement>("[role=menu]");
     if (!menu) {
       if (key === "Escape") isWanted = false;
-      else if (searchChoices && !isReady && target.matches("[aria-haspopup=menu]")) {
+      else if (isWaiting && target.matches("[aria-haspopup=menu]")) {
         if (key === "Backspace") pending = pending?.slice(0, -1);
         else if (key === "/" && pending === undefined) pending = "";
         else if (isTypeaheadKey(event) && key !== " ") pending = (pending ?? "") + key;
-        else if (key !== "Enter" && key !== " ") return;
+        else if (!["Enter", " ", "ArrowUp", "ArrowDown"].includes(key)) return;
       } else return;
     } else if (searchChoices && !paged) {
       if (key === "Enter" || key === " ") {
         if (!unmatched) return;
       } else if (isTypeaheadKey(event)) {
-        if (key === "/" && !search?.active()) unmatched = true;
-        else findChoice(menu, key);
+        if (key === "/" && !search?.active()) {
+          unmatched = true;
+          menu.focus({ preventScroll: true });
+        } else findChoice(menu, key);
       } else {
         if (["ArrowDown", "ArrowUp", "Home", "End"].includes(key)) {
           search?.reset();
@@ -158,8 +166,7 @@
         return;
       }
     } else return;
-    event.preventDefault();
-    event.stopPropagation();
+    consume(event);
   }
 
   function choose(onselect: Command["onselect"]) {
@@ -194,6 +201,8 @@
   role="presentation"
   class={["menu", { main: isMain, wrap }]}
   onkeydowncapture={searchChoices && !isWanted ? openByKey : undefined}
+  onpointerdowncapture={isWaiting ? consume : undefined}
+  onclickcapture={isWaiting ? consume : undefined}
   onmousedown={searchChoices && isOpen ? keepFocus : undefined}
   onfocusout={leave}
 >
