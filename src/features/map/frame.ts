@@ -113,7 +113,6 @@ interface Form {
   readonly words: number;
   /** The lines of the declaration. */
   readonly lines: number;
-  readonly controls: boolean;
   readonly panel: PanelSpec | undefined;
 }
 
@@ -129,16 +128,13 @@ const ACTIONS = 38;
 const STACKED_GAP = 8;
 
 /** The height of the open register below its bar. */
-export function formHeight(frame: Frame, { fields, words, lines, controls, panel }: Form) {
+export function formHeight(frame: Frame, { fields, words, lines, panel }: Form) {
   const { height: panelHeight } = panelMetrics(frame, panel);
   if (frame.phone) {
-    return (
-      FORM_CHROME + 30 + frame.fieldRow * fields + panelHeight + 2 * 44 + phoneDeclaration(lines)
-    );
+    return FORM_CHROME + 30 + frame.fieldRow * fields + panelHeight + 44 + phoneDeclaration(lines);
   }
   const shown = shownFields(fields, lines > 0 && !frame.stacked && !panel);
-  const actions = controls ? 2 * ACTIONS : ACTIONS;
-  const tableHeight = (shown + words) * frame.fieldRow + actions + panelHeight;
+  const tableHeight = (shown + words) * frame.fieldRow + ACTIONS + panelHeight;
   if (!frame.stacked || !lines) return FORM_CHROME + tableHeight;
   const declHeight = (shownFields(fields, true) + words + 1) * frame.fieldRow;
   return FORM_CHROME + tableHeight + STACKED_GAP + declHeight;

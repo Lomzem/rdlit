@@ -169,14 +169,12 @@ test("the inspector leaves room for its controls and enum rows", () => {
       fields: 2,
       words: 1,
       lines: 8,
-      controls: true,
       panel: undefined,
     });
     const hField = formHeight(frame, {
       fields: 2,
       words: 1,
       lines: 8,
-      controls: true,
       panel: { kind: "field", hasMoves: false },
     });
     expect(hField).toBeGreaterThan(hClosed);

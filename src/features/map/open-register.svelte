@@ -29,7 +29,7 @@
     shownFields(fields.length, map.showsDeclaration && !map.frame.stacked && panel === undefined),
   );
   const isLong = $derived(!map.frame.phone && fields.length > shown);
-  const { editing, arranging, canEdit } = $derived(map.host);
+  const { editing } = $derived(map.host);
   const selected = $derived(map.host.selected?.field ?? -1);
   const extraWords = $derived(wordsOf(sheet.width(node), sheet.isMsb0(node)).length - 1);
 
@@ -127,39 +127,8 @@
         {/each}
       </div>
     </div>
-    {#if canEdit || map.host.source === "closed"}
-      <div class="field-actions">
-        {#if canEdit}
-          <button
-            class="add"
-            aria-disabled={arranging.isFull}
-            title="F"
-            data-key="fields"
-            disabled={isBroken}
-            onfocus={() => (map.showsCapacity = arranging.isFull)}
-            onblur={() => (map.showsCapacity = false)}
-            onclick={() => {
-              map.showsCapacity = arranging.isFull;
-              if (!arranging.isFull) arranging.addField();
-            }}
-          >
-            + Field
-          </button>
-        {/if}
-        {#if map.host.source === "closed"}
-          <button
-            class="disclosure"
-            aria-expanded={map.showsDeclaration}
-            aria-controls={map.showsDeclaration ? "declaration" : undefined}
-            onclick={({ currentTarget }) => map.toggleDeclaration(currentTarget)}
-          >
-            <span aria-hidden="true">{map.showsDeclaration ? "⌄" : "›"}</span> Declaration
-          </button>
-        {/if}
-      </div>
-    {/if}
-    {#if panel !== undefined}<Properties {map} {sheet} {node} field={panel} />{/if}
     <FormActions {map} {sheet} {node} {isBroken} />
+    {#if panel !== undefined}<Properties {map} {sheet} {node} field={panel} />{/if}
   </div>
   {#if map.showsDeclaration}
     <div class="declaration">
@@ -208,7 +177,7 @@
     /* The longest access code, `rw11crs`, with a gap behind it. */
     --code: 48px;
     display: grid;
-    grid-template-columns: 13% minmax(0, 1fr) max(var(--code), 11%) 10% 33%;
+    grid-template-columns: max(78px, 13%) minmax(0, 1fr) max(var(--code), 11%) 10% 33%;
     align-items: center;
     height: var(--row);
     font-size: 14px;
@@ -225,7 +194,7 @@
     text-align: right;
   }
   .wide .cells {
-    grid-template-columns: 13% minmax(0, 1fr) max(var(--code), 10%) 10% 39%;
+    grid-template-columns: max(78px, 13%) minmax(0, 1fr) max(var(--code), 10%) 10% 39%;
   }
   .labels {
     align-items: end;
@@ -267,36 +236,6 @@
   .entry.selected :global(.field .name) {
     color: var(--focus);
     font-weight: 600;
-  }
-  .field-actions {
-    display: flex;
-    gap: 14px;
-    align-items: center;
-    height: calc(var(--row) + 6px);
-    border-top: 1px solid var(--line-subtle);
-    color: var(--focus);
-    font-size: 14px;
-  }
-  .field-actions button {
-    height: 100%;
-    padding-inline: 8px;
-  }
-  .field-actions button:hover {
-    background: var(--hover);
-  }
-  .add {
-    font-weight: 600;
-  }
-  .add[aria-disabled="true"] {
-    color: var(--quiet);
-  }
-  .disclosure {
-    margin-left: auto;
-  }
-  .disclosure span {
-    display: inline-block;
-    width: 14px;
-    text-align: center;
   }
   .declaration {
     position: relative;
@@ -343,7 +282,7 @@
       grid-template-columns: 42% minmax(0, 1fr);
     }
     .cells {
-      grid-template-columns: 14% minmax(0, 1fr) max(var(--code), 9%) 9% 34%;
+      grid-template-columns: max(78px, 14%) minmax(0, 1fr) max(var(--code), 9%) 9% 34%;
     }
     .cells > * {
       padding-inline: 1px;
@@ -369,8 +308,9 @@
       gap: 0;
       padding: 7px 4px 8px;
     }
-    .cells {
-      grid-template-columns: 13% minmax(0, 1fr) max(var(--code), 9%) 9% 34%;
+    .cells,
+    .wide .cells {
+      grid-template-columns: max(68px, 13%) minmax(0, 1fr) max(var(--code), 9%) max(26px, 9%) 31%;
     }
     .labels {
       height: 30px;

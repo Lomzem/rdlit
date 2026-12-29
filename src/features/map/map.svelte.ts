@@ -267,8 +267,7 @@ export class MapState {
     const words = wordsOf(sheet.width(this.openNode), sheet.isMsb0(this.openNode)).length;
     const fields = sheet.fieldCount(this.openNode);
     const lines = this.declaration.length;
-    const controls = this.host.canEdit || this.host.source === "closed";
-    return formHeight(this.frame, { fields, words, lines, controls, panel: this.panelSpec });
+    return formHeight(this.frame, { fields, words, lines, panel: this.panelSpec });
   });
 
   readonly marks = $derived.by(() => {

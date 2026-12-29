@@ -424,8 +424,8 @@ test("the focus stays with a field that its new bits move to another row", async
 test("a folder gets another path in the heading, and the register goes there", async ({ page }) => {
   await open(page, TEXT);
   await registerIn(page, "DIV").click();
-  await page.getByRole("button", { name: "Move / Delete" }).click();
-  await page.getByRole("menuitem", { name: "Edit folder" }).click();
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Edit group" }).click();
   await expect(box(page, "Folder")).toBeFocused();
   await box(page, "Folder").fill("Clock / PLL");
   await page.keyboard.press("Enter");
@@ -439,8 +439,8 @@ test("a folder that the text cannot have comes back into its box with the reason
 }) => {
   await open(page, TEXT.replace("addrmap top {", `addrmap top {\n  default doc_group = '{"All"};`));
   await registerIn(page, "DIV").click();
-  await page.getByRole("button", { name: "Move / Delete" }).click();
-  await page.getByRole("menuitem", { name: "Edit folder" }).click();
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Edit group" }).click();
   await box(page, "Folder").fill("");
   await page.keyboard.press("Enter");
   await expect(box(page, "Folder")).toBeFocused();
@@ -537,7 +537,7 @@ test("the commands also work with the source beside the map", async ({ page }) =
   await open(page, TEXT);
   await page.keyboard.press("Control+e");
   await registerIn(page, "DIV").click();
-  await page.getByRole("button", { name: "Move / Delete" }).click();
+  await page.getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: /^Move to address/u }).click();
   await strip(page).getByRole("textbox").fill("24");
   await page.keyboard.press("Enter");

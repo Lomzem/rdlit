@@ -19,25 +19,26 @@
   const width = $derived(sheet.width(node));
   const isDecoding = $derived(editing.word !== undefined);
   const commands: readonly Command[] = [
-    {
-      value: "folder",
-      label: "Move to folder…",
-      key: "M",
-      onselect: () => arranging.askFolder(),
-    },
+    { value: "group", label: "Group…", key: "M", onselect: () => arranging.askFolder() },
+    { value: "path", label: "Edit group", onselect: () => map.editFolder() },
     {
       value: "address",
       label: "Move to address…",
       key: "@",
       onselect: () => arranging.askAddress(),
     },
-    { value: "path", label: "Edit folder", onselect: () => map.editFolder() },
-    { value: "delete", label: "Delete", key: "Del", onselect: () => arranging.askDelete() },
+    {
+      value: "delete",
+      label: "Delete",
+      key: "Del",
+      startsGroup: true,
+      onselect: () => arranging.askDelete(),
+    },
   ];
 
-  async function select() {
-    await map.close();
-    arranging.pick(node);
+  function addField() {
+    map.showsCapacity = arranging.isFull;
+    if (!arranging.isFull) arranging.addField();
   }
 
   /** The value stands below the values of the fields. */
@@ -52,27 +53,35 @@
 
 <div role="presentation" class={["actions", { decoding: isDecoding }]} onkeydown={goUp}>
   <Toolbar aria-label="Actions">
+    {#if map.host.canEdit}
+      <ToolbarButton
+        class="add"
+        aria-label="+ Field"
+        aria-disabled={arranging.isFull}
+        title="F"
+        data-key="fields"
+        disabled={isBroken}
+        onfocus={() => (map.showsCapacity = arranging.isFull)}
+        onblur={() => (map.showsCapacity = false)}
+        onclick={addField}
+      >
+        +<span class="field">Field</span>
+      </ToolbarButton>
+    {/if}
     <ToolbarButton
-      class={map.properties === undefined ? undefined : "on"}
+      aria-label="Properties"
       aria-pressed={map.properties !== undefined}
       title="P"
       disabled={isBroken}
       onclick={() => map.toggleProperties()}
     >
-      Properties
+      <svg class="sliders" aria-hidden="true" viewBox="0 0 24 24">
+        <path d="M2 7h4m5 0h11M2 17h11m5 0h4" />
+        <circle cx="8.5" cy="7" r="2.5" />
+        <circle cx="15.5" cy="17" r="2.5" />
+      </svg>
+      <span class="properties">Properties</span>
     </ToolbarButton>
-    {#if map.canArrange}
-      <span class="commands">
-        <ToolbarButton title="Space" disabled={isBroken} onclick={select}>Select</ToolbarButton>
-        <CommandMenu {commands} after="none">
-          {#snippet trigger({ props })}
-            <ToolbarButton {...props} disabled={isBroken} aria-label="Move / Delete">
-              <span class="full">Move / Delete</span><span class="compact">•••</span>
-            </ToolbarButton>
-          {/snippet}
-        </CommandMenu>
-      </span>
-    {/if}
     {#if editing.word !== undefined}
       <span class="word">
         <ValueBox
@@ -84,7 +93,7 @@
       </span>
     {/if}
     <ToolbarButton
-      class={isDecoding ? "decode done" : "decode"}
+      class={isDecoding ? "done" : undefined}
       data-decode
       title="D"
       disabled={isBroken}
@@ -92,6 +101,29 @@
     >
       {isDecoding ? "Done" : "Decode"}
     </ToolbarButton>
+    {#if map.host.source === "closed"}
+      <ToolbarButton
+        class="declaration"
+        title="Declaration"
+        aria-expanded={map.showsDeclaration}
+        aria-controls={map.showsDeclaration ? "declaration" : undefined}
+        onclick={({ currentTarget }) => map.toggleDeclaration(currentTarget)}
+      >
+        <svg class="code" aria-hidden="true" viewBox="0 0 24 24">
+          <path d="m7 6-6 6 6 6m10-12 6 6-6 6M14 3l-4 18" />
+        </svg>
+        <span class="label">Declaration</span>
+      </ToolbarButton>
+    {/if}
+    {#if map.canArrange}
+      <CommandMenu {commands} after="none">
+        {#snippet trigger({ props })}
+          <ToolbarButton {...props} class="more" disabled={isBroken} aria-label="More" title="More">
+            •••
+          </ToolbarButton>
+        {/snippet}
+      </CommandMenu>
+    {/if}
   </Toolbar>
 </div>
 
@@ -99,177 +131,111 @@
   .actions {
     container-type: inline-size;
     height: calc(var(--row) + 6px);
-    padding: 0 8px;
     border-top: 1px solid var(--line);
     background: var(--foot);
   }
   .actions > :global([role="toolbar"]) {
     display: flex;
-    gap: 10px;
     align-items: center;
+    gap: 4px;
     height: 100%;
     font-size: 13.5px;
   }
   .actions :global(button) {
     flex: none;
-    height: 100%;
+    height: calc(100% - 6px);
+    padding-inline: 10px;
+    border-radius: 4px;
     white-space: nowrap;
-  }
-  .actions :global(button:hover:not(:disabled, .on, .decode)) {
-    text-decoration: underline;
-    text-underline-offset: 3px;
-  }
-  .compact {
-    display: none;
-    min-width: 28px;
     text-align: center;
   }
-  .commands {
-    display: flex;
-    gap: 12px;
-    align-items: center;
-    height: 100%;
+  .actions :global(.add) {
+    font-weight: 600;
+    color: var(--focus);
   }
-  .word {
-    --box: 0 7px 0 0;
-    flex: 1;
-    height: 22px;
-    min-width: 0;
-    font-size: 14px;
-    text-align: right;
-  }
-  .decoding :global(button:not(.decode, .on)) {
+  .actions :global(.add[aria-disabled="true"]) {
     color: var(--quiet);
   }
-  .actions :global(button.on) {
-    height: 24px;
-    padding: 0 8px;
-    border: 1px solid var(--focus);
+  .actions :global(button:hover:not(:disabled)) {
+    background: var(--hover);
+  }
+  .actions :global(button[aria-pressed="true"]),
+  .actions :global(.declaration[aria-expanded="true"]) {
+    box-shadow: inset 0 -2px var(--focus);
     background: var(--row-active);
     color: var(--focus);
-    font-weight: 500;
-  }
-  .decoding :global(button.on) {
-    padding: 0 5px;
   }
   .actions :global(button:focus-visible) {
     outline: 2px solid var(--focus);
     outline-offset: -2px;
   }
-  .actions :global(button.decode) {
-    height: 24px;
+  .actions :global(.more) {
+    min-width: 36px;
     margin-left: auto;
-    padding: 0 9px;
-    border: 1px solid var(--line-strong);
-    background: var(--input-bg);
-    color: var(--fg);
-    font-size: 13px;
-    text-align: center;
+    letter-spacing: 1px;
   }
-  .actions :global(button.decode:hover:not(:disabled)) {
-    border-color: var(--focus);
-    color: var(--focus);
-  }
-  .actions :global(button.decode.done) {
-    border-color: var(--focus);
+  .actions :global(button.done),
+  .actions :global(button.done:hover:not(:disabled)) {
     background: var(--focus);
     color: var(--focus-ink);
     font-weight: 600;
   }
-  .actions :global(button.decode.done:focus-visible) {
+  .actions :global(button.done:focus-visible) {
     outline-color: var(--focus-ink);
     outline-offset: -4px;
   }
-  .actions :global(button.decode.done:hover:not(:disabled)) {
-    color: var(--focus-ink);
+  .word {
+    --box: 0 6px;
+    flex: 1;
+    min-width: 0;
+    max-width: 25ch;
+    height: calc(100% - 8px);
+    background: var(--input-bg);
+    text-align: right;
   }
-  .word ~ :global(button.decode) {
-    margin-left: 0;
+  .field {
+    margin-left: 3px;
   }
-  @media (width <= 1100px) {
-    .actions {
-      padding: 0 6px;
-    }
+  svg {
+    display: none;
+    width: 17px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.7;
+  }
+  @container (width < 500px) {
     .actions > :global([role="toolbar"]) {
-      gap: 6px;
-      font-size: 12px;
-    }
-    .commands {
-      gap: 6px;
-    }
-    .actions :global(button.on) {
-      padding: 0 6px;
-    }
-    .actions :global(button.decode) {
-      padding: 0 7px;
-      font-size: 12px;
-    }
-    .word {
-      height: 18px;
-      font-size: 12px;
-    }
-  }
-  @media (720px <= width < 960px) {
-    .actions > :global([role="toolbar"]) {
-      gap: 12px;
-      font-size: 13.5px;
-    }
-    .word {
-      height: 22px;
-      font-size: 14px;
-    }
-  }
-  @media (width < 720px) {
-    .actions {
-      height: 44px;
-      padding: 0 4px;
-    }
-    .actions > :global([role="toolbar"]) {
-      gap: 6px;
+      gap: 0;
       font-size: 12.5px;
     }
-    .commands {
-      gap: 7px;
+    .actions :global(button) {
+      padding-inline: 6px;
     }
-    .decoding .commands {
+    .decoding .label {
       display: none;
+    }
+    .decoding .code {
+      display: block;
+    }
+  }
+  @container (width < 330px) {
+    .actions :global(button) {
+      min-width: 30px;
+      padding-inline: 4px;
+    }
+    .decoding .properties,
+    .decoding .field,
+    .label {
+      display: none;
+    }
+    .decoding .sliders,
+    .actions .code {
+      display: block;
+      margin: auto;
     }
     .word {
-      --box: 0 4px;
-      height: 30px;
+      --box: 0 2px;
       font-size: 11px;
-    }
-    .actions :global(button.on) {
-      height: 32px;
-      padding: 0 6px;
-    }
-    .actions :global(button.decode) {
-      height: 32px;
-      padding: 0 8px;
-      font-size: 12px;
-    }
-  }
-  @container (width < 420px) {
-    .decoding .full {
-      display: none;
-    }
-    .decoding .compact {
-      display: block;
-    }
-  }
-  @media (width < 384px) {
-    .full {
-      display: none;
-    }
-    .compact {
-      display: block;
-    }
-    .actions > :global([role="toolbar"]) {
-      font-size: 12px;
-    }
-    .actions :global(button.on),
-    .actions :global(button.decode) {
-      padding: 0 4px;
     }
   }
 </style>

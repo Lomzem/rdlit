@@ -275,7 +275,7 @@ test("Escape in a menu gives the focus back to its button", async ({ page }) => 
   await open(page, LONG_TEXT);
   await openProperties(page, "A", "F");
   const member = page.locator("[data-field-row='0'] [aria-haspopup=menu]").first();
-  const menus = [encode(page), member, page.getByRole("button", { name: "Move / Delete" })];
+  const menus = [encode(page), member, page.getByRole("button", { name: "More", exact: true })];
   for (const button of menus) {
     await button.click();
     await expect(page.getByRole("menu")).toBeFocused();

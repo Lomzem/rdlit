@@ -246,8 +246,8 @@ test("a slash means the same in both boxes for a folder", async ({ page }) => {
   expect(moved).toContain('\'{"Bus", "I/O"}');
   await page.keyboard.press("Control+z");
   await registerIn(page, "Q0").click();
-  await page.getByRole("button", { name: "Move / Delete" }).click();
-  await page.getByRole("menuitem", { name: "Edit folder" }).click();
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Edit group" }).click();
   await box(page, "Folder").fill("Bus / I/O");
   await page.keyboard.press("Enter");
   await expect(page.locator("h2").first()).toContainText("Bus");
