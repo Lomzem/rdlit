@@ -604,12 +604,23 @@ export class Session implements MapHost {
     this.changes.open("versions");
   }
 
+  resize(width: number, height: number) {
+    if (
+      this.source === "beside" &&
+      width < SOURCE_BESIDE_MAP &&
+      this.map.insertAfter !== undefined
+    ) {
+      this.#showsSource = false;
+    }
+    return this.map.resize(width, height);
+  }
+
   async askRegister() {
     this.tools.endFormat();
     this.files.closeComparison();
     this.changes.close();
     if (this.source === "below") await this.hideSource();
-    this.arranging.askRegister();
+    this.map.startInsertion("selection");
   }
 
   /** Shows the source at the selected register, or at the marked hit, or at the first in view. */

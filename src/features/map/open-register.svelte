@@ -371,7 +371,7 @@
       padding: 7px 4px 8px;
     }
     .cells {
-      grid-template-columns: 13% minmax(0, 1fr) max(var(--code), 9%) 9% 38%;
+      grid-template-columns: 13% minmax(0, 1fr) max(var(--code), 9%) 9% 34%;
     }
     .labels {
       height: 30px;

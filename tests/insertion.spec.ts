@@ -29,6 +29,36 @@ async function expectBetween(page: Page, before: Locator, after: Locator) {
   }).toPass({ timeout: 3000 });
 }
 
+async function checkAxisPlacement(page: Page, trigger: Locator, phone: boolean, height: number) {
+  const viewport = page.locator("#registers");
+  const position = () => viewport.evaluate((el) => el.scrollTop);
+  const top = (await edges(trigger)).bottom;
+  if (phone) {
+    await expect(page.getByRole("button", { name: /^Select DMA/u })).toHaveCount(0);
+    await trigger.tap();
+  } else await trigger.click();
+  const add = form(page);
+  const name = box(page, "New register name");
+  await expect(name).toBeFocused();
+  await expect(add).toBeInViewport({ ratio: 1 });
+  if (phone)
+    await expect.poll(async () => (await edges(add)).bottom).toBeLessThanOrEqual(height / 2 + 1);
+  expect((await edges(add)).top - top).toBeLessThanOrEqual(16);
+  expect(await position()).toBe(0);
+  await name.press("Escape");
+  await expect(trigger).toBeFocused();
+  expect(await position()).toBe(0);
+  await viewport.evaluate((el) => el.scrollTo(0, 1560));
+  await trigger.click();
+  await expect(name).toBeFocused();
+  expect((await edges(add)).top - top).toBeLessThanOrEqual(16);
+  expect(await position()).toBe(1560);
+  await add.getByRole("button", { name: "Cancel" }).click();
+  await expect(trigger).toBeFocused();
+  expect(await position()).toBe(1560);
+  await trigger.click();
+}
+
 for (const width of [320, 390, 820, 1440]) {
   test.describe(`at ${width}px`, () => {
     const phone = width < 720;
@@ -84,20 +114,12 @@ for (const width of [320, 390, 820, 1440]) {
       await open(page, chip(160));
       const trigger = addButton(page);
       await expect(trigger).toBeInViewport({ ratio: 1 });
-      if (phone) {
-        await expect(page.getByRole("button", { name: /^Select DMA/u })).toHaveCount(0);
-        await trigger.tap();
-      } else await trigger.click();
+      const viewport = page.locator("#registers");
       const add = form(page);
       const name = box(page, "New register name");
-      await expect(name).toBeFocused();
-      await expect(add).toBeInViewport({ ratio: 1 });
-      if (phone)
-        await expect
-          .poll(async () => (await edges(add)).bottom)
-          .toBeLessThanOrEqual(height / 2 + 1);
+      await checkAxisPlacement(page, trigger, phone, height);
       await page.keyboard.type("DRAFT");
-      await page.locator("#registers").evaluate((el) => el.scrollTo(0, 0));
+      await viewport.evaluate((el) => el.scrollTo(0, 0));
       await expect(registerIn(page, "DMA0_CTRL")).toBeInViewport();
       await expect(name).toBeFocused();
       await expect(name).toHaveValue("DRAFT");
@@ -149,4 +171,53 @@ test("the menu keeps an explicit split and a new register reaches its source", a
   await expect(registerIn(page, "INSERTED")).toHaveAttribute("aria-expanded", "true");
   await expect(editor(page)).toContainText("INSERTED");
   await expect(fileIn(page)).toHaveAccessibleName(/unsaved/u);
+});
+
+test("narrowing a split keeps the add form editable above the keyboard", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, chip(60));
+  await registerIn(page, "DMA0_CTRL").focus();
+  await page.keyboard.press("Control+e");
+  await registerIn(page, "DMA0_CTRL").press("n");
+  const name = box(page, "New register name");
+  await expect(name).toBeFocused();
+  await page.keyboard.type("NARROW");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(form(page)).toBeInViewport({ ratio: 1 });
+  await expect(name).toBeFocused();
+  await expect(name).toHaveValue("NARROW");
+  await name.press("Enter");
+  await expect(registerIn(page, "NARROW")).toHaveAttribute("aria-expanded", "true");
+});
+
+test("an empty filter keeps the register action and returns focus to it", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, chip(4));
+  const find = box(page, "Find");
+  await find.fill("ABSENT");
+  await expect(page.getByText("∅")).toBeVisible();
+  const trigger = addButton(page);
+  await expect(trigger).toBeInViewport({ ratio: 1 });
+  expect((await edges(find)).right).toBeLessThanOrEqual((await edges(trigger)).left);
+  await trigger.click();
+  await expect(box(page, "New register name")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+  await expect(find).toHaveValue("ABSENT");
+});
+
+test("a filtered map inserts after the current hit and opens the result", async ({ page }) => {
+  await open(page, chip(4));
+  await box(page, "Find").fill("STATUS");
+  await expect(registerIn(page, "DMA0_STATUS")).toHaveAttribute("aria-current", "true");
+  await addButton(page).click();
+  const insert = form(page);
+  await expect(insert).toBeInViewport({ ratio: 1 });
+  const gap = (await edges(registerIn(page, "DMA0_STATUS"))).top - (await edges(insert)).bottom;
+  expect(gap).toBeGreaterThanOrEqual(0);
+
+  await page.keyboard.type("VISIBLE");
+  await page.keyboard.press("Enter");
+  await expect(registerIn(page, "VISIBLE")).toHaveAttribute("aria-expanded", "true");
+  await expect(box(page, "Find")).toHaveValue("");
 });

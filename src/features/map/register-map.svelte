@@ -103,7 +103,6 @@
 </script>
 
 <svelte:window
-  onresize={() => map.resize(innerWidth, innerHeight)}
   onmousedown={({ target }) => {
     map.isPressed = true;
     const isCommand = target instanceof Element && target.closest("[data-keeps-draft]") !== null;
@@ -117,7 +116,8 @@
 />
 
 <div
-  class={["map", source, { moving: isMoving }]}
+  class={["map", source, { moving: isMoving, anchored: map.atAxis }]}
+  style:--axis-form="{map.atAxis ? map.insertHeight : 0}px"
   style:--name-size="{map.frame.nameSize}px"
   style:--open-size="{map.frame.openSize}px"
   style:--label-size="{map.frame.labelSize}px"
@@ -126,15 +126,15 @@
 >
   <div class={["axis", { blank: !sheet && !isMoving }]}>
     <div class="count" bind:clientWidth={map.nameWidth}>
-      <span>{heading ?? count}</span>
-      {#if rows?.length && map.canArrange && !isMoving}
+      <span>{heading ?? (rows?.length || map.searching ? count : "")}</span>
+      {#if sheet && (rows?.length || map.searching) && map.canArrange && !isMoving}
         <button
           id="add-register"
           class="add"
           aria-label="+ Register"
           aria-keyshortcuts="N"
           disabled={arranging.hasQuestion}
-          onclick={() => map.startInsertion()}
+          onclick={() => map.startInsertion("axis")}
         >
           + Register <kbd aria-hidden="true">N</kbd>
         </button>
@@ -144,6 +144,9 @@
       <Ruler width={map.barWidth} numbers={numbersOf(sheet?.msb0 ?? false)} />
     </div>
   </div>
+  {#if adding && map.atAxis}
+    <AddRegister {map} prompt={adding} />
+  {/if}
   <div
     class="viewport"
     id="registers"
@@ -170,11 +173,11 @@
   >
     {#if sheet && rows}
       <div
-        class={["canvas", { adding }]}
+        class={["canvas", { adding: adding && !map.atAxis }]}
         style:--height="{rows.height}px"
         style:--insert-top="{rows.insertTop}px"
       >
-        {#if adding}
+        {#if adding && !map.atAxis}
           <div class="insertion">
             <AddRegister {map} prompt={adding} />
           </div>
@@ -193,7 +196,7 @@
           class="first"
           id="add-register"
           aria-keyshortcuts="N"
-          onclick={() => map.startInsertion()}
+          onclick={() => map.startInsertion("axis")}
         >
           + Register
         </button>
@@ -243,6 +246,9 @@
     grid-template-rows: var(--ruler) minmax(0, 1fr);
     height: 100%;
     padding: 0 var(--edge) 0 var(--inset);
+  }
+  .anchored {
+    grid-template-rows: var(--ruler) auto minmax(0, 1fr);
   }
   .axis {
     display: grid;
@@ -310,7 +316,7 @@
   }
   .rail {
     position: absolute;
-    top: var(--ruler);
+    top: calc(var(--ruler) + var(--axis-form));
     right: calc(var(--inset) * 0.64);
     bottom: 0;
     width: 39px;
@@ -427,6 +433,12 @@
   @media (width < 720px) {
     .map {
       --margin: 8px;
+    }
+    .anchored {
+      grid-template-rows: auto var(--ruler) minmax(0, 1fr);
+    }
+    .anchored .axis {
+      grid-row: 2;
     }
     .canvas.adding {
       min-height: calc(var(--insert-top) + 100%);

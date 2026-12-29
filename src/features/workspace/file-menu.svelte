@@ -34,7 +34,7 @@
       value: "register",
       label: "+ Register",
       key: keyNames(shortcuts.addRegister)[0],
-      disabled: !session.canEdit || !session.sheet,
+      disabled: !session.canEdit || !session.sheet || session.arranging.hasQuestion,
       onselect: () => session.askRegister(),
     },
     {

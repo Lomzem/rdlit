@@ -258,11 +258,13 @@ export class MapState {
     const { prompt } = this.host.arranging;
     return prompt?.kind === "add" ? prompt.after : undefined;
   });
+  #axisScroll = $state<number>();
+  readonly atAxis = $derived(this.insertAfter !== undefined && this.#axisScroll !== undefined);
   insertHeight = $state(0);
   readonly rows = $derived.by(() => {
     if (!this.#list) return undefined;
     const insert =
-      this.insertAfter === undefined
+      this.insertAfter === undefined || this.atAxis
         ? undefined
         : { after: this.insertAfter, height: this.insertHeight };
     return new Rows(this.#list, { node: this.openNode, height: this.formHeight }, insert);
@@ -342,10 +344,11 @@ export class MapState {
   focusInsertion = (input: HTMLInputElement) => {
     input.focus({ preventScroll: true });
     input.select();
-    return () => (this.#fromAddButton = false);
+    return () => (this.#axisScroll = undefined);
   };
 
   revealInsertion = () => {
+    if (this.atAxis) return undefined;
     const top = this.rows?.insertTop;
     const height = this.insertHeight;
     const available = this.viewHeight - this.stripCount * this.frame.strip;
@@ -533,22 +536,23 @@ export class MapState {
     return true;
   }
 
-  #fromAddButton = false;
-
-  startInsertion() {
-    this.#fromAddButton = true;
-    this.host.arranging.askRegister(this.searching ? this.target : undefined);
+  startInsertion(from: "axis" | "selection") {
+    const after = this.searching ? this.target : this.host.selected?.node;
+    const atAxis = from === "axis" || after === undefined || after < 0;
+    this.host.arranging.askRegister(after);
+    if (this.host.sheet?.size && this.insertAfter !== undefined && atAxis) {
+      this.#axisScroll = this.#viewport?.scrollTop ?? 0;
+    }
   }
 
-  async #returnFromInsertion(after: number) {
-    const button = this.#fromAddButton;
-    this.#fromAddButton = false;
-    await tick();
-    if (!button && (this.rows?.of(after) ?? -1) >= 0 && this.host.sheet?.isRegister(after)) {
+  async #returnFromInsertion(after: number, scroll: number | undefined) {
+    if (scroll !== undefined) await this.#scrollTo(scroll);
+    else if ((this.rows?.of(after) ?? -1) >= 0 && this.host.sheet?.isRegister(after)) {
       await this.focusRegister(after);
-    } else {
-      document.getElementById("add-register")?.focus();
+      return;
     }
+    await tick();
+    document.getElementById("add-register")?.focus({ preventScroll: true });
   }
 
   /** Leaves the question of a command, and gives the focus back to its register. */
@@ -556,8 +560,9 @@ export class MapState {
     const { arranging } = this.host;
     if (this.insertAfter !== undefined) {
       const after = this.insertAfter;
+      const scroll = this.#axisScroll;
       arranging.cancel();
-      void this.#returnFromInsertion(after);
+      void this.#returnFromInsertion(after, scroll);
       return;
     }
     if (arranging.push) {

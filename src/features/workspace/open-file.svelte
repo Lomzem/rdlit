@@ -62,6 +62,7 @@
 </script>
 
 <svelte:window
+  onresize={() => session.resize(innerWidth, innerHeight)}
   onkeydown={keydown}
   onpaste={paste}
   onfocus={() => {
