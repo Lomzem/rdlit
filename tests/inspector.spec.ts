@@ -205,6 +205,23 @@ test("side-by-side source caret navigation leaves EnumForm and closes field pane
   await expect(page.locator("[data-panel]")).toHaveCount(0);
 });
 
+test("a click on the register above the source preserves the field and its unsubmitted enum", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 960, height: 900 });
+  await inspectFirstField(page);
+  await draftEnum(page);
+  await page.keyboard.press("Control+e");
+  await expect(page.getByRole("textbox", { name: "SystemRDL" })).toBeFocused();
+  await registerIn(page, "foo").click();
+  await page.keyboard.press("Control+e");
+  await expect(box(page, "Value 1 name")).toBeFocused();
+  await expect(box(page, "Enum name")).toHaveValue("flag_e");
+  await expect(page.locator("[data-panel] button[aria-current=true]")).toHaveText("FIELD_1");
+  await page.keyboard.press("Escape");
+  expect(await textOf(page)).toBe(TWO_FIELDS);
+});
+
 test("widening the source resumes inspection at the caret without a hidden draft", async ({
   page,
 }) => {

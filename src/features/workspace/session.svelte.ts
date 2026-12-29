@@ -600,12 +600,13 @@ export class Session implements MapHost {
 
   async hideSource() {
     if (!this.#showsSource) return;
-    this.#showsSource = false;
     const before = this.#beforeSource;
-    if (!before) return;
-    this.#cursor.restore();
-    this.#update();
-    await this.#restore(before);
+    if (before) {
+      this.#cursor.restore();
+      this.#update();
+    }
+    this.#showsSource = false;
+    if (before) await this.#restore(before);
   }
 
   toggleSource() {
