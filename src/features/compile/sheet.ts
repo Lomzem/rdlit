@@ -140,8 +140,8 @@ export class Sheet {
 
   /** The columns of the search, which `find` reads as a whole. */
   get index() {
-    const { search, searchNode, searchParts } = this.#columns;
-    return { search, searchNode, searchParts };
+    const { search, searchNode, searchParts, searchRoot } = this.#columns;
+    return { search, searchNode, searchParts, searchRoot };
   }
 
   kind(node: number): Kind {

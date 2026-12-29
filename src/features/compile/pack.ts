@@ -523,6 +523,7 @@ function columnsOf(packing: Packing, facts: Facts): Columns {
     unseenEnd: new Uint32Array(),
     alignment: new Uint32Array(nodes.get("alignment")),
     topAlignment: top?.around.allocation.alignment ?? 1,
+    searchRoot: packed(top?.around.top ?? ""),
     isBridge: top?.around.allocation.isBridge ?? false,
     newWidth: new Uint32Array(nodes.get("newWidth")),
     topNewWidth: top?.newWidth ?? 32,

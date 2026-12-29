@@ -265,6 +265,25 @@ test("Find opens the best hit at its field, and Escape goes back to the place be
   );
 });
 
+for (const [query, register] of [
+  ["DMA1_TIMER.mode", "DMA1_TIMER"],
+  ["DMA0_MASK mode", "DMA0_MASK"],
+] as const) {
+  test(`Find opens and focuses the mode field for ${query}`, async ({ page }) => {
+    await open(page, chip(16));
+    await page.keyboard.press("/");
+    await expect(page.getByRole("textbox", { name: "Find" })).toBeFocused();
+    await page.keyboard.type(query);
+    await page.keyboard.press("Enter");
+    await opened(page, register);
+    await expect(fieldIn(page, "mode")).toBeFocused();
+    await expect(page.getByRole("row", { name: /3:1 mode/u })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+  });
+}
+
 test("the source and the map show the same register, and closing the source gives the place back", async ({
   page,
 }) => {

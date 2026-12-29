@@ -116,6 +116,8 @@ export interface Columns {
   readonly fieldTypeFrom: Uint32Array;
   readonly fieldTypeTo: Uint32Array;
 
+  /** The address map above the first row, omitted from node paths. */
+  readonly searchRoot: string;
   /**
    * One entry for each register, in the order of the addresses: name, folder, address digits, then
    * the fields, each without case, spaces, `_` and `/`. `BREAK` ends each part.

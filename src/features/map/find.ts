@@ -1,4 +1,4 @@
-import { digitsOf, packed, type Sheet } from "#features/compile";
+import { BREAK, digitsOf, packed, type Sheet } from "#features/compile";
 
 /** The parts of an entry in the search index. */
 const PARTS = 4;
@@ -6,6 +6,9 @@ const [NAME, ADDRESS, FIELDS] = [0, 2, 3];
 
 export interface Query {
   readonly terms: readonly string[];
+  /** The part before the last dot, with a leading dot for whole path segments. */
+  readonly scope: string;
+  readonly last: string;
   /** All terms together, as in a full name. */
   readonly whole: string;
   /** The digits to look for if the text can be an address, or empty. */
@@ -22,11 +25,28 @@ export interface Hits {
 }
 
 export function queryOf(text: string): Query {
-  const terms = text.split(/\s+/u).map(packed).filter(Boolean);
+  const terms = text
+    .split(/[\s.]+/u)
+    .map(packed)
+    .filter(Boolean);
   const [first = ""] = terms;
+  const scope = text.includes(".") && terms.length > 1 ? `.${terms.slice(0, -1).join(".")}` : "";
   const digits = /^(?:0x)?([\da-f]+)$/u.exec(first)?.[1] ?? "";
   const isAddress = terms.length === 1 && (first.length >= 4 || /\d/u.test(first));
-  return { terms, whole: terms.join(""), digits: isAddress ? digits : "" };
+  return {
+    terms,
+    scope,
+    last: terms.at(-1) ?? "",
+    whole: terms.join(""),
+    digits: isAddress ? digits : "",
+  };
+}
+
+function pathTarget(sheet: Sheet, node: number, { scope, last }: Query) {
+  const path = `.${sheet.index.searchRoot}.${packed(sheet.path(node))}`;
+  if (path.endsWith(`${scope}.${last}`)) return "register";
+  if (path.endsWith(scope)) return "field";
+  return "miss";
 }
 
 /** Marks each entry of the index that contains `term`. */
@@ -41,25 +61,26 @@ function markEntries(sheet: Sheet, term: string, found: Uint8Array) {
   }
 }
 
-function rankOf(name: string, address: string, hasField: boolean, query: Query) {
-  const { terms, digits, whole } = query;
+function rankOf(name: string, address: string, fields: string, hasField: boolean, query: Query) {
+  const { terms, digits, whole, last } = query;
   if (digits && address.includes(digits)) {
     if (address === digits) return 0;
     if (address.slice(-4) === digits) return 1;
     return address.startsWith(digits) ? 2 : 3;
   }
-  if (name === whole) return 4;
-  if (name.startsWith(whole)) return 5;
-  if (terms.every((term) => name.includes(term))) return 6;
-  return hasField ? 7 : 8;
+  if (terms.at(-2) === name && fields.split(BREAK).includes(last)) return 4;
+  if (name === whole) return 5;
+  if (name.startsWith(whole)) return 6;
+  if (terms.every((term) => name.includes(term))) return 7;
+  return hasField ? 8 : 9;
 }
 
 /** Finds registers by name, field, address or folder. */
 export function find(sheet: Sheet, query: Query): Hits {
   const { search, searchNode, searchParts } = sheet.index;
   const found = new Uint8Array(searchNode.length);
-  for (const term of query.terms) markEntries(sheet, term, found);
-  const needed = query.terms.length;
+  const words = query.scope ? [query.last] : query.terms;
+  for (const term of words) markEntries(sheet, term, found);
   if (query.digits && query.digits !== query.terms[0]) markEntries(sheet, query.digits, found);
 
   const part = (entry: number, index: number) => {
@@ -71,13 +92,15 @@ export function find(sheet: Sheet, query: Query): Hits {
   const hasField = new Uint8Array(searchNode.length);
   let [count, best, bestRank] = [0, -1, Infinity];
   for (const [entry, node] of searchNode.entries()) {
-    if ((found[entry] ?? 0) < needed) continue;
+    if ((found[entry] ?? 0) < words.length) continue;
     const fields = part(entry, FIELDS);
-    const isField = query.terms.some((term) => fields.includes(term));
+    const target = query.scope ? pathTarget(sheet, node, query) : undefined;
+    const isField = target !== "register" && words.some((term) => fields.includes(term));
+    if (target === "miss" || (target === "field" && !isField)) continue;
     nodes[count] = node;
     hasField[count] = Number(isField);
     if (bestRank > 0) {
-      const rank = rankOf(part(entry, NAME), part(entry, ADDRESS), isField, query);
+      const rank = rankOf(part(entry, NAME), part(entry, ADDRESS), fields, isField, query);
       if (rank < bestRank) [best, bestRank] = [count, rank];
     }
     count += 1;
@@ -85,10 +108,12 @@ export function find(sheet: Sheet, query: Query): Hits {
   return { nodes: nodes.subarray(0, count), hasField: hasField.subarray(0, count), best };
 }
 
-/** The field of a register that a query means: an exact name, then all words, then any word. */
-export function matchingField(names: readonly string[], { terms, whole }: Query) {
+export function matchingField(names: readonly string[], { terms, whole, last, scope }: Query) {
   if (terms.length === 0) return -1;
   const fields = names.map(packed);
+  const exact = fields.indexOf(last);
+  if (exact >= 0) return exact;
+  if (scope) return fields.findIndex((name) => name.includes(last));
   const rules = [
     (name: string) => name === whole,
     (name: string) => terms.every((term) => name.includes(term)),
@@ -106,16 +131,21 @@ export function fieldToOpen(sheet: Sheet, node: number, query: Query) {
   const address = digitsOf(sheet.address(node)).toLowerCase();
   if (query.digits && address.includes(query.digits)) return -1;
   const name = packed(sheet.name(node));
-  if (query.terms.every((term) => name.includes(term))) return -1;
+  if (query.scope) {
+    if (pathTarget(sheet, node, query) !== "field") return -1;
+  } else if (query.terms.every((term) => name.includes(term))) {
+    if (query.terms.at(-2) !== name) return -1;
+    return sheet.fields(node).findIndex((field) => packed(field.name) === query.last);
+  }
   return matchingField(
     sheet.fields(node).map((field) => field.name),
     query,
   );
 }
 
-export function matchesField(name: string, { terms }: Query) {
+export function matchesField(name: string, { terms, scope, last }: Query) {
   const field = packed(name);
-  return terms.some((term) => field.includes(term));
+  return scope ? field.includes(last) : terms.some((term) => field.includes(term));
 }
 
 /** The pieces of a text. Each second one is a match. */

@@ -8,8 +8,13 @@ const REGISTERS = [
   { name: "CTRL", address: "0x0000", fields: ["enable", "mode"] },
   { name: "DMA_CTRL", address: "0x0010", fields: ["start", "burst_len"] },
   { name: "DMA_CTRL_EXT", address: "0x0014", fields: ["start"] },
-  { name: "DMA_STATUS", address: "0x0110", fields: ["busy", "ctrl_error"] },
-  { name: "IRQ_MASK", address: "0x1100", fields: ["mask", "enable_all"] },
+  { name: "DMA_STATUS", address: "0x0110", fields: ["busy", "ctrl_error", "status"] },
+  {
+    name: "IRQ_MASK",
+    address: "0x1100",
+    fields: ["mask", "enable_all", "mode", "mode_ext", "irq_mask_value"],
+  },
+  { name: "IRQ_MASK_MODE_EXT", address: "0x1104", fields: ["value"] },
   { name: "FACE", address: "0x2000", fields: ["enable"] },
   { name: "EARLY", address: "0x01000000", fields: ["enable"] },
   { name: "LATE", address: "0x20211000", fields: ["enable"] },
@@ -65,10 +70,42 @@ function fieldFor(name: string, text: string) {
   return sheet.fields(node)[fieldToOpen(sheet, node, queryOf(text))]?.name;
 }
 
-test("Enter goes to the field only if the register itself does not match", () => {
+test("a single word opens the register before a field with the same name", () => {
   expect(fieldFor("DMA_CTRL", "burst")).toBe("burst_len");
   expect(fieldFor("DMA_CTRL", "ctrl")).toBeUndefined();
   expect(fieldFor("DMA_STATUS", "110")).toBeUndefined();
+  expect(fieldFor("DMA_STATUS", "status")).toBeUndefined();
+  expect(fieldFor("DMA_STATUS", "dma_status")).toBeUndefined();
+});
+
+test.each([
+  ["DMA_STATUS", "DMA_STATUS status", "status"],
+  ["IRQ_MASK", "IRQ_MASK mode", "mode"],
+  ["IRQ_MASK", "IRQ_MASK.mode", "mode"],
+])("Enter in %s opens the named field in %s", (name, text, field) => {
+  expect(search(text).best).toBe(name);
+  expect(fieldFor(name, text)).toBe(field);
+});
+
+test("a dotted path follows the register hierarchy in order, with or without the top map", async () => {
+  const nested = await sheetOf(`
+    reg ctrl_t { field {} mode[1]; field {} ctrl_value[1]; };
+    addrmap soc {
+      regfile { regfile { ctrl_t CTRL; } outer; } inner;
+      regfile { regfile { ctrl_t CTRL; } inner; } outer;
+    };`);
+  for (const [text, expected] of [
+    ["outer.inner.CTRL.mode", "mode"],
+    ["soc.outer.inner.CTRL.mode", "mode"],
+    ["soc.outer.inner.CTRL", undefined],
+  ] as const) {
+    const query = queryOf(text);
+    const { nodes, best } = find(nested, query);
+    expect([...nodes].map((node) => nested.path(node))).toEqual(["outer.inner.CTRL"]);
+    const node = nodes[best] ?? -1;
+    const field = fieldToOpen(nested, node, query);
+    expect(nested.fields(node)[field]?.name).toBe(expected);
+  }
 });
 
 test("an exact field name comes before a longer one", () => {
