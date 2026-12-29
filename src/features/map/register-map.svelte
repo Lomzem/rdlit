@@ -69,15 +69,14 @@
       return;
     }
     const isFolder = event.target.closest("h2") !== null;
-    if (isFolder) arranging.dragFolder(sheet.folder(node));
+    if (isFolder) arranging.dragFolder(node);
     else arranging.dragRegister(node);
     event.dataTransfer?.setData("text/plain", isFolder ? sheet.folder(node) : sheet.name(node));
     if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
   }
 
   function dragOver(event: DragEvent) {
-    const node = nodeAt(event);
-    if (sheet && node >= 0 && arranging.dragOver(sheet.folder(node))) event.preventDefault();
+    if (arranging.dragOver(nodeAt(event))) event.preventDefault();
   }
 
   function drop(event: DragEvent) {

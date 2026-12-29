@@ -216,9 +216,10 @@ export class Sheet {
   }
 
   mayClearGroup(node: number) {
-    const { typeNameId, nodeFrom, typeFrom, nodeOwnId } = this.#columns;
+    const origin = this.settings({ node, field: -1 }).get("doc_group");
+    const { typeNameId, nodeFrom, typeFrom } = this.#columns;
     const inline = this.#string(typeNameId[node]) === "" && nodeFrom[node] === typeFrom[node];
-    return inline || this.#ownPlace(nodeOwnId, node, "doc_group") !== undefined;
+    return origin === "dynamic" || (inline && origin === "assignment");
   }
 
   /** Equal numbers mean equal folders. */

@@ -76,6 +76,7 @@ export function settingsOf(instance: Instance, names: readonly string[]) {
     const property = instance.properties[name];
     if (property?.state !== "known") return [];
     if (property.origin === "builtin" || property.origin === "derived") return [];
+    if (name === "doc_group") return [[name, property.origin]];
     const { value } = property;
     if (value.kind === "string") return [[name, value.value]];
     if (value.kind === "boolean") return value.value ? [[name, "true"]] : [];

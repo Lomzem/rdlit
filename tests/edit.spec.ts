@@ -326,6 +326,32 @@ test("a dragged register goes to the folder below the pointer", async ({ page })
   expect(await textOf(page)).toBe(TEXT);
 });
 
+test("dragging distinguishes a group from the map heading with the same name", async ({ page }) => {
+  const assignment = `  Q0->doc_group = '{"top"};\n`;
+  const text = TEXT.replace("  Q1.LEVEL", `${assignment}  Q1.LEVEL`);
+  await open(page, text);
+  const named = page.getByRole("button", { name: "top, 1 register", exact: true });
+  const ungrouped = page.getByRole("button", { name: "top, 2 registers", exact: true });
+
+  await registerIn(page, "Q1").dragTo(named);
+  await expect(strip(page)).toContainText("Move 1 → top");
+  expect(await textOf(page)).toContain(`Q1->doc_group = '{"top"};`);
+  await page.keyboard.press("Control+z");
+  expect(await textOf(page)).toBe(text);
+
+  await named.dragTo(registerIn(page, "DIV"));
+  await expect(strip(page)).toContainText("Merge top → Clock");
+  expect(await textOf(page)).toBe(text.replace('{"top"}', '{"Clock"}'));
+  await page.keyboard.press("Control+z");
+  await expect(named).toBeVisible();
+
+  await registerIn(page, "Q0").dragTo(ungrouped);
+  await expect(strip(page)).toContainText("Ungroup 1");
+  expect(await textOf(page)).toBe(TEXT);
+  await page.keyboard.press("Control+z");
+  expect(await textOf(page)).toBe(text);
+});
+
 test("Decode reads a value into the fields and leaves the text and the undo steps", async ({
   page,
 }) => {
@@ -482,6 +508,20 @@ test("Ungroup is unavailable for a group inherited from a named type", async ({ 
   await ungroup.click();
   await expect(strip(page)).toContainText("Set elsewhere");
   expect(await textOf(page)).toBe(text);
+});
+
+test("Ungroup is unavailable for an inline register with a default group", async ({ page }) => {
+  await open(
+    page,
+    `property doc_group { type = string[]; component = reg; };
+addrmap top {
+  default doc_group = '{"All"};
+  reg { field {} A; } R;
+};`,
+  );
+  await registerIn(page, "R").press("m");
+  await expect(box(page, "Group name")).toBeFocused();
+  await expect(page.getByRole("button", { name: "Ungroup" })).toHaveCount(0);
 });
 
 test("a folder gets another path in the heading, and the register goes there", async ({ page }) => {

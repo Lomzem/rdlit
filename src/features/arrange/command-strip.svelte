@@ -65,7 +65,8 @@
         <span>·</span><span>{loss}</span>
       {/each}
     {:else if prompt?.kind === "drag"}
-      <span>{prompt.from}</span><span>→</span><span>{prompt.to ?? ""}</span>
+      <span>{prompt.from}</span>
+      {#if prompt.to}<span>→</span><span>{prompt.to}</span>{/if}
     {:else if prompt?.kind === "said"}
       <span class={{ wrong: prompt.isWrong }}>{prompt.text}</span>
     {:else if prompt?.kind === "folder"}
@@ -104,9 +105,13 @@
     {:else if prompt?.kind === "drag"}
       <span class={{ wrong: arranging.isBadTarget }}>
         {#if prompt.to !== undefined}
-          {arranging.isBadTarget
-            ? "Invalid destination"
-            : `${prompt.isFolder ? "Merge" : "Move"} ${chosen.length}`}
+          {#if arranging.isBadTarget}
+            Invalid destination
+          {:else if prompt.to === ""}
+            Ungroup {chosen.length}
+          {:else}
+            {prompt.isFolder ? "Merge" : "Move"} {chosen.length}
+          {/if}
         {/if}
       </span>
     {:else if prompt?.kind === "said"}

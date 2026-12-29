@@ -71,7 +71,7 @@ export type Prompt =
       readonly kind: "drag";
       readonly from: string;
       readonly isFolder: boolean;
-      readonly to?: string;
+      readonly to?: string | undefined;
     }
   /** A result or a refusal. The next key or click removes it. */
   | {
@@ -643,13 +643,16 @@ export class Arranging {
     const prompt = this.#prompt;
     const name =
       prompt?.kind === "drag" && prompt.isFolder ? `Merge ${prompt.from}` : `Move ${chosen.length}`;
+    const changed = chosen.filter((node) => sheet.group(node) !== (folder || undefined));
+    if (changed.length === 0) {
+      this.cancel();
+      return;
+    }
     this.#host.select(first);
-    const edits = chosen
-      .filter((node) => sheet.group(node) !== (folder || undefined))
-      .map((node): MapEdit | undefined => {
-        const at = this.#host.declared({ node, field: -1 });
-        return at && { kind: "folder", at, path };
-      });
+    const edits = changed.map((node): MapEdit | undefined => {
+      const at = this.#host.declared({ node, field: -1 });
+      return at && { kind: "folder", at, path };
+    });
     this.#sendAndShow(edits, folder ? `${name} → ${folder}` : `Ungroup ${edits.length}`);
   }
 
@@ -782,36 +785,42 @@ export class Arranging {
     this.#ask({ kind: "drag", from: sheet.name(node), isFolder: false });
   }
 
-  dragFolder(folder: string) {
+  dragFolder(first: number) {
     const sheet = this.#host.sheet();
     if (!sheet) return;
+    const group = sheet.group(first);
     const nodes = Array.from({ length: sheet.size }, (_, node) => node);
     this.#host.choose(
-      nodes.filter((node) => sheet.isRegister(node) && sheet.folder(node) === folder),
+      nodes.filter(
+        (node) =>
+          sheet.isRegister(node) &&
+          sheet.group(node) === group &&
+          (group !== undefined || sheet.parent(node) === sheet.parent(first)),
+      ),
     );
     this.#isPicked = false;
-    this.#ask({ kind: "drag", from: folder, isFolder: true });
+    this.#ask({ kind: "drag", from: sheet.folder(first), isFolder: group !== undefined });
   }
 
   /** Gives `false` if the folder cannot take what the user drags. */
-  dragOver(folder: string) {
+  dragOver(node: number) {
     if (this.#prompt?.kind !== "drag") return false;
-    this.#prompt = { ...this.#prompt, to: folder };
+    const sheet = this.#host.sheet();
+    const to = sheet?.isRegister(node) ? (sheet.group(node) ?? "") : undefined;
+    this.#prompt = { ...this.#prompt, to };
     return !this.isBadTarget;
   }
 
   readonly isBadTarget = $derived.by(() => {
     const prompt = this.#prompt;
     if (prompt?.kind !== "drag" || prompt.to === undefined) return true;
+    if (prompt.to === "") return !this.canUngroup;
     return prompt.isFolder && isInside(prompt.to, prompt.from);
   });
 
   drop() {
     if (this.#prompt?.kind !== "drag" || this.#prompt.to === undefined || this.isBadTarget) return;
-    const sheet = this.#host.sheet();
-    const { to } = this.#prompt;
-    if (this.chosen.every((node) => sheet?.folder(node) === to)) this.cancel();
-    else this.moveTo(to);
+    this.moveTo(this.#prompt.to);
   }
 
   endDrag() {

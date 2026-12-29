@@ -24,7 +24,7 @@
   const isTarget = $derived(
     arranging.prompt?.kind === "drag" &&
       !arranging.isBadTarget &&
-      arranging.prompt.to === sheet.folder(node),
+      arranging.prompt.to === (sheet.group(node) ?? ""),
   );
   /** Only if the register above has another one. */
   const prefix = $derived.by(() => {
