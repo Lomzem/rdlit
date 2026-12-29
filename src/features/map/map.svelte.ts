@@ -11,7 +11,7 @@ import type { Arranging } from "#features/arrange";
 import { propertyOf, type Box, type Editing } from "#features/edit";
 import { ChangeMarks } from "./change-marks.ts";
 import { find, queryOf, type Hits } from "./find.ts";
-import { focusControl } from "./cells.ts";
+import { focusControl, isListOpen } from "./cells.ts";
 import { formHeight, frameOf, panelMetrics, phoneDeclaration, type PanelSpec } from "./frame.ts";
 import { loadFonts, measureIn, wrapLines, type Family } from "#lib/ui/measure.ts";
 import { hexOf } from "#lib/hex.ts";
@@ -297,11 +297,12 @@ export class MapState {
     if (!this.rows) return [];
     const [first, end] = [this.#firstShown, this.#endShown];
     const shown = Array.from({ length: end - first }, (_, index) => first + index);
-    // The row with the focus stays, or the focus would go to the page.
-    const kept = this.rows.of(this.host.selected?.node ?? -1);
-    if (kept < 0 || (first <= kept && kept < end)) return shown;
+    const selected = this.rows.of(this.host.selected?.node ?? -1);
+    for (const row of [selected, this.focused?.row ?? -1]) {
+      if (row >= 0 && row < this.rows.length && !shown.includes(row)) shown.push(row);
+    }
     // In the order of the list, because an element that moves in the page loses the focus.
-    return kept < first ? [kept, ...shown] : [...shown, kept];
+    return shown.toSorted((a, b) => a - b);
   });
 
   /** The short view above the source has no room for commands. */
@@ -335,6 +336,7 @@ export class MapState {
 
   /** A strip covers the end of the view while a register has the focus. */
   get usableHeight() {
+    if (this.host.source === "below") return this.viewHeight;
     return this.viewHeight - this.frame.strip * Math.max(1, this.stripCount);
   }
 
@@ -363,14 +365,15 @@ export class MapState {
   };
 
   revealInsertion = () => {
-    if (this.atAxis) return undefined;
-    const top = this.rows?.insertTop;
-    const row = this.rows?.of(this.insertAfter ?? -1) ?? -1;
-    const anchor = row < 0 ? top : this.rows?.bodyTop(row);
+    const { rows } = this;
+    if (this.atAxis || !rows) return undefined;
+    const top = rows.insertTop;
+    const row = rows.of(this.insertAfter ?? -1);
+    const anchor = row < 0 ? top : rows.bodyTop(row);
+    const rowTop = row < 0 ? top : rows.top(row);
     const height = this.#slotHeight;
     const available = this.viewHeight - this.stripCount * this.frame.strip;
     const phone = this.frame.phone;
-    if (top === undefined) return undefined;
     const reveal = () => {
       const viewport = this.#viewport;
       if (!viewport) return;
@@ -379,7 +382,7 @@ export class MapState {
       const limit = phone ? Math.min(visible, innerHeight / 2 - start) : visible;
       const room = Math.max(0, Math.min(available, limit) - height);
       const scroll = viewport.scrollTop;
-      const next = Math.max(top - room, Math.min(scroll, anchor ?? top));
+      const next = Math.max(top - room, scroll > anchor ? rowTop : scroll);
       if (next !== scroll) void this.#scrollTo(next);
     };
     untrack(reveal);
@@ -680,6 +683,26 @@ export class MapState {
     await tick();
   }
 
+  page = (event: KeyboardEvent) => {
+    if (event.key !== "PageDown" && event.key !== "PageUp") return;
+    if (event.defaultPrevented || event.isComposing || !this.#viewport) return;
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    const { target } = event;
+    if (!(target instanceof HTMLElement) || target.isContentEditable) return;
+    if (isListOpen(event) || target.closest("textarea, [role=listbox]")) return;
+    if (target instanceof HTMLSelectElement && (target.multiple || target.size > 1)) return;
+    const down = event.key === "PageDown";
+    for (let el: HTMLElement | null = target; el && el !== this.#viewport; el = el.parentElement) {
+      const room = down ? el.scrollHeight - el.clientHeight - el.scrollTop : el.scrollTop;
+      if (room > 0 && ["auto", "scroll"].includes(getComputedStyle(el).overflowY)) return;
+    }
+    event.preventDefault();
+    this.viewHeight = this.#viewport.clientHeight;
+    const height = this.usableHeight;
+    const page = Math.max(1, Math.floor(height / 2), height - this.frame.heights.register);
+    void this.#scrollTo(this.#viewport.scrollTop + (down ? page : -page));
+  };
+
   /** Scrolls only if the register is not fully visible. */
   async reveal(node: number) {
     this.#uncover(node);
@@ -693,7 +716,7 @@ export class MapState {
     this.viewHeight = this.#viewport.clientHeight;
     const top = this.rows.top(row);
     const bottom = this.rows.bottom(row);
-    const height = this.host.source === "below" ? this.viewHeight : this.usableHeight;
+    const height = this.usableHeight;
     if (this.rows.bodyTop(row) < this.scrollTop) await this.#scrollTo(top);
     else if (bottom > this.scrollTop + height) await this.#scrollTo(Math.min(top, bottom - height));
   }
@@ -870,7 +893,7 @@ export class MapState {
     const row = this.rows?.of(node) ?? -1;
     if (!this.rows || row < 0) return;
     const top = this.rows.bodyTop(row);
-    const keep = scrollTop + top - before;
+    const keep = scrollTop > before ? this.rows.top(row) : scrollTop + top - before;
     const fits = Math.min(top, this.rows.bottom(row) - this.usableHeight);
     await this.#scrollTo(isSearch ? top - this.frame.heights.folder : Math.max(keep, fits));
     await this.#focus(node, field);

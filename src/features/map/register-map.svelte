@@ -152,6 +152,7 @@
     role="presentation"
     inert={isMoving}
     bind:clientHeight={map.viewHeight}
+    onkeydown={map.page}
     onscroll={(event) => {
       map.scrollTop = event.currentTarget.scrollTop;
       pointed = undefined;
