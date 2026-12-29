@@ -19,7 +19,7 @@ export interface Field {
   readonly software: string;
   readonly hardware: string;
   readonly reset: bigint | undefined;
-  /** The signal or the field that gives the reset, or empty. */
+  /** The enum member, signal or field that gives the reset, or empty. */
   readonly resetSource: string;
 }
 

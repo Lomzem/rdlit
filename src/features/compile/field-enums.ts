@@ -34,6 +34,12 @@ export class FieldEnums {
     return this.#choices;
   }
 
+  get resetChoices() {
+    const width = this.sheet.leastWidth(this.sheet.sharedBy(this.at, "reset").uses);
+    const limit = 1n << BigInt(width);
+    return this.#facts.resetChoices.filter(({ value }) => value >= 0n && value < limit);
+  }
+
   /** All fields with the same enum, because one definition is for all of them. */
   get uses(): readonly Declaration[] {
     const { uses } = this.#facts;

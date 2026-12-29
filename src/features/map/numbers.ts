@@ -21,7 +21,8 @@ export function otherFact(fact: string) {
 const UNSET = "—";
 
 export function resetOf({ reset, resetSource }: Pick<Field, "reset" | "resetSource">) {
-  return reset === undefined ? resetSource || UNSET : hexOf(reset);
+  if (reset === undefined) return resetSource || UNSET;
+  return resetSource ? `${resetSource} ${hexOf(reset)}` : hexOf(reset);
 }
 
 /** A value of a field as its box shows it. */

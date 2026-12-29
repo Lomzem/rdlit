@@ -11,6 +11,7 @@ import {
   type Project,
   type SyntaxNode,
 } from "@lomzem/rdl";
+import { identifier } from "#lib/rdl-name.ts";
 import { hexOf } from "#lib/hex.ts";
 import { lineBreakAt } from "#lib/line-break.ts";
 import { EFFECT_PROPERTIES, softwareOf } from "./access.ts";
@@ -63,6 +64,20 @@ export interface EnumContent {
   }[];
 }
 
+export interface ResetMember {
+  readonly type: string;
+  readonly name: string;
+  readonly value: bigint;
+  /** Start of the enum name in the source. Equal spellings can refer to different declarations. */
+  readonly definition: number;
+}
+
+export type ResetValue = bigint | ResetMember | undefined;
+
+export function resetName({ type, name }: Pick<ResetMember, "type" | "name">) {
+  return `${type}::${name}`;
+}
+
 /** One change, in the terms of the map. The numbers in `at` are places in the current text. */
 export type MapEdit =
   | { readonly kind: "name"; readonly at: Declared; readonly name: string }
@@ -81,7 +96,7 @@ export type MapEdit =
       readonly from: Bits;
       readonly to: Bits;
     })
-  | { readonly kind: "reset"; readonly at: Declared; readonly value: bigint | undefined }
+  | { readonly kind: "reset"; readonly at: Declared; readonly value: ResetValue }
   | {
       readonly kind: "software";
       readonly at: Declared;
@@ -293,14 +308,24 @@ function propertyCommands(
   return [{ kind: "replaceExpression", target: override, expression }];
 }
 
-function resetCommands(target: Target, value: bigint | undefined): Translated {
+function resetCommands(target: Target, value: ResetValue): Translated {
+  const next =
+    typeof value === "object"
+      ? { word: `longint'(${identifier(value.type)}::${identifier(value.name)})` }
+      : value;
   const { reset } = target.instance;
   if (!reset || overrideOf(target, "reset")) {
-    return propertyCommands(target, "reset", value);
+    return propertyCommands(target, "reset", next);
   }
   const place = { target: target.instance, slot: "reset" } as const;
-  if (value === undefined) return [{ kind: "removeExpression", ...place }];
-  return [{ kind: "replaceExpression", ...place, expression: numberLike(reset.text, value) }];
+  if (next === undefined) return [{ kind: "removeExpression", ...place }];
+  return [
+    {
+      kind: "replaceExpression",
+      ...place,
+      expression: typeof next === "object" ? next.word : numberLike(reset.text, next),
+    },
+  ];
 }
 
 type Effect = keyof typeof EFFECT_PROPERTIES;

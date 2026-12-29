@@ -481,3 +481,101 @@ addrmap top { reg { \`PAIR } R; };
   });
   expect(changed).toMatchObject({ refusal: "", text: text.replace("y = 1", "y = 2") });
 });
+
+const SPEED = "enum speed_e { slow = 0; fast = 3; too_big = 4; };";
+const FAST = { type: "speed_e", name: "fast", definition: 5, value: 3n };
+
+test.each([
+  ["a property", "field { reset = 3; } F[2];", ""],
+  ["a shorthand", "field {} F[2] = 3;", ""],
+  ["an override", "field {} F[2] = 0;", "A.F->reset = 3;"],
+])("a reset in %s can bind a fitting member without an encoding", async (_, body, override) => {
+  const text = `${SPEED} addrmap top { reg { ${body} } A; ${override} };`;
+  const result = await edited(text, async (sheet, declared, enumsOf) => {
+    const field = fieldIn(sheet, "A.F");
+    const { resetChoices } = await enumsOf(field);
+    expect(resetChoices).toEqual([{ ...FAST, name: "slow", value: 0n }, FAST]);
+    return [{ kind: "reset", at: declared(field), value: FAST }];
+  });
+  expect(result).toMatchObject({
+    refusal: "",
+    text: text.replace(/= 3;(?=[^3]*$)/u, "= longint'(speed_e::fast);"),
+    undone: text,
+  });
+  expect(result.after?.fields(0)[0]).toMatchObject({ reset: 3n, resetSource: "speed_e::fast" });
+});
+
+test("only an effective direct reset names an enum member in the map", async () => {
+  const text = `${SPEED} addrmap top {
+    reg {
+      field { reset = speed_e /*mode*/ :: fast; } A[2];
+      field {} B[2] = speed_e::fast + 0;
+      field {} C[2] = speed_e::fast;
+      field {} D[2] = 3;
+      field {} E[2];
+    } R;
+    R.C->reset = 3;
+    R.D->reset = speed_e::fast;
+  };`;
+  const { before } = await edited(text, () => []);
+  expect(
+    before.fields(0).map(({ name, reset, resetSource }) => [name, reset, resetSource]),
+  ).toEqual([
+    ["E", undefined, ""],
+    ["D", 3n, "speed_e::fast"],
+    ["C", 3n, ""],
+    ["B", 3n, ""],
+    ["A", 3n, "speed_e::fast"],
+  ]);
+});
+
+test("the Worker refuses a stale value or a shadowed member even when the number matches", async () => {
+  const text = `${SPEED} field f_t {}; addrmap top {
+    ${SPEED} reg { f_t F[2] = 3; } A;
+  };`;
+  for (const value of [FAST, { ...FAST, definition: text.lastIndexOf("speed_e"), value: 2n }]) {
+    const result = await edited(text, (sheet, declared) => [
+      { kind: "reset", at: declared(fieldIn(sheet, "A.F")), value },
+    ]);
+    expect(result.refusal).not.toBe("");
+    expect(result.text).toBe(text);
+  }
+});
+
+test("a bound reset follows enum edits, while an overridden reset stays literal", async () => {
+  const text = `enum mode_e { off = 0; on = 1; };
+reg t { field { encode = mode_e; } F[2] = 1; };
+addrmap top { t A; t B; B.F->reset = 1; };`;
+  const bound = await edited(text, (sheet, declared) => [
+    {
+      kind: "reset",
+      at: declared(fieldIn(sheet, "A.F")),
+      value: { type: "mode_e", name: "on", value: 1n, definition: 5 },
+    },
+  ]);
+  expect(bound.refusal).toBe("");
+  const result = await withEnum(bound.text, "A.F", {
+    name: "state_e",
+    members: [
+      { name: "off", was: "off", value: 0n },
+      { name: "run", was: "on", value: 3n },
+    ],
+  });
+  expect(result.refusal).toBe("");
+  expect(result.text).toContain("longint'(state_e::run)");
+  expect(result.after?.fields(0)[0]).toMatchObject({ reset: 3n, resetSource: "state_e::run" });
+  expect(result.after?.fields(1)[0]).toMatchObject({ reset: 1n, resetSource: "" });
+  expect(result.undone).toBe(bound.text);
+});
+
+test("keywords in enum and member names keep their escapes in the reset", async () => {
+  const text = "enum \\reg { \\field = 1; }; addrmap top { reg { field {} F = 0; } A; };";
+  const result = await edited(text, async (sheet, declared, enumsOf) => {
+    const field = fieldIn(sheet, "A.F");
+    const [value] = (await enumsOf(field)).resetChoices;
+    return [{ kind: "reset", at: declared(field), value }];
+  });
+  expect(result.refusal).toBe("");
+  expect(result.text).toContain("F = longint'(\\reg::\\field)");
+  expect(result.after?.fields(0)[0]).toMatchObject({ reset: 1n, resetSource: "reg::field" });
+});

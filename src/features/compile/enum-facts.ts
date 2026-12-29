@@ -1,15 +1,63 @@
-import type { Analysis, FieldInstance, RegisterMap, SymbolReference } from "@lomzem/rdl";
-import { known } from "./instances.ts";
+import type {
+  SourceDocument,
+  Analysis,
+  FieldInstance,
+  RegisterMap,
+  SymbolReference,
+} from "@lomzem/rdl";
+import { pathTo, resetName, type ResetMember } from "./edits.ts";
+import { known, type PlacedMap } from "./instances.ts";
+import type { Packed } from "./pack.ts";
 import { countUpTo } from "./sheet.ts";
 
 /** The names of a text. The library finds the references when something reads them. */
 export type Names = Pick<Exclude<Analysis, { status: "failed" }>, "enums" | "references">;
 type DeclaredEnum = Names["enums"][number];
 
+/** The library converts an enum reset to an integer. The effective expression retains its name. */
+export function resetMember(
+  map: PlacedMap,
+  field: FieldInstance,
+  source: Pick<SourceDocument, "text" | "nodes">,
+) {
+  if (field.reset === undefined) return undefined;
+  const range = map.propertySource(field, "reset")?.range;
+  if (!range || !source.text.slice(range.start, range.end).includes("::")) return undefined;
+  const node = pathTo(source.nodes, { from: range.start, to: range.end }).at(-1);
+  if (node?.kind !== "assignment" && node?.kind !== "instance") return undefined;
+  const ast = (node.kind === "assignment" ? node.expression : node.reset)?.ast;
+  const select = ast?.kind === "cast" ? ast.operand : ast;
+  if (select?.kind !== "select" || select.operator !== "::" || select.base.kind !== "identifier")
+    return undefined;
+  return { type: select.base.name, name: select.name, at: select.base.range.start };
+}
+
+export function hasResetMember(
+  {
+    map,
+    names,
+    fields,
+    documents: [source],
+  }: Pick<Packed, "map" | "names" | "fields" | "documents">,
+  place: number,
+  wanted: ResetMember,
+) {
+  const field = fields[place];
+  if (!source || !field) return false;
+  const member = resetMember(map, field, source);
+  if (!member || field.reset !== wanted.value || resetName(member) !== resetName(wanted))
+    return false;
+  return names.references.some(
+    ({ range, definition, name }) =>
+      range.start === member.at && name === wanted.type && definition.start === wanted.definition,
+  );
+}
+
 /** What the text says about the enums of one field. The fields are places in the columns. */
 export interface EnumFacts {
   /** The enums that the field can name, in the order of the text, with the bits for each. */
   readonly choices: readonly { readonly name: string; readonly bits: number }[];
+  readonly resetChoices: readonly ResetMember[];
   /** The fields that have the same enum. */
   readonly uses: readonly number[];
   /** The fields whose reset is one of its values, by the names of the values. */
@@ -133,17 +181,26 @@ export class EnumIndex {
     const { map, fields } = this.#packed;
     const field = fields[place];
     if (!field) return undefined;
-    const choices = (map.enumsFor(field) ?? [])
-      .toSorted((one, other) => one.nameRange.start - other.nameRange.start)
-      .map(({ name, definition: { members } }) => ({
+    const visible = (map.enumsFor(field) ?? []).toSorted(
+      (one, other) => one.nameRange.start - other.nameRange.start,
+    );
+    const resetChoices = visible.flatMap(({ name: type, nameRange, definition }) =>
+      definition.members.map(({ name, value }) => ({
+        type,
         name,
-        bits: Math.max(0, ...members.map(({ value }) => bitsFor(value))),
-      }));
+        value,
+        definition: nameRange.start,
+      })),
+    );
+    const choices = visible.map(({ name, definition: { members } }) => ({
+      name,
+      bits: Math.max(0, ...members.map(({ value }) => bitsFor(value))),
+    }));
     if (known(field, "encode")?.kind === "enumType") {
       const facts = (this.#byField ??= usesByField(this.#packed))[place];
-      if (facts) return { choices, ...facts };
+      if (facts) return { choices, resetChoices, ...facts };
     }
-    return { choices, uses: [], resets: new Map() };
+    return { choices, resetChoices, uses: [], resets: new Map() };
   }
 }
 
