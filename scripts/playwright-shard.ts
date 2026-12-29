@@ -1,43 +1,17 @@
-import type { Reporter } from "@playwright/test/reporter";
+import type { FullConfig, Reporter, Suite, TestCase, TestRun } from "@playwright/test/reporter";
 
-type SuiteMode = "serial" | "parallel" | "default";
+type ShardTest = Pick<TestCase, "type">;
 
-interface ShardConfig {
-  readonly shard: { readonly current: number; readonly total: number } | null;
-}
-
-interface ShardTest {
-  readonly type: "test";
-}
-
-interface ShardSuite<T extends ShardTest = ShardTest> {
-  readonly type: "root" | "project" | "file" | "describe";
+interface ShardSuite<T extends ShardTest = ShardTest> extends Pick<Suite, "type"> {
   entries(): readonly (T | this)[];
   allTests(): readonly T[];
 }
 
-type TestOf<S extends ShardSuite> = ReturnType<S["allTests"]>[number];
+type ShardTarget<S extends ShardSuite> = S | ReturnType<S["allTests"]>[number];
 
-interface ShardRun<S extends ShardSuite> {
-  mode(suite: S): SuiteMode;
-  skipSharding(): void;
-  exclude(test: TestOf<S>): void;
-}
-
-function collectUnits<S extends ShardSuite>(
-  suite: S,
-  modeOf: (suite: S) => SuiteMode,
-  units: (readonly TestOf<S>[])[],
-): void {
-  if (suite.type !== "root" && suite.type !== "project" && modeOf(suite) !== "parallel") {
-    const tests = suite.allTests();
-    if (tests.length > 0) units.push(tests);
-    return;
-  }
-  for (const entry of suite.entries()) {
-    if (entry.type === "test") units.push([entry]);
-    else collectUnits(entry, modeOf, units);
-  }
+interface ShardRun<S extends ShardSuite> extends Pick<TestRun, "skipSharding"> {
+  mode(suite: S): ReturnType<TestRun["mode"]>;
+  exclude(target: ShardTarget<S>): void;
 }
 
 /**
@@ -55,20 +29,38 @@ export default class InterleavedShard implements Reporter {
     suite,
     testRun,
   }: {
-    config: ShardConfig;
+    config: Pick<FullConfig, "shard">;
     suite: S;
     testRun: ShardRun<S>;
   }): Promise<void> {
     if (!config.shard || config.shard.total <= 1) return Promise.resolve();
     testRun.skipSharding();
-    const units: (readonly TestOf<S>[])[] = [];
-    collectUnits(suite, (current) => testRun.mode(current), units);
+    const { total } = config.shard;
     const keep = config.shard.current - 1;
-    for (const [index, unit] of units.entries()) {
-      if (index % config.shard.total !== keep) {
-        for (const test of unit) testRun.exclude(test);
+    let index = 0;
+
+    const deal = (target: ShardTarget<S>) => {
+      if (index % total !== keep) testRun.exclude(target);
+      index += 1;
+    };
+
+    const visit = (current: S): void => {
+      if (
+        current.type !== "root" &&
+        current.type !== "project" &&
+        testRun.mode(current) !== "parallel"
+      ) {
+        if (current.allTests().length > 0) deal(current);
+        return;
       }
-    }
+      // Playwright's TestRun.exclude detaches entries in place from suite.entries().
+      for (const entry of current.entries().slice()) {
+        if (entry.type === "test") deal(entry);
+        else visit(entry);
+      }
+    };
+
+    visit(suite);
     return Promise.resolve();
   }
 }

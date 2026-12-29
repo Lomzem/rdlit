@@ -1,17 +1,20 @@
+import type { Suite, TestRun } from "@playwright/test/reporter";
 import { expect, test } from "bun:test";
 import InterleavedShard from "./playwright-shard.ts";
 
-type Mode = "serial" | "parallel" | "default";
+type Mode = ReturnType<TestRun["mode"]>;
 
 interface FakeTest {
   readonly type: "test";
   readonly id: string;
+  parent?: FakeSuite;
 }
 
 interface FakeSuite {
-  readonly type: "root" | "project" | "file" | "describe";
+  readonly type: Suite["type"];
   readonly mode: Mode;
-  readonly items: readonly (FakeTest | FakeSuite)[];
+  parent?: FakeSuite;
+  readonly items: (FakeTest | FakeSuite)[];
   entries(): readonly (FakeTest | FakeSuite)[];
   allTests(): readonly FakeTest[];
 }
@@ -21,21 +24,34 @@ function fakeTest(id: string): FakeTest {
 }
 
 function fakeSuite(
-  type: FakeSuite["type"],
+  type: Suite["type"],
   items: readonly (FakeTest | FakeSuite)[],
   mode: Mode = "parallel",
 ): FakeSuite {
-  return {
+  const mutable = [...items];
+  const suite: FakeSuite = {
     type,
     mode,
-    items,
-    entries: () => items,
-    allTests: () => items.flatMap((item) => (item.type === "test" ? [item] : item.allTests())),
+    items: mutable,
+    entries: () => mutable,
+    allTests: () => mutable.flatMap((item) => (item.type === "test" ? [item] : item.allTests())),
   };
+  for (const item of mutable) item.parent = suite;
+  return suite;
 }
 
-async function runShard(root: FakeSuite, shard: { current: number; total: number } | null) {
-  const excluded = new Set<FakeTest>();
+/** Mimics Playwright's Suite._detach, which mutates parent entries in place. */
+function detach(target: FakeTest | FakeSuite) {
+  const { parent } = target;
+  if (!parent) return;
+  const at = parent.items.indexOf(target);
+  if (at !== -1) parent.items.splice(at, 1);
+  if (parent.items.length === 0) detach(parent);
+}
+
+async function runShard(build: () => FakeSuite, shard: { current: number; total: number } | null) {
+  const root = build();
+  const excluded: (FakeTest | FakeSuite)[] = [];
   let skippedBuiltIn = false;
   await new InterleavedShard().preprocess({
     config: { shard },
@@ -45,27 +61,48 @@ async function runShard(root: FakeSuite, shard: { current: number; total: number
       skipSharding: () => {
         skippedBuiltIn = true;
       },
-      exclude: (item) => {
-        excluded.add(item);
+      exclude: (target) => {
+        excluded.push(target);
+        detach(target);
       },
     },
   });
   return {
     skippedBuiltIn,
-    kept: root
-      .allTests()
-      .filter((item) => !excluded.has(item))
-      .map((item) => item.id),
+    excluded,
+    kept: root.allTests().map((item) => item.id),
   };
 }
 
-test("deals parallel tests round-robin across shards with no duplicates or omissions", async () => {
+function parallelRoot() {
   const fileA = fakeSuite("file", ["a1", "a2", "a3", "a4"].map(fakeTest));
   const fileB = fakeSuite("file", ["b1", "b2", "b3"].map(fakeTest));
-  const root = fakeSuite("root", [fakeSuite("project", [fileA, fileB])], "default");
+  return fakeSuite("root", [fakeSuite("project", [fileA, fileB])], "default");
+}
 
+function mixedRoot() {
+  const emptySerial = fakeSuite("describe", [], "serial");
+  const serial = fakeSuite("describe", ["s1", "s2", "s3"].map(fakeTest), "serial");
+  const fileDefault = fakeSuite("file", ["d1", "d2"].map(fakeTest), "default");
+  const fileParallel = fakeSuite(
+    "file",
+    [fakeTest("p1"), emptySerial, serial, fakeTest("p2")],
+    "parallel",
+  );
+  return fakeSuite(
+    "root",
+    [fakeSuite("project", [fileParallel, fileDefault], "default")],
+    "default",
+  );
+}
+
+function twoTestRoot() {
+  return fakeSuite("root", [fakeSuite("project", [fakeSuite("file", ["a1", "a2"].map(fakeTest))])]);
+}
+
+test("deals parallel tests round-robin across shards with no duplicates or omissions", async () => {
   const shards = await Promise.all(
-    [1, 2, 3].map((current) => runShard(root, { current, total: 3 })),
+    [1, 2, 3].map((current) => runShard(parallelRoot, { current, total: 3 })),
   );
 
   expect(shards.every((shard) => shard.skippedBuiltIn)).toBe(true);
@@ -76,38 +113,27 @@ test("deals parallel tests round-robin across shards with no duplicates or omiss
   ]);
   const combined = shards.flatMap((shard) => shard.kept);
   expect(combined.toSorted()).toEqual(
-    root
+    parallelRoot()
       .allTests()
       .map((item) => item.id)
       .toSorted(),
   );
 });
 
-test("keeps serial and default suites intact as single units", async () => {
-  const serial = fakeSuite("describe", ["s1", "s2", "s3"].map(fakeTest), "serial");
-  const fileDefault = fakeSuite("file", ["d1", "d2"].map(fakeTest), "default");
-  const fileParallel = fakeSuite("file", [fakeTest("p1"), serial, fakeTest("p2")], "parallel");
-  const root = fakeSuite(
-    "root",
-    [fakeSuite("project", [fileParallel, fileDefault], "default")],
-    "default",
-  );
-
-  const shard1 = await runShard(root, { current: 1, total: 2 });
-  const shard2 = await runShard(root, { current: 2, total: 2 });
+test("keeps serial and default suites intact as whole excluded units and ignores empty suites", async () => {
+  const shard1 = await runShard(mixedRoot, { current: 1, total: 2 });
+  const shard2 = await runShard(mixedRoot, { current: 2, total: 2 });
 
   expect(shard1.kept).toEqual(["p1", "p2"]);
   expect(shard2.kept).toEqual(["s1", "s2", "s3", "d1", "d2"]);
+  expect(shard1.excluded.map((target) => target.type)).toEqual(["describe", "file"]);
+  expect(shard2.excluded.map((target) => target.type)).toEqual(["test", "test"]);
 });
 
 test("leaves unsharded runs untouched", async () => {
-  const root = fakeSuite("root", [
-    fakeSuite("project", [fakeSuite("file", ["a1", "a2"].map(fakeTest))]),
-  ]);
+  const unsharded = await runShard(twoTestRoot, null);
+  const single = await runShard(twoTestRoot, { current: 1, total: 1 });
 
-  const unsharded = await runShard(root, null);
-  const single = await runShard(root, { current: 1, total: 1 });
-
-  expect(unsharded).toEqual({ skippedBuiltIn: false, kept: ["a1", "a2"] });
-  expect(single).toEqual({ skippedBuiltIn: false, kept: ["a1", "a2"] });
+  expect(unsharded).toEqual({ skippedBuiltIn: false, excluded: [], kept: ["a1", "a2"] });
+  expect(single).toEqual({ skippedBuiltIn: false, excluded: [], kept: ["a1", "a2"] });
 });
