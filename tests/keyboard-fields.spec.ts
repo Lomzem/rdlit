@@ -187,14 +187,12 @@ test("a field name can start before the add finishes and continue in the new box
   await expect.poll(() => textOf(page)).toContain("GO_7[4:4]");
 });
 
-test("Enter before the worker replies commits the pending name and advances once", async ({
-  page,
-}) => {
+test("Enter locks the pending name and direction until the worker replies", async ({ page }) => {
   await open(page, chip(1));
   await registerIn(page, "DMA0_CTRL").focus();
   const release = await holdReplies(page);
   await page.keyboard.type("fGO");
-  await page.keyboard.press("Enter");
+  await keys(page, "Enter", "r", "f", "Backspace", "Shift+Enter");
   await release();
   await expect(fieldIn(page, "mode")).toBeFocused();
   await expect.poll(() => textOf(page)).toContain("GO[4:4]");
@@ -224,6 +222,19 @@ test("a pending field cannot rename a field in a different register", async ({ p
   await release();
   await expect(fieldIn(page, "FIELD_4")).toHaveValue("FIELD_4");
   await expect.poll(() => textOf(page)).toContain("FIELD_4[4:4]");
+  await expect(fieldIn(page, "FIELD_4")).toHaveValue("FIELD_4");
+});
+
+test("a focus change while opening the new row discards its pending name", async ({ page }) => {
+  await open(page, chip(1));
+  const release = await holdReplies(page);
+  await page.keyboard.type("fSTALE");
+  const other = fieldIn(page, "dma0_ctrl_value");
+  await other.evaluate((input) => {
+    document.addEventListener("focusin", () => input.focus(), { once: true });
+  });
+  await release();
+  await expect(other).toBeFocused();
   await expect(fieldIn(page, "FIELD_4")).toHaveValue("FIELD_4");
 });
 

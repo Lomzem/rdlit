@@ -684,11 +684,12 @@ export class Arranging {
   typeFieldName(node: number, key: string, shift: boolean) {
     const input = this.#pending?.field;
     if (!input || input.after === "leave" || input.node !== node) return false;
+    if (key !== "Enter" && key !== "Backspace" && !/^\w$/u.test(key)) return false;
+    if (input.after !== "edit") return true;
     const name = input.text ?? "";
     if (key === "Enter") input.after = shift ? "previous" : "next";
     else if (key === "Backspace") input.text = name.slice(0, -1);
-    else if (/^\w$/u.test(key)) input.text = name + key;
-    else return false;
+    else input.text = name + key;
     return true;
   }
 
@@ -724,7 +725,9 @@ export class Arranging {
     const field = fields?.findIndex((one) => one.name === name) ?? -1;
     if (field < 0) return;
     await open(node, field);
-    if (!input) return;
+    const current = selected();
+    if (!input || current?.node !== node || current.field !== field) return;
+    if (sheet()?.fields(node)[field]?.name !== name) return;
     if (input.text !== undefined) editing.type({ field, key: "field" }, input.text);
     if (input.after === "edit" || !editing.commit()) return;
     const next = field + (input.after === "next" ? 1 : -1);
