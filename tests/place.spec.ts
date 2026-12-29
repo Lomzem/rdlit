@@ -86,6 +86,7 @@ for (const width of [390, 1440]) {
       await expect(strip(page)).not.toContainText("+ ");
       await page.keyboard.type("IRQ");
       await page.keyboard.press("Enter");
+      await expect(registerIn(page, "IRQ")).toHaveAttribute("aria-expanded", "true");
       await expect(box(page, "Register name")).toHaveValue("IRQ");
       const added = await linesOf(page);
       expect(added.slice(0, TEXT.length - 3)).toBe(TEXT.slice(0, -3));
