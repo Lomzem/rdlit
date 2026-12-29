@@ -89,6 +89,7 @@
 <div
   class={["form", { broken: isBroken, alone: !map.showsDeclaration, wide: extraWords > 0 }]}
   role="presentation"
+  data-register-editor
   onkeydown={keydown}
   style:--rows={shown}
   style:--access="{accessWidth}px"

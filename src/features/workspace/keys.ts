@@ -377,11 +377,7 @@ function focusOf({ target }: KeyboardEvent, session: Session): Focus {
     (target.closest("input:not([data-key])") && !session.arranging.isBusy)
   )
     return "local";
-  if (
-    target.closest(
-      "input, select, code, button[data-range], [aria-label=Source], [aria-label=Declaration]",
-    )
-  )
+  if (target.closest("input, select, code, [data-register-editor], [aria-label=Source]"))
     return "editor";
   if (target.closest("[id^=register-]")) return "register";
   if (target.closest("[id^=change-]")) return "change";
