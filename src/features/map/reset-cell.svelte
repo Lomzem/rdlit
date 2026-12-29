@@ -55,15 +55,6 @@
     return () => observer.disconnect();
   }
 
-  // In the table, arrows move to the next field. Enter and Space open the menu.
-  function navigate(event: KeyboardEvent) {
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    if (moveInFields(event)) {
-      event.preventDefault();
-      event.stopPropagation();
-    }
-  }
-
   function set(next: ResetValue) {
     editing.setReset(index, next);
     return map.focusBox({ field: index, key: "reset" });
@@ -149,6 +140,7 @@
   {#if decoded === undefined || members.length}
     <CommandMenu
       searchChoices
+      onarrow={(event) => !!moveInFields(event)}
       {commands}
       extra={
         decoded === undefined && assign.length ? { label: "Assign", commands: assign } : undefined
@@ -165,7 +157,6 @@
         <button
           {...props}
           tabindex="-1"
-          onkeydowncapture={navigate}
           data-key="{box.key}-menu"
           disabled={disabled || (!editing.canEdit && decoded === undefined)}
           class={{ bound: decoded === undefined && binding !== "" }}

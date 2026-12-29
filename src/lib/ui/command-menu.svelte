@@ -6,7 +6,14 @@
   import { createTypeahead, isTypeaheadKey } from "@ui-sdk/core";
   import CommandPages from "./command-pages.svelte";
   import { PAGE_SIZE, grouped, type CommandGroup, type Command } from "./commands.ts";
-  import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui-sdk/svelte/menu";
+  import {
+    createMenuController,
+    Menu,
+    MenuContent,
+    MenuItem,
+    MenuSeparator,
+    MenuTrigger,
+  } from "@ui-sdk/svelte/menu";
   import type { ComponentProps, Snippet } from "svelte";
 
   type TriggerProps = Parameters<NonNullable<ComponentProps<typeof MenuTrigger>["render"]>>[0];
@@ -15,6 +22,7 @@
     commands: readonly Command[];
     extra?: CommandGroup;
     searchChoices?: boolean;
+    onarrow?: (event: KeyboardEvent) => boolean;
     trigger: Snippet<[TriggerProps]>;
     /** Where the focus goes after a command. */
     after?: "trigger" | "none";
@@ -30,6 +38,7 @@
     commands,
     extra,
     searchChoices = false,
+    onarrow,
     trigger,
     after = "trigger",
     isMain = false,
@@ -44,7 +53,9 @@
   const small = $derived(extra ? grouped(commands, extra.commands) : commands);
   let search: ReturnType<typeof createTypeahead> | undefined;
   let unmatched = false;
-  let pending = $state("");
+  const controller = $derived(searchChoices ? createMenuController() : undefined);
+  let edge: "first" | "last" | undefined;
+  let pending = $state<string>();
   let isWanted = $state(false);
   const isOpen = $derived(isWanted && isReady);
 
@@ -55,10 +66,26 @@
     isWanted = next;
     if (!next) return;
     isChosen = false;
-    pending = "";
+    edge = undefined;
+    pending = undefined;
     search = undefined;
     unmatched = false;
     onopen?.();
+  }
+
+  // A keyboard trigger normally asks the SDK to focus item one after mount.
+  // That would replace a match typed while the worker was finding the choices.
+  function openByKey(event: KeyboardEvent) {
+    const { key, target } = event;
+    if (!controller || !(target instanceof HTMLElement) || !target.matches("[aria-haspopup=menu]"))
+      return;
+    const arrow = key === "ArrowUp" || key === "ArrowDown";
+    if (!arrow && key !== "Enter" && key !== " ") return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (arrow && onarrow?.(event)) return;
+    void controller.open({ focus: "none" });
+    edge = key === "ArrowUp" ? "last" : "first";
   }
 
   /** The user went on without the menu. */
@@ -66,13 +93,12 @@
     if (!isReady) isWanted = false;
   }
 
-  function findChoice(menu: Element, key: string) {
+  function findChoice(menu: Element, keys: string) {
     const items = Array.from(menu.querySelectorAll<HTMLElement>("[role=menuitem]"));
-    const match = (search ??= createTypeahead())(
-      key,
-      small.map((item) => item.typeahead ?? ""),
-      items.findIndex((item) => item === document.activeElement),
-    );
+    const names = small.map((item) => item.typeahead ?? "");
+    let match = search ? items.findIndex((item) => item === document.activeElement) : -1;
+    search ??= createTypeahead();
+    for (const key of keys) match = search(key, names, match);
     unmatched = match < 0;
     items[match]?.focus();
   }
@@ -81,10 +107,15 @@
   function focusMenu(menu: HTMLElement) {
     queueMicrotask(() => {
       if (!isOpen || !menu.isConnected) return;
-      if (!menu.contains(document.activeElement)) menu.focus({ preventScroll: true });
-      if (!pending) return;
-      if (paged) menu.querySelector("input")?.focus();
-      else for (const key of pending) findChoice(menu, key);
+      if (menu.contains(document.activeElement)) return;
+      menu.focus({ preventScroll: true });
+      if (pending !== undefined) {
+        if (paged) menu.querySelector("input")?.focus();
+        else findChoice(menu, pending);
+      } else if (edge) {
+        const items = menu.querySelectorAll<HTMLElement>("[role=menuitem]");
+        items[edge === "first" ? 0 : items.length - 1]?.focus();
+      }
     });
   }
 
@@ -105,14 +136,17 @@
     if (!menu) {
       if (key === "Escape") isWanted = false;
       else if (searchChoices && !isReady && target.matches("[aria-haspopup=menu]")) {
-        if (isTypeaheadKey(event) && key !== " ") pending += key;
+        if (key === "Backspace") pending = pending?.slice(0, -1);
+        else if (key === "/" && pending === undefined) pending = "";
+        else if (isTypeaheadKey(event) && key !== " ") pending = (pending ?? "") + key;
         else if (key !== "Enter" && key !== " ") return;
       } else return;
     } else if (searchChoices && !paged) {
       if (key === "Enter" || key === " ") {
         if (!unmatched) return;
       } else if (isTypeaheadKey(event)) {
-        findChoice(menu, key);
+        if (key === "/" && !search?.active()) unmatched = true;
+        else findChoice(menu, key);
       } else {
         if (["ArrowDown", "ArrowUp", "Home", "End"].includes(key)) {
           search?.reset();
@@ -156,10 +190,11 @@
 <span
   role="presentation"
   class={["menu", { main: isMain, wrap }]}
+  onkeydowncapture={searchChoices && !isWanted ? openByKey : undefined}
   onmousedown={searchChoices && isOpen ? keepFocus : undefined}
   onfocusout={leave}
 >
-  <Menu presentation="popover" bind:open={() => isOpen, open}>
+  <Menu {controller} presentation="popover" bind:open={() => isOpen, open}>
     <MenuTrigger render={trigger} />
     <MenuContent
       {@attach searchChoices ? focusMenu : undefined}
@@ -168,7 +203,7 @@
       finalFocus={isChosen ? after : "trigger"}
     >
       {#if paged}
-        <CommandPages initialQuery={pending} {commands} {extra} {items} />
+        <CommandPages initialQuery={pending ?? ""} {commands} {extra} {items} />
       {:else}
         {@render items(small)}
       {/if}

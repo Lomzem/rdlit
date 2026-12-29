@@ -1058,6 +1058,145 @@ test("large Properties choices keep enum actions on page one and out of searches
   await expect.poll(() => linesOf(page)).not.toContain("encode = ops31_e;");
 });
 
+// Let the compiler answer, but hold its replies until the last keystroke.
+async function holdReplies(page: Page) {
+  const [worker] = page.workers();
+  if (!worker) throw new Error("Missing compiler");
+  const release = await worker.evaluateHandle(() => {
+    const post = postMessage;
+    const queue: (() => void)[] = [];
+    globalThis.postMessage = (...args: unknown[]) => {
+      queue.push(() => {
+        Reflect.apply(post, globalThis, args);
+      });
+    };
+    return () => {
+      globalThis.postMessage = post;
+      for (const send of queue) send();
+    };
+  });
+  return () => release.evaluate((send) => send());
+}
+
+const SIX = `enum mode_e { a0 = 0; a1 = 1; a2 = 2; a3 = 3; b4 = 4; b5 = 5; };
+addrmap top { reg { field {} F[4] = 1; } CTRL; };
+`;
+
+test("a keyboard reset search before the worker replies selects the member, never Clear", async ({
+  page,
+}) => {
+  await page.clock.install({ time: 0 });
+  await open(page, SIX);
+  await registerIn(page, "CTRL").click();
+  await resetMenu(page, "F").focus();
+  await page.clock.pauseAt(60_000);
+  const release = await holdReplies(page);
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("b");
+  const menu = page.getByRole("menu");
+  await expect(menu).toHaveCount(0);
+  await release();
+  await expect(menu).toBeVisible();
+  await page.clock.runFor(100);
+  await expect(page.getByRole("menuitem", { name: /mode_e::b4/u })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.clock.resume();
+  await expect.poll(() => linesOf(page)).toBe(SIX.replace("F[4] = 1", "F[4] = bit'(mode_e::b4)"));
+});
+
+test("keyboard filter input spans the worker reply and the first frame", async ({ page }) => {
+  const members = Array.from(
+    { length: 100 },
+    (_, i) => `op_${String(i).padStart(3, "0")} = ${i};`,
+  ).join(" ");
+  const text = `enum mode_e { ${members} };
+addrmap top { reg { field { encode = mode_e; } F[8] = 1; } CTRL; };
+`;
+  await page.clock.install({ time: 0 });
+  await open(page, text);
+  await registerIn(page, "CTRL").click();
+  const picker = resetMenu(page, "F");
+  await picker.focus();
+  await page.clock.pauseAt(60_000);
+  const release = await holdReplies(page);
+  await page.keyboard.press("Space");
+  await page.keyboard.type("/op_09x");
+  await page.keyboard.press("Backspace");
+  const filter = page.getByRole("searchbox", { name: "Filter" });
+  await expect(filter).toHaveCount(0);
+  await release();
+  await expect(filter).toBeVisible();
+  await page.clock.runFor(100);
+  await expect(filter).toBeFocused();
+  await expect(filter).toHaveValue("op_09");
+  await page.keyboard.press("9");
+  await page.keyboard.press("Enter");
+  await page.clock.resume();
+  await expect
+    .poll(() => linesOf(page))
+    .toBe(text.replace("F[8] = 1", "F[8] = bit'(mode_e::op_099)"));
+});
+
+test("keyboard encode search before the worker replies picks the first matching type", async ({
+  page,
+}) => {
+  const text = `enum alpha_e { a0 = 0; };
+enum clock_e { c0 = 0; };
+enum count_e { k0 = 0; };
+addrmap top { reg { field {} F[2]; } CTRL; };
+`;
+  await open(page, text);
+  const release = await holdReplies(page);
+  await openProperties(page, "CTRL", "F");
+  await encode(page).focus();
+  await page.keyboard.press("Space");
+  await page.keyboard.type("/c");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await release();
+  await expect(page.getByRole("menuitem", { name: "clock_e", exact: true })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(() => linesOf(page))
+    .toBe(text.replace("field {}", "field { encode = clock_e; }"));
+});
+
+test("a canceled keyboard search stays closed and cached choices respect later movement", async ({
+  page,
+}) => {
+  await page.clock.install({ time: 0 });
+  await open(page, SIX);
+  await registerIn(page, "CTRL").click();
+  const picker = resetMenu(page, "F");
+  await picker.focus();
+  await page.clock.pauseAt(60_000);
+  const release = await holdReplies(page);
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("b");
+  await page.keyboard.press("Escape");
+  await release();
+  const menu = page.getByRole("menu");
+  await page.clock.runFor(100);
+  await expect(menu).toHaveCount(0);
+  await expect(picker).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("z");
+  await page.clock.runFor(100);
+  await page.keyboard.press("Enter");
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(picker).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("b");
+  await page.keyboard.press("ArrowDown");
+  await page.clock.runFor(100);
+  await expect(page.getByRole("menuitem", { name: /mode_e::b5/u })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.clock.resume();
+  await expect.poll(() => linesOf(page)).toBe(SIX.replace("F[4] = 1", "F[4] = bit'(mode_e::b5)"));
+});
+
 test("small reset menus ignore action initials and unmatched keys until explicit selection", async ({
   page,
 }) => {
