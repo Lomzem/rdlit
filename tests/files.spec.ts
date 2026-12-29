@@ -65,7 +65,7 @@ test("a file without edits leaves the list at once, but not while a tab has it",
 test("a new file that never had a text leaves nothing in the list", async ({ page }) => {
   await start(page);
   await page.getByRole("button", { name: "New" }).click();
-  await expect(editor(page)).toBeFocused();
+  await expect(page.getByRole("button", { name: "+ Register", exact: true })).toBeVisible();
   await fileIn(page).click();
   await page.getByRole("menuitem", { name: "Recent" }).click();
   await expect(page.getByRole("button", { name: "Paste…" })).toBeVisible();
@@ -316,6 +316,7 @@ test("two new files have two names", async ({ page }) => {
   await start(page);
   for (const text of ["// one", "// two"]) {
     await page.getByRole("button", { name: "New", exact: true }).click();
+    await page.getByRole("button", { name: "Full source", pressed: false }).click();
     await expect(editor(page)).toBeFocused();
     await page.keyboard.type(text);
     await showRecent(page);

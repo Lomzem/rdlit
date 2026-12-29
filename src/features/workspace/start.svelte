@@ -16,9 +16,9 @@
 <header>
   <h1>rdlit</h1>
   <div class={["actions", { ready: workbench.isReady }]}>
+    <button class="new" onclick={() => workbench.create()}>New</button>
     <button onclick={() => workbench.pick()}>Open…</button>
     <button onclick={() => workbench.paste()}>Paste…</button>
-    <button onclick={() => workbench.create()}>New</button>
   </div>
 </header>
 <main class={{ dragging: isDragging }} tabindex="-1">
@@ -47,7 +47,8 @@
   }
   .actions {
     display: flex;
-    gap: 36px;
+    gap: 28px;
+    align-items: center;
     color: var(--focus);
     font-size: 17px;
   }
@@ -56,6 +57,22 @@
   }
   button {
     height: 44px;
+  }
+  .new {
+    height: 36px;
+    padding: 0 20px;
+    background: var(--focus);
+    color: var(--focus-ink);
+    font-weight: 600;
+    outline-color: var(--focus-ink);
+    outline-offset: -4px;
+  }
+  button:hover:not(.new) {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .new:hover {
+    background: color-mix(in srgb, var(--focus) 85%, var(--fg));
   }
   main {
     position: relative;
@@ -71,9 +88,6 @@
     }
     h1 {
       font-size: 16px;
-    }
-    .actions {
-      gap: 28px;
     }
   }
 </style>

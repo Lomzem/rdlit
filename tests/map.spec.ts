@@ -204,12 +204,14 @@ test("each element of an array of register files has its registers and its bytes
   await expect(page.getByText("0x0000_0120 – 0x0000_013F")).toBeVisible();
 });
 
-test("a new file starts in the source, and its first register makes the map", async ({ page }) => {
+test("a new file starts on the map and keeps the source open while typing", async ({ page }) => {
   await start(page);
   await page.getByRole("button", { name: "New" }).click();
+  await page.getByRole("button", { name: "Full source", pressed: false }).click();
   await expect(editor(page)).toBeFocused();
   await page.keyboard.type("addrmap top { reg { field { sw = rw; } on[1]; } FIRST; };");
   await expect(registerIn(page, "FIRST")).toBeVisible();
+  await expect(editor(page)).toBeFocused();
 });
 
 for (const { way, paste } of [
@@ -225,6 +227,28 @@ for (const { way, paste } of [
     await page.evaluate((text) => navigator.clipboard.writeText(text), chip(3));
     await paste(page);
     await expect(registerIn(page, "DMA0_STATUS")).toBeVisible();
+    await expect(editor(page)).toHaveCount(0);
+    await page.keyboard.press("Control+z");
+    await expect(page.getByRole("button", { name: "+ Register", exact: true })).toBeVisible();
+    await expect(editor(page)).toHaveCount(0);
+  });
+}
+
+for (const denied of [true, false]) {
+  test(`a ${denied ? "denied" : "blank"} clipboard leaves the source ready for manual paste`, async ({
+    page,
+  }) => {
+    await start(page);
+    await page.evaluate((refuse) => {
+      navigator.clipboard.readText = () =>
+        refuse
+          ? Promise.reject(new DOMException("Denied", "NotAllowedError"))
+          : Promise.resolve("");
+    }, denied);
+    await page.getByRole("button", { name: "Paste…" }).click();
+    await expect(editor(page)).toBeFocused();
+    await page.keyboard.insertText(chip(1));
+    await expect(registerIn(page, "DMA0_CTRL")).toBeVisible();
     await expect(editor(page)).toBeFocused();
   });
 }
@@ -346,6 +370,7 @@ test("each tab has its own document again after a reload, with its edits and its
   ] as const) {
     await tab.bringToFront();
     await tab.getByRole("button", { name: "New" }).click();
+    await tab.getByRole("button", { name: "Full source", pressed: false }).click();
     await expect(editor(tab)).toBeFocused();
     await tab.keyboard.type(`addrmap top { reg { field { sw = rw; } on[1]; } ${name}; };`);
     await expect(registerIn(tab, name)).toBeVisible();
@@ -395,6 +420,7 @@ test("a Worker that breaks at each text stops, and Retry starts it again", async
   });
   await start(page);
   await page.getByRole("button", { name: "New" }).click();
+  await page.getByRole("button", { name: "Full source", pressed: false }).click();
   await expect(editor(page)).toBeFocused();
   await page.keyboard.type("addrmap top { reg { field { sw = rw; } on[1]; } FIRST; };");
   const retry = page.getByRole("button", { name: "Retry" });

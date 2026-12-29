@@ -56,7 +56,6 @@ export interface Opening {
   readonly source: Source;
   /** The first edit of the document. */
   readonly pasted?: string;
-  readonly showSource?: boolean;
   /** Whether the user can expect the text of the disk, and not stored edits. */
   readonly recovers?: boolean;
   /** Whether a click opened it, so that the browser can ask for the file. */
@@ -116,7 +115,7 @@ export class Session implements MapHost {
   constructor(
     document: Document,
     scope: Scope.Closeable,
-    { showSource, recovers }: Pick<Opening, "showSource" | "recovers">,
+    { pasted, recovers }: Pick<Opening, "pasted" | "recovers">,
   ) {
     this.#scope = scope;
     this.#takeOver = document.takeOver;
@@ -191,8 +190,7 @@ export class Session implements MapHost {
       this.#update();
       this.#waitForPause();
     });
-    // Without a text there is no map to show.
-    this.#showsSource = showSource ?? document.text() === "";
+    this.#showsSource = pasted === "";
   }
 
   #makeArranging() {
@@ -606,12 +604,11 @@ export class Session implements MapHost {
     this.changes.open("versions");
   }
 
-  /** The strip with the question has its place below the map. */
   async askRegister() {
     this.tools.endFormat();
     this.files.closeComparison();
     this.changes.close();
-    await this.hideSource();
+    if (this.source === "below") await this.hideSource();
     this.arranging.askRegister();
   }
 

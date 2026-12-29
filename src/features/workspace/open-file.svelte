@@ -35,6 +35,22 @@
 
   const shownStrips = $derived(session.hasPanel ? session.panelStrips : session.strips);
 
+  function paste(event: ClipboardEvent) {
+    if (
+      event.defaultPrevented ||
+      showsSource ||
+      changes.isOpen ||
+      session.isCovered ||
+      session.arranging.isAsking ||
+      !session.canEdit ||
+      session.document.length() !== 0 ||
+      event.target instanceof HTMLInputElement
+    )
+      return;
+    const text = event.clipboardData?.getData("text/plain");
+    if (text && session.document.edit([{ from: 0, to: 0, insert: text }])) event.preventDefault();
+  }
+
   function titleOf(shortcut: Shortcut) {
     return `${shortcut.label} · ${keyNames(shortcut)[0]}`;
   }
@@ -47,6 +63,7 @@
 
 <svelte:window
   onkeydown={keydown}
+  onpaste={paste}
   onfocus={() => {
     session.files.look();
     changes.refresh();
@@ -89,7 +106,11 @@
       onpointerdown={keepFocus}
       onclick={() => session.run(() => session.toggleSource())}
     >
-      <svg viewBox="0 0 24 24"><path d="m7 6-6 6 6 6m10-12 6 6-6 6M14 3l-4 18" /></svg>
+      <svg viewBox="0 0 24 24"><path d="m7 6-6 6 6 6m10-12 6 6-6 6M14 3l-4 18" /></svg><span
+        class="more"
+      >
+        Source
+      </span>
     </button>
     <button
       title={titleOf(shortcuts.undo)}
@@ -194,6 +215,14 @@
     width: 42px;
     height: 42px;
     place-items: center;
+  }
+  @media (width >= 720px) {
+    .actions .source {
+      display: flex;
+      gap: 7px;
+      justify-content: center;
+      width: 90px;
+    }
   }
   .actions .next {
     display: flex;

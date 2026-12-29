@@ -205,7 +205,6 @@ export class Workbench {
         name,
         source: { newFile: name },
         pasted,
-        showSource: true,
       })),
     );
   }
