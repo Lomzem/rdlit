@@ -374,6 +374,9 @@ export class MapState {
     this.host.select({ node, field }, true);
   }
 
+  /** The cursor may have moved while the source or Changes hid the register form. */
+  resumeInspection = () => untrack(() => this.followSelection());
+
   /** The shared cursor can move through the map, the source or a restored selection. */
   followSelection() {
     if (this.#panel.kind === "closed") return;
@@ -614,9 +617,7 @@ export class MapState {
   async resize(width: number, height: number) {
     const node = this.host.selected?.node ?? -1;
     const isInView = this.#isInView(node);
-    const wasBelow = this.host.source === "below";
     [this.width, this.height] = [width, height];
-    if (wasBelow && this.host.open) this.followSelection();
     if (isInView) await this.show(node);
   }
 
@@ -723,7 +724,12 @@ export class MapState {
     const selected = this.host.selected;
     const field = this.properties ?? -1;
     if (this.editsEnum) return this.focusBox({ field, key: "encode" });
-    if (this.#panelControl?.isConnected) focusControl(this.#panelControl);
+    const previous = this.#panelControl;
+    const key = previous?.dataset.key;
+    const control = previous?.isConnected
+      ? previous
+      : key && this.#viewport?.querySelector<HTMLElement>(`[data-panel] [data-key="${key}"]`);
+    if (control) focusControl(control);
     else if (selected) return this.#focus(selected.node, this.host.open ? selected.field : -1);
     return Promise.resolve();
   }

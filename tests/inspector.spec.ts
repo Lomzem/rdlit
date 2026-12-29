@@ -223,26 +223,51 @@ test("widening the source resumes inspection at the caret without a hidden draft
   await expect(page.getByRole("group", { name: "Enum" })).toHaveCount(0);
 });
 
-test("restoring the source selection finishes an enum on the field where it was typed", async ({
+for (const narrow of [false, true]) {
+  test(`restoring the source selection finishes an enum on its own field ${narrow ? "after narrowing" : "beside the map"}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await inspectFirstField(page);
+    await page.keyboard.press("Control+e");
+    await page.locator(".cm-line", { hasText: "FIELD_0" }).click();
+    await expect(page.locator("[data-panel] button[aria-current=true]")).toHaveText("FIELD_0");
+    await draftEnum(page);
+    if (narrow) {
+      await page.setViewportSize({ width: 960, height: 900 });
+      await expect(page.locator("[data-panel]")).toHaveCount(0);
+      await page.locator(".cm-line", { hasText: "FIELD_1" }).click();
+    }
+    await page.keyboard.press("Control+e");
+    await expect(page.locator("[data-panel] button[aria-current=true]")).toHaveText("FIELD_1");
+    const declaration = page.getByLabel("Declaration");
+    await expect(declaration).toContainText(/encode = flag_e;[^}]*\} FIELD_0/u);
+    await expect(page.getByRole("group", { name: "Enum" })).toHaveCount(0);
+    const encode = page.getByRole("button", { name: /^encode/u });
+    await expect(encode).not.toContainText("flag_e");
+    await encode.click();
+    await expect(page.getByRole("menuitem", { name: "flag_e", exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(encode).toBeFocused();
+    await box(page, "FIELD_0 name").click();
+    await expect(page.getByRole("button", { name: /^encode/u })).toContainText("flag_e");
+  });
+}
+
+test("leaving Changes after moving to the register in the source keeps field properties closed", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.setViewportSize({ width: 960, height: 900 });
   await inspectFirstField(page);
   await page.keyboard.press("Control+e");
-  await page.locator(".cm-line", { hasText: "FIELD_0" }).click();
-  await expect(page.locator("[data-panel] button[aria-current=true]")).toHaveText("FIELD_0");
-  await draftEnum(page);
-  await page.keyboard.press("Control+e");
-  await expect(page.locator("[data-panel] button[aria-current=true]")).toHaveText("FIELD_1");
-  await expect(page.getByLabel("Declaration")).toContainText("encode = flag_e");
-  const encode = page.getByRole("button", { name: /^encode/u });
-  await expect(encode).not.toContainText("flag_e");
-  await encode.click();
-  await expect(page.getByRole("menuitem", { name: "flag_e", exact: true })).toBeVisible();
+  await page.locator(".cm-line", { hasText: "reg {" }).first().click();
+  const changes = page.getByRole("button", { name: "Changes", exact: true });
+  await changes.click();
+  await expect(changes).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("Escape");
-  await expect(encode).toBeFocused();
+  await expect(registerIn(page, "foo")).toBeFocused();
   await box(page, "FIELD_0 name").click();
-  await expect(page.getByRole("button", { name: /^encode/u })).toContainText("flag_e");
+  await expect(page.getByRole("group", { name: "Field properties" })).toHaveCount(0);
 });
 
 for (const width of [1440, 1100, 960, 390, 320]) {

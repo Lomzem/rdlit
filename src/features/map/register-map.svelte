@@ -120,6 +120,7 @@
   style:--open-size="{map.frame.openSize}px"
   style:--label-size="{map.frame.labelSize}px"
   {@attach map.keepAboveStrips}
+  {@attach source === "below" ? undefined : map.resumeInspection}
 >
   <div class={["axis", { blank: !rows?.length && !isMoving }]}>
     <span class="count" bind:clientWidth={map.nameWidth}>{heading ?? count}</span>

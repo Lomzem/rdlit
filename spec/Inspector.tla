@@ -1,7 +1,7 @@
 ----------------------------- MODULE Inspector -----------------------------
 EXTENDS Integers
 
-\* One open register with two fields. The first submitted edit passes to Edits.tla.
+\* One visible register with two fields. The first submitted edit passes to Edits.tla.
 \* A draft here is complete, so leaving it and cancelling it have different effects.
 CONSTANT Mutant
 VARIABLES selected, panel, draft, sent, step
@@ -16,7 +16,7 @@ Init ==
     /\ sent = None
     /\ step = "Init"
 
-\* Session.#update and MapState.followSelection, including the source caret.
+\* The visible selection changes. Hidden caret moves collapse into the selection on return.
 Select(target) ==
     /\ target # selected
     /\ selected' = target

@@ -314,39 +314,44 @@ test("P moves the focus into the properties, and Escape gives it back", async ({
   }
 });
 
-test("the source goes on and off, and the focus is in the same box of the form", async ({
-  page,
-}) => {
-  await open(page, TEXT);
-  await openProperties(page, "CFG", "mode");
-  await choose(page, "New enum");
-  await box(page, "Value 1 name").fill("on");
-  await page.keyboard.press("Control+e");
-  await expect(box(page, "Value 1 name")).not.toBeFocused();
-  await page.keyboard.press("Control+e");
-  await expect(box(page, "Value 1 name")).toBeFocused();
-  await expect(box(page, "Value 1 name")).toHaveValue("on");
-});
+for (const width of [960, 1440]) {
+  test.describe(`return from the source at ${width} px`, () => {
+    test.use({ viewport: { width, height: 900 } });
+    test("the source goes on and off, and the focus is in the same box of the form", async ({
+      page,
+    }) => {
+      await open(page, TEXT);
+      await openProperties(page, "CFG", "mode");
+      await choose(page, "New enum");
+      await box(page, "Value 1 name").fill("on");
+      await page.keyboard.press("Control+e");
+      await expect(page.getByRole("textbox", { name: "SystemRDL" })).toBeFocused();
+      await page.keyboard.press("Control+e");
+      await expect(box(page, "Value 1 name")).toBeFocused();
+      await expect(box(page, "Value 1 name")).toHaveValue("on");
+    });
 
-test("the source goes on and off, and the focus is in the same control of the properties", async ({
-  page,
-}) => {
-  await open(page, TEXT);
-  await openProperties(page, "CFG", "mode");
-  const panel = page.locator("[data-panel]");
-  for (const control of [box(page, "Description"), panel.locator("[data-key=counter]")]) {
-    await control.focus();
-    await page.keyboard.press("Control+e");
-    await expect(control).not.toBeFocused();
-    await page.keyboard.press("Control+e");
-    await expect(control).toBeFocused();
-  }
-  // The focus goes back to the panel only if it was there.
-  await box(page, "mode name").focus();
-  await page.keyboard.press("Control+e");
-  await page.keyboard.press("Control+e");
-  await expect(box(page, "mode name")).toBeFocused();
-});
+    test("the source goes on and off, and the focus is in the same control of the properties", async ({
+      page,
+    }) => {
+      await open(page, TEXT);
+      await openProperties(page, "CFG", "mode");
+      const panel = page.locator("[data-panel]");
+      for (const control of [box(page, "Description"), panel.locator("[data-key=counter]")]) {
+        await control.focus();
+        await page.keyboard.press("Control+e");
+        await expect(page.getByRole("textbox", { name: "SystemRDL" })).toBeFocused();
+        await page.keyboard.press("Control+e");
+        await expect(control).toBeFocused();
+      }
+      // The focus goes back to the panel only if it was there.
+      await box(page, "mode name").focus();
+      await page.keyboard.press("Control+e");
+      await page.keyboard.press("Control+e");
+      await expect(box(page, "mode name")).toBeFocused();
+    });
+  });
+}
 
 function stallWorker(page: Page, ms = 1200) {
   const [worker] = page.workers();
