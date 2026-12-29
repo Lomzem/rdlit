@@ -9,6 +9,7 @@ import {
   editor,
   expectNoStrip,
   expectStrips,
+  exportedSource as textIn,
   fileIn,
   formatPanel,
   open,
@@ -26,13 +27,6 @@ const UNTIDY = `addrmap chip {
   reg { field { sw = r; } busy[0:0]; } STATUS @ 0x4;
 };
 `;
-
-/** The text of the document, which only an export gives as a whole. */
-async function textIn(page: Page) {
-  const download = page.waitForEvent("download");
-  await choose(page, "Export SystemRDL");
-  return readFile(await (await download).path(), "utf8");
-}
 
 async function exported(page: Page, command: string) {
   const download = page.waitForEvent("download");

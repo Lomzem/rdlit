@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 
 const NAMES = ["CTRL", "STATUS", "MASK", "CLEAR", "ENABLE", "TIMER", "COUNT", "LIMIT"];
@@ -221,7 +222,13 @@ export const test = base.extend<{ readonly source: void }>({
   ],
 });
 
-/** The text of the file, from the source beside the map. */
+export async function exportedSource(page: Page) {
+  const download = page.waitForEvent("download");
+  await choose(page, "Export SystemRDL");
+  return readFile(await (await download).path(), "utf8");
+}
+
+/** Only the mounted lines. Use exportedSource for documents larger than the editor viewport. */
 export async function textOf(page: Page) {
   await page.keyboard.press("Control+e");
   const lines = await editor(page).locator(".cm-line").allTextContents();

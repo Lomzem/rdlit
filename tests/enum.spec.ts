@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page } from "@playwright/test";
-import { box, open, registerIn, strip, test, textOf } from "./chip.ts";
+import { box, exportedSource, open, registerIn, strip, test, textOf } from "./chip.ts";
 
 const FIELD = "field { sw = rw; hw = r; }";
 
@@ -938,14 +938,14 @@ test("a large reset menu finds a distant member or encoding and Escape returns t
   await page.keyboard.press("Enter");
   await expect(picker).toContainText("ops29_e::op29_34");
   await expect(box(page, "plain reset")).toBeFocused();
-  await expect.poll(() => linesOf(page)).toContain("reset = bit'(ops29_e::op29_34);");
+  await expect.poll(() => exportedSource(page)).toContain("reset = bit'(ops29_e::op29_34);");
   await picker.click();
   await expect(page.getByRole("menuitem", { name: /ops29_e::op29_34/u })).toBeInViewport();
   await page.getByRole("button", { name: "Assign", exact: true }).click();
   await page.keyboard.type("ops28_e");
   await expect(filter).toHaveValue("ops28_e");
   await page.getByRole("menuitem", { name: "Assign ops28_e" }).click();
-  await expect.poll(() => linesOf(page)).toContain("encode = ops28_e;");
+  await expect.poll(() => exportedSource(page)).toContain("encode = ops28_e;");
   await expect(picker).toContainText("ops29_e::op29_34");
 });
 
@@ -980,8 +980,9 @@ test("large lists can be paged with the pointer, including in Decode", async ({ 
   await page.getByRole("button", { name: "Assign", exact: true }).click();
   await next.click();
   await page.getByRole("menuitem", { name: "Assign ops30_e", exact: true }).click();
-  await expect.poll(() => linesOf(page)).toContain("encode = ops30_e;");
-  const before = await linesOf(page);
+  await expect(picker).toContainText("ops30_e");
+  const expected = MANY.replace("encode = ops31_e;", "encode = ops30_e;");
+  expect(await exportedSource(page)).toBe(expected);
   await registerIn(page, "CTRL").focus();
   await page.keyboard.press("d");
   await page.getByRole("button", { name: /^opcode value enum/u }).click();
@@ -992,7 +993,7 @@ test("large lists can be paged with the pointer, including in Decode", async ({ 
   await page.getByRole("button", { name: /^opcode value enum/u }).click();
   await expect(page.getByRole("menuitem", { name: /op30_25/u })).toBeInViewport();
   await page.keyboard.press("Escape");
-  expect(await linesOf(page)).toBe(before);
+  expect(await exportedSource(page)).toBe(expected);
 });
 
 test("a member named CLEAR wins over actions or substrings, and empty results do nothing", async ({
@@ -1055,7 +1056,9 @@ test("large Properties choices keep enum actions on page one and out of searches
   await expect(page.getByRole("menuitem")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await page.getByRole("menuitem", { name: "None", exact: true }).click();
-  await expect.poll(() => linesOf(page)).not.toContain("encode = ops31_e;");
+  await expect
+    .poll(() => exportedSource(page))
+    .toBe(MANY.replace("field { encode = ops31_e; }", "field {}"));
 });
 
 // Let the compiler answer, but hold its replies until the last keystroke.
