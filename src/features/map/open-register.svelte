@@ -78,7 +78,10 @@
     else {
       const moved = moveInFields(event);
       if (moved) event.preventDefault();
-      if (moved === "end") void map.returnToRegister();
+      if (moved === "end") {
+        if (!event.shiftKey) map.closeProperties();
+        void map.returnToRegister();
+      }
     }
   }
 </script>

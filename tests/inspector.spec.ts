@@ -125,8 +125,14 @@ test("Enter on the last field dismisses its inspector until explicitly reopened"
   await expect(registerIn(page, "foo")).toBeFocused();
   await expect(page.locator("[data-panel]")).toHaveCount(0);
 
+  await page.keyboard.press("Enter");
+  await expect(box(page, "FIELD_0 name")).toBeFocused();
+  await expect(page.locator("[data-panel]")).toHaveCount(0);
+
   await box(page, "FIELD_1 name").click();
   await expect(page.locator("[data-panel]")).toHaveCount(0);
+  await page.getByRole("button", { name: "Properties", exact: true }).click();
+  await expect(page.locator("[data-panel] button[aria-current=true]")).toHaveText("Field FIELD_1");
 });
 
 async function inspectFirstField(page: Page) {
