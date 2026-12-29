@@ -2,7 +2,7 @@
   import { addressParts, sharedText, type Sheet } from "#features/compile";
   import type { MapState } from "./map.svelte.ts";
   import { hexOf } from "#lib/hex.ts";
-  import { maskOf, otherFact, resetWord } from "./numbers.ts";
+  import { maskOf, otherFact, resetOf, resetWord } from "./numbers.ts";
 
   let { map, sheet, node }: { map: MapState; sheet: Sheet; node: number } = $props();
 
@@ -19,6 +19,9 @@
   const isShortened = $derived(map.openName(node) !== name);
   const selected = $derived(map.host.selected?.field ?? -1);
   const field = $derived(fields[selected]);
+  const encode = $derived(
+    selected < 0 ? undefined : sheet.settings({ node, field: selected }).get("encode"),
+  );
   const members = $derived(selected < 0 ? [] : sheet.members(node, selected));
   const width = $derived(sheet.width(node));
   const others = $derived.by(() => {
@@ -76,6 +79,9 @@
       {#if isOpen}
         {#if isShortened}<span class="item whole">{name}</span>{/if}
         {#if notation && !notation.isInside}<span class="item">{notation.text}</span>{/if}
+        {#if field?.resetSource && map.host.editing.word === undefined}
+          <span class="item whole">{resetOf(field)}</span>
+        {/if}
         {#each map.otherValues as { value, name: use }, index (index)}
           <span class="item"><span class="number">{value}</span>{use}</span>
         {/each}
@@ -83,6 +89,7 @@
           <span class="item">{otherFact(fact)}</span>
         {/each}
         {#each hints as fact, index (index)}<span class="item">{fact}</span>{/each}
+        {#if encode}<span class="item whole">{encode}</span>{/if}
         {#each members as { name, value }, index (index)}
           <span class="item"><span class="number">{hexOf(value)}</span>{name}</span>
         {/each}

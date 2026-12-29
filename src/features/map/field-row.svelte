@@ -1,23 +1,23 @@
 <script lang="ts">
-  import type { EnumMember, Field } from "#features/compile";
-  import { bitsIn, ValueBox } from "#features/edit";
-  import CommandMenu from "#lib/ui/command-menu.svelte";
+  import type { Sheet, Field } from "#features/compile";
+  import { ValueBox } from "#features/edit";
+  import ResetCell from "./reset-cell.svelte";
   import AccessSelect from "./access-select.svelte";
   import type { MapState } from "./map.svelte.ts";
-  import { hexOf } from "#lib/hex.ts";
   import { balancedName } from "./strip.ts";
 
   interface Props {
     map: MapState;
     field: Field;
     index: number;
-    members: readonly EnumMember[];
+    sheet: Sheet;
+    node: number;
     /** Whether the Tab key stops at this row. */
     isStop: boolean;
     disabled: boolean;
   }
 
-  let { map, field, index, members, isStop, disabled }: Props = $props();
+  let { map, field, index, sheet, node, isStop, disabled }: Props = $props();
 
   let nameWidth = $state(0);
 
@@ -28,23 +28,6 @@
     if (editing.textIn(box) === undefined) return false;
     return editing.isWrong(box) || editing.also.length > 0;
   });
-  const reset = $derived(field.reset === undefined ? "" : hexOf(field.reset));
-  /** A reset from a signal or another field has no number to edit. */
-  const source = $derived(field.resetSource || "—");
-  const decoded = $derived(editing.word === undefined ? undefined : bitsIn(editing.word, field));
-  const shown = $derived(decoded ?? field.reset);
-  const member = $derived(members.find(({ value }) => value === shown)?.name ?? "—");
-  const key = $derived(decoded === undefined ? "reset" : "value");
-  const commands = $derived(
-    members.map(({ name, value }) => ({
-      value: name,
-      label: `${hexOf(value)}　${name}`,
-      onselect: () => {
-        editing.set({ field: index, key }, hexOf(value));
-        return map.focusBox({ field: index, key });
-      },
-    })),
-  );
   const short = $derived(balancedName(field.name, nameWidth - 10, map.measureField));
 </script>
 
@@ -71,21 +54,6 @@
       {disabled}
     />
   </span>
-  {#if members.length > 0}
-    <span class="member">
-      <CommandMenu {commands} after="none">
-        {#snippet trigger({ props })}
-          <button
-            {...props}
-            tabindex="-1"
-            disabled={disabled || (!editing.canEdit && key === "reset")}
-          >
-            {member} ⌄
-          </button>
-        {/snippet}
-      </CommandMenu>
-    </span>
-  {/if}
 </span>
 <span class="small" role="cell">
   <AccessSelect
@@ -109,17 +77,7 @@
     onchange={(code) => editing.set({ field: index, key: "hardware" }, code)}
   />
 </span>
-<span role="cell">
-  <ValueBox
-    {editing}
-    box={{ field: index, key }}
-    value={decoded === undefined ? reset : hexOf(decoded)}
-    label="{field.name} {key}"
-    placeholder={source}
-    tabindex={-1}
-    {disabled}
-  />
-</span>
+<ResetCell {map} {sheet} {node} {index} {field} {disabled} />
 
 <style>
   span {
@@ -129,10 +87,6 @@
   }
   span[role="cell"]:first-child {
     --box: 0 4px 0 8px;
-  }
-  span[role="cell"]:last-child {
-    --box: 0 7px 0 4px;
-    text-align: right;
   }
   .field {
     display: flex;
@@ -145,41 +99,12 @@
   .name {
     flex: 1;
   }
-  .member {
-    display: grid;
-    flex: none;
-    align-items: center;
-    max-width: 48%;
-    margin-right: 6px;
-    color: var(--quiet);
-    font-size: 13px;
-  }
-  .member button {
-    overflow: hidden;
-    height: 100%;
-    text-overflow: ellipsis;
-  }
-  .member button:hover {
-    color: var(--focus);
-  }
   @media (width <= 1100px) {
-    span,
-    span[role="cell"]:last-child {
+    span {
       --box: 0 1px;
     }
     span[role="cell"]:first-child {
       --box: 0 1px 0 6px;
-    }
-    span[role="cell"]:last-child {
-      --box: 0 7px 0 1px;
-    }
-  }
-  @media (width < 720px) {
-    .name {
-      font-size: 12px;
-    }
-    span[role="cell"]:last-child {
-      --box: 0 5px 0 4px;
     }
   }
   @media (width < 720px) {

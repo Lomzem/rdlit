@@ -1,16 +1,9 @@
 <script lang="ts" module>
-  export interface Command {
-    readonly value: string;
-    readonly label: string;
-    readonly key?: string;
-    readonly disabled?: boolean;
-    /** Whether a line stands above it. */
-    readonly startsGroup?: boolean;
-    readonly onselect: () => unknown;
-  }
+  export type { Command } from "./commands.ts";
 </script>
 
 <script lang="ts">
+  import type { Command } from "./commands.ts";
   import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui-sdk/svelte/menu";
   import type { ComponentProps, Snippet } from "svelte";
 
@@ -23,6 +16,7 @@
     after?: "trigger" | "none";
     /** The main menu of the page is wider. */
     isMain?: boolean;
+    wrap?: boolean;
     /** Without its commands, the menu opens as soon as they are there. */
     isReady?: boolean;
     onopen?: () => void;
@@ -33,6 +27,7 @@
     trigger,
     after = "trigger",
     isMain = false,
+    wrap = false,
     isReady = true,
     onopen,
   }: Props = $props();
@@ -75,7 +70,7 @@
 
 <svelte:window onkeydowncapture={isWanted ? cancel : undefined} />
 
-<span class={["menu", { main: isMain }]} onfocusout={leave}>
+<span class={["menu", { main: isMain, wrap }]} onfocusout={leave}>
   <Menu presentation="popover" bind:open={() => isOpen, open}>
     <MenuTrigger render={trigger} />
     <MenuContent
@@ -83,10 +78,14 @@
       sideOffset={isMain ? 8 : 0}
       finalFocus={isChosen ? after : "trigger"}
     >
-      {#each commands as { value, label, key, disabled, startsGroup, onselect }, index (index)}
+      {#each
+        commands as { value, label, typeahead, key, disabled, startsGroup, onselect }, index (index)
+      }
         {#if startsGroup}<MenuSeparator />{/if}
-        <MenuItem {value} {disabled} onSelect={() => choose(onselect)}>
-          <span class="label" title={label.length > ROOM ? label : undefined}>{label}</span>
+        <MenuItem {value} label={typeahead} {disabled} onSelect={() => choose(onselect)}>
+          <span class="label" title={label.length > ROOM ? label : undefined}>
+            {label}
+          </span>
           {#if key}<kbd>{key}</kbd>{/if}
         </MenuItem>
       {/each}
@@ -127,6 +126,22 @@
     text-align: left;
     white-space: nowrap;
   }
+  .wrap :global([role="menuitem"]) {
+    flex-wrap: wrap;
+    align-items: center;
+    min-height: 44px;
+    height: auto;
+    padding-block: 10px;
+    line-height: 20px;
+    white-space: normal;
+  }
+  .wrap .label {
+    overflow-wrap: anywhere;
+  }
+  .wrap kbd {
+    margin-left: auto;
+    padding-left: 8px;
+  }
   .menu :global([role="menuitem"]:is(:hover, :focus)) {
     background: var(--track);
     color: var(--focus);
@@ -147,6 +162,8 @@
     text-overflow: ellipsis;
   }
   kbd {
+    flex: none;
+    margin-left: 8px;
     color: var(--quiet);
     font: inherit;
   }

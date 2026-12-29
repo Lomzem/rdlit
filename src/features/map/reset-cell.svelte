@@ -1,0 +1,202 @@
+<script lang="ts">
+  import { resetName, type Field, type Sheet, type ResetValue } from "#features/compile";
+  import { bitsIn, ValueBox } from "#features/edit";
+  import { hexOf } from "#lib/hex.ts";
+  import CommandMenu, { type Command } from "#lib/ui/command-menu.svelte";
+  import { grouped } from "#lib/ui/commands.ts";
+  import { enumCommands } from "./enum-commands.ts";
+  import type { MapState } from "./map.svelte.ts";
+  import { balancedName } from "./strip.ts";
+
+  interface Props {
+    map: MapState;
+    sheet: Sheet;
+    node: number;
+    field: Field;
+    index: number;
+    disabled: boolean;
+  }
+  let { map, sheet, node, field, index, disabled }: Props = $props();
+  let width = $state(0);
+  const { editing } = $derived(map.host);
+  const at = $derived({ node, field: index });
+  const encode = $derived(sheet.settings(at).get("encode"));
+  const known = $derived(map.host.enumsOf(at, "resets"));
+  const decoded = $derived(editing.word === undefined ? undefined : bitsIn(editing.word, field));
+  const box = $derived({ field: index, key: decoded === undefined ? "reset" : "value" } as const);
+  const number = $derived(decoded ?? field.reset);
+  const value = $derived(number === undefined ? "" : hexOf(number));
+  const source = $derived(field.resetSource);
+  const binding = $derived(field.reset === undefined ? "" : source);
+  const [type, variant] = $derived(binding.split("::"));
+  const members = $derived(decoded === undefined ? [] : sheet.members(node, index));
+  const label = $derived(
+    decoded === undefined
+      ? binding || encode || "Enum"
+      : (members.find((member) => member.value === decoded)?.name ?? "—"),
+  );
+  const short = $derived(balancedName(value, width - 6, map.measureField));
+
+  function set(next: ResetValue) {
+    editing.setReset(index, next);
+    return map.focusBox({ field: index, key: "reset" });
+  }
+
+  const commands = $derived.by((): readonly Command[] => {
+    if (decoded !== undefined)
+      return members.map(({ name, value: bits }) => ({
+        label: name,
+        value: name,
+        key: hexOf(bits),
+        onselect: () => {
+          editing.set({ field: index, key: "value" }, hexOf(bits));
+          return map.focusBox({ field: index, key: "value" });
+        },
+      }));
+    if (!known) return [];
+    const preferred = type || encode;
+    const choices = known.resetChoices.toSorted(
+      (a, b) => Number(b.type === preferred) - Number(a.type === preferred),
+    );
+    const variants = choices.map((member) => {
+      const name = resetName(member);
+      return {
+        value: name,
+        label: name,
+        typeahead: member.name,
+        key: hexOf(member.value),
+        onselect: () => set(member),
+      };
+    });
+    const list: Command[] = [];
+    if (binding)
+      list.push({
+        value: "literal",
+        label: "Use number",
+        key: value,
+        onselect: () => set(field.reset),
+      });
+    if (value || source)
+      list.push({
+        value: "clear",
+        label: "Clear reset",
+        onselect: () => set(undefined),
+      });
+    const actions = enumCommands(map, index, known, encode, "row");
+    // Keep the five reset and enum actions within reach when the list scrolls.
+    return variants.length > 5
+      ? grouped(list, actions, variants)
+      : grouped(variants, list, actions);
+  });
+</script>
+
+<span role="cell" class="reset">
+  <span
+    class="number"
+    bind:clientWidth={width}
+    style:--digits={Math.max(3, (value || source).length)}
+  >
+    <ValueBox
+      {editing}
+      {box}
+      {value}
+      {short}
+      label="{field.name} {box.key}"
+      placeholder={field.reset === undefined && source ? source : "—"}
+      tabindex={-1}
+      {disabled}
+    />
+  </span>
+  {#if decoded === undefined || members.length}
+    <CommandMenu
+      {commands}
+      wrap
+      after="none"
+      isReady={decoded !== undefined || known !== undefined}
+      onopen={() => {
+        map.selectField(node, index);
+        if (decoded === undefined) map.host.ask("resets");
+      }}
+    >
+      {#snippet trigger({ props })}
+        <button
+          {...props}
+          tabindex="-1"
+          data-key="{box.key}-menu"
+          disabled={disabled || (!editing.canEdit && decoded === undefined)}
+          class={{ bound: decoded === undefined && binding !== "" }}
+          title={label}
+          aria-label="{field.name} {box.key} enum{label === 'Enum' ? '' : ` ${label}`}"
+        >
+          {#if decoded === undefined && binding}
+            <span class="choice">{type}</span><span class="variant">::{variant}</span>
+          {:else}
+            <span class="choice">{label}</span>
+          {/if}
+          <span class="arrow">⌄</span>
+        </button>
+      {/snippet}
+    </CommandMenu>
+  {/if}
+</span>
+
+<style>
+  .reset {
+    display: flex;
+    align-items: center;
+    justify-content: end;
+    min-width: 0;
+    height: 100%;
+    text-align: right;
+  }
+  .number {
+    --box: 0 3px;
+    flex: 1 0 min(calc(var(--digits) * 1ch + 7px), 60%);
+    min-width: 0;
+    height: 100%;
+  }
+  button {
+    display: flex;
+    flex: 0 1 auto;
+    align-items: center;
+    gap: 0;
+    min-width: 0;
+    height: 100%;
+    padding: 0 6px 0 3px;
+    color: var(--quiet);
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .choice,
+  .variant {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .variant {
+    flex: 0 0 auto;
+    max-width: calc(100% - 12px);
+  }
+  .bound {
+    color: var(--focus);
+    font-weight: 500;
+  }
+  button:hover:not(:disabled),
+  button[aria-expanded="true"] {
+    color: var(--focus);
+    background: var(--hover);
+  }
+  button:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+  }
+  .arrow {
+    flex: none;
+    padding-left: 3px;
+  }
+  @media (width <= 1100px) {
+    button {
+      font-size: 12px;
+      padding-inline: 1px 3px;
+    }
+  }
+</style>

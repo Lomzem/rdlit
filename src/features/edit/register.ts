@@ -1,5 +1,7 @@
 import {
   accessOf,
+  resetName,
+  type ResetValue,
   bitsAfter,
   bitsText,
   fieldMovesIn,
@@ -53,6 +55,8 @@ const PROPERTIES: Readonly<Record<string, string | undefined>> = {
   software: "sw",
   hardware: "hw",
   folder: "name",
+  "reset-menu": "reset",
+  "value-menu": undefined,
   word: undefined,
   value: undefined,
 };
@@ -238,6 +242,30 @@ function otherNotation(text: string, value: bigint) {
   return /0x|'h/iu.test(text) ? `${value} dec` : hexOf(value);
 }
 
+export function resetTrial(
+  register: Register,
+  index: number,
+  value: ResetValue,
+  note?: string,
+): Trial {
+  const field = register.fields[index];
+  if (!field) return { register };
+  const reset = typeof value === "object" ? value.value : value;
+  const resetSource = typeof value === "object" ? resetName(value) : "";
+  const notation = note === undefined ? {} : { note };
+  if (reset === field.reset && resetSource === field.resetSource) return { register, ...notation };
+  const most = largest(field.msb - field.lsb + 1);
+  if (reset !== undefined && reset > most) return unset(register, `Max ${hexOf(most)}`);
+  return {
+    register: {
+      ...register,
+      fields: register.fields.with(index, { ...field, reset, resetSource }),
+    },
+    assignment: { kind: "reset", value },
+    ...notation,
+  };
+}
+
 function fieldTrial(
   sheet: Sheet,
   register: Register,
@@ -247,10 +275,9 @@ function fieldTrial(
   const field = register.fields[index];
   if (!field) return { register };
   const others = register.fields.filter((one) => one !== field);
-  const withField = (next: Partial<Field>, assignment: Assignment, note?: string): Trial => ({
+  const withField = (next: Partial<Field>, assignment: Assignment): Trial => ({
     register: { ...register, fields: register.fields.with(index, { ...field, ...next }) },
     assignment,
-    ...(note !== undefined && { note }),
   });
 
   if (key === "field") {
@@ -263,18 +290,10 @@ function fieldTrial(
   }
   if (key === "bits") return bitsTrial(sheet, register, index, text);
   if (key === "reset") {
-    if (text.trim() === "") {
-      if (field.reset === undefined && field.resetSource === "") return { register };
-      return withField({ reset: undefined, resetSource: "" }, { kind: "reset", value: undefined });
-    }
+    if (text.trim() === "") return resetTrial(register, index, undefined);
     const parsed = parseNumber(text);
     if ("error" in parsed) return unset(register, parsed.error);
-    const { value } = parsed;
-    const most = largest(field.msb - field.lsb + 1);
-    if (value > most) return unset(register, `Max ${hexOf(most)}`);
-    const note = otherNotation(text, value);
-    if (value === field.reset) return { register, note };
-    return withField({ reset: value, resetSource: "" }, { kind: "reset", value }, note);
+    return resetTrial(register, index, parsed.value, otherNotation(text, parsed.value));
   }
   if (key === "software") {
     if (text === field.software) return { register };

@@ -537,3 +537,193 @@ test("Escape during a pending encode open cancels the menu and keeps properties 
   await page.keyboard.press("Escape");
   await expect(page.locator("[data-panel]")).toHaveCount(0);
 });
+
+function resetMenu(page: Page, name: string) {
+  return page.getByRole("button", { name: new RegExp(`^${name} reset enum`, "u") });
+}
+
+const BINDINGS = `enum mode_e { off = 0; on = 1; };
+enum flag_e { idle = 0; busy = 1; };
+addrmap top {
+  reg {
+    field { encode = mode_e; } mode[2] = 0;
+    field { encode = flag_e; } flag[2] = mode_e::on;
+    field {} state[2];
+  } CTRL;
+};
+`;
+
+for (const width of [390, 1440]) {
+  test.describe(`enum reset at ${width} px`, () => {
+    test.use({ viewport: { width, height: 850 } });
+    test("a literal and an equal member stay distinct through focus, undo and redo", async ({
+      page,
+    }) => {
+      await open(page, BINDINGS);
+      await registerIn(page, "CTRL").click();
+      const picker = resetMenu(page, "mode");
+      await expect(picker).toHaveText(/mode_e/u);
+      await expect(picker).not.toContainText("off");
+      await expect(resetMenu(page, "flag")).toContainText("mode_e::on");
+      await picker.click();
+      await page.getByRole("menuitem", { name: /mode_e::off/u }).click();
+      const reset = box(page, "mode reset");
+      await expect(reset).toBeFocused();
+      await expect(reset).toHaveValue("0x0");
+      await expect(picker).toContainText("mode_e::off");
+      await box(page, "flag name").focus();
+      const bound = BINDINGS.replace("mode[2] = 0", "mode[2] = longint'(mode_e::off)");
+      await expect.poll(() => linesOf(page)).toBe(bound);
+      await page.keyboard.press("Control+z");
+      await expect.poll(() => linesOf(page)).toBe(BINDINGS);
+      await page.keyboard.press("Control+Shift+z");
+      await expect.poll(() => linesOf(page)).toBe(bound);
+      await picker.click();
+      await page.getByRole("menuitem", { name: /Use number/u }).click();
+      await expect.poll(() => linesOf(page)).toBe(BINDINGS.replace("mode[2] = 0", "mode[2] = 0x0"));
+      await picker.click();
+      await page.getByRole("menuitem", { name: "Clear reset" }).click();
+      await expect(reset).toHaveValue("");
+      await expect.poll(() => linesOf(page)).toBe(BINDINGS.replace("mode[2] = 0", "mode[2]"));
+    });
+
+    test("the keyboard can bind an unencoded field and assign its enum separately", async ({
+      page,
+    }) => {
+      await open(page, BINDINGS);
+      await registerIn(page, "CTRL").click();
+      const reset = box(page, "state reset");
+      await reset.focus();
+      await page.keyboard.press("ArrowRight");
+      const picker = resetMenu(page, "state");
+      await expect(picker).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(page.getByRole("menu")).toBeVisible();
+      await page.keyboard.press("b");
+      await page.keyboard.press("Enter");
+      await expect(reset).toBeFocused();
+      await expect(reset).toHaveValue("0x1");
+      await expect(picker).toContainText("flag_e::busy");
+      await expect
+        .poll(() => linesOf(page))
+        .toBe(
+          BINDINGS.replace("field {} state", "field { reset = longint'(flag_e::busy); } state"),
+        );
+      await picker.click();
+      await page.getByRole("menuitem", { name: "Assign flag_e" }).click();
+      await expect.poll(() => linesOf(page)).toMatch(/encode = flag_e;\s*\} state/u);
+      await picker.click();
+      await page.getByRole("menuitem", { name: "Edit flag_e" }).click();
+      await expect(box(page, "Enum name")).toBeFocused();
+      await box(page, "Value 1 name").fill("running");
+      await page.keyboard.press("Enter");
+      await expect(picker).toContainText("flag_e::running");
+    });
+  });
+}
+
+test("a new enum from the reset menu can supply the first reset", async ({ page }) => {
+  await open(page, "addrmap top { reg { field {} mode[2]; } CTRL; };\n");
+  await registerIn(page, "CTRL").click();
+  const picker = resetMenu(page, "mode");
+  await picker.click();
+  await page.getByRole("menuitem", { name: "New enum" }).click();
+  await expect(box(page, "Enum name")).toBeFocused();
+  await box(page, "Value 0 name").fill("idle");
+  await box(page, "Value 1 name").fill("run");
+  await page.keyboard.press("Enter");
+  await expect(picker).toContainText("mode_e");
+  await expect(box(page, "mode reset")).toHaveValue("");
+  await picker.click();
+  await page.getByRole("menuitem", { name: /mode_e::run/u }).click();
+  await expect.poll(() => linesOf(page)).toContain("reset = longint'(mode_e::run)");
+  await box(page, "mode reset").fill("1");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => linesOf(page)).toContain("reset = 0x1;");
+  await expect(picker).not.toContainText("::");
+});
+
+test("a refused enum reset keeps the field's number and the source", async ({ page }) => {
+  const text = `enum pulse_e { off = 0; on = 1; };
+addrmap top { reg { field { sw = rw; hw = r; singlepulse; encode = pulse_e; } P = 0; } CTRL; };
+`;
+  await open(page, text);
+  await registerIn(page, "CTRL").click();
+  await resetMenu(page, "P").click();
+  await page.getByRole("menuitem", { name: /pulse_e::on/u }).click();
+  await expect(page.getByRole("group", { name: "Command" })).toContainText(
+    "singlepulse needs 1 bit, reset 0",
+  );
+  await expect(box(page, "P reset")).toHaveValue("0x0");
+  await expect(resetMenu(page, "P")).not.toContainText("::");
+  expect(await linesOf(page)).toBe(text);
+});
+
+test("editing from the row waits for the enum's other reset uses", async ({ page }) => {
+  await open(page, BINDINGS);
+  await registerIn(page, "CTRL").click();
+  await resetMenu(page, "mode").click();
+  const edit = page.getByRole("menuitem", { name: "Edit mode_e" });
+  await expect(edit).toBeVisible();
+  const free = stallWorker(page, 2000);
+  await edit.click();
+  const form = page.getByRole("group", { name: "Enum" });
+  await box(page, "Value 1").fill("2");
+  await expect(form.getByRole("button", { name: "Set", exact: true })).toBeDisabled();
+  await page.keyboard.press("Enter");
+  await expect(form).toBeVisible();
+  await free;
+  await expect(form.getByRole("status")).toHaveText("+ flag");
+  await page.keyboard.press("Enter");
+  await expect(box(page, "flag reset")).toHaveValue("0x2");
+});
+
+test("a long list leaves reset and enum actions within reach", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 850 });
+  const values = Array.from({ length: 36 }, (_, i) => `v${i} = ${i};`).join(" ");
+  await open(
+    page,
+    `enum many_e { ${values} };
+addrmap top { reg { field { encode = many_e; } m[6] = many_e::v35; } CTRL; };`,
+  );
+  await registerIn(page, "CTRL").click();
+  await resetMenu(page, "m").click();
+  for (const name of [/Use number/u, /Clear reset/u, /Edit many_e/u, /New enum/u]) {
+    await expect(page.getByRole("menuitem", { name })).toBeInViewport({ ratio: 1 });
+  }
+  await page.keyboard.type("v25");
+  await page.keyboard.press("Enter");
+  await expect(resetMenu(page, "m")).toContainText("many_e::v25");
+});
+
+test("the reset menu shows that the edit changes other uses of the same register", async ({
+  page,
+}) => {
+  await open(page, TEXT);
+  await registerIn(page, "CFG").click();
+  await resetMenu(page, "mode").click();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await expect(strip(page)).toContainText("port_t × 2");
+  await page.getByRole("menuitem", { name: /rate_e::slow/u }).click();
+  await expect(box(page, "mode reset")).toHaveValue("0x0");
+  await registerIn(page, "STAT").click();
+  await expect(resetMenu(page, "mode")).toContainText("rate_e::slow");
+});
+
+test("a signal reset stays distinct from no reset and from zero", async ({ page }) => {
+  const text = "addrmap top { signal {} rst; reg { field { reset = rst; } P; } CTRL; };\n";
+  await open(page, text);
+  await registerIn(page, "CTRL").click();
+  const reset = box(page, "P reset");
+  await expect(reset).toHaveAttribute("placeholder", "rst");
+  await resetMenu(page, "P").click();
+  await page.getByRole("menuitem", { name: "Clear reset" }).click();
+  await expect(reset).toHaveAttribute("placeholder", "—");
+  await expect.poll(() => linesOf(page)).not.toContain("reset = rst");
+  await page.keyboard.press("Control+z");
+  await expect.poll(() => linesOf(page)).toBe(text);
+  await reset.fill("0");
+  await page.keyboard.press("Enter");
+  await expect(reset).toHaveValue("0x0");
+  await expect.poll(() => linesOf(page)).toContain("reset = 0x0");
+});
