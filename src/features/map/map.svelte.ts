@@ -386,7 +386,8 @@ export class MapState {
       return;
     }
     const { enumeration } = this.host.editing;
-    if (!enumeration.isFor(this.openNode, field)) enumeration.leave();
+    if (enumeration.isFor(this.openNode, field)) this.host.ask();
+    else enumeration.leave();
   }
 
   /** A phone would show its keys for the first box, so the focus goes there only elsewhere. */

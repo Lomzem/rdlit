@@ -356,6 +356,36 @@ for (const width of [960, 1440]) {
   });
 }
 
+test("widening the source refreshes the resets affected by an open enum", async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 900 });
+  await open(
+    page,
+    `enum rate_e { slow = 0; fast = 1; };
+addrmap top {
+  reg {
+    field { sw = rw; encode = rate_e; } FIELD_1[2:1];
+  } foo;
+};`,
+  );
+  await openProperties(page, "foo", "FIELD_1");
+  await choose(page, "Edit rate_e");
+  await page.keyboard.press("Control+e");
+  const line = page.locator(".cm-line", { hasText: "FIELD_1" });
+  await line.click();
+  await page.keyboard.press("End");
+  await page.keyboard.insertText("\n    field { sw = rw; reset = rate_e::fast; } FIELD_2[4:3];");
+  await line.click();
+  await expect(registerIn(page, "foo")).toHaveAccessibleName(/FIELD_2/u);
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await box(page, "Value 1").fill("0x2");
+  const form = page.getByRole("group", { name: "Enum" });
+  await expect(form.getByRole("status")).toHaveText("+ FIELD_2");
+  await form.getByRole("button", { name: "Set", exact: true }).click();
+  await expect(page.locator(".cm-line", { hasText: "rate_e {" })).toContainText("fast = 2");
+  await expect(form).toHaveCount(0);
+});
+
 function stallWorker(page: Page, ms = 1200) {
   const [worker] = page.workers();
   return worker?.evaluate((duration) => {
