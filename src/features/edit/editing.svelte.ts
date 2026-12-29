@@ -263,6 +263,7 @@ export class Editing {
   }
 
   type(box: Box, text: string, room = 0) {
+    if (this.enumeration.isOpen) this.enumeration.leave();
     if (this.#sent.length === 0 && this.textIn(box) === undefined) this.#changes = [];
     const placed = this.#placed(box);
     this.#draft = placed && { ...placed, box, text, room };

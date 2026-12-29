@@ -69,6 +69,7 @@
     {/if}
     <ToolbarButton
       class={map.properties === undefined ? undefined : "on"}
+      aria-pressed={map.properties !== undefined}
       title="P"
       disabled={isBroken}
       onclick={() => map.toggleProperties()}
@@ -96,7 +97,7 @@
       </span>
     {/if}
     <ToolbarButton
-      class="decode"
+      class={isDecoding ? "decode done" : "decode"}
       data-decode
       title="D"
       disabled={isBroken}
@@ -109,59 +110,94 @@
 
 <style>
   .actions {
-    height: var(--row);
-    padding: 0 4px;
+    height: calc(var(--row) + 6px);
+    padding: 0 8px;
+    border-top: 1px solid var(--line);
+    background: var(--foot);
   }
   .actions > :global([role="toolbar"]) {
     display: flex;
-    gap: 12px;
+    gap: 10px;
     align-items: center;
     height: 100%;
-    font-size: 14px;
+    font-size: 13.5px;
   }
   .actions :global(button) {
     flex: none;
     height: 100%;
     white-space: nowrap;
   }
-  .actions :global(button:hover:not(:disabled)) {
+  .actions :global(button:hover:not(:disabled, .on, .decode)) {
     text-decoration: underline;
     text-underline-offset: 3px;
   }
   .commands {
     display: flex;
-    gap: 14px;
+    gap: 12px;
+    align-items: center;
     height: 100%;
   }
   .word {
     --box: 0 7px 0 0;
     flex: 1;
-    height: 20px;
+    height: 22px;
     min-width: 0;
-    font-size: 15px;
+    font-size: 14px;
     text-align: right;
   }
   .actions :global(button.add) {
     color: var(--focus);
+    font-weight: 500;
   }
-  .decoding :global(button),
+  .decoding :global(button:not(.decode, .on)),
   .actions :global(button.quiet) {
     color: var(--quiet);
   }
-  .actions :global(button.on),
-  .actions :global(button:focus-visible) {
+  .actions :global(button.on) {
+    height: 24px;
+    padding: 0 8px;
+    border: 1px solid var(--focus);
+    background: var(--row-active);
     color: var(--focus);
+    font-weight: 500;
+  }
+  .decoding :global(button.on) {
+    padding: 0 5px;
+  }
+  .actions :global(button:focus-visible) {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
   }
   .actions :global(button.decode) {
-    width: 58px;
+    height: 24px;
     margin-left: auto;
+    padding: 0 9px;
+    border: 1px solid var(--line-strong);
+    background: var(--input-bg);
+    color: var(--fg);
+    font-size: 13px;
+    text-align: center;
+  }
+  .actions :global(button.decode:hover:not(:disabled)) {
+    border-color: var(--focus);
     color: var(--focus);
-    text-align: right;
+  }
+  .actions :global(button.decode.done) {
+    border-color: var(--focus);
+    background: var(--focus);
+    color: var(--focus-ink);
+    font-weight: 600;
+  }
+  .actions :global(button.decode.done:hover:not(:disabled)) {
+    color: var(--focus-ink);
   }
   .word ~ :global(button.decode) {
     margin-left: 0;
   }
   @media (width <= 1100px) {
+    .actions {
+      padding: 0 6px;
+    }
     .actions > :global([role="toolbar"]) {
       gap: 6px;
       font-size: 12px;
@@ -169,28 +205,36 @@
     .commands {
       gap: 6px;
     }
+    .actions :global(button.on) {
+      padding: 0 6px;
+    }
+    .actions :global(button.decode) {
+      padding: 0 7px;
+      font-size: 12px;
+    }
     .word {
-      height: 16px;
+      height: 18px;
       font-size: 12px;
     }
   }
   @media (720px <= width < 960px) {
     .actions > :global([role="toolbar"]) {
-      gap: 14px;
-      font-size: 14px;
+      gap: 12px;
+      font-size: 13.5px;
     }
     .word {
-      height: 20px;
+      height: 22px;
       font-size: 14px;
     }
   }
   @media (width < 720px) {
     .actions {
       height: 44px;
-      padding: 0;
+      padding: 0 4px;
     }
     .actions > :global([role="toolbar"]) {
-      gap: 5px;
+      gap: 6px;
+      font-size: 12.5px;
     }
     .commands {
       gap: 7px;
@@ -200,11 +244,17 @@
     }
     .word {
       --box: 0;
-      height: 32px;
+      height: 30px;
       font-size: 11px;
     }
+    .actions :global(button.on) {
+      height: 28px;
+      padding: 0 6px;
+    }
     .actions :global(button.decode) {
-      width: 43px;
+      height: 28px;
+      padding: 0 8px;
+      font-size: 12px;
     }
   }
 </style>

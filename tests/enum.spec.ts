@@ -140,7 +140,7 @@ test("another register takes a whole form to the text, and drops a wrong one", a
   await registerIn(page, "CTRL").click();
   expect(await linesOf(page)).toBe(TEXT);
 
-  await registerIn(page, "CFG").click();
+  await openProperties(page, "CFG", "mode");
   await choose(page, "New enum");
   await box(page, "Value 0 name").fill("off");
   await box(page, "Value 1 name").fill("on");

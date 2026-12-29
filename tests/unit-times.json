@@ -21,6 +21,7 @@
     "src/features/base/git/formats.test.ts": 760,
     "src/features/compile/enums.test.ts": 728,
     "src/features/map/rows.property.test.ts": 725,
+    "src/features/map/panel.property.test.ts": 650,
     "src/features/compile/macros.test.ts": 713,
     "src/features/documents/document.property.test.ts": 704,
     "src/features/compile/ownership.property.test.ts": 679,

@@ -176,7 +176,14 @@
     width: 100%;
     min-height: var(--height);
   }
-  .open,
+  .row.open {
+    anchor-name: --open-row;
+    grid-template-columns: calc(var(--name) - 2px) minmax(0, 1fr);
+    border: 1px solid var(--line-strong);
+    border-bottom: 1px solid var(--line-subtle);
+    border-left: 2px solid var(--line-strong);
+    background: var(--head);
+  }
   .selected,
   .marked,
   .chosen,
@@ -269,7 +276,6 @@
   .heading {
     display: grid;
     position: relative;
-    anchor-name: --open-row;
     align-self: stretch;
     grid-template-columns: var(--open-gutter, 21px) minmax(0, 1fr) var(--whole-address, 100px);
     align-items: center;
@@ -313,7 +319,8 @@
       gap: 5px;
       align-content: center;
     }
-    .open {
+    .row.open {
+      grid-template-columns: minmax(0, 1fr);
       gap: 0;
     }
     .identity {

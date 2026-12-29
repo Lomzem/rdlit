@@ -49,8 +49,9 @@
   }
 </script>
 
-{#snippet box(at: EnumBox, value: string, label: string)}
+{#snippet box(at: EnumBox, value: string, label: string, extra: string)}
   <input
+    class={extra || undefined}
     {value}
     aria-label={label}
     aria-invalid={form.isWrong(at) || undefined}
@@ -70,24 +71,26 @@
   <div role="group" aria-label="Enum" data-key="encode">
     <div class="line head">
       <span>encode</span>
-      {@render box({ row: -1, key: "name" }, form.name, "Enum name")}
+      {@render box({ row: -1, key: "name" }, form.name, "Enum name", "")}
     </div>
-    <div class="values" style:--shown={map.panelRows - 3} bind:this={body}>
-      {#each form.rows as { name, value }, row (row)}
-        <div class="line">
-          {@render box({ row, key: "value" }, value, `Value ${row}`)}
-          {@render box({ row, key: "name" }, name, `Value ${row} name`)}
-          {#if form.rows.length > 1 && editing.canEdit}
-            <button aria-label="Remove {name || value}" onclick={() => remove(row)}>×</button>
-          {/if}
-        </div>
-      {/each}
-    </div>
-    <div class="line">
-      <div class="actions">
+    <div class="enum-well">
+      <div class="values" style:--shown={map.panelMetrics.enumRows} bind:this={body}>
+        {#each form.rows as { name, value }, row (row)}
+          <div class="enum-row">
+            {@render box({ row, key: "value" }, value, `Value ${row}`, "mono")}
+            {@render box({ row, key: "name" }, name, `Value ${row} name`, "")}
+            {#if form.rows.length > 1 && editing.canEdit}
+              <button class="drop" aria-label="Remove {name || value}" onclick={() => remove(row)}>
+                ×
+              </button>
+            {/if}
+          </div>
+        {/each}
+      </div>
+      <div class="enum-actions">
         {#if editing.canEdit}
-          {#if form.canAdd}<button onclick={add}>+ Value</button>{/if}
-          <button onclick={set}>Set</button>
+          <button class="primary" onclick={set}>Set</button>
+          {#if form.canAdd}<button class="secondary" onclick={add}>+ Value</button>{/if}
         {/if}
         <button class="cancel" onclick={cancel}>Cancel</button>
         <span class="wrong" role="alert">{form.error ?? ""}</span>
@@ -102,36 +105,54 @@
 </div>
 
 <style>
-  .values {
-    height: calc(var(--shown) * var(--row));
-    overflow: auto;
-    scrollbar-width: none;
-  }
-  .line {
+  .line.head {
     display: grid;
-    /* A long number moves in its box, so that the name keeps its room. */
-    grid-template-columns: clamp(13%, var(--digits) + 10px, 36%) minmax(0, 1fr) auto;
+    grid-template-columns: 64px minmax(0, 1fr);
     align-items: center;
     height: var(--row);
     color: var(--quiet);
-    font-size: 14px;
+    font-size: 13px;
   }
-  .line.head {
-    grid-template-columns: 13% minmax(0, 1fr);
+  .line.head > span:first-child {
+    padding: 0 6px 0 2px;
+    white-space: nowrap;
   }
-  .line > span {
-    padding: 0 4px;
+  .enum-well {
+    --enum-row: 30px;
+    margin: 4px 0;
+    padding: 4px 6px;
+    border: 1px solid var(--line);
+    border-left: 2px solid var(--line-strong);
+    background: var(--well);
+  }
+  .values {
+    height: calc(var(--shown) * var(--enum-row));
+    overflow: auto;
+    scrollbar-width: none;
+  }
+  .enum-row {
+    display: grid;
+    grid-template-columns: clamp(68px, var(--digits) + 18px, 38%) minmax(0, 1fr) 26px;
+    gap: 6px;
+    align-items: center;
+    height: var(--enum-row);
+    font-size: 13px;
   }
   input {
     width: 100%;
-    height: 100%;
-    padding: 0 4px;
-    background: transparent;
+    height: 24px;
+    padding: 0 7px;
+    box-shadow: inset 0 0 0 1px var(--line);
+    background: var(--input-bg);
     color: var(--fg);
     font: inherit;
   }
+  input.mono {
+    font-family: var(--font-source);
+    font-size: 12.5px;
+  }
   input:hover {
-    background: var(--track);
+    box-shadow: inset 0 0 0 1px var(--line-strong);
   }
   input:focus {
     outline: 2px solid var(--focus);
@@ -141,72 +162,124 @@
     outline: 2px solid var(--bad);
     outline-offset: -2px;
   }
-  .line > button {
-    width: 32px;
-    height: 100%;
+  .drop {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
     color: var(--quiet);
+    font-size: 14px;
     text-align: center;
   }
-  .actions {
+  .drop:hover {
+    color: var(--bad);
+  }
+  .enum-actions {
     display: flex;
-    grid-column: 1 / -1;
-    gap: 19px;
+    gap: 8px;
     align-items: center;
-    height: 100%;
-    padding: 0 4px;
+    height: 29px;
+    margin-top: 4px;
+    padding-top: 4px;
+    border-top: 1px solid var(--line-subtle);
     color: var(--fg);
+    font-size: 13px;
     white-space: nowrap;
   }
-  .actions button {
-    height: 100%;
+  .primary {
+    flex: none;
+    height: 24px;
+    padding: 0 12px;
+    background: var(--focus);
+    color: var(--focus-ink);
+    font-weight: 600;
   }
-  button:hover {
-    color: var(--focus);
+  .secondary {
+    flex: none;
+    height: 24px;
+    padding: 0 8px;
+    border: 1px solid var(--line-strong);
+    background: var(--input-bg);
+    color: var(--fg);
   }
-  button:focus-visible {
+  .secondary:hover {
+    border-color: var(--focus);
     color: var(--focus);
   }
   .cancel {
+    flex: none;
+    height: 24px;
+    padding: 0 6px;
     color: var(--quiet);
+  }
+  .cancel:hover {
+    color: var(--fg);
   }
   .others {
     display: flex;
     flex: 1;
     min-width: 0;
-    font-size: 13px;
+    font-size: 12.5px;
   }
   .wrong {
     overflow: hidden;
     color: var(--bad);
+    font-size: 12.5px;
     text-overflow: ellipsis;
   }
   @media (width <= 1100px) {
-    .line {
-      grid-template-columns: clamp(14%, var(--digits) + 4px, 36%) minmax(0, 1fr) auto;
-      font-size: 13px;
-    }
     .line.head {
-      grid-template-columns: 14% minmax(0, 1fr);
+      grid-template-columns: 56px minmax(0, 1fr);
+      font-size: 12.5px;
     }
-    .line > span,
-    input,
-    .actions {
-      padding: 0 1px;
+    .enum-row {
+      font-size: 12.5px;
     }
-    .actions {
-      gap: 10px;
+    .enum-actions {
+      gap: 6px;
+      font-size: 12.5px;
     }
   }
   @media (width < 720px) {
-    .line {
-      grid-template-columns: clamp(13%, var(--digits) + 4px, 36%) minmax(0, 1fr) auto;
+    .line.head {
+      grid-template-columns: 50px minmax(0, 1fr);
       font-size: 12px;
     }
-    .line.head {
-      grid-template-columns: 13% minmax(0, 1fr);
+    .enum-well {
+      --enum-row: 34px;
     }
-    .actions {
-      gap: 14px;
+    .enum-row {
+      grid-template-columns: clamp(60px, var(--digits) + 14px, 36%) minmax(0, 1fr) 26px;
+      gap: 4px;
+      font-size: 12px;
+    }
+    input {
+      height: 30px;
+      padding: 0 6px;
+    }
+    input.mono {
+      font-size: 11.5px;
+    }
+    .drop {
+      width: 26px;
+      height: 28px;
+    }
+    .enum-actions {
+      gap: 6px;
+      height: 35px;
+      font-size: 12px;
+    }
+    .primary {
+      height: 28px;
+      padding: 0 9px;
+    }
+    .secondary {
+      height: 28px;
+      padding: 0 6px;
+    }
+    .cancel {
+      height: 28px;
+      padding: 0 4px;
     }
   }
 </style>

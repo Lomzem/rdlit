@@ -647,6 +647,7 @@ export class Session implements MapHost {
     if (this.changes.isOpen) return this.changes.escape();
     if (this.arranging.isAsking) return this.map.cancelCommand();
     if (this.source !== "closed") return this.hideSource();
+    if (this.map.properties !== undefined) return this.map.hideProperties();
     return this.open ? this.map.close() : this.files.dismiss();
   }
 

@@ -6,4 +6,7 @@ export class Shown {
   compiled = $state.raw<Compiled>(UNREAD);
   selected = $state.raw<Declaration>();
   chosen = $state.raw<readonly number[]>([]);
+  open = $state(true);
+  source = $state<"closed" | "below" | "beside">("closed");
+  enumsReady = $state.raw<Declaration>();
 }

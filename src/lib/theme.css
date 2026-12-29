@@ -33,16 +33,25 @@
   --bg: light-dark(#f6f7f5, #16282f);
   --fg: light-dark(#1b3038, #ecf1ef);
   --quiet: light-dark(#41565b, #adbec3);
-  --track: light-dark(#e6ece9, #273d45);
+  --track: light-dark(#cfdcd8, #2b4753);
   --hover: light-dark(#d8e8e3, #21383f);
-  --pad: light-dark(#e2ebe9, #1b3038);
-  --line: light-dark(#bbc9c5, #3c535b);
+  --pad: light-dark(#edf2f0, #1c323b);
+  --head: light-dark(#e0eae7, #223b45);
+  --row-active: light-dark(#c8dfd8, #284450);
+  --panel: light-dark(#e3ece9, #14242b);
+  --well: light-dark(#eef4f2, #0e1a20);
+  --input-bg: light-dark(#ffffff, #16282f);
+  --foot: light-dark(#e5eeeb, #172a32);
+  --line-subtle: light-dark(#cfdbd7, #2a414a);
+  --line: light-dark(#b2c2bd, #3e5760);
+  --line-strong: light-dark(#788f88, #587781);
   --bit: light-dark(#9ccbc0, #a1bfba);
   --read: light-dark(#a8c7db, #9db2c4);
   --bit-ink: light-dark(#142d32, #10282d);
   --bit-edge: light-dark(#527b74, #a1bfba);
   --read-edge: light-dark(#557488, #9db2c4);
   --focus: light-dark(#005c50, #8ce3cf);
+  --focus-ink: light-dark(#f6f7f5, #0e1e23);
   --change: light-dark(#744607, #ebc483);
   --bad: light-dark(#96251b, #ff9686);
   --match: light-dark(#cee7dc, #8ce3cf);
@@ -211,7 +220,7 @@
   }
   ::selection {
     background: var(--focus);
-    color: var(--bg);
+    color: var(--focus-ink);
   }
   @media (prefers-reduced-motion: reduce) {
     button {

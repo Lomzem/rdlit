@@ -21,9 +21,15 @@
 
   const { editing } = $derived(map.host);
   const moves = $derived(map.panelMoves);
-  const { phone } = $derived(map.frame);
   const settings = $derived(sheet.settings({ node, field }));
   const choices = $derived(field < 0 ? ofRegister : ofField);
+  const fieldCount = $derived(sheet.fieldCount(node));
+  const activeFieldIndex = $derived(
+    field >= 0 ? field : Math.max(0, map.host.selected?.field ?? 0),
+  );
+  const activeFieldName = $derived(
+    fieldCount > 0 ? sheet.field(node, Math.min(activeFieldIndex, fieldCount - 1)).name : "",
+  );
 
   const encode = $derived(settings.get("encode"));
   const isEnum = $derived(field >= 0 && map.editsEnum);
@@ -70,27 +76,58 @@
 </script>
 
 <div
-  class={["panel", { edge: field < 0 }]}
+  class="panel"
   role="group"
   data-field-row={field}
   data-panel
   aria-label={field < 0 ? "Register properties" : "Field properties"}
 >
-  <div class="line">
-    <span>desc</span>
-    <span class="value">
-      <ValueBox
-        {editing}
-        box={{ field, key: "desc" }}
-        value={settings.get("desc") ?? ""}
-        label="Description"
-      />
-    </span>
+  <div class="head">
+    <div class="scopes">
+      {#if fieldCount > 0}
+        <button
+          class={["scope field-scope", { active: field >= 0 }]}
+          aria-current={field >= 0 ? "true" : undefined}
+          title={activeFieldName}
+          onclick={() => map.showProperties("field")}
+        >
+          {activeFieldName}
+        </button>
+        <span class="sep" aria-hidden="true"></span>
+      {/if}
+      <button
+        class={["scope", { active: field < 0 }]}
+        aria-current={field < 0 ? "true" : undefined}
+        aria-label="Register properties"
+        onclick={() => map.showProperties("register")}
+      >
+        Register
+      </button>
+    </div>
+    <div class="head-actions">
+      {#if field >= 0 && map.host.canEdit}
+        <button class="remove" onclick={() => map.host.arranging.removeField(field)}>
+          Remove field
+        </button>
+      {/if}
+      <button class="close" onclick={() => map.hideProperties()}>Close</button>
+    </div>
   </div>
-  {#if isEnum}
-    <EnumForm {map} {field} />
-  {:else}
-    {#if field >= 0}
+  <div class="body">
+    <div class="line">
+      <span>desc</span>
+      <span class="value well">
+        <ValueBox
+          {editing}
+          box={{ field, key: "desc" }}
+          value={settings.get("desc") ?? ""}
+          label="Description"
+        />
+      </span>
+    </div>
+    {#if isEnum}
+      <EnumForm {map} {field} />
+    {:else if field >= 0}
       <div class="line">
         <span>encode</span>
         <span class="value">
@@ -111,7 +148,7 @@
                   disabled={!editing.canEdit}
                 >
                   <span class="name">{encode ?? "—"}</span>
-                  <span>⌄</span>
+                  <span class="chev">⌄</span>
                 </button>
               {/snippet}
             </CommandMenu>
@@ -119,11 +156,12 @@
         </span>
       </div>
     {/if}
-    <div class="line">
+    <div class={["line chips", { muted: isEnum }]} inert={isEnum}>
       <span>+</span>
       <div class="actions">
         {#each Object.keys(choices) as name (name)}
           <button
+            class="chip"
             data-key={name}
             aria-pressed={settings.has(name)}
             aria-label={`${name} ${settings.get(name) ?? ""}`.trim()}
@@ -135,95 +173,198 @@
         {/each}
       </div>
     </div>
-    <div class="line">
-      <span></span>
-      <div class="actions">
-        <button onclick={() => map.showProperties(field < 0 ? "field" : "register")}>
-          {field < 0 ? "Field properties" : "Register properties"}
-        </button>
-        {#if field >= 0 && map.host.canEdit}
-          <button class="remove" onclick={() => map.host.arranging.removeField(field)}>
-            Remove field
-          </button>
-          {#if moves.length > 0 && !phone}
-            <span class="others"><Others parts={moves} measure={map.measureOthers} /></span>
-          {/if}
-        {/if}
-        <button class="close" onclick={() => map.hideProperties()}>Close</button>
-      </div>
-    </div>
-    {#if moves.length > 0 && phone}
+    {#if field >= 0 && map.host.canEdit && moves.length > 0}
       <div class="line">
         <span></span>
         <span class="others"><Others parts={moves} measure={map.measureOthers} /></span>
       </div>
     {/if}
-  {/if}
+  </div>
 </div>
 
 <style>
   .panel {
-    background: var(--hover);
+    margin: 6px 0;
+    padding: 0 8px 6px;
+    border: 1px solid var(--line-strong);
+    border-top: 2px solid var(--focus);
+    background: var(--panel);
   }
-  .edge {
-    border-bottom: 1px solid var(--line);
-  }
-  .line {
-    display: grid;
-    grid-template-columns: 13% minmax(0, 1fr);
-    align-items: center;
-    height: var(--row);
-    color: var(--quiet);
-    font-size: 14px;
-  }
-  .line > * {
-    padding: 0 4px;
-  }
-  .value {
-    --box: 0 7px 0 4px;
-    height: 100%;
-    padding: 0;
-    color: var(--fg);
-  }
-  .actions {
+  .head {
     display: flex;
-    gap: 19px;
+    gap: 8px;
+    align-items: center;
+    justify-content: space-between;
+    height: 28px;
+    border-bottom: 1px solid var(--line-subtle);
+    font-size: 13px;
+  }
+  .scopes {
+    display: flex;
+    flex: 1 1 auto;
+    gap: 2px;
+    align-items: stretch;
+    min-width: 0;
+    height: 100%;
+  }
+  .scope {
+    display: inline-flex;
+    flex: none;
     align-items: center;
     height: 100%;
+    padding: 0 6px;
+    color: var(--quiet);
+    white-space: nowrap;
+  }
+  .scope:hover {
     color: var(--fg);
   }
-  button {
+  .field-scope {
+    flex: 0 1 auto;
+    min-width: 0;
+    padding-left: 2px;
+    overflow: hidden;
+    display: block;
+    line-height: 27px;
+    text-overflow: ellipsis;
+  }
+  .scope.active {
+    box-shadow: inset 0 -2px 0 var(--focus);
+    color: var(--focus);
+    font-weight: 500;
+  }
+  .sep {
     flex: none;
+    align-self: center;
+    width: 1px;
+    height: 14px;
+    background: var(--line-subtle);
+  }
+  .head-actions {
+    display: flex;
+    flex: none;
+    gap: 12px;
+    align-items: center;
+    height: 100%;
+    margin-left: auto;
+    font-size: 12.5px;
+  }
+  .head-actions button {
     height: 100%;
     white-space: nowrap;
   }
-  button:hover {
+  .head-actions button:hover {
     text-decoration: underline;
     text-underline-offset: 3px;
   }
-  button:focus-visible,
-  .on,
-  [aria-pressed="true"] {
-    color: var(--focus);
+  .remove {
+    color: var(--bad);
   }
-  .on,
-  [aria-pressed="true"] {
-    text-decoration: underline;
-    text-underline-offset: 4px;
+  .close {
+    color: var(--quiet);
+  }
+  .body {
+    padding-top: 4px;
+  }
+  .line {
+    display: grid;
+    grid-template-columns: 64px minmax(0, 1fr);
+    align-items: center;
+    height: var(--row);
+    color: var(--quiet);
+    font-size: 13px;
+  }
+  .line > span:first-child {
+    padding: 0 6px 0 2px;
+    white-space: nowrap;
+  }
+  .value {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    height: 100%;
+    color: var(--fg);
+  }
+  .well {
+    --box: 0 7px;
+    display: block;
+    height: 24px;
+    box-shadow: inset 0 0 0 1px var(--line);
+    background: var(--input-bg);
+  }
+  .well:hover {
+    box-shadow: inset 0 0 0 1px var(--line-strong);
   }
   .enum {
-    display: flex;
-    gap: 6px;
+    display: inline-flex;
+    gap: 8px;
     align-items: center;
+    justify-content: space-between;
+    min-width: 132px;
     max-width: 100%;
-    padding: var(--box);
+    height: 24px;
+    padding: 0 7px;
+    box-shadow: inset 0 0 0 1px var(--line);
+    background: var(--input-bg);
+    color: var(--fg);
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .enum:hover:not(:disabled) {
+    box-shadow: inset 0 0 0 1px var(--line-strong);
+  }
+  .enum:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
   }
   .name {
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .chev {
+    flex: none;
+    color: var(--quiet);
+    font-size: 12px;
+  }
+  .actions {
+    display: flex;
+    gap: 5px;
+    align-items: center;
+    min-width: 0;
+    height: 100%;
+    color: var(--fg);
+  }
+  .chip {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    height: 24px;
+    padding: 0 7px;
+    border: 1px solid var(--line);
+    background: var(--input-bg);
+    color: var(--fg);
+    font-size: 12.5px;
+    white-space: nowrap;
+  }
+  .chip:hover:not(:disabled) {
+    border-color: var(--line-strong);
+  }
+  .chip[aria-pressed="true"] {
+    border-color: var(--focus);
+    background: var(--row-active);
+    color: var(--focus);
+    font-weight: 500;
+  }
   .set {
-    margin-left: 12px;
+    margin-left: 4px;
+    font-family: var(--font-source);
+    font-size: 11.5px;
+  }
+  .muted {
+    opacity: 0.65;
+  }
+  .muted .chip {
+    background: var(--pad);
   }
   .others {
     display: flex;
@@ -231,40 +372,66 @@
     min-width: 0;
     font-size: 13px;
   }
-  .close {
-    margin-left: auto;
-    color: var(--quiet);
-  }
-  .remove {
-    color: var(--bad);
-  }
   @media (width <= 1100px) {
     .line {
-      grid-template-columns: 14% minmax(0, 1fr);
-      font-size: 13px;
-    }
-    .line > * {
-      padding: 0 1px;
-    }
-    .value {
-      --box: 0 7px 0 1px;
-      padding: 0;
+      grid-template-columns: 56px minmax(0, 1fr);
+      font-size: 12.5px;
     }
     .actions {
-      gap: 10px;
+      gap: 4px;
+    }
+    .chip {
+      padding: 0 5px;
+      font-size: 12px;
+    }
+    .set {
+      margin-left: 3px;
+      font-size: 11px;
     }
   }
   @media (width < 720px) {
+    .panel {
+      padding: 0 6px 6px;
+    }
+    .head {
+      gap: 6px;
+      height: 34px;
+      font-size: 12.5px;
+    }
+    .field-scope {
+      line-height: 33px;
+    }
+    .head-actions {
+      gap: 8px;
+      font-size: 12px;
+    }
     .line {
-      grid-template-columns: 13% minmax(0, 1fr);
+      grid-template-columns: 50px minmax(0, 1fr);
+      font-size: 12px;
+    }
+    .line.chips {
+      grid-template-columns: 18px minmax(0, 1fr);
+    }
+    .well {
+      --box: 0 6px;
+      height: 30px;
+    }
+    .enum {
+      height: 30px;
+      padding: 0 6px;
       font-size: 12px;
     }
     .actions {
-      overflow: auto;
-      scrollbar-width: none;
+      gap: 3px;
     }
-    button {
-      min-width: 24px;
+    .chip {
+      height: 28px;
+      padding: 0 4px;
+      font-size: 11px;
+    }
+    .set {
+      margin-left: 3px;
+      font-size: 10.5px;
     }
   }
 </style>
