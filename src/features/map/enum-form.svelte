@@ -7,6 +7,7 @@
 
   const { editing } = $derived(map.host);
   const form = $derived(editing.enumeration);
+  const canChange = $derived(editing.canEdit && !form.isWaiting);
   /** A wide value takes more than the column of the bits. */
   const longest = $derived(Math.max(...form.rows.map(({ value }) => value.length)));
 
@@ -25,18 +26,33 @@
     back();
   }
 
-  function keydown(event: KeyboardEvent) {
-    const isBox = event.target instanceof HTMLInputElement;
-    if (event.key !== "Enter" || !isBox) return;
+  function keydown(event: KeyboardEvent & { currentTarget: HTMLElement }) {
+    const { target, key } = event;
+    if (!(target instanceof HTMLInputElement)) return;
+    if (event.isComposing || key === "Enter") event.stopPropagation();
+    if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (key === "Enter") {
+      event.preventDefault();
+      if (event.repeat || !canChange) return;
+      if (event.shiftKey) void add();
+      else set();
+      return;
+    }
+    if (event.shiftKey || (key !== "ArrowUp" && key !== "ArrowDown")) return;
     event.preventDefault();
     event.stopPropagation();
-    set();
+    const selector = `input[data-part="${form.at.key}"]`;
+    const column = [...event.currentTarget.querySelectorAll<HTMLInputElement>(selector)];
+    focusControl(column[column.indexOf(target) + (key === "ArrowUp" ? -1 : 1)]);
   }
 
   /** The focus goes to the name of the last value. */
   async function add() {
+    if (!form.canAdd) return;
+    const from = document.activeElement;
     form.add();
     await map.settled();
+    if (document.activeElement !== from && document.activeElement !== document.body) return;
     focusControl(body?.lastElementChild?.querySelector<HTMLElement>("[data-part=name]"));
   }
 
@@ -88,8 +104,17 @@
       </div>
       <div class="enum-actions">
         {#if editing.canEdit}
-          <button class="primary" disabled={form.isWaiting} onclick={set}>Set</button>
-          {#if form.canAdd}<button class="secondary" onclick={add}>+ Value</button>{/if}
+          <button class="primary" disabled={!canChange} onclick={set}>Set</button>
+          {#if form.canAdd}
+            <button
+              class="secondary"
+              disabled={!canChange}
+              aria-keyshortcuts="Shift+Enter"
+              onclick={add}
+            >
+              + Value <kbd aria-hidden="true">Shift ↵</kbd>
+            </button>
+          {/if}
         {/if}
         <button class="cancel" onclick={cancel}>Cancel</button>
         <span class="wrong" role="alert">{form.error ?? ""}</span>
@@ -212,6 +237,15 @@
   .secondary:hover {
     border-color: var(--focus);
     color: var(--focus);
+  }
+  kbd {
+    color: var(--quiet);
+    font: inherit;
+  }
+  @container (width < 310px) {
+    kbd {
+      display: none;
+    }
   }
   .cancel {
     flex: none;

@@ -9,11 +9,27 @@
   const { arranging, canEdit } = $derived(map.host);
   const { wrong, error } = $derived(arranging);
 
-  async function add(event: SubmitEvent) {
+  function keydown(event: KeyboardEvent) {
+    if (event.isComposing) {
+      event.stopPropagation();
+      return;
+    }
+    if (event.key !== "Enter") return;
+    if (event.repeat) event.preventDefault();
+    else if (event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) void add(event);
+  }
+
+  async function add(event: SubmitEvent | KeyboardEvent) {
     event.preventDefault();
     if (!canEdit || arranging.isBusy) return;
-    await arranging.addRegister();
-    if (!wrong) return;
+    const from = document.activeElement;
+    function again() {
+      if (document.activeElement !== from || !from?.isConnected) return false;
+      map.query = "";
+      return true;
+    }
+    await arranging.addRegister(event instanceof KeyboardEvent ? again : undefined);
+    if (!wrong || document.activeElement !== from) return;
     const box = wrong.wrong === "name" ? name : address;
     box?.focus({ preventScroll: true });
     box?.select();
@@ -28,18 +44,21 @@
 >
   <label>
     Name
-    <input
-      bind:this={name}
-      aria-label="New register name"
-      aria-invalid={wrong?.wrong === "name" || undefined}
-      aria-describedby={wrong?.wrong === "name" ? "register-error" : undefined}
-      autocomplete="off"
-      spellcheck="false"
-      value={prompt.name}
-      readonly={!canEdit || arranging.isBusy}
-      oninput={({ currentTarget }) => arranging.answer({ name: currentTarget.value })}
-      {@attach map.focusInsertion}
-    />
+    {#key prompt.after}
+      <input
+        bind:this={name}
+        aria-label="New register name"
+        aria-invalid={wrong?.wrong === "name" || undefined}
+        aria-describedby={wrong?.wrong === "name" ? "register-error" : undefined}
+        autocomplete="off"
+        spellcheck="false"
+        value={prompt.name}
+        readonly={!canEdit || arranging.isBusy}
+        onkeydown={keydown}
+        oninput={({ currentTarget }) => arranging.answer({ name: currentTarget.value })}
+        {@attach map.focusInsertion}
+      />
+    {/key}
   </label>
   <label>
     Address
@@ -52,10 +71,12 @@
       spellcheck="false"
       value={prompt.address}
       readonly={!canEdit || arranging.isBusy}
+      onkeydown={keydown}
       oninput={({ currentTarget }) => arranging.answer({ address: currentTarget.value })}
     />
   </label>
   <div class="actions">
+    <kbd aria-hidden="true">Shift ↵</kbd>
     <button type="submit" disabled={!canEdit || arranging.isBusy}>Add</button>
     <button type="button" onclick={() => map.cancelCommand()}>Cancel</button>
   </div>
@@ -105,8 +126,15 @@
     outline-offset: -2px;
   }
   .actions {
+    position: relative;
     display: flex;
     gap: 6px;
+  }
+  kbd {
+    position: absolute;
+    bottom: calc(100% + 3px);
+    color: var(--quiet);
+    font: 12px var(--font-source);
   }
   button {
     height: var(--control);
@@ -142,6 +170,9 @@
     font-size: 15px;
   }
   @media (width < 720px) {
+    kbd {
+      display: none;
+    }
     form {
       --control: 44px;
       grid-template-columns: minmax(0, 1fr) minmax(130px, 1fr);

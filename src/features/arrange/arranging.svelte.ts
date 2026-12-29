@@ -615,10 +615,10 @@ export class Arranging {
     this.#sendAndShow(edits, `${name} → ${folder}`);
   }
 
-  async addRegister() {
+  async addRegister(again?: () => boolean) {
     const register = this.#newRegister ?? (await this.#known(() => this.#reading));
     const sheet = this.#host.sheet();
-    if (!sheet || this.#prompt?.kind !== "add" || !register) return;
+    if (!sheet || this.#prompt?.kind !== "add" || !register || !this.#host.editing.canEdit) return;
     this.#isTried = true;
     if ("wrong" in register) return;
     const { after } = this.#prompt;
@@ -632,7 +632,12 @@ export class Arranging {
     this.#send([after >= 0 && !at ? undefined : edit], async () => {
       // Its container can have moved, so the address does not find it.
       const added = this.#host.sheet()?.nodeAt(path) ?? -1;
-      if (added >= 0) await this.#host.open(added, -1);
+      if (added < 0) return;
+      if (!again) await this.#host.open(added, -1);
+      else if (this.#host.editing.canEdit && again()) {
+        this.#host.select(added);
+        this.askRegister(added);
+      }
     });
   }
 
