@@ -1,3 +1,4 @@
+import type { Jump, MapState } from "#features/map";
 import type { Session } from "./session.svelte.ts";
 
 /** In the order of the list of keys. */
@@ -34,9 +35,21 @@ async function extend(session: Session, to: "next" | "previous") {
   if (session.selected) arranging.extendTo(session.selected.node);
 }
 
+function jump(map: MapState, target: Jump, label: string, key: string): Shortcut {
+  return {
+    group: target === "name" || target === "address" ? "Map" : "Fields",
+    label,
+    at: "map",
+    when: () => map.canJump(target),
+    keys: { [key]: () => map.jump(target) },
+  };
+}
+
 function mapShortcuts(session: Session) {
   const { arranging, changes, map } = session;
   const canArrange = () => map.canArrange;
+  const hasRegisters = () =>
+    canArrange() && (session.selected !== undefined || arranging.chosen.length > 0);
   const list = () => (changes.isOpen ? changes.review : map);
   return {
     find: {
@@ -60,6 +73,8 @@ function mapShortcuts(session: Session) {
       keys: { Home: () => list().step("first"), End: () => list().step("last") },
     },
     open: { group: "Map", label: "Open register", at: "control", keys: { Enter: undefined } },
+    registerName: jump(map, "name", "Register name", "F2"),
+    address: jump(map, "address", "Address", "a"),
     select: {
       group: "Map",
       label: "Select",
@@ -85,25 +100,31 @@ function mapShortcuts(session: Session) {
       when: canArrange,
       keys: { n: () => map.startInsertion("selection") },
     },
+    addAnother: {
+      group: "Map",
+      label: "Add another register",
+      at: "control",
+      keys: { "shift+Enter": undefined },
+    },
     moveToFolder: {
       group: "Map",
       label: "Move to folder",
       at: "map",
-      when: canArrange,
+      when: hasRegisters,
       keys: { m: () => arranging.askFolder() },
     },
     moveToAddress: {
       group: "Map",
       label: "Move to address",
       at: "map",
-      when: canArrange,
+      when: hasRegisters,
       keys: { "@": () => arranging.askAddress() },
     },
     delete: {
       group: "Map",
       label: "Delete",
       at: "map",
-      when: canArrange,
+      when: hasRegisters,
       keys: { Delete: () => arranging.askDelete() },
     },
   } satisfies Readonly<Record<string, Shortcut>>;
@@ -130,27 +151,33 @@ function fieldShortcuts(session: Session) {
       at: "control",
       keys: { Enter: undefined },
     },
-    addField: {
+    previousField: {
       group: "Fields",
-      label: "+ Field",
-      at: "map",
-      when: () => map.canArrange && session.open,
-      keys: { f: () => arranging.addField() },
+      label: "Previous field",
+      at: "control",
+      keys: { "shift+Enter": undefined },
     },
-    properties: {
+    fieldName: jump(map, "field", "Field name", "i"),
+    bits: jump(map, "bits", "Bits", "["),
+    software: jump(map, "software", "Software access", "s"),
+    hardware: jump(map, "hardware", "Hardware access", "h"),
+    reset: jump(map, "reset", "Reset", "r"),
+    enumeration: jump(map, "enum", "Enum", "e"),
+    stepEnum: {
       group: "Fields",
-      label: "Properties",
-      at: "map",
-      when: () => session.open,
-      keys: { p: () => map.toggleProperties() },
+      label: "Enum row",
+      at: "control",
+      keys: { ArrowDown: undefined, ArrowUp: undefined },
     },
-    decode: {
+    addEnumValue: {
       group: "Fields",
-      label: "Decode",
-      at: "map",
-      when: () => session.open,
-      keys: { d: () => map.toggleDecode() },
+      label: "+ Enum value",
+      at: "control",
+      keys: { "shift+Enter": undefined },
     },
+    addField: jump(map, "addField", "+ Field", "f"),
+    properties: jump(map, "properties", "Properties", "p"),
+    decode: jump(map, "decode", "Decode", "d"),
     push: {
       group: "Fields",
       label: "Push",
@@ -217,6 +244,13 @@ function pageShortcuts(session: Session) {
       when: hasSource,
       keys: { "mod+e": () => session.hideSource() },
     },
+    switchPane: {
+      group: "Source",
+      label: "Switch pane",
+      at: "any",
+      when: () => session.canSwitchPane,
+      keys: { "mod+\\": () => session.switchPane() },
+    },
     nextError: {
       group: "Source",
       label: "Next error",
@@ -246,6 +280,12 @@ function pageShortcuts(session: Session) {
     },
     save: { group: "File", label: files.verb, at: "any", keys: { "mod+s": () => files.save() } },
     close: { group: "File", label: "Close", at: "any", keys: { Escape: () => session.goBack() } },
+    commands: {
+      group: "File",
+      label: "Commands",
+      at: "any",
+      keys: { "mod+k": () => tools.toggleCommands() },
+    },
     keys: { group: "File", label: "Keys", at: "page", keys: { "?": () => tools.toggleKeys() } },
   } satisfies Readonly<Record<string, Shortcut>>;
 }
@@ -364,8 +404,11 @@ const SILENT = new Set(["Tab", "Shift", "Control", "Meta", "Alt"]);
 
 export function handlerOf(shortcuts: Shortcuts, session: Session) {
   const all: readonly Shortcut[] = Object.values(shortcuts);
-  /** The two that close the list of keys themselves. */
-  const own: readonly (Shortcut | undefined)[] = [shortcuts.keys, shortcuts.close];
+  const own: readonly (Shortcut | undefined)[] = [
+    shortcuts.keys,
+    shortcuts.close,
+    shortcuts.commands,
+  ];
   return (event: KeyboardEvent) => {
     const name = nameOf(event);
     if (!name) return;

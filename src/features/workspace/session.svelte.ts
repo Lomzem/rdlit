@@ -657,6 +657,27 @@ export class Session implements MapHost {
     return this.source === "closed" ? this.showSource() : this.hideSource();
   }
 
+  get canSwitchPane() {
+    if (this.source !== "beside" || this.isCovered || this.arranging.hasQuestion) return false;
+    const focus = document.activeElement;
+    if (focus?.closest("[aria-label=Source]")) {
+      return this.selected !== undefined || this.map.firstVisibleNode !== undefined;
+    }
+    return Boolean(focus?.closest("#registers")) && !focus?.closest("[data-text]");
+  }
+
+  async switchPane() {
+    if (!document.activeElement?.closest("[aria-label=Source]")) {
+      if (this.editing.commit()) this.#editor?.focus();
+      return;
+    }
+    if (this.selected) await this.map.focusSelected();
+    else {
+      const node = this.map.firstVisibleNode;
+      if (node !== undefined) await this.map.focusRegister(node);
+    }
+  }
+
   beginSearch() {
     if (!this.map.searching) this.#beforeSearch = this.#hideChanges() ?? this.#before();
   }
