@@ -966,6 +966,7 @@ test("typing from a middle page button keeps the whole filter and searches all p
 });
 
 test("large lists can be paged with the pointer, including in Decode", async ({ page }) => {
+  await page.clock.install({ time: 0 });
   await open(page, MANY);
   await registerIn(page, "CTRL").click();
   const picker = resetMenu(page, "opcode");
@@ -988,9 +989,18 @@ test("large lists can be paged with the pointer, including in Decode", async ({ 
   await page.getByRole("button", { name: /^opcode value enum/u }).click();
   await expect(page.getByRole("button", { name: "Assign", exact: true })).toHaveCount(0);
   await next.click();
+  // A button transition can keep the closing menu mounted through the next open.
+  await page.clock.pauseAt(60_000);
+  await page.getByRole("menu").evaluate((menu) => {
+    menu.addEventListener("click", () => menu.animate({ opacity: [1, 0.9] }, Infinity), {
+      capture: true,
+      once: true,
+    });
+  });
   await page.getByRole("menuitem", { name: /op30_25/u }).click();
   await expect(box(page, "opcode value")).toHaveValue("0x19");
   await page.getByRole("button", { name: /^opcode value enum/u }).click();
+  await page.clock.resume();
   await expect(page.getByRole("menuitem", { name: /op30_25/u })).toBeInViewport();
   await page.keyboard.press("Escape");
   expect(await exportedSource(page)).toBe(expected);

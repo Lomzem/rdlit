@@ -57,6 +57,7 @@
   let edge: "first" | "last" | undefined;
   let pending = $state<string>();
   let isWanted = $state(false);
+  let opening = $state(0);
   const isOpen = $derived(isWanted && isReady);
 
   /** Only a command can move the focus itself. Escape gives it back to the trigger. */
@@ -65,6 +66,7 @@
   function open(next: boolean) {
     isWanted = next;
     if (!next) return;
+    opening++;
     isChosen = false;
     edge = undefined;
     pending = undefined;
@@ -108,6 +110,7 @@
     queueMicrotask(() => {
       if (!isOpen || !menu.isConnected) return;
       if (menu.contains(document.activeElement)) return;
+      if (paged) menu.scrollTop = 0;
       menu.focus({ preventScroll: true });
       if (pending !== undefined) {
         if (paged) menu.querySelector("input")?.focus();
@@ -197,13 +200,15 @@
   <Menu {controller} presentation="popover" bind:open={() => isOpen, open}>
     <MenuTrigger render={trigger} />
     <MenuContent
-      {@attach searchChoices ? focusMenu : undefined}
+      {@attach searchChoices && isOpen ? focusMenu : undefined}
       align="start"
       sideOffset={isMain ? 8 : 0}
       finalFocus={isChosen ? after : "trigger"}
     >
       {#if paged}
-        <CommandPages initialQuery={pending ?? ""} {commands} {extra} {items} />
+        {#key opening}
+          <CommandPages initialQuery={pending ?? ""} {commands} {extra} {items} />
+        {/key}
       {:else}
         {@render items(small)}
       {/if}
