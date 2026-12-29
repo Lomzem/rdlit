@@ -8,6 +8,7 @@ import {
   type EnumNode,
   type FieldInstance,
   type Project,
+  type ExpressionNode,
   type SyntaxNode,
 } from "@lomzem/rdl";
 import { withChanges, type Change } from "#features/documents";
@@ -247,18 +248,19 @@ function fieldAt(analysis: Analysis, at: Declared): FieldInstance | undefined {
   return undefined;
 }
 
+function unwrapped(ast: ExpressionNode | undefined) {
+  while (ast?.kind === "parenthesized") ast = ast.expression;
+  return ast;
+}
+
 function isLongReset(node: SyntaxNode | undefined) {
   if (node?.kind !== "assignment" && node?.kind !== "instance") return false;
   if (node.kind === "assignment" && node.property !== "reset") return false;
-  const ast = (node.kind === "assignment" ? node.expression : node.reset)?.ast;
-  return (
-    ast?.kind === "cast" &&
-    ast.target.kind === "identifier" &&
-    !ast.target.escaped &&
-    ast.target.name === "longint" &&
-    ast.operand.kind === "select" &&
-    ast.operand.operator === "::"
-  );
+  const ast = unwrapped((node.kind === "assignment" ? node.expression : node.reset)?.ast);
+  if (ast?.kind !== "cast" || ast.target.kind !== "identifier" || ast.target.escaped) return false;
+  if (ast.target.name !== "longint" && ast.target.name !== "longint unsigned") return false;
+  const operand = unwrapped(ast.operand);
+  return operand?.kind === "select" && operand.operator === "::";
 }
 
 function changed(

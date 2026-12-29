@@ -616,9 +616,13 @@ addrmap top { reg { regwidth = 128; field { encode = wide_e; } F[128] = 128'h100
   expect(literal.undone).toBe(changed.text);
 });
 
-test("a longint reset names a member only if all bits fit, including after edits", async () => {
+test.each([
+  "longint'(wide_e::low)",
+  "(longint unsigned'((wide_e::low)))",
+  "((longint'(wide_e::low)))",
+])("%s names a member only if all bits fit, including after edits", async (expression) => {
   const text = `enum wide_e { low = 128'h0; high = 128'h10000000000000001; };
-addrmap top { reg { regwidth = 128; field { encode = wide_e; } F[128] = longint'(wide_e::low); } A; };`;
+addrmap top { reg { regwidth = 128; field { encode = wide_e; } F[128] = ${expression}; } A; };`;
   const value = (1n << 64n) + 1n;
   const changed = await withEnum(text, "A.F", {
     name: "wide_e",
