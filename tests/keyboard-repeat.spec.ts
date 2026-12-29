@@ -33,14 +33,17 @@ test("four enum names need no Tabs and Enter sets the whole enum in one step", a
   await expect(box(page, "Value 3 name")).toBeFocused();
   await expect(box(page, "Value 4 name")).toHaveCount(0);
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("button", { name: /^Enum encoding\b/u })).toBeFocused();
+  const encoding = page.getByRole("button", { name: /^Enum encoding\b/u });
+  await expect(encoding).toHaveAccessibleName("Enum encoding mode_e");
+  await expect(encoding).toBeFocused();
   const source = await textOf(page);
   expect(source.replaceAll(/\s+/gu, " ")).toContain(
     "enum mode_e { off = 0x0; slow = 0x1; fast = 0x2; test = 0x3; };",
   );
   expect(source).toContain("encode = mode_e;");
   await page.keyboard.press("Control+z");
-  await expect.poll(() => textOf(page)).toBe(TEXT);
+  await expect(encoding).toHaveAccessibleName("Enum encoding");
+  expect(await textOf(page)).toBe(TEXT);
 });
 
 test("enum arrows keep the column and Escape discards all values", async ({ page }) => {
