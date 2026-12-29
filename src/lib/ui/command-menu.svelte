@@ -44,6 +44,7 @@
   const small = $derived(extra ? grouped(commands, extra.commands) : commands);
   let search: ReturnType<typeof createTypeahead> | undefined;
   let unmatched = false;
+  let pending = $state("");
   let isWanted = $state(false);
   const isOpen = $derived(isWanted && isReady);
 
@@ -54,6 +55,7 @@
     isWanted = next;
     if (!next) return;
     isChosen = false;
+    pending = "";
     search = undefined;
     unmatched = false;
     onopen?.();
@@ -64,26 +66,53 @@
     if (!isReady) isWanted = false;
   }
 
+  function findChoice(menu: Element, key: string) {
+    const items = Array.from(menu.querySelectorAll<HTMLElement>("[role=menuitem]"));
+    const match = (search ??= createTypeahead())(
+      key,
+      small.map((item) => item.typeahead ?? ""),
+      items.findIndex((item) => item === document.activeElement),
+    );
+    unmatched = match < 0;
+    items[match]?.focus();
+  }
+
+  // The SDK defers focus after a pointer press until the next frame. Page shortcuts are live until then.
+  function focusMenu(menu: HTMLElement) {
+    queueMicrotask(() => {
+      if (!isOpen || !menu.isConnected) return;
+      if (!menu.contains(document.activeElement)) menu.focus({ preventScroll: true });
+      if (!pending) return;
+      if (paged) menu.querySelector("input")?.focus();
+      else for (const key of pending) findChoice(menu, key);
+    });
+  }
+
+  // Cached choices open on pointerdown. The following mousedown would refocus the trigger.
+  function keepFocus(event: MouseEvent) {
+    if (
+      event.button === 0 &&
+      event.target instanceof Element &&
+      event.target.closest("[aria-haspopup=menu]")
+    )
+      event.preventDefault();
+  }
+
   function keydown(event: KeyboardEvent) {
     const { target, key } = event;
     if (!(target instanceof HTMLElement)) return;
     const menu = target.closest("[role=menu]");
     if (!menu) {
-      // The menu takes focus after it renders. Until then Escape still belongs to it.
-      if (key !== "Escape") return;
-      isWanted = false;
+      if (key === "Escape") isWanted = false;
+      else if (searchChoices && !isReady && target.matches("[aria-haspopup=menu]")) {
+        if (isTypeaheadKey(event) && key !== " ") pending += key;
+        else if (key !== "Enter" && key !== " ") return;
+      } else return;
     } else if (searchChoices && !paged) {
       if (key === "Enter" || key === " ") {
         if (!unmatched) return;
       } else if (isTypeaheadKey(event)) {
-        const items = Array.from(menu.querySelectorAll<HTMLElement>("[role=menuitem]"));
-        const match = (search ??= createTypeahead())(
-          key,
-          small.map((item) => item.typeahead ?? ""),
-          items.indexOf(target),
-        );
-        unmatched = match < 0;
-        items[match]?.focus();
+        findChoice(menu, key);
       } else {
         if (["ArrowDown", "ArrowUp", "Home", "End"].includes(key)) {
           search?.reset();
@@ -124,16 +153,22 @@
 
 <svelte:window onkeydowncapture={isWanted ? keydown : undefined} />
 
-<span class={["menu", { main: isMain, wrap }]} onfocusout={leave}>
+<span
+  role="presentation"
+  class={["menu", { main: isMain, wrap }]}
+  onmousedown={searchChoices && isOpen ? keepFocus : undefined}
+  onfocusout={leave}
+>
   <Menu presentation="popover" bind:open={() => isOpen, open}>
     <MenuTrigger render={trigger} />
     <MenuContent
+      {@attach searchChoices ? focusMenu : undefined}
       align="start"
       sideOffset={isMain ? 8 : 0}
       finalFocus={isChosen ? after : "trigger"}
     >
       {#if paged}
-        <CommandPages {commands} {extra} {items} />
+        <CommandPages initialQuery={pending} {commands} {extra} {items} />
       {:else}
         {@render items(small)}
       {/if}

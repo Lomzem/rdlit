@@ -461,7 +461,7 @@ test("encode waits for the new source even when the previous menu is cached", as
 test("clicking encode while enums load waits for the answer and opens the complete menu", async ({
   page,
 }) => {
-  await open(page, TEXT);
+  await open(page, TEXT.replaceAll("rate_e", "clock_e"));
   await registerIn(page, "CTRL").click();
   await box(page, "stop name").click();
   const free = stallWorker(page);
@@ -469,11 +469,18 @@ test("clicking encode while enums load waits for the answer and opens the comple
   await expect(encode(page)).toBeEnabled();
   await encode(page).click();
   await expect(page.getByRole("menu")).toHaveCount(0);
+  await page.keyboard.press("c");
+  await expect(page.getByRole("button", { name: "Changes", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
   await free;
   await expect(page.getByRole("menu")).toBeVisible();
-  await expect(page.getByRole("menuitem")).toHaveText(["rate_e", "New enum"]);
-  await page.getByRole("menuitem", { name: "rate_e", exact: true }).click();
-  await expect(encode(page)).toHaveText(/rate_e/u);
+  await expect(page.getByRole("menuitem")).toHaveText(["clock_e", "New enum"]);
+  const clock = page.getByRole("menuitem", { name: "clock_e", exact: true });
+  await expect(clock).toBeFocused();
+  await clock.click();
+  await expect(encode(page)).toHaveText(/clock_e/u);
 });
 
 test("fast Tab and key on encode while enums load never hits onread and opens the menu", async ({
@@ -935,10 +942,27 @@ test("a large reset menu finds a distant member or encoding and Escape returns t
   await picker.click();
   await expect(page.getByRole("menuitem", { name: /ops29_e::op29_34/u })).toBeInViewport();
   await page.getByRole("button", { name: "Assign", exact: true }).click();
-  await filter.fill("ops28_e");
+  await page.keyboard.type("ops28_e");
+  await expect(filter).toHaveValue("ops28_e");
   await page.getByRole("menuitem", { name: "Assign ops28_e" }).click();
   await expect.poll(() => linesOf(page)).toContain("encode = ops28_e;");
   await expect(picker).toContainText("ops29_e::op29_34");
+});
+
+test("typing from a middle page button keeps the whole filter and searches all pages", async ({
+  page,
+}) => {
+  await open(page, MANY);
+  await registerIn(page, "CTRL").click();
+  const picker = resetMenu(page, "plain");
+  await picker.click();
+  const next = page.getByRole("button", { name: "Next page" });
+  await next.click();
+  await expect(next).toBeFocused();
+  await page.keyboard.type("op31_22");
+  await expect(page.getByRole("searchbox", { name: "Filter" })).toHaveValue("op31_22");
+  await page.keyboard.press("Enter");
+  await expect(picker).toContainText("ops31_e::op31_22");
 });
 
 test("large lists can be paged with the pointer, including in Decode", async ({ page }) => {
@@ -1037,9 +1061,12 @@ test("large Properties choices keep enum actions on page one and out of searches
 test("small reset menus ignore action initials and unmatched keys until explicit selection", async ({
   page,
 }) => {
+  await page.clock.install({ time: 0 });
   await open(page, BINDINGS);
   await registerIn(page, "CTRL").click();
   const picker = resetMenu(page, "flag");
+  // A visible menu must own the keys even before the next animation frame.
+  await page.clock.pauseAt(60_000);
   for (const letter of ["c", "u", "r", "z"]) {
     await picker.click();
     await expect(page.getByRole("menu")).toBeVisible();
@@ -1049,6 +1076,7 @@ test("small reset menus ignore action initials and unmatched keys until explicit
     await page.keyboard.press("Escape");
     await expect(picker).toBeFocused();
   }
+  await page.clock.resume();
   expect(await linesOf(page)).toBe(BINDINGS);
   await picker.click();
   const clear = page.getByRole("menuitem", { name: "Clear reset" });
@@ -1076,6 +1104,8 @@ for (const route of ["Tab", "PageDown", "Next page"]) {
     const next = page.getByRole("button", { name: "Next page" });
     await expect(filter).toBeVisible();
     if (route === "Tab") {
+      await page.keyboard.press("Shift+Tab");
+      await expect(menu.getByRole("menuitem").first()).toBeFocused();
       await next.focus();
       await page.keyboard.press("Tab");
       await expect(menu.locator(":focus")).toHaveCount(1);

@@ -1,16 +1,18 @@
 <script lang="ts">
+  import { isTypeaheadKey } from "@ui-sdk/core";
   import type { Snippet } from "svelte";
   import { PAGE_SIZE, matchesFor, type Command, type CommandGroup } from "./commands.ts";
 
   interface Props {
+    initialQuery: string;
     commands: readonly Command[];
     extra?: CommandGroup;
     items: Snippet<[readonly Command[]]>;
   }
-  let { commands, extra, items }: Props = $props();
+  let { commands, extra, items, initialQuery }: Props = $props();
   let filter = $state<HTMLInputElement>();
   let alternate = $state(false);
-  let query = $state("");
+  let query = $derived(initialQuery);
   let requested = $state(0);
   const all = $derived(alternate && extra ? extra.commands : commands);
   const matches = $derived(matchesFor(all, query));
@@ -45,9 +47,10 @@
     if (key === "Tab") {
       const stops = Array.from(menu.querySelectorAll<HTMLElement>("input,button:enabled"));
       if (first) stops.push(first);
+      if (event.shiftKey) stops.reverse();
       const active = target.matches("[role=menuitem]") ? first : target;
       const index = active ? stops.indexOf(active) : -1;
-      stops[(index + stops.length + (event.shiftKey ? -1 : 1)) % stops.length]?.focus();
+      stops[(index + 1) % stops.length]?.focus();
     } else if (key === "Escape") {
       if (!query) return;
       query = "";
@@ -64,16 +67,10 @@
         event.stopPropagation();
         return;
       }
-    } else if (target instanceof HTMLButtonElement) {
-      if (key === "Enter" || key === " ") event.stopPropagation();
+    } else if (target instanceof HTMLButtonElement && (key === "Enter" || key === " ")) {
+      event.stopPropagation();
       return;
-    } else if (
-      key.length === 1 &&
-      key !== " " &&
-      !event.metaKey &&
-      !event.ctrlKey &&
-      !event.altKey
-    ) {
+    } else if (isTypeaheadKey(event) && key !== " ") {
       filter.focus();
       if (key !== "/") query += key;
       move(0);
