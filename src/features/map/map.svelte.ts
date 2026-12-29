@@ -100,7 +100,9 @@ export interface Place {
 
 export class MapState {
   readonly host: MapHost;
-  query = $state("");
+  #query = $state("");
+  #applied = $state("");
+  #searchFrame: number | undefined;
   width = $state(0);
   height = $state(0);
   barWidth = $state(0);
@@ -136,12 +138,22 @@ export class MapState {
     this.host = host;
   }
 
+  get query() {
+    return this.#query;
+  }
+
+  set query(value: string) {
+    this.#cancelSearch();
+    this.#query = value;
+    this.#applied = value;
+  }
+
   readonly frame = $derived.by(() =>
     frameOf(this.width, this.height, this.host.source === "beside", this.openNode >= 0),
   );
   /** The frame is a new object for each width, and these are the same ones. */
   readonly #heights = $derived.by(() => this.frame.heights);
-  readonly parsed = $derived(queryOf(this.query));
+  readonly parsed = $derived(queryOf(this.#applied));
   readonly searching = $derived(this.parsed.terms.length > 0);
   readonly hits = $derived.by(() =>
     this.searching && this.host.sheet ? find(this.host.sheet, this.parsed) : undefined,
@@ -243,6 +255,7 @@ export class MapState {
 
   async toggleDeclaration(button: HTMLButtonElement) {
     this.#declarationNode = this.showsDeclaration ? -1 : this.openNode;
+    this.host.editing.refreshPreview();
     if (!this.frame.stacked) {
       await this.reveal(this.openNode);
       return;
@@ -282,10 +295,25 @@ export class MapState {
     return sheet && new ChangeMarks(sheet, comparison);
   });
 
+  readonly #fullList = $derived.by(() => {
+    const { sheet } = this.host;
+    const sections = this.#sections;
+    if (!sheet || !sections) return undefined;
+    const openElement = (node: number) => this.openElement(node);
+    return new RowList({
+      sheet,
+      sections,
+      collapsed: this.#collapsed,
+      heights: this.#heights,
+      openElement,
+      hits: undefined,
+    });
+  });
   readonly #list = $derived.by(() => {
     const { sheet } = this.host;
     const sections = this.#sections;
     if (!sheet || !sections) return undefined;
+    if (!this.hits) return this.#fullList;
     const openElement = (node: number) => this.openElement(node);
     return new RowList({
       sheet,
@@ -435,7 +463,10 @@ export class MapState {
     this.#viewport = viewport;
     [this.width, this.height] = [innerWidth, innerHeight];
     void loadFonts().then(() => (this.#fontsLoaded = true));
-    return () => (this.#viewport = undefined);
+    return () => {
+      this.#cancelSearch();
+      this.#viewport = undefined;
+    };
   };
 
   focusInsertion = (input: HTMLInputElement) => {
@@ -618,6 +649,7 @@ export class MapState {
   }
 
   startInsertion(from: "axis" | "selection") {
+    this.flushSearch();
     const after = this.searching ? this.target : this.host.selected?.node;
     const atAxis = from === "axis" || after === undefined || after < 0;
     const scroll =
@@ -819,8 +851,11 @@ export class MapState {
     await tick();
     if (!this.#viewport) return;
     this.#viewport.scrollTop = top;
-    this.scrollTop = this.#viewport.scrollTop;
-    await tick();
+    const next = top <= 0 ? 0 : this.#viewport.scrollTop;
+    if (next !== this.scrollTop) {
+      this.scrollTop = next;
+      await tick();
+    }
   }
 
   page = (event: KeyboardEvent) => {
@@ -850,15 +885,22 @@ export class MapState {
     await this.#revealRow(this.rows?.of(node) ?? -1);
   }
 
+  #scrollFor(row: number): number | undefined {
+    if (!this.rows || row < 0) return undefined;
+    const top = this.rows.top(row);
+    const bottom = this.rows.bottom(row);
+    const height = this.usableHeight;
+    if (this.rows.bodyTop(row) < this.scrollTop) return top;
+    if (bottom > this.scrollTop + height) return Math.min(top, bottom - height);
+    return undefined;
+  }
+
   async #revealRow(row: number) {
     if (!this.rows || !this.#viewport || row < 0) return;
     // After a new window size, the binding still has the old height.
     this.viewHeight = this.#viewport.clientHeight;
-    const top = this.rows.top(row);
-    const bottom = this.rows.bottom(row);
-    const height = this.usableHeight;
-    if (this.rows.bodyTop(row) < this.scrollTop) await this.#scrollTo(top);
-    else if (bottom > this.scrollTop + height) await this.#scrollTo(Math.min(top, bottom - height));
+    const next = this.#scrollFor(row);
+    if (next !== undefined) await this.#scrollTo(next);
   }
 
   /** Brings a register into view. The short view above the source has it at the top. */
@@ -1057,17 +1099,20 @@ export class MapState {
     const isSearch = this.searching;
     this.query = "";
     this.#uncover(node);
-    await tick();
+    if (this.viewHeight === 0 && this.#viewport) this.viewHeight = this.#viewport.clientHeight;
     const before = this.rows?.bodyTop(this.rows.of(node)) ?? 0;
-    const scrollTop = this.scrollTop;
+    const scrollTop = isSearch ? this.scrollTop : (this.#viewport?.scrollTop ?? this.scrollTop);
     this.host.select({ node, field }, true);
-    await tick();
     const row = this.rows?.of(node) ?? -1;
     if (!this.rows || row < 0) return;
     const top = this.rows.bodyTop(row);
     const keep = scrollTop > before ? this.rows.top(row) : scrollTop + top - before;
     const fits = Math.min(top, this.rows.bottom(row) - this.usableHeight);
-    await this.#scrollTo(isSearch ? top - this.frame.heights.folder : Math.max(keep, fits));
+    const next = Math.max(0, isSearch ? top - this.frame.heights.folder : Math.max(keep, fits));
+    if (isSearch || next !== this.scrollTop) {
+      this.scrollTop = next;
+      await this.#scrollTo(next);
+    }
     await this.#focus(node, field);
   }
 
@@ -1187,10 +1232,44 @@ export class MapState {
     await this.#scrollTo(isKept ? top - selectedTop : scrollTop);
   }
 
+  #cancelSearch() {
+    if (this.#searchFrame === undefined) return;
+    cancelAnimationFrame(this.#searchFrame);
+    this.#searchFrame = undefined;
+  }
+
+  /** Applies any queued Find query before an action reads the current hit. */
+  flushSearch() {
+    if (this.#searchFrame === undefined) return;
+    this.#cancelSearch();
+    this.#applied = this.#query;
+  }
+
+  async #syncSearchScroll() {
+    const row = this.target >= 0 ? (this.rows?.of(this.target) ?? -1) : -1;
+    let next: number | undefined;
+    if (row >= 0) next = this.#scrollFor(row);
+    else if (this.scrollTop !== 0) next = 0;
+    if (next !== undefined) {
+      this.scrollTop = Math.max(0, next);
+      await this.#scrollTo(this.scrollTop);
+    }
+  }
+
   async search(query: string) {
-    this.query = query;
-    await tick();
-    if (this.target >= 0) await this.reveal(this.target);
-    else await this.#scrollTo(0);
+    this.#query = query;
+    if (query === "" || typeof requestAnimationFrame !== "function") {
+      this.#cancelSearch();
+      this.#applied = query;
+      await this.#syncSearchScroll();
+      return;
+    }
+    if (this.#searchFrame !== undefined) return;
+    this.#searchFrame = requestAnimationFrame(() => {
+      this.#searchFrame = undefined;
+      if (this.#applied === this.#query) return;
+      this.#applied = this.#query;
+      void this.#syncSearchScroll();
+    });
   }
 }

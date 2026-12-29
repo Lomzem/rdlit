@@ -50,6 +50,8 @@ export interface EditHost {
   readonly isChanging: () => boolean;
   /** Ends when the text has all that `change` got until now. */
   readonly changed: Effect.Effect<void, EditRefused>;
+  /** Whether the declaration preview is visible and needs live edit changes. */
+  readonly showsPreview?: () => boolean;
   /** Shows what the edits do to the declaration of the selected register. */
   readonly preview: (edits: readonly MapEdit[], show: (changes: readonly Change[]) => void) => void;
   /** Puts the focus into a box and selects its value, or into the form of an enum. */
@@ -448,7 +450,16 @@ export class Editing {
     return at && { ...assignment, at };
   }
 
+  /** Refreshes the declaration preview after it becomes visible while edits are active. */
+  refreshPreview() {
+    this.#showPreview();
+  }
+
   #showPreview() {
+    if (this.#host.showsPreview?.() === false) {
+      this.#changes = [];
+      return;
+    }
     const { box } = this;
     const assignment = this.#trial?.assignment;
     const values = [
@@ -461,7 +472,11 @@ export class Editing {
       (one) => this.#editFor({ node: one.node, field: one.box.field }, one.assignment) ?? [],
     );
     if (edits.length === 0) this.#changes = [];
-    else this.#host.preview(edits, (changes) => (this.#changes = changes));
+    else {
+      this.#host.preview(edits, (changes) => {
+        if (this.#host.showsPreview?.() !== false) this.#changes = changes;
+      });
+    }
   }
 
   /** What the address means comes later, or another edit can still change it. */

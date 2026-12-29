@@ -157,6 +157,7 @@ export class Session implements MapHost {
       change: (edits, settle) => this.#compiler.change(edits, settle),
       isChanging: () => this.#compiled.hasPending,
       changed: Effect.suspend(() => this.#compiler.changed),
+      showsPreview: () => this.map.showsDeclaration,
       preview: (edits, show) => this.#showPreview(edits, show),
       focus: (box) => void this.map.focusBox(box),
       refuse: (reason) => this.arranging.say(reason, { isWrong: true }),
@@ -612,6 +613,7 @@ export class Session implements MapHost {
       this.map.insertAfter !== undefined
     ) {
       this.#showsSource = false;
+      if (this.map.showsDeclaration) this.editing.refreshPreview();
     }
     return this.map.resize(width, height);
   }
@@ -631,6 +633,7 @@ export class Session implements MapHost {
     const changed = this.changes.isOpen ? this.changes.node : -1;
     this.#beforeSource = this.#hideChanges() ?? this.#before();
     this.#cursor.keep();
+    this.map.flushSearch();
     const target = changed >= 0 ? changed : this.map.target;
     const node = target >= 0 ? target : (this.selected?.node ?? this.map.firstVisibleNode);
     if (node !== undefined && node !== this.selected?.node) {
@@ -651,6 +654,7 @@ export class Session implements MapHost {
     }
     this.#showsSource = false;
     if (before) await this.#restore(before);
+    if (this.map.showsDeclaration) this.editing.refreshPreview();
   }
 
   toggleSource() {
@@ -681,14 +685,16 @@ export class Session implements MapHost {
   }
 
   beginSearch() {
-    if (!this.map.searching) this.#beforeSearch = this.#hideChanges() ?? this.#before();
+    if (!this.map.searching && this.map.query.trim() === "")
+      this.#beforeSearch = this.#hideChanges() ?? this.#before();
   }
 
   async endSearch() {
     const before = this.#beforeSearch;
     this.#beforeSearch = undefined;
     this.find?.blur();
-    if (before && this.map.searching) await this.#restore({ ...before, focus: "map" });
+    if (before && (this.map.searching || this.map.query.trim() !== ""))
+      await this.#restore({ ...before, focus: "map" });
     else await this.map.focusSelected();
   }
 

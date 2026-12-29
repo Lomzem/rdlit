@@ -32,6 +32,7 @@
   }
 
   function openTarget() {
+    map.flushSearch();
     const { sheet } = map.host;
     if (!sheet || map.target < 0) return;
     void map.open(map.target, fieldToOpen(sheet, map.target, map.parsed));
@@ -44,6 +45,7 @@
       return;
     }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      map.flushSearch();
       if (map.searching) void map.step(event.key === "ArrowDown" ? "next" : "previous");
     } else if (event.key === "Enter") openTarget();
     else if (event.key === "Escape") onleave();

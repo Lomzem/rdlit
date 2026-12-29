@@ -37,18 +37,16 @@
         {const label = $derived(
           broken ? "" : fieldLabel(name, bits * pixelsPerBit, map.measureLabel),
         )}
+        {const isHit = $derived(map.searching && matchesField(name, map.parsed))}
         <span
-          class={[
-            "block",
-            { active: field === active, hit: map.searching && matchesField(name, map.parsed) },
-          ]}
+          class={["block", { active: field === active, hit: isHit }]}
           style:--column={column}
           style:--bits={bits}
           data-access={access}
           data-field={field}
           data-short={label === name ? undefined : ""}
         >
-          {#if label === name}
+          {#if label === name && isHit}
             <Marked parts={markText(label, map.parsed)} onBar />
           {:else}
             {label}
