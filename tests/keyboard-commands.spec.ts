@@ -59,6 +59,7 @@ test("a narrow palette follows the arrows and Enter takes the selected export", 
 test("an unavailable command cannot run and Escape restores the source selection", async ({
   page,
 }) => {
+  await page.clock.install({ time: 0 });
   await open(page, chip(1));
   await page.keyboard.press("Control+e");
   await expect(editor(page)).toBeFocused();
@@ -68,9 +69,12 @@ test("an unavailable command cannot run and Escape restores the source selection
   await page.keyboard.press("Enter");
   await expect(commands(page)).toBeFocused();
   await expect(page.getByRole("option")).toHaveCount(0);
+  // The first keys can arrive before any focus timer runs.
+  await page.clock.pauseAt(60_000);
   await page.keyboard.press("Escape");
   await expect(editor(page)).toBeFocused();
   await page.keyboard.type("addrmap next {");
+  await page.clock.resume();
   await expect(editor(page).locator(".cm-line").first()).toHaveText("addrmap next {");
 });
 

@@ -190,6 +190,8 @@ export function startEditor(host: HTMLElement, options: EditorOptions): Editor {
           spellcheck: "false",
         })),
         EditorView.updateListener.of(listen),
+        // A dialog can return focus without a DOM selection. Restore it before the next key.
+        EditorView.domEventObservers({ focus: (_event, editor) => editor.focus() }),
         Prec.high(keymap.of([{ key: "Enter", run: insertNewlineKeepIndent }])),
         keymap.of(defaultKeymap.filter(({ key }) => key !== "Escape")),
       ],
