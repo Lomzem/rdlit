@@ -199,7 +199,7 @@ test("a typed name makes a new folder, and the list keeps the ones that match", 
   await page.keyboard.press("m");
   await page.keyboard.type("Tim");
   await expect(page.getByRole("button", { name: /^Timer/u })).toBeVisible();
-  await page.getByRole("button", { name: "New folder Tim" }).click();
+  await page.getByRole("button", { name: "New group Tim" }).click();
   await expect(strip(page)).toContainText("Move 1 → Tim");
   await page.keyboard.press("Control+z");
   expect(await textOf(page)).toBe(TEXT);
@@ -230,7 +230,7 @@ test("Enter in the search for a folder takes the one with the mark", async ({ pa
   await move("Tim");
   await expect(marked).toHaveText(/^Timer/u);
   await page.keyboard.press("ArrowUp");
-  await expect(page.getByRole("button", { name: "New folder Tim" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "New group Tim" })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(strip(page)).toContainText(/Move 1 → Tim\s/u);
 });
@@ -248,7 +248,7 @@ test("a slash means the same in both boxes for a folder", async ({ page }) => {
   await registerIn(page, "Q0").click();
   await page.getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: "Edit group" }).click();
-  await box(page, "Folder").fill("Bus / I/O");
+  await box(page, "Group").fill("Bus / I/O");
   await page.keyboard.press("Enter");
   await expect(page.locator("h2").first()).toContainText("Bus");
   expect(await textOf(page)).toBe(moved);

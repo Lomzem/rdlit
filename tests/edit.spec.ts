@@ -234,7 +234,7 @@ test("several registers move to a folder, and go away, each with one step of und
   await page.keyboard.press("Shift+ArrowDown");
   await expect(strip(page)).toContainText("3 registers");
   await page.keyboard.press("m");
-  await expect(page.getByPlaceholder("Find folder")).toBeFocused();
+  await expect(page.getByPlaceholder("Group name")).toBeFocused();
   await page.keyboard.type("clo");
   await page.keyboard.press("Enter");
   await expect(strip(page)).toContainText("Move 3 → Clock");
@@ -423,8 +423,8 @@ test("a folder gets another path in the heading, and the register goes there", a
   await registerIn(page, "DIV").click();
   await page.getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: "Edit group" }).click();
-  await expect(box(page, "Folder")).toBeFocused();
-  await box(page, "Folder").fill("Clock / PLL");
+  await expect(box(page, "Group")).toBeFocused();
+  await box(page, "Group").fill("Clock / PLL");
   await page.keyboard.press("Enter");
   await expect(page.locator("h2").last()).toHaveText(/^Clock \/ PLL/u);
   await expect(box(page, "Register name")).toBeFocused();
@@ -438,10 +438,10 @@ test("a folder that the text cannot have comes back into its box with the reason
   await registerIn(page, "DIV").click();
   await page.getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: "Edit group" }).click();
-  await box(page, "Folder").fill("");
+  await box(page, "Group").fill("");
   await page.keyboard.press("Enter");
-  await expect(box(page, "Folder")).toBeFocused();
-  await expect(box(page, "Folder")).toHaveAttribute("aria-invalid", "true");
+  await expect(box(page, "Group")).toBeFocused();
+  await expect(box(page, "Group")).toHaveAttribute("aria-invalid", "true");
   await expect(page.getByRole("alert").filter({ hasText: "Set elsewhere" })).toBeVisible();
 });
 
