@@ -57,11 +57,24 @@
   }
 
   function keydown(event: KeyboardEvent) {
+    if (event.defaultPrevented || event.isComposing) return;
     const { target, key } = event;
     if (!(target instanceof HTMLInputElement) || (key !== "Enter" && key !== "Escape")) return;
     event.preventDefault();
     if (key === "Escape") void map.escapeRegister(target);
     else void map.enterHeading(target.dataset.key);
+  }
+
+  function navigate(event: KeyboardEvent) {
+    if (event.defaultPrevented || event.isComposing || isBroken) return;
+    if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      void map.stepField(event.key === "ArrowDown" ? 1 : -1);
+    } else if (event.key === "Enter" && fields.length) {
+      event.preventDefault();
+      void map.focusBox({ field: Math.max(0, activeField), key: "field" });
+    }
   }
 
   const isChosen = $derived(map.host.arranging.chosen.includes(node));
@@ -117,12 +130,17 @@
       class="target"
       id="register-{node}"
       aria-expanded="true"
+      aria-describedby={activeField >= 0 ? "current-field" : undefined}
+      onkeydown={navigate}
       aria-label={label}
       onclick={click}
     >
       <Bars {map} {sheet} {node} {fields} {changed} active={activeField} broken={isBroken} />
     </button>
   </div>
+  <span class="current-field" id="current-field" aria-live="polite">
+    {#if fields[activeField]}{fields[activeField]?.name} [{fields[activeField]?.bits}]{/if}
+  </span>
   <OpenRegister {map} {sheet} {node} {fields} {isBroken} />
 {:else}
   <button
@@ -169,6 +187,13 @@
 {/if}
 
 <style>
+  .current-field {
+    position: absolute;
+    clip-path: inset(50%);
+    height: 1px;
+    width: 1px;
+    overflow: hidden;
+  }
   .row {
     display: grid;
     grid-template-columns: var(--name) minmax(0, 1fr);

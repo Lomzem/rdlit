@@ -29,6 +29,19 @@ const MARKED: FocusOptions & { readonly focusVisible: boolean } = {
 
 export type Step = "next" | "previous" | "first" | "last";
 
+export type Jump =
+  | "name"
+  | "address"
+  | "field"
+  | "bits"
+  | "software"
+  | "hardware"
+  | "reset"
+  | "enum"
+  | "properties"
+  | "decode"
+  | "addField";
+
 type PanelScope =
   | { readonly kind: "closed" }
   | { readonly kind: "register"; readonly node: number }
@@ -99,6 +112,7 @@ export class MapState {
   #moved = $state.raw<{ readonly hits: object; readonly at: number }>();
   #elements = $state.raw<ReadonlyMap<string, number>>(new Map());
   #viewport: HTMLElement | undefined;
+  readonly resetMenus: { openChoices(): void }[] = [];
   /** How many strips the selected register is kept clear of. */
   #strips = 1;
   /** A press of the mouse gives the focus before its click, and nothing may move between them. */
@@ -308,6 +322,51 @@ export class MapState {
   /** The short view above the source has no room for commands. */
   readonly canArrange = $derived.by(() => this.host.canEdit && this.host.source !== "below");
 
+  #jumpNode(target: Jump) {
+    const { selected, sheet, source, arranging, broken, canEdit } = this.host;
+    if (!sheet || source === "below" || this.focused || this.searching) return undefined;
+    if (arranging.isBusy || arranging.isAsking) return undefined;
+    const node = selected?.node ?? this.firstVisibleNode;
+    if (node === undefined || !sheet.isRegister(node) || broken.has(node)) return undefined;
+    if (target === "decode" || target === "properties") return node;
+    if (!canEdit) return undefined;
+    if (target === "name" || target === "address" || target === "addField") return node;
+    return sheet.fieldCount(node) > 0 ? node : undefined;
+  }
+
+  canJump(target: Jump) {
+    return this.#jumpNode(target) !== undefined;
+  }
+
+  async jump(target: Jump) {
+    const node = this.#jumpNode(target);
+    if (node === undefined) return;
+    const { editing, arranging, selected } = this.host;
+    const field = selected?.field ?? -1;
+    if (node !== this.openNode) {
+      await this.open(node);
+      if (field >= 0) this.selectField(node, field);
+    }
+    if (target === "properties") {
+      if (this.properties !== undefined) return this.hideProperties();
+      return this.showProperties("field", true);
+    }
+    if (target === "decode") return this.toggleDecode();
+    if (target === "addField") {
+      if (arranging.isFull) focusControl(this.#viewport?.querySelector("[data-key=fields]"));
+      else arranging.addField();
+      return;
+    }
+    if (target === "name" || target === "address") return this.focusBox({ field: -1, key: target });
+    if (target === "reset" || target === "enum") {
+      if (editing.word !== undefined) editing.endDecode();
+    }
+    return this.focusBox({
+      field: Math.max(0, field),
+      key: target === "enum" ? "reset-menu" : target,
+    });
+  }
+
   /** The strip names the parts of the selected register, or the bytes of a container. */
   readonly showsStrip = $derived.by(() => {
     const { arranging, strips, selected, source } = this.host;
@@ -470,41 +529,27 @@ export class MapState {
   }
 
   /** A phone would show its keys for the first box, so the focus goes there only elsewhere. */
-  showProperties(of: "register" | "field") {
+  showProperties(of: "register" | "field", fromKeyboard = false) {
     const node = this.openNode;
     if (node < 0) return this.settled();
     this.host.editing.enumeration.leave();
     if (this.properties === undefined && typeof document !== "undefined") {
       this.#opener = document.activeElement;
     }
-    const count = this.host.sheet?.fieldCount(node) ?? 0;
-    if (of === "register" || count === 0) {
-      this.#panel = { kind: "register", node };
-      this.host.ask();
-      return this.frame.phone ? this.settled() : this.focusBox({ field: -1, key: "desc" });
-    }
-    const current = this.host.selected?.field ?? -1;
-    const field = current >= 0 && current < count ? current : 0;
-    if (current !== field) this.host.select({ node, field }, true);
-    this.#panel = { kind: "field", node };
-    this.host.ask();
-    return this.frame.phone ? this.settled() : this.focusBox({ field, key: "desc" });
+    const selected = this.host.selected?.field ?? -1;
+    this.#showPanel(of === "register" ? -1 : Math.max(0, selected));
+    if (this.frame.phone && !fromKeyboard) return this.settled();
+    return this.focusBox({ field: this.properties ?? -1, key: "desc" });
   }
 
   #showPanel(field: number) {
     const node = this.openNode;
     if (node < 0) return;
-    if (field < 0) {
-      this.#panel = { kind: "register", node };
-    } else {
-      const count = this.host.sheet?.fieldCount(node) ?? 0;
-      if (count === 0) {
-        this.#panel = { kind: "register", node };
-      } else {
-        const clamped = Math.min(field, count - 1);
-        if (this.host.selected?.field !== clamped) this.host.select({ node, field: clamped }, true);
-        this.#panel = { kind: "field", node };
-      }
+    const count = this.host.sheet?.fieldCount(node) ?? 0;
+    if (field < 0 || !count) this.#panel = { kind: "register", node };
+    else {
+      this.selectField(node, Math.min(field, count - 1));
+      this.#panel = { kind: "field", node };
     }
     this.host.ask();
   }
@@ -798,7 +843,10 @@ export class MapState {
   }
 
   /** Puts the focus into a value of the open register, or into the form of an enum. */
-  async focusBox({ field, key }: Box | { readonly field: number; readonly key: "encode" }) {
+  async focusBox({
+    field,
+    key,
+  }: Box | { readonly field: number; readonly key: "encode" | "reset-menu" }) {
     if (key === "folder") this.editsFolder = true;
     if (key === "encode") this.#showPanel(field);
     await tick();
@@ -811,6 +859,7 @@ export class MapState {
       control?.querySelector<HTMLElement>("[data-last]") ??
       control?.querySelector("input");
     focusControl(inside ?? control);
+    if (key === "reset-menu") this.resetMenus[field]?.openChoices();
   }
 
   /** A box returns to the register heading. Escape on the heading button closes the register. */
@@ -836,8 +885,34 @@ export class MapState {
       else await this.hideProperties();
       return;
     }
-    if (control === undefined) await this.close();
-    else await this.focusRegister(this.openNode);
+    if (editing.word !== undefined) editing.endDecode();
+    else if (control === undefined) {
+      await this.close();
+      return;
+    }
+    await this.returnToRegister();
+  }
+
+  async returnToRegister() {
+    const node = this.openNode;
+    await this.reveal(node);
+    await this.#focus(node);
+    this.#revealField();
+  }
+
+  #revealField() {
+    this.#viewport?.querySelector("[data-row][aria-current]")?.scrollIntoView({ block: "nearest" });
+  }
+
+  async stepField(direction: 1 | -1) {
+    const count = this.host.sheet?.fieldCount(this.openNode) ?? 0;
+    if (!count) return;
+    const current = this.host.selected?.field ?? -1;
+    const start = direction > 0 ? 0 : count - 1;
+    const field = current < 0 ? start : Math.max(0, Math.min(count - 1, current + direction));
+    this.selectField(this.openNode, field);
+    await tick();
+    this.#revealField();
   }
 
   /** Enter goes from the name to the address, and from there to the fields. */
@@ -915,7 +990,10 @@ export class MapState {
     const { selected } = this.host;
     this.closeProperties();
     this.host.closeRegister();
-    if (selected) await this.#focus(selected.node);
+    if (selected) {
+      await this.reveal(selected.node);
+      await this.#focus(selected.node);
+    }
   }
 
   toggle(node: number) {
@@ -940,10 +1018,18 @@ export class MapState {
     const { rows } = this;
     if (!rows || rows.length === 0) return;
     const at = this.focused?.row ?? rows.of(this.host.selected?.node ?? -1);
-    const isNew = at < 0;
+    const bottom = this.scrollTop + this.usableHeight;
+    const offscreen =
+      at >= 0 &&
+      !this.focused &&
+      this.openNode < 0 &&
+      (rows.bottom(at) <= this.scrollTop || rows.bodyTop(at) >= bottom);
     const starts = { next: at + 1, previous: at - 1, first: 0, last: rows.length - 1 };
     const isBack = to === "previous" || to === "last";
-    let row = isNew && !["first", "last"].includes(to) ? this.firstVisible() : starts[to];
+    let row = starts[to];
+    if ((at < 0 || offscreen) && (to === "next" || to === "previous")) {
+      row = offscreen && isBack ? rows.at(bottom - 1) : this.firstVisible();
+    }
     while (rows.isHeading(row)) row += isBack ? -1 : 1;
     if (row < 0 || row >= rows.length) return;
     const elements = rows.elements(row);

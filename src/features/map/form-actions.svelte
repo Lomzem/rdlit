@@ -42,6 +42,8 @@
 
   /** The value stands below the values of the fields. */
   function goUp(event: KeyboardEvent) {
+    if (event.isComposing || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey)
+      return;
     if (event.key !== "ArrowUp" || !(event.target instanceof HTMLInputElement)) return;
     event.preventDefault();
     void map.focusBox({ field: 0, key: "value" });

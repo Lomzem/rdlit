@@ -149,6 +149,7 @@
   <div
     class="viewport"
     id="registers"
+    style:--map-strips={map.stripCount}
     role="presentation"
     inert={isMoving}
     bind:clientHeight={map.viewHeight}
@@ -308,6 +309,7 @@
     margin-left: calc(-1 * var(--margin));
     padding-left: var(--margin);
     overflow: hidden auto;
+    scroll-padding-bottom: calc(var(--map-strips) * var(--strip));
     overflow-anchor: none;
     scrollbar-width: none;
   }

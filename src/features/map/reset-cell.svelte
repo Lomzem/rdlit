@@ -139,6 +139,7 @@
   </span>
   {#if decoded === undefined || members.length}
     <CommandMenu
+      bind:this={map.resetMenus[index]}
       searchChoices
       onarrow={(event) => !!moveInFields(event)}
       {commands}

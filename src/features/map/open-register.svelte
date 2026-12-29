@@ -64,6 +64,7 @@
   }
 
   function keydown(event: KeyboardEvent) {
+    if (event.defaultPrevented || event.isComposing) return;
     const isBox = event.target instanceof HTMLInputElement;
     if (isListOpen(event)) event.stopPropagation();
     else if (event.key === "Escape") {
@@ -74,7 +75,7 @@
     else {
       const moved = moveInFields(event);
       if (moved) event.preventDefault();
-      if (moved === "end") void map.focusRegister(node);
+      if (moved === "end") void map.returnToRegister();
     }
   }
 </script>
@@ -261,8 +262,6 @@
   }
   .entry.selected {
     background: var(--row-active);
-  }
-  .entry.selected {
     box-shadow: inset 2px 0 0 var(--focus);
   }
   .entry.selected :global(.field .name) {
