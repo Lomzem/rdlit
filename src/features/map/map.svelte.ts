@@ -335,6 +335,7 @@ export class MapState {
 
   /** A strip covers the end of the view while a register has the focus. */
   get usableHeight() {
+    if (this.host.source === "below") return this.viewHeight;
     return this.viewHeight - this.frame.strip * Math.max(1, this.stripCount);
   }
 
@@ -685,7 +686,8 @@ export class MapState {
     if (event.key !== "PageDown" && event.key !== "PageUp") return;
     if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !this.#viewport) return;
     event.preventDefault();
-    const page = Math.floor((this.#viewport.clientHeight * 7) / 8);
+    const height = this.usableHeight;
+    const page = Math.max(1, Math.floor(height / 2), height - this.frame.heights.register);
     void this.#scrollTo(this.#viewport.scrollTop + (event.key === "PageDown" ? page : -page));
   };
 
@@ -702,7 +704,7 @@ export class MapState {
     this.viewHeight = this.#viewport.clientHeight;
     const top = this.rows.top(row);
     const bottom = this.rows.bottom(row);
-    const height = this.host.source === "below" ? this.viewHeight : this.usableHeight;
+    const height = this.usableHeight;
     if (this.rows.bodyTop(row) < this.scrollTop) await this.#scrollTo(top);
     else if (bottom > this.scrollTop + height) await this.#scrollTo(Math.min(top, bottom - height));
   }

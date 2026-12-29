@@ -8,6 +8,7 @@ import {
   openRecent,
   registerIn,
   start,
+  strip,
   test,
 } from "./chip.ts";
 
@@ -104,6 +105,21 @@ async function addAfterPageDown(page: Page, first: Locator) {
   await expect(form).not.toBeInViewport();
   await expect(name).toBeFocused();
 }
+
+test("PageDown keeps one row of overlap above the strip on a short phone", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await open(page, chip(40));
+  const first = registerIn(page, "DMA0_CTRL");
+  await first.focus();
+  const rowHeight = await first.evaluate((row) => row.getBoundingClientRect().height);
+  const bottom = await strip(page).evaluate((foot) => foot.getBoundingClientRect().top);
+  const visible = bottom - (await placesIn(page)).top;
+  await page.keyboard.press("PageDown");
+  await expect.poll(() => scrollTop(page)).toBeGreaterThanOrEqual(rowHeight);
+  expect(visible - (await scrollTop(page))).toBeGreaterThanOrEqual(rowHeight);
+  await page.keyboard.press("PageUp");
+  await expect.poll(() => scrollTop(page)).toBe(0);
+});
 
 test.describe("the focus stays on a register that leaves the view at the top", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
