@@ -46,7 +46,10 @@ const LONG_FIELD_TEXT = `addrmap top {
 function clippedIn(page: Page) {
   return page.locator("[data-panel]").evaluate((element) => {
     const right = element.getBoundingClientRect().right;
-    const parts = [...element.querySelectorAll<HTMLElement>("button, .line > span:first-child")];
+    const parts = [
+      ...element.querySelectorAll<HTMLElement>("button, .line > span:first-child"),
+      ...document.querySelectorAll<HTMLElement>('[role="toolbar"][aria-label="Actions"] button'),
+    ];
     return parts
       .filter((part) => {
         const boxRect = part.getBoundingClientRect();
@@ -224,11 +227,11 @@ test("restoring the source selection finishes an enum on the field where it was 
   await expect(page.getByRole("button", { name: /^encode/u })).toContainText("flag_e");
 });
 
-for (const width of [1440, 1100, 390]) {
+for (const width of [1440, 1100, 960, 390, 320]) {
   test.describe(`virtual-list height and scope tabs at ${width} px`, () => {
     test.use({ viewport: { width, height: 900 } });
 
-    test("2-field and 6-field registers match frame.ts height with zero overlap in all modes", async ({
+    test("the next register stays flush as the inspector changes scope and edits enums", async ({
       page,
     }) => {
       await open(page, MULTI_FIELDS);
@@ -273,9 +276,7 @@ for (const width of [1440, 1100, 390]) {
       }
     });
 
-    test("50-char field name and active onread/onwrite clip nothing and keep Close fixed", async ({
-      page,
-    }) => {
+    test("a long field name keeps Close in place and both active effects fit", async ({ page }) => {
       await open(page, LONG_FIELD_TEXT);
       await registerIn(page, "CFG").click();
 
@@ -294,6 +295,19 @@ for (const width of [1440, 1100, 390]) {
       expect(longClose?.x).toBe(shortClose?.x);
       expect(longClose?.width).toBe(shortClose?.width);
       expect(await clippedIn(page)).toEqual([]);
+      if (width < 720) {
+        const remove = await panel.getByRole("button", { name: "Remove field" }).boundingBox();
+        expect(
+          (longClose?.x ?? 0) - (remove?.x ?? Infinity) - (remove?.width ?? 0),
+        ).toBeGreaterThanOrEqual(8);
+        expect(longClose?.width).toBeGreaterThanOrEqual(40);
+        await draftEnum(page);
+        const drop = await panel.getByRole("button", { name: "Remove off" }).boundingBox();
+        expect(drop?.width).toBeGreaterThanOrEqual(36);
+        expect(drop?.height).toBeGreaterThanOrEqual(36);
+        await panel.getByRole("button", { name: "Remove off" }).click();
+        await expect(box(page, "Value 0 name")).toHaveValue("on");
+      }
     });
   });
 }

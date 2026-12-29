@@ -85,41 +85,44 @@
   style:--rows={shown}
   style:--height="{map.formHeight}px"
 >
-  <div class="table-col" role="table" aria-label="Fields">
-    <div class="cells labels" role="row" style:--extra={extraWords}>
-      <span role="columnheader">Bits</span>
-      <span role="columnheader">
-        Field
-        {#if isLong}
-          <b class="range">
-            {first + 1}–{first + shown} / {fields.length} {first + shown < fields.length ? "↓" : ""}
-          </b>
-        {/if}
-      </span>
-      <span role="columnheader">SW</span>
-      <span role="columnheader">HW</span>
-      <span role="columnheader">{editing.word === undefined ? "Reset" : "Value"}</span>
-    </div>
-    <div class="entries" role="rowgroup" bind:this={table} onscroll={() => follow(table, source)}>
-      {#each fields as field, index (index)}
-        <div
-          class={["cells entry", { selected: index === selected }]}
-          role="row"
-          data-row={index}
-          data-field-row={index}
-          aria-current={index === selected || undefined}
-          onfocusin={() => map.selectField(node, index)}
-        >
-          <FieldRow
-            {map}
-            {field}
-            {index}
-            members={sheet.members(node, index)}
-            isStop={index === Math.max(0, selected)}
-            disabled={isBroken}
-          />
-        </div>
-      {/each}
+  <div class="table-col">
+    <div role="table" aria-label="Fields">
+      <div class="cells labels" role="row" style:--extra={extraWords}>
+        <span role="columnheader">Bits</span>
+        <span role="columnheader">
+          Field
+          {#if isLong}
+            <b class="range">
+              {first + 1}–{first + shown} / {fields.length}
+              {first + shown < fields.length ? "↓" : ""}
+            </b>
+          {/if}
+        </span>
+        <span role="columnheader">SW</span>
+        <span role="columnheader">HW</span>
+        <span role="columnheader">{editing.word === undefined ? "Reset" : "Value"}</span>
+      </div>
+      <div class="entries" role="rowgroup" bind:this={table} onscroll={() => follow(table, source)}>
+        {#each fields as field, index (index)}
+          <div
+            class={["cells entry", { selected: index === selected }]}
+            role="row"
+            data-row={index}
+            data-field-row={index}
+            aria-current={index === selected || undefined}
+            onfocusin={() => map.selectField(node, index)}
+          >
+            <FieldRow
+              {map}
+              {field}
+              {index}
+              members={sheet.members(node, index)}
+              isStop={index === Math.max(0, selected)}
+              disabled={isBroken}
+            />
+          </div>
+        {/each}
+      </div>
     </div>
     {#if panel !== undefined}<Properties {map} {sheet} {node} field={panel} />{/if}
     <FormActions {map} {sheet} {node} {isBroken} />
@@ -218,7 +221,9 @@
   .entry > :global(*) {
     padding: 0;
   }
-  .entry:hover,
+  .entry:hover {
+    background: var(--hover);
+  }
   .entry.selected {
     background: var(--row-active);
   }
@@ -227,7 +232,7 @@
   }
   .entry.selected :global(.field .name) {
     color: var(--focus);
-    font-weight: 500;
+    font-weight: 600;
   }
   .declaration {
     position: relative;

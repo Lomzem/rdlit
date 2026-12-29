@@ -81,7 +81,9 @@
         <ToolbarButton title="Space" disabled={isBroken} onclick={select}>Select</ToolbarButton>
         <CommandMenu {commands} after="none">
           {#snippet trigger({ props })}
-            <ToolbarButton {...props} disabled={isBroken}>Move / Delete</ToolbarButton>
+            <ToolbarButton {...props} disabled={isBroken} aria-label="Move / Delete">
+              <span class="full">Move / Delete</span><span class="compact">•••</span>
+            </ToolbarButton>
           {/snippet}
         </CommandMenu>
       </span>
@@ -130,6 +132,9 @@
   .actions :global(button:hover:not(:disabled, .on, .decode)) {
     text-decoration: underline;
     text-underline-offset: 3px;
+  }
+  .compact {
+    display: none;
   }
   .commands {
     display: flex;
@@ -188,6 +193,10 @@
     color: var(--focus-ink);
     font-weight: 600;
   }
+  .actions :global(button.decode.done:focus-visible) {
+    outline-color: var(--focus-ink);
+    outline-offset: -4px;
+  }
   .actions :global(button.decode.done:hover:not(:disabled)) {
     color: var(--focus-ink);
   }
@@ -243,18 +252,35 @@
       display: none;
     }
     .word {
-      --box: 0;
+      --box: 0 4px;
       height: 30px;
       font-size: 11px;
     }
     .actions :global(button.on) {
-      height: 28px;
+      height: 32px;
       padding: 0 6px;
     }
     .actions :global(button.decode) {
-      height: 28px;
+      height: 32px;
       padding: 0 8px;
       font-size: 12px;
+    }
+  }
+  @media (width < 384px) {
+    .full {
+      display: none;
+    }
+    .compact {
+      display: block;
+      min-width: 28px;
+      text-align: center;
+    }
+    .actions > :global([role="toolbar"]) {
+      font-size: 12px;
+    }
+    .actions :global(button.on),
+    .actions :global(button.decode) {
+      padding: 0 4px;
     }
   }
 </style>

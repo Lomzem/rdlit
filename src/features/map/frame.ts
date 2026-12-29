@@ -88,18 +88,11 @@ export interface PanelMetrics {
   readonly enumRows: number;
 }
 
-/**
- * Exact pixel height of the Docked Properties Inspector.
- *
- * Chrome (margins 6+6, borders 2+1, bottom padding 6, body top padding 4) = 25px,
- * plus header strip (28px desktop / 34px phone) = 53px desktop / 59px phone.
- * Enum well adds: margins 4+4, borders 1+1, padding 4+4 = 18px, plus actions row
- * (margin-top 4 + height 29 desktop / 35 phone) = 51px desktop / 57px phone,
- * plus `shownValues * enumRowHeight` (30px desktop / 34px phone).
- */
+/** The panel adds 25px of margins, borders and padding around its heading and rows.
+ * The enum well adds another 22px around its values and action row. */
 export function panelMetrics(frame: Frame, spec: PanelSpec | undefined): PanelMetrics {
   if (!spec) return { height: 0, enumRows: 0 };
-  const chrome = frame.phone ? 59 : 53;
+  const chrome = 25 + (frame.phone ? 40 : 32);
   if (spec.kind === "register") {
     return { height: chrome + 2 * frame.fieldRow, enumRows: 0 };
   }
@@ -108,8 +101,8 @@ export function panelMetrics(frame: Frame, spec: PanelSpec | undefined): PanelMe
     return { height: chrome + baseRows * frame.fieldRow, enumRows: 0 };
   }
   const enumRows = Math.min(MOST_ROWS, spec.values);
-  const enumWellChrome = frame.phone ? 57 : 51;
-  const enumRowHeight = frame.phone ? 34 : 30;
+  const enumWellChrome = 22 + (frame.phone ? 37 : 29);
+  const enumRowHeight = frame.phone ? frame.fieldRow : 30;
   return {
     height: chrome + baseRows * frame.fieldRow + enumWellChrome + enumRows * enumRowHeight,
     enumRows,

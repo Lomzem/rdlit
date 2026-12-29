@@ -167,10 +167,11 @@
     width: 24px;
     height: 24px;
     color: var(--quiet);
-    font-size: 14px;
+    font-size: 17px;
     text-align: center;
   }
   .drop:hover {
+    background: var(--hover);
     color: var(--bad);
   }
   .enum-actions {
@@ -192,6 +193,13 @@
     background: var(--focus);
     color: var(--focus-ink);
     font-weight: 600;
+  }
+  .primary:hover {
+    box-shadow: inset 0 0 0 1px var(--fg);
+  }
+  .primary:focus-visible {
+    outline-color: var(--focus-ink);
+    outline-offset: -4px;
   }
   .secondary {
     flex: none;
@@ -245,10 +253,10 @@
       font-size: 12px;
     }
     .enum-well {
-      --enum-row: 34px;
+      --enum-row: var(--row);
     }
     .enum-row {
-      grid-template-columns: clamp(60px, var(--digits) + 14px, 36%) minmax(0, 1fr) 26px;
+      grid-template-columns: clamp(60px, var(--digits) + 14px, 36%) minmax(0, 1fr) 40px;
       gap: 4px;
       font-size: 12px;
     }
@@ -260,24 +268,25 @@
       font-size: 11.5px;
     }
     .drop {
-      width: 26px;
-      height: 28px;
+      width: 40px;
+      height: var(--enum-row);
+      font-size: 20px;
     }
     .enum-actions {
       gap: 6px;
-      height: 35px;
+      height: 37px;
       font-size: 12px;
     }
     .primary {
-      height: 28px;
+      height: 32px;
       padding: 0 9px;
     }
     .secondary {
-      height: 28px;
+      height: 32px;
       padding: 0 6px;
     }
     .cancel {
-      height: 28px;
+      height: 32px;
       padding: 0 4px;
     }
   }

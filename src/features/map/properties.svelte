@@ -168,7 +168,9 @@
             disabled={!editing.canEdit}
             onclick={() => turn(name)}
           >
-            {name}{#if settings.has(name)}<span class="set">{settings.get(name)}</span>{/if}
+            {name}{#if settings.has(name) && settings.get(name) !== "true"}
+              <span class="set">{settings.get(name)}</span>
+            {/if}
           </button>
         {/each}
       </div>
@@ -184,6 +186,7 @@
 
 <style>
   .panel {
+    container-type: inline-size;
     margin: 6px 0;
     padding: 0 8px 6px;
     border: 1px solid var(--line-strong);
@@ -195,9 +198,9 @@
     gap: 8px;
     align-items: center;
     justify-content: space-between;
-    height: 28px;
-    border-bottom: 1px solid var(--line-subtle);
-    font-size: 13px;
+    height: 32px;
+    border-bottom: 1px solid var(--line);
+    font-size: 14px;
   }
   .scopes {
     display: flex;
@@ -225,29 +228,28 @@
     padding-left: 2px;
     overflow: hidden;
     display: block;
-    line-height: 27px;
     text-overflow: ellipsis;
   }
   .scope.active {
     box-shadow: inset 0 -2px 0 var(--focus);
     color: var(--focus);
-    font-weight: 500;
+    font-weight: 600;
   }
   .sep {
     flex: none;
     align-self: center;
     width: 1px;
     height: 14px;
-    background: var(--line-subtle);
+    background: var(--line);
   }
   .head-actions {
     display: flex;
     flex: none;
-    gap: 12px;
+    gap: 16px;
     align-items: center;
     height: 100%;
     margin-left: auto;
-    font-size: 12.5px;
+    font-size: 13px;
   }
   .head-actions button {
     height: 100%;
@@ -261,7 +263,9 @@
     color: var(--bad);
   }
   .close {
-    color: var(--quiet);
+    min-width: 40px;
+    color: var(--fg);
+    text-align: center;
   }
   .body {
     padding-top: 4px;
@@ -355,6 +359,9 @@
     color: var(--focus);
     font-weight: 500;
   }
+  .chip:focus-visible {
+    outline-offset: 1px;
+  }
   .set {
     margin-left: 4px;
     font-family: var(--font-source);
@@ -395,22 +402,19 @@
     }
     .head {
       gap: 6px;
-      height: 34px;
-      font-size: 12.5px;
-    }
-    .field-scope {
-      line-height: 33px;
+      height: 40px;
+      font-size: 13px;
     }
     .head-actions {
-      gap: 8px;
+      gap: 14px;
       font-size: 12px;
+    }
+    .close {
+      min-width: 44px;
     }
     .line {
       grid-template-columns: 50px minmax(0, 1fr);
       font-size: 12px;
-    }
-    .line.chips {
-      grid-template-columns: 18px minmax(0, 1fr);
     }
     .well {
       --box: 0 6px;
@@ -425,13 +429,34 @@
       gap: 3px;
     }
     .chip {
-      height: 28px;
+      height: 32px;
       padding: 0 4px;
-      font-size: 11px;
+      font-size: 11.5px;
     }
     .set {
       margin-left: 3px;
       font-size: 10.5px;
+    }
+  }
+  @container (width < 380px) {
+    .line.chips {
+      grid-template-columns: 18px minmax(0, 1fr);
+    }
+  }
+  @container (width < 300px) {
+    .chip {
+      flex-direction: column;
+      justify-content: center;
+      line-height: 13px;
+    }
+    .set {
+      margin-left: 0;
+    }
+    .head-actions {
+      gap: 10px;
+    }
+    .scope {
+      padding-inline: 3px;
     }
   }
 </style>
