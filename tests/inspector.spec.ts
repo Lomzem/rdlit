@@ -87,7 +87,7 @@ test("changing fields commits complete enums and discards incomplete ones", asyn
   await expect(panel.locator("button[aria-current=true]")).toHaveText("Field FIELD_1");
   await expect(strip(page)).toContainText("Mask 0x00000002");
 
-  await page.getByRole("button", { name: /^encode/u }).click();
+  await page.getByRole("button", { name: /^Enum encoding\b/u }).click();
   await page.getByRole("menuitem", { name: "New enum", exact: true }).click();
   await box(page, "Enum name").fill("foo_e");
   await box(page, "Value 0 name").fill("f");
@@ -101,7 +101,7 @@ test("changing fields commits complete enums and discards incomplete ones", asyn
   await expect.poll(() => textOf(page)).toContain("enum foo_e");
   await expect(panel.locator("button[aria-current=true]")).toHaveText("Field FIELD_0");
 
-  await page.getByRole("button", { name: /^encode/u }).click();
+  await page.getByRole("button", { name: /^Enum encoding\b/u }).click();
   await page.getByRole("menuitem", { name: "New enum", exact: true }).click();
   await box(page, "Value 0 name").fill("only_one");
   await box(page, "FIELD_1 reset").click();
@@ -137,7 +137,7 @@ async function inspectFirstField(page: Page) {
 }
 
 async function draftEnum(page: Page) {
-  await page.getByRole("button", { name: /^encode/u }).click();
+  await page.getByRole("button", { name: /^Enum encoding\b/u }).click();
   await page.getByRole("menuitem", { name: "New enum", exact: true }).click();
   await box(page, "Enum name").fill("flag_e");
   await box(page, "Value 0 name").fill("off");
@@ -156,7 +156,7 @@ for (const at of ["register name", "register button", "register button beside so
     else await registerIn(page, "foo").focus();
     await page.keyboard.press("Escape");
     await expect(page.getByRole("group", { name: "Enum" })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /^encode/u })).toBeFocused();
+    await expect(page.getByRole("button", { name: /^Enum encoding\b/u })).toBeFocused();
     if (at === "register button beside source") await page.keyboard.press("Control+e");
     await box(page, "FIELD_0 name").click();
     expect(await textOf(page)).not.toContain("flag_e");
@@ -186,7 +186,7 @@ test("side-by-side source caret navigation leaves EnumForm and closes field pane
   await page.setViewportSize({ width: 1440, height: 900 });
   await inspectFirstField(page);
   await page.keyboard.press("Control+e");
-  await page.getByRole("button", { name: /^encode/u }).click();
+  await page.getByRole("button", { name: /^Enum encoding\b/u }).click();
   await page.getByRole("menuitem", { name: "New enum", exact: true }).click();
   await box(page, "Enum name").fill("beside_e");
   await box(page, "Value 0 name").fill("a");
@@ -260,7 +260,7 @@ test("widening the source resumes inspection at the caret without a hidden draft
 }) => {
   await page.setViewportSize({ width: 960, height: 900 });
   await inspectFirstField(page);
-  await page.getByRole("button", { name: /^encode/u }).click();
+  await page.getByRole("button", { name: /^Enum encoding\b/u }).click();
   await page.getByRole("menuitem", { name: "New enum", exact: true }).click();
   await box(page, "Value 0 name").fill("incomplete");
   await page.keyboard.press("Control+e");
@@ -298,14 +298,14 @@ for (const narrow of [false, true]) {
     const declaration = page.getByLabel("Declaration");
     await expect(declaration).toContainText(/encode = flag_e;[^}]*\} FIELD_0/u);
     await expect(page.getByRole("group", { name: "Enum" })).toHaveCount(0);
-    const encode = page.getByRole("button", { name: /^encode/u });
+    const encode = page.getByRole("button", { name: /^Enum encoding\b/u });
     await expect(encode).not.toContainText("flag_e");
     await encode.click();
     await expect(page.getByRole("menuitem", { name: "flag_e", exact: true })).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(encode).toBeFocused();
     await box(page, "FIELD_0 name").click();
-    await expect(page.getByRole("button", { name: /^encode/u })).toContainText("flag_e");
+    await expect(page.getByRole("button", { name: /^Enum encoding\b/u })).toContainText("flag_e");
   });
 }
 
@@ -339,7 +339,7 @@ addrmap top { reg {
   await registerIn(page, "CFG").click();
   await box(page, "MODE name").click();
   await page.getByRole("button", { name: "Properties", exact: true }).click();
-  await page.getByRole("button", { name: /^encode/u }).click();
+  await page.getByRole("button", { name: /^Enum encoding\b/u }).click();
   await page.getByRole("menuitem", { name: "Edit mode_e" }).click();
   await box(page, "Enum name").fill("");
   await page.getByRole("button", { name: "Set", exact: true }).click();
@@ -428,7 +428,7 @@ for (const width of [1440, 1100, 960, 390, 320]) {
         await assertFlushWithNext(page, next);
 
         // Open Enum mode and verify exact height match.
-        await page.getByRole("button", { name: /^encode/u }).click();
+        await page.getByRole("button", { name: /^Enum encoding\b/u }).click();
         await page.getByRole("menuitem", { name: "New enum", exact: true }).click();
         await expect(page.getByRole("group", { name: "Enum" })).toBeVisible();
         await assertFlushWithNext(page, next);
@@ -497,7 +497,7 @@ test("the register and field have independent identifiers, display names and des
   await expect(description).toBeFocused();
   await description.fill("Starts the engine");
   await description.press("Tab");
-  await expect(page.getByRole("button", { name: /^encode/u })).toBeFocused();
+  await expect(page.getByRole("button", { name: /^Enum encoding\b/u })).toBeFocused();
   await expect(box(page, "EN name")).toBeVisible();
   await page.getByRole("button", { name: "Register properties" }).click();
   await expect(identifier).toHaveValue("foo");

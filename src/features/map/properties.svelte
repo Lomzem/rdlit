@@ -206,7 +206,7 @@
                     {...props}
                     class="enum"
                     data-key="encode"
-                    aria-label="encode {encode ?? ''}"
+                    aria-label="Enum encoding {encode ?? ''}"
                     title={encode}
                     disabled={!editing.canEdit}
                   >

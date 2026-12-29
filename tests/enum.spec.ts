@@ -31,7 +31,7 @@ async function openProperties(page: Page, register: string, field: string) {
 }
 
 function encode(page: Page) {
-  return page.getByRole("button", { name: /^encode/u });
+  return page.getByRole("button", { name: /^Enum encoding\b/u });
 }
 
 async function choose(page: Page, name: string) {
@@ -69,6 +69,7 @@ for (const width of [390, 1440]) {
       await page.keyboard.type("test");
       await page.keyboard.press("Enter");
 
+      await expect(encode(page)).toHaveAccessibleName("Enum encoding mode_e");
       await expect(encode(page)).toHaveText(/mode_e/u);
       await expect(encode(page)).toBeFocused();
       const definition = "enum mode_e {\n  off = 0x0;\n  on = 0x2;\n  test = 0x3;\n};\nreg port_t";
