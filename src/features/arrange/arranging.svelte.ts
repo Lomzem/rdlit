@@ -660,10 +660,11 @@ export class Arranging {
     const node = this.#host.selected()?.node ?? -1;
     if (!map || node < 0) return undefined;
     const own = { node, field };
-    const nodes = map.sharedBy(own, "bits").uses.map((use) => use.node);
     const behind = bitsAfter(map, own, map.startOf(own));
+    if (behind.size === 0) return undefined;
     const unseen = [...behind.keys()].find((at) => map.isBehindUnseen({ node, field: at }));
     if (unseen !== undefined) return `Hidden before ${map.nameOf({ node, field: unseen })}`;
+    const nodes = map.sharedBy(own, "bits").uses.map((use) => use.node);
     return fieldMovesIn(map, behind, nodes);
   }
 

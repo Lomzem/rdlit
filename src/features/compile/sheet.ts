@@ -111,6 +111,9 @@ export function bitsText({ msb, lsb }: Bits) {
 /** The map of one valid text. A node is a number from 0 to `size`, in the order of the text. */
 export class Sheet {
   readonly #columns: Columns;
+  readonly #fields: Declaration[] = [];
+  /** A field belongs to one source location. The lists are disjoint even for large arrays. */
+  readonly #fieldUses = new Map<number, readonly Declaration[]>();
   /** The addresses as pairs of numbers, low before high, because a list reads one for each row. */
   readonly #halves: Uint32Array;
   readonly size: number;
@@ -565,8 +568,12 @@ export class Sheet {
   /** The declaration behind a place in the columns of the fields. */
   fieldAt(place: number): Declaration {
     const { fieldStart } = this.#columns;
+    const previous = this.#fields[place];
+    if (previous) return previous;
     const node = countUpTo(fieldStart, place) - 1;
-    return { node, field: place - (fieldStart[node] ?? 0) };
+    const at = { node, field: place - (fieldStart[node] ?? 0) };
+    this.#fields[place] = at;
+    return at;
   }
 
   /** The closest type with a name around the text of a node, or around its fields. */
@@ -580,8 +587,8 @@ export class Sheet {
 
   /** Where a register or a field has this property if not in its type. */
   #ownPlace(owns: Uint32Array, place: number, property: string) {
-    const names = this.#string(owns[place]).split(SEPARATOR);
     if (OF_INSTANCE.has(property)) return undefined;
+    const names = this.#string(owns[place]).split(SEPARATOR);
     const own = property === TITLE ? "name" : property;
     const forms = isEffect(own) ? EFFECT_PROPERTIES[own] : [own];
     return names.find((name) => forms.some((form) => form === name.split("@")[0]));
@@ -601,7 +608,10 @@ export class Sheet {
 
   /** The name in the text, so without the dimensions. */
   nameOf({ node, field }: Declaration) {
-    return field < 0 ? this.name(node) : this.field(node, field).name.replace(/\[.*$/u, "");
+    if (field < 0) return this.name(node);
+    const name = this.#string(this.#columns.fieldNameId[this.fieldPlace({ node, field })]);
+    const dimensions = name.indexOf("[");
+    return dimensions < 0 ? name : name.slice(0, dimensions);
   }
 
   /** What the declaration at a place of the compiled text makes there. */
@@ -616,7 +626,12 @@ export class Sheet {
     const { fieldStart, fieldFrom } = this.#columns;
     if (field < 0) return this.instancesOf(node).map((use) => ({ node: use, field }));
     const place = (fieldStart[node] ?? 0) + field;
-    return sameAs(fieldFrom, place).map((use) => this.fieldAt(use));
+    const start = fieldFrom[place] ?? 0;
+    const previous = this.#fieldUses.get(start);
+    if (previous) return previous;
+    const uses = placesOf(fieldFrom, start).map((use) => this.fieldAt(use));
+    if (uses.length > 1) this.#fieldUses.set(start, uses);
+    return uses;
   }
 
   #placesOf(field: number): Places {
@@ -699,8 +714,22 @@ export class Sheet {
 
   /** What else a change of this value changes. An access can have only some of its parts changed. */
   sharedBy(from: Declaration, property: string, access?: AccessChange): Shared {
+    if (from.field >= 0 && !access && OF_INSTANCE.has(property)) {
+      const uses = this.usesOf(from);
+      // One statement can declare several names. Bits and names only affect one of them.
+      const { fieldNameId } = this.#columns;
+      const name = fieldNameId[this.fieldPlace(from)];
+      const matches = (use: Declaration) => fieldNameId[this.fieldPlace(use)] === name;
+      return {
+        type: this.#typeAround(from.node),
+        uses: uses.every(matches) ? uses : uses.filter(matches),
+      };
+    }
     const written = access ? this.#writtenBy(from, access) : this.#written(from, property);
-    const uses = [...new Set(written.flatMap((one) => one.uses()))].toSorted((a, b) => a - b);
+    const uses =
+      written.length === 1 && written[0]
+        ? written[0].uses()
+        : [...new Set(written.flatMap((one) => one.uses()))].toSorted((a, b) => a - b);
     const type = written.find((one) => one.type !== 0)?.type ?? 0;
     const around = from.field < 0 && type === 0 ? this.parent(from.node) : from.node;
     const isField = from.field >= 0;
