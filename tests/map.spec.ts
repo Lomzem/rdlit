@@ -278,10 +278,13 @@ for (const [query, register] of [
     await page.keyboard.press("Enter");
     await opened(page, register);
     await expect(fieldIn(page, "mode")).toBeFocused();
-    await expect(page.getByRole("row", { name: /3:1 mode/u })).toHaveAttribute(
-      "aria-current",
-      "true",
-    );
+    const row = await expectFieldRow(page, "mode", {
+      bits: "3:1",
+      sw: "rw",
+      hw: "r",
+      reset: "0x2",
+    });
+    await expect(row).toHaveAttribute("aria-current", "true");
   });
 }
 
