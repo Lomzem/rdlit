@@ -7,13 +7,12 @@
   interface Props {
     document: Editable;
     position: number;
-    proportional: boolean;
     onready: (editor: Editor | undefined) => void;
     oncaret: (caret: Caret, isUser: boolean) => void;
     onrefuse: () => void;
   }
 
-  let { document, position, proportional, onready, oncaret, onrefuse }: Props = $props();
+  let { document, position, onready, oncaret, onrefuse }: Props = $props();
 
   /** Starts once and follows no state: a new editor for each edit would lose the focus. */
   function start(of: Editable, at: number): Attachment<HTMLElement> {
@@ -37,12 +36,11 @@
   const attach = untrack(() => start(document, position));
 </script>
 
-<div class={["editor", { proportional }]} {@attach attach}></div>
+<div class="editor" {@attach attach}></div>
 
 <style>
   .editor {
     --editor-background: var(--bg);
-    --editor-font: var(--font-source);
     --editor-size: 14px;
     --editor-line: 27px;
     --editor-gutter: 56px;
@@ -51,9 +49,6 @@
     height: 100%;
     min-height: 0;
     line-height: var(--editor-line);
-  }
-  .proportional {
-    --editor-font: var(--font-label);
   }
   @media (width >= 1200px) {
     .editor {

@@ -80,11 +80,6 @@
       onselect: () => workbench.toggleTheme(),
     },
     {
-      value: "type",
-      label: workbench.proportional ? "Monospaced source" : "Proportional source",
-      onselect: () => workbench.toggleFont(),
-    },
-    {
       value: "redo",
       label: "Redo",
       key: keyNames(shortcuts.redo)[0],

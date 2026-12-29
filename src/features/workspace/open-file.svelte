@@ -167,7 +167,7 @@
     {:else}
       <RegisterMap {map} reading={session.progress === "reading"} />
     {/if}
-    {#if showsSource}<SourcePane {session} proportional={workbench.proportional} />{/if}
+    {#if showsSource}<SourcePane {session} />{/if}
     {#if session.files.comparison}
       <ComparisonPanel
         comparison={session.files.comparison}

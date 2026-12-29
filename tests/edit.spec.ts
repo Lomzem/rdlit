@@ -381,19 +381,16 @@ test("an unusual field has a line in the source and a fact in the strip, but no 
   await expect(editor(page).locator(".hint-place")).toHaveText("WIDE[11:4] = 0x0");
 });
 
-test("a chosen theme and font outlast a reload", async ({ page }) => {
+test("a chosen theme outlasts a reload", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "light" });
   await open(page, TEXT);
   const menu = page.getByRole("button", { name: "chip.rdl" });
   await menu.click();
   await page.getByRole("menuitem", { name: "Dark" }).click();
-  await menu.click();
-  await page.getByRole("menuitem", { name: "Proportional source" }).click();
   await start(page);
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await open(page, TEXT);
   await menu.click();
-  await expect(page.getByRole("menuitem", { name: "Monospaced source" })).toBeVisible();
   await page.getByRole("menuitem", { name: "Light" }).click();
   await start(page);
   await expect(page.locator("html")).not.toHaveAttribute("data-theme");

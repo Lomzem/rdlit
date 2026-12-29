@@ -56,7 +56,6 @@ test("the menu has the commands in their groups", async ({ page }) => {
     "Export CSV",
     "-",
     expect.stringMatching(/^(?:Light|Dark)$/u),
-    "Proportional source",
     "Redo Ctrl Y",
     "Keys ?",
   ]);
