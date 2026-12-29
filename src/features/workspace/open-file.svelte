@@ -30,8 +30,6 @@
     if (showsSource) return "Source";
     return session.open ? "Fields" : "Map";
   });
-  /** How many strips cover the end of the page, with the one of the map. */
-  const strips = $derived(map.stripCount);
 
   const shownStrips = $derived(session.hasPanel ? session.panelStrips : session.strips);
 
@@ -143,7 +141,7 @@
     </button>
   </div>
 </header>
-<main tabindex="-1" style:--strips={strips}>
+<main tabindex="-1">
   <div class="contents" inert={tools.isShowingKeys}>
     {#if changes.isOpen}
       <ChangesScreen {changes} level={session.strips.length} />

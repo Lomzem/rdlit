@@ -275,12 +275,14 @@ export class MapState {
   readonly insertAfter = $derived(this.adding?.after);
   readonly atAxis = $derived(this.adding?.axisScroll !== undefined);
   insertHeight = $state(0);
+  /** Reserve the plain form until the browser measures it, including any errors or shared uses. */
+  readonly #slotHeight = $derived(this.insertHeight || (this.frame.phone ? 135 : 79));
   readonly rows = $derived.by(() => {
     if (!this.#list) return undefined;
     const insert =
       this.insertAfter === undefined || this.atAxis
         ? undefined
-        : { after: this.insertAfter, height: this.insertHeight };
+        : { after: this.insertAfter, height: this.#slotHeight };
     return new Rows(this.#list, { node: this.openNode, height: this.formHeight }, insert);
   });
   /** Numbers, so that a scroll of a few pixels changes nothing. */
@@ -365,10 +367,10 @@ export class MapState {
     const top = this.rows?.insertTop;
     const row = this.rows?.of(this.insertAfter ?? -1) ?? -1;
     const anchor = row < 0 ? top : this.rows?.bodyTop(row);
-    const height = this.insertHeight;
+    const height = this.#slotHeight;
     const available = this.viewHeight - this.stripCount * this.frame.strip;
     const phone = this.frame.phone;
-    if (top === undefined || !height) return undefined;
+    if (top === undefined) return undefined;
     const reveal = () => {
       const viewport = this.#viewport;
       if (!viewport) return;

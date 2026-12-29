@@ -63,7 +63,7 @@
     padding: 0 20px;
     background: var(--focus);
     color: var(--focus-ink);
-    font-weight: 600;
+    font-weight: 500;
     outline-color: var(--focus-ink);
     outline-offset: -4px;
   }

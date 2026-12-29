@@ -117,7 +117,6 @@
 
 <div
   class={["map", source, { moving: isMoving, anchored: map.atAxis }]}
-  style:--axis-form="{map.atAxis ? map.insertHeight : 0}px"
   style:--name-size="{map.frame.nameSize}px"
   style:--open-size="{map.frame.openSize}px"
   style:--label-size="{map.frame.labelSize}px"
@@ -174,17 +173,18 @@
     {#if sheet && rows}
       <div
         class={["canvas", { adding: adding && !map.atAxis }]}
-        style:--height="{rows.height}px"
-        style:--insert-top="{rows.insertTop}px"
+        style:--map-height="{rows.height}px"
+        style:--map-top="{rows.insertTop}px"
+        style:--map-strips={map.stripCount}
       >
         {#if adding && !map.atAxis}
-          <div class="insertion">
+          <div class="insertion" style:--map-top="{rows.insertTop}px">
             <AddRegister {map} prompt={adding} />
           </div>
         {/if}
         {#each map.range as row (`${rows.node(row)}:${rows.elements(row)?.first ?? ""}`)}
           {const node = $derived(rows.node(row))}
-          <section style:--top="{rows.top(row)}px" data-node={node}>
+          <section style:--map-top="{rows.top(row)}px" data-node={node}>
             <Row {map} {sheet} {rows} {row} />
           </section>
         {/each}
@@ -207,11 +207,13 @@
     {reading ? "◷" : ""}
   </div>
   {#if sheet && rows?.length && rows.height > map.viewHeight && source !== "below" && !isMoving}
-    <div class="rail"><Overview {map} {sheet} {rows} /></div>
+    <div class="rail" style:--map-top="{map.atAxis ? map.insertHeight : 0}px">
+      <Overview {map} {sheet} {rows} />
+    </div>
   {/if}
   {#if isMoving && sheet}<FolderPicker {map} {sheet} />{/if}
   {#if map.showsStrip && sheet}
-    <div class={["foot", { command: arranging.hasStrip }]}>
+    <div class={["foot", { command: arranging.hasStrip }]} style:--map-strips={map.stripCount}>
       {#if arranging.hasStrip}
         <CommandStrip
           {arranging}
@@ -239,6 +241,21 @@
 </div>
 
 <style>
+  @property --map-height {
+    syntax: "<length>";
+    inherits: false;
+    initial-value: 0px;
+  }
+  @property --map-top {
+    syntax: "<length>";
+    inherits: false;
+    initial-value: 0px;
+  }
+  @property --map-strips {
+    syntax: "<number>";
+    inherits: false;
+    initial-value: 0;
+  }
   .map {
     --margin: 24px;
     display: grid;
@@ -296,16 +313,13 @@
   .canvas {
     box-sizing: content-box;
     position: relative;
-    height: var(--height);
-    padding-bottom: calc(var(--strips) * var(--strip));
+    height: var(--map-height);
+    padding-bottom: calc(var(--map-strips) * var(--strip));
   }
-  .insertion {
-    position: absolute;
-    inset: var(--insert-top) 0 auto;
-  }
+  .insertion,
   section {
     position: absolute;
-    inset: var(--top) 0 auto;
+    inset: var(--map-top) 0 auto;
   }
   .nothing {
     display: grid;
@@ -316,7 +330,7 @@
   }
   .rail {
     position: absolute;
-    top: calc(var(--ruler) + var(--axis-form));
+    top: calc(var(--ruler) + var(--map-top));
     right: calc(var(--inset) * 0.64);
     bottom: 0;
     width: 39px;
@@ -379,7 +393,7 @@
     content: "";
   }
   .command {
-    bottom: calc((var(--strips) - 1) * var(--strip));
+    bottom: calc((var(--map-strips) - 1) * var(--strip));
     z-index: 10;
   }
   .first {
@@ -441,7 +455,7 @@
       grid-row: 2;
     }
     .canvas.adding {
-      min-height: calc(var(--insert-top) + 100%);
+      min-height: calc(var(--map-top) + 100%);
     }
     .moving .axis > div:last-child {
       display: none;
