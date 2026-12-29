@@ -132,7 +132,10 @@ function hasEffect(edit: MapEdit, sheet: Sheet, changes: readonly Change[], pack
   if (edit.kind === "reset") {
     if (typeof edit.value !== "object")
       return field?.reset === edit.value && field?.resetSource === "";
-    return hasResetMember(packed, sheet.fieldPlace(found), edit.value);
+    const definition = moved(edit.value.definition, changes);
+    return (
+      !!definition && hasResetMember(packed, sheet.fieldPlace(found), { ...edit.value, definition })
+    );
   }
   if (edit.kind === "software") return field?.software === edit.to;
   if (edit.kind === "folder") {

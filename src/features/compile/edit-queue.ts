@@ -28,9 +28,8 @@ function follow<Edit extends MapEdit | Revert>(edit: Edit, changes: readonly Cha
   if (!own || !type || !user) return undefined;
   const at = { ...edit.at, own, type, user };
   if (edit.kind !== "reset" || typeof edit.value !== "object") return { ...edit, at };
-  const { definition: from, type: name } = edit.value;
-  const symbol = moved({ from, to: from + name.length }, changes);
-  return symbol && { ...edit, at, value: { ...edit.value, definition: symbol.from } };
+  const definition = moved(edit.value.definition, changes);
+  return definition && { ...edit, at, value: { ...edit.value, definition } };
 }
 
 interface Entry {

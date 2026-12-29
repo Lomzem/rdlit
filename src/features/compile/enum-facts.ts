@@ -17,7 +17,8 @@ export function hasResetMember(
   if (!field || field.reset !== wanted.value) return false;
   const member = map.resetMember(field);
   return (
-    member?.definition.start === wanted.definition &&
+    member?.definition.start === wanted.definition.from &&
+    member.definition.end === wanted.definition.to &&
     member.type === wanted.type &&
     member.name === wanted.name
   );
@@ -155,13 +156,10 @@ export class EnumIndex {
       (one, other) => one.nameRange.start - other.nameRange.start,
     );
     const resetChoices = (map.enumsFor(field, "reset") ?? []).flatMap(
-      ({ name: type, nameRange, definition }) =>
-        definition.members.map(({ name, value }) => ({
-          type,
-          name,
-          value,
-          definition: nameRange.start,
-        })),
+      ({ name: type, nameRange, definition: { members } }) => {
+        const definition = { from: nameRange.start, to: nameRange.end };
+        return members.map(({ name, value }) => ({ type, name, value, definition }));
+      },
     );
     const choices = visible.map(({ name, definition: { members } }) => ({
       name,

@@ -68,8 +68,8 @@ export interface ResetMember {
   readonly type: string;
   readonly name: string;
   readonly value: bigint;
-  /** Start of the enum name in the source. Equal spellings can refer to different declarations. */
-  readonly definition: number;
+  /** Range of the enum name in the source. Equal spellings can refer to different declarations. */
+  readonly definition: Span;
 }
 
 export type ResetValue = bigint | ResetMember | undefined;
@@ -320,7 +320,12 @@ function resetCommands(target: Target, value: ResetValue): Translated {
     if (shown?.kind !== "field") return STALE;
     const visible = map
       .enumsFor(shown, "reset")
-      ?.find((one) => one.name === value.type && one.nameRange.start === value.definition);
+      ?.find(
+        (one) =>
+          one.name === value.type &&
+          one.nameRange.start === value.definition.from &&
+          one.nameRange.end === value.definition.to,
+      );
     const member = visible?.definition.members.find((one) => one.name === value.name);
     if (!member || member.value !== value.value || value.value < 0n) return STALE;
   }
