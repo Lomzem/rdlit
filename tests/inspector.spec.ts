@@ -706,3 +706,31 @@ test("changing a shorthand read effect preserves the write effect and implicit a
   await expect(read).toBeDisabled();
   await expect(write).toBeDisabled();
 });
+
+for (const [width, height, count] of [
+  [1440, 900, 32],
+  [390, 844, 6],
+  [320, 568, 6],
+] as const) {
+  test(`Actions stay in view when opening panels for ${count} fields at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    const fields = Array.from(
+      { length: count },
+      (_, bit) => `field { sw = rw; ${bit < 2 ? "encode = mode_e;" : ""} } F${bit}[${bit}:${bit}];`,
+    ).join("\n");
+    await open(page, `enum mode_e { off = 0; on = 1; }; addrmap top { reg { ${fields} } CFG; };`);
+    await registerIn(page, "CFG").click();
+    const actions = page.getByRole("toolbar", { name: "Actions" });
+    await expect(actions).toBeInViewport({ ratio: 1 });
+    const properties = actions.getByRole("button", { name: "Properties" });
+    const declaration = actions.getByRole("button", { name: "Declaration" });
+    await properties.click();
+    await expect(box(page, "Identifier")).toBeInViewport({ ratio: 1 });
+    await expect(declaration).toBeInViewport({ ratio: 1 });
+    await declaration.click();
+    await expect(page.getByLabel("Declaration")).toBeInViewport();
+    await expect(properties).toBeInViewport({ ratio: 1 });
+  });
+}

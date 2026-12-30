@@ -104,16 +104,25 @@ test("Tab walks field controls in both directions and exits the row at either en
   await expect(access).toBeFocused();
   await keys(page, "Shift+Tab", "Shift+Tab");
   await expect(box(page, "dma0_ctrl_value bits")).toBeFocused();
+  const add = page.getByRole("button", { name: "+ Field" });
   await page.keyboard.press("Shift+Tab");
-  await expect(register).toBeFocused();
-  await page.keyboard.press("h");
+  await visibleFocus(page, add);
+  await page.keyboard.press("Shift+Tab");
+  await visibleFocus(page, register);
+  await page.keyboard.press("Tab");
+  await visibleFocus(page, add);
+  await page.keyboard.press("Tab");
+  await visibleFocus(page, fieldIn(page, "dma0_ctrl_value"));
+  await register.press("h");
   await expect(page.getByRole("combobox", { name: "dma0_ctrl_value HW" })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(box(page, "dma0_ctrl_value reset")).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: /dma0_ctrl_value reset enum/u })).toBeFocused();
   await page.keyboard.press("Tab");
-  await expect(page.getByRole("button", { name: "+ Field" })).toBeFocused();
+  await expect(page.getByRole("table", { name: "Fields" }).locator(":focus")).toHaveCount(0);
+  await page.keyboard.press("Shift+Tab");
+  await visibleFocus(page, fieldIn(page, "dma0_ctrl_value"));
 });
 
 test("Decode exits before the register and never writes a reset", async ({ page }) => {

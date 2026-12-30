@@ -174,6 +174,7 @@ test("PageDown scrolls the whole register and the last field clears the reset st
   const table = page.getByRole("table", { name: "Fields" });
   const last = fieldIn(page, "f0");
   const actions = page.getByRole("button", { name: "Properties", exact: true });
+  await expect(actions).toBeInViewport({ ratio: 1 });
   await expect(fieldIn(page, "f23")).toBeInViewport({ ratio: 1 });
   await expect(last).not.toBeInViewport();
   const tableBottom = await table.evaluate((el) => el.getBoundingClientRect().bottom);
@@ -187,15 +188,17 @@ test("PageDown scrolls the whole register and the last field clears the reset st
   await page.mouse.move(700, 500);
   await page.mouse.wheel(0, 3000);
   await expect(last).toBeInViewport({ ratio: 1 });
-  await expect(actions).toBeInViewport({ ratio: 1 });
   await expect(strip(page)).toBeInViewport({ ratio: 1 });
   const top = await strip(page).evaluate((el) => el.getBoundingClientRect().top);
-  expect(await actions.evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(
-    top,
-  );
+  expect(await last.evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(top);
   await last.click();
   await expect(last).toBeFocused();
   await expect(strip(page)).toContainText("Mask 0x00000001");
+  await page.mouse.wheel(0, -3000);
+  await expect(actions).toBeInViewport({ ratio: 1 });
+  expect(await actions.evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(
+    await strip(page).evaluate((el) => el.getBoundingClientRect().top),
+  );
 });
 
 test.describe("the focus stays on a register that leaves the view at the top", () => {

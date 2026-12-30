@@ -47,6 +47,17 @@
   data-register-editor
   onkeydown={keydown}
 >
+  <div class="tools">
+    <FormActions {map} {sheet} {node} {isBroken} />
+  </div>
+  {#if map.properties !== undefined}
+    <div class="pane"><Properties {map} {sheet} {node} field={map.properties} /></div>
+  {:else if map.showsDeclaration}
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+    <pre class="pane source" id="declaration" aria-label="Declaration" tabindex="0">{
+      map.declaration.join("\n")
+    }</pre>
+  {/if}
   <div class="table-col">
     <div
       role="table"
@@ -84,26 +95,20 @@
         {/each}
       </div>
     </div>
-    <FormActions {map} {sheet} {node} {isBroken} />
   </div>
-  {#if map.properties !== undefined}
-    <div class="pane"><Properties {map} {sheet} {node} field={map.properties} /></div>
-  {:else if map.showsDeclaration}
-    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <pre class="pane source" id="declaration" aria-label="Declaration" tabindex="0">{
-      map.declaration.join("\n")
-    }</pre>
-  {/if}
   <DraftLabel {editing} measure={map.measureOthers} />
 </div>
 
 <style>
   .form {
     display: flex;
-    flex-wrap: wrap;
+    flex-flow: row-reverse wrap;
     align-items: start;
-    gap: 22px 32px;
-    margin-top: clamp(12px, 2vw, 20px);
+    gap: 8px 32px;
+  }
+  .tools {
+    container: fields / inline-size;
+    flex-basis: 100%;
   }
   .table-col {
     container: fields / inline-size;

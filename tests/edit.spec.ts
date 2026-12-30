@@ -734,17 +734,26 @@ test("the commands also work with the source beside the map", async ({ page }) =
   await expect(editor(page)).toContainText(`doc_group = '{"Clock"}`);
 });
 
-test("on a phone, scrolling past the fields brings the actions into view", async ({ page }) => {
+test("on a short phone, Decode is in reach before and after scrolling to the last field", async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 390, height: 460 });
-  await open(page, TEXT);
+  const fields = Array.from({ length: 16 }, (_, bit) => `field {} F${bit}[${bit}:${bit}];`);
+  await open(page, `addrmap top { reg { ${fields.join(" ")} } Q0; };`);
   await registerIn(page, "Q0").click();
   const decode = page.getByRole("button", { name: "Decode", exact: true });
+  const last = fieldIn(page, "F0");
+  await expect(decode).toBeInViewport({ ratio: 1 });
+  await expect(last).not.toBeInViewport();
+  await decode.hover();
+  await page.mouse.wheel(0, 1200);
+  await expect(last).toBeInViewport({ ratio: 1 });
   await expect(decode).not.toBeInViewport();
-  await fieldIn(page, "FLAG").hover();
-  await page.mouse.wheel(0, 460);
+  await page.mouse.wheel(0, -1200);
   await expect(decode).toBeInViewport({ ratio: 1 });
   await decode.click();
   await expect(box(page, "Hex value")).toBeFocused();
+  await expect(box(page, "Hex value")).toBeInViewport({ ratio: 1 });
 });
 
 test("on a phone, value errors stay on screen and the strip shows the other notation", async ({

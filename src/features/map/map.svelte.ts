@@ -593,6 +593,9 @@ export class MapState {
   async #revealPanel() {
     await tick();
     this.#viewport?.querySelector("[data-panel]")?.scrollIntoView({ block: "nearest" });
+    this.#viewport
+      ?.querySelector('[data-map-shortcut="properties"]')
+      ?.scrollIntoView({ block: "nearest" });
   }
 
   #showPanel(field: number) {
