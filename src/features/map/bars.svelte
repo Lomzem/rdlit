@@ -222,7 +222,7 @@
     margin: 3px 1px 0 0;
   }
   @media (width < 720px) {
-    .compact .numbers {
+    .numbers {
       transform: none;
     }
     .compact .track,

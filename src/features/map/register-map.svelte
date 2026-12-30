@@ -646,7 +646,7 @@
       padding: 0;
     }
     .catalog h1 {
-      font-size: 22px;
+      font-size: clamp(18px, 5.75vw, 22px);
     }
     .catalog .axis > div:last-child {
       position: absolute;

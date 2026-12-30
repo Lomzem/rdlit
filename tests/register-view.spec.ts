@@ -98,19 +98,40 @@ test("the selected segment follows the field name highlight in both themes", asy
   }
 });
 
-test("a wide register on a phone leaves room between its name and bit numbers", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await open(page, "addrmap top { reg { regwidth = 64; field {} value[63:0]; } WIDE; };");
-  const register = registerIn(page, "WIDE");
-  const name = register.getByText("WIDE", { exact: true });
-  const first = register.getByText("63", { exact: true });
-  const bottom = await name.evaluate((element) => element.getBoundingClientRect().bottom);
-  expect(await first.evaluate((element) => element.getBoundingClientRect().top)).toBeGreaterThan(
-    bottom,
-  );
+test("the Registers heading clears the Collapse all button on a narrow phone", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await open(page, chip(3));
+  const title = page.getByRole("heading", { name: "Registers", exact: true });
+  const end = await title.evaluate((el) => {
+    const text = document.createRange();
+    text.selectNodeContents(el);
+    return text.getBoundingClientRect().right;
+  });
+  const left = await button(page, "Collapse all").evaluate((el) => el.getBoundingClientRect().left);
+  expect(left - end).toBeGreaterThanOrEqual(8);
 });
+
+for (const width of [320, 390]) {
+  test(`a wide register leaves room above its bit numbers with and without source at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await open(page, "addrmap top { reg { regwidth = 64; field {} value[63:0]; } WIDE; };");
+    const register = registerIn(page, "WIDE");
+    const name = register.getByText("WIDE", { exact: true });
+    const first = register.getByText("63", { exact: true });
+    async function gap() {
+      const bottom = await name.evaluate((el) => el.getBoundingClientRect().bottom);
+      return (await first.evaluate((el) => el.getBoundingClientRect().top)) - bottom;
+    }
+    expect(await gap()).toBeGreaterThan(0);
+    await register.click();
+    await page.keyboard.press("Control+e");
+    await expect(editor(page)).toBeFocused();
+    await expect(name).toHaveCSS("text-decoration-line", "underline");
+    expect(await gap()).toBeGreaterThanOrEqual(4);
+  });
+}
 
 test("buttons and shortcuts skip a folded group and stop at either end", async ({ page }) => {
   await open(

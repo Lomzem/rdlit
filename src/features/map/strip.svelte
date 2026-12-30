@@ -141,12 +141,15 @@
     </div>
   </div>
   {#if hasMore}
-    <button class="more" aria-label="More fields" onclick={turn}>{isLast ? "↑" : "↓"}</button>
+    <button class="more" aria-label={isOpen ? "More details" : "More fields"} onclick={turn}>
+      {isLast ? "↑" : "↓"}
+    </button>
   {/if}
 </div>
 
 <style>
   .strip {
+    --pager-size: 28px;
     display: grid;
     grid-template-columns: var(--name) minmax(0, 1fr);
     height: 100%;
@@ -245,7 +248,7 @@
     scrollbar-width: none;
   }
   .paged {
-    padding-right: 34px;
+    margin-right: calc(var(--pager-size) + 6px);
   }
   span.item .number {
     margin-right: 13px;
@@ -267,8 +270,8 @@
     position: absolute;
     top: 12px;
     right: 0;
-    width: 28px;
-    height: 28px;
+    width: var(--pager-size);
+    height: var(--pager-size);
     color: var(--focus);
     text-align: center;
   }
@@ -298,6 +301,7 @@
       line-height: 29px;
     }
     .strip {
+      --pager-size: 44px;
       grid-template-columns: minmax(0, 1fr);
       grid-template-rows: 26px minmax(0, 1fr);
       padding: 4px 0;
@@ -326,7 +330,7 @@
       row-gap: 4px;
     }
     .open .caption {
-      flex-wrap: wrap;
+      align-content: center;
       gap: 0 12px;
     }
     .open .caption > span {
@@ -343,9 +347,14 @@
       margin-left: 0;
       white-space: nowrap;
     }
+    .open .paged {
+      grid-column: span 2;
+      margin-right: 0;
+    }
     .open .more {
-      grid-row: 2;
-      top: 0;
+      position: static;
+      grid-area: 1 / 2;
+      align-self: center;
     }
   }
 </style>

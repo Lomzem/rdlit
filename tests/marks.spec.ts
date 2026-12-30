@@ -362,7 +362,7 @@ for (const width of [390, 1440]) {
   });
 }
 
-test("More fields reaches the end of a wrapped name and updates when it reflows", async ({
+test("More details reaches the end of a wrapped name and updates when it reflows", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 320, height: 568 });
@@ -371,9 +371,14 @@ test("More fields reaches the end of a wrapped name and updates when it reflows"
   await registerIn(page, name).click();
   const footer = mapStrip(page);
   const whole = footer.getByText(name);
-  const more = footer.getByRole("button", { name: "More fields" });
+  const more = footer.getByRole("button");
   await expect(more).toHaveText("↓");
+  const target = await more.evaluate((el) => el.getBoundingClientRect());
+  expect(target.width).toBeGreaterThanOrEqual(44);
+  expect(target.height).toBeGreaterThanOrEqual(44);
+  await expect(more).toHaveAccessibleName("More details");
   const initialTop = await whole.evaluate((el) => el.getBoundingClientRect().top);
+  expect(initialTop).toBeGreaterThan(target.bottom);
   const bottom = await footer.evaluate((el) => el.getBoundingClientRect().bottom);
   expect(await whole.evaluate((el) => el.getBoundingClientRect().bottom)).toBeGreaterThan(bottom);
   await more.click();
@@ -392,8 +397,8 @@ test("More fields reaches the end of a wrapped name and updates when it reflows"
 });
 
 test("a two-line register name needs a second page only with a field legend", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  const name = "VERY_LONG_PERIPHERAL_CONFIGURATION_CONTROL_REGISTER_0";
+  await page.setViewportSize({ width: 320, height: 568 });
+  const name = "VERY_LONG_PERIPHERAL_CONFIGURATION_CONTROL_REGISTER_0_WITH_EVEN_MORE_WORDS";
   await open(
     page,
     `enum mode_e { idle = 0; active = 1; paused = 2; };
@@ -404,7 +409,7 @@ addrmap top { reg {
   );
   await registerIn(page, name).click();
   const footer = mapStrip(page);
-  const more = footer.getByRole("button", { name: "More fields" });
+  const more = footer.getByRole("button", { name: "More details" });
   await expect(footer.getByText(name)).toBeInViewport({ ratio: 1 });
   await expect(more).toHaveCount(0);
   await fieldInput(page, "MODE name").click();
