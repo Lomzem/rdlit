@@ -240,6 +240,7 @@ test("a slash means the same in both boxes for a folder", async ({ page }) => {
   await page.getByRole("menuitem", { name: "Edit group" }).click();
   await box(page, "Group").fill("Bus / I/O");
   await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Back to registers" }).click();
   await expect(page.locator("h2").first()).toContainText("Bus");
   expect(await textOf(page)).toBe(moved);
 });
@@ -248,8 +249,7 @@ test("only a block of a bar shows its name at the pointer", async ({ page }) => 
   await open(page, TEXT);
   await registerIn(page, "Q0").focus();
   const label = page.locator(".pointed");
-  // The form of the register above it takes the place of this block.
-  await page.locator("[data-field][data-short='']").nth(1).hover();
+  await registerIn(page, "Q1").locator("[data-field]").first().hover();
   await expect(label).toContainText("FLAG [8] rw");
   await page.keyboard.press("Enter");
   await expect(box(page, "LEVEL reset")).toBeVisible();
