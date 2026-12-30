@@ -22,7 +22,13 @@
   const swLength = $derived(fields.reduce((n, field) => Math.max(n, field.software.length), 0));
 
   function keydown(event: KeyboardEvent) {
-    if (event.defaultPrevented || event.isComposing) return;
+    if (
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.keyCode === 229 ||
+      event.getModifierState("AltGraph")
+    )
+      return;
     const isBox = event.target instanceof HTMLInputElement;
     if (isListOpen(event)) event.stopPropagation();
     else if (event.key === "Escape") {
@@ -33,7 +39,9 @@
     else {
       const moved = moveInFields(event);
       if (moved) event.preventDefault();
-      if (moved === "end") {
+      if (typeof moved === "object") {
+        if (editing.commit()) void map.focusBox(moved);
+      } else if (moved === "end") {
         if (!event.shiftKey) map.closeProperties();
         void map.returnToRegister();
       }

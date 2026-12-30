@@ -63,6 +63,32 @@ test("composition, extra modifiers and autorepeat cannot start a deletion", asyn
   await expect(strip(page)).toContainText("Delete 1 register");
 });
 
+test("Decode leaves composing and modified arrows with the input", async ({ page }) => {
+  await open(page, chip(1));
+  await registerIn(page, "DMA0_CTRL").press("d");
+  for (const [label, key] of [
+    ["Hex value", "ArrowDown"],
+    ["dma0_ctrl_value value", "ArrowUp"],
+  ] as const) {
+    const input = box(page, label);
+    await expect(input).toBeFocused();
+    for (const flags of [
+      { isComposing: true },
+      { keyCode: 229 },
+      { modifierAltGraph: true },
+      { shiftKey: true },
+      { altKey: true },
+      { ctrlKey: true },
+      { metaKey: true },
+    ]) {
+      expect(await keydown(input, { key, ...flags }), JSON.stringify(flags)).toBe(true);
+      await expect(input).toBeFocused();
+    }
+    await page.keyboard.press(key);
+  }
+  await expect(box(page, "Hex value")).toBeFocused();
+});
+
 test("holding an arrow continues to move through the map", async ({ page }) => {
   await open(page, chip(3));
   await registerIn(page, "DMA0_CTRL").press("ArrowDown");
