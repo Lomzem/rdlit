@@ -16,12 +16,13 @@ import { frameOf } from "./frame.ts";
 import { loadFonts, measureIn, type Family } from "#lib/ui/measure.ts";
 import { hexOf } from "#lib/hex.ts";
 import { resetValue, valueText } from "./numbers.ts";
+import { borderHeightOf, borderWidthOf, observeBox } from "./observe.ts";
 import { Sections, type Section } from "./groups.ts";
 import { elementsOf, RowList, Rows } from "./rows.ts";
 import { balancedName } from "./strip.ts";
 
-const ROWS_ABOVE = 4;
-const ROWS_BELOW = 6;
+const ROWS_ABOVE = 2;
+const ROWS_BELOW = 3;
 /** The types of TypeScript do not have `focusVisible` yet. */
 const MARKED: FocusOptions & { readonly focusVisible: boolean } = {
   preventScroll: true,
@@ -106,10 +107,15 @@ export class MapState {
   #searchFrame: number | undefined;
   width = $state(0);
   height = $state(0);
-  barWidth = $state(0);
-  nameWidth = $state(0);
-  viewHeight = $state(0);
+  #listBarWidth = $state(0);
+  #listNameWidth = $state(0);
+  #listViewHeight = $state(0);
+  #listViewLayout = "";
+  #openBarWidth = $state(0);
+  #openNameWidth = $state(0);
+  fieldColWidth = $state(0);
   scrollTop = $state(0);
+  #resetOnMount = false;
   /** The container that has the focus. */
   focused = $state.raw<Container>();
   #fontsLoaded = $state(false);
@@ -120,7 +126,7 @@ export class MapState {
   focusedGroup = $state(-1);
   #elements = $state.raw<ReadonlyMap<string, number>>(new Map());
   #viewport: HTMLElement | undefined;
-  readonly resetMenus: { openChoices(): void }[] = [];
+  readonly resetMenus: ({ openChoices(at?: "first" | "last"): void } | undefined)[] = [];
   /** How many strips the selected register is kept clear of. */
   #strips = 1;
   /** A press of the mouse gives the focus before its click, and nothing may move between them. */
@@ -440,6 +446,46 @@ export class MapState {
     return strips.length + Number(arranging.hasStrip) || Number(this.showsStrip);
   });
 
+  get barWidth() {
+    return this.#listBarWidth;
+  }
+
+  get nameWidth() {
+    return this.#listNameWidth;
+  }
+
+  get openBarWidth() {
+    return this.#openBarWidth;
+  }
+
+  get viewHeight() {
+    return this.#listViewHeight;
+  }
+
+  get #viewLayoutKey() {
+    return `${this.width}:${this.height}:${this.host.source}:${this.catalog}:${this.atAxis}:${this.insertHeight}`;
+  }
+
+  observeListName = observeBox((entry) => {
+    if (!this.detail) this.#listNameWidth = entry.contentRect.width;
+  });
+
+  observeListBar = observeBox((entry) => {
+    if (!this.detail) this.#listBarWidth = entry.contentRect.width;
+  });
+
+  observeOpenName = observeBox((entry) => {
+    if (this.detail) this.#openNameWidth = entry.contentRect.width;
+  });
+
+  observeOpenBar = observeBox((entry) => {
+    if (this.detail) this.#openBarWidth = entry.contentRect.width;
+  });
+
+  observeFieldColumn = observeBox((entry) => {
+    if (this.detail) this.fieldColWidth = borderWidthOf(entry);
+  });
+
   /** A strip covers the end of the view while a register has the focus. */
   get usableHeight() {
     if (
@@ -456,11 +502,45 @@ export class MapState {
       if (!this.detail) viewport.scrollTop = this.scrollTop;
     });
     [this.width, this.height] = [innerWidth, innerHeight];
-    void loadFonts().then(() => (this.#fontsLoaded = true));
+    if (!this.#fontsLoaded) void loadFonts().then(() => (this.#fontsLoaded = true));
+    const stop = observeBox((entry) => {
+      if (this.detail) return;
+      this.#listViewHeight = borderHeightOf(entry);
+      this.#listViewLayout = this.#viewLayoutKey;
+    })(viewport);
     return () => {
+      stop();
       if (this.#viewport === viewport) this.#viewport = undefined;
     };
   };
+
+  attachCanvas = () => {
+    untrack(() => {
+      if (!this.#viewport || this.detail) return;
+      if (this.#listViewHeight === 0 || this.#listViewLayout !== this.#viewLayoutKey) {
+        this.#listViewHeight = this.#viewport.clientHeight;
+        this.#listViewLayout = this.#viewLayoutKey;
+      }
+      this.#viewport.scrollTop = this.scrollTop;
+      const actual = this.scrollTop <= 0 ? 0 : this.#viewport.scrollTop;
+      if (actual !== this.scrollTop) this.scrollTop = actual;
+    });
+  };
+
+  attachDetail = () => {
+    if (this.#resetOnMount) {
+      this.#resetOnMount = false;
+      return;
+    }
+    if (this.#viewport) this.#viewport.scrollTop = 0;
+  };
+
+  /** Detach focus before swapping views so removing the old subtree skips Blink's focus reflow. */
+  #releaseFocus() {
+    if (typeof document === "undefined") return;
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && this.#viewport?.contains(active)) active.blur();
+  }
 
   focusInsertion = (input: HTMLInputElement) => {
     input.focus({ preventScroll: true });
@@ -506,10 +586,10 @@ export class MapState {
 
   /** The name of an open register, as long as its row allows. */
   openName(node: number) {
-    const room = this.nameWidth - 8;
     const { register } = this.host.editing;
-    const name = register?.node === node ? register.name : this.host.sheet?.name(node);
-    return balancedName(name ?? "", room, this.measureOpenName);
+    const name = (register?.node === node ? register.name : this.host.sheet?.name(node)) ?? "";
+    const room = this.#openNameWidth - 8;
+    return room > 0 ? balancedName(name, room, this.measureOpenName) : name;
   }
 
   /** The fields as the form shows them, so a draft shows in the bar too. */
@@ -743,8 +823,10 @@ export class MapState {
   #finishRegister() {
     if (this.openNode < 0) return true;
     if (!this.#commitDraft()) return false;
+    const wasDetail = this.detail;
     this.#panel = { kind: "closed" };
     this.host.closeRegister();
+    if (wasDetail) this.#releaseFocus();
     return true;
   }
 
@@ -905,8 +987,16 @@ export class MapState {
       if (room > 0 && ["auto", "scroll"].includes(getComputedStyle(el).overflowY)) return;
     }
     event.preventDefault();
-    this.viewHeight = this.#viewport.clientHeight;
-    const height = this.usableHeight;
+    const view = this.#viewport.clientHeight;
+    if (!this.detail) {
+      this.#listViewHeight = view;
+      this.#listViewLayout = this.#viewLayoutKey;
+    }
+    const height =
+      this.host.source === "below" ||
+      (this.detail && this.showsStrip && !this.host.arranging.hasStrip)
+        ? view
+        : view - this.frame.strip * Math.max(1, this.stripCount);
     const page = Math.max(1, Math.floor(height / 2), height - this.frame.heights.register);
     this.#viewport.scrollTop += down ? page : -page;
     if (!this.detail) this.scrollTop = this.#viewport.scrollTop;
@@ -931,8 +1021,11 @@ export class MapState {
 
   async #revealRow(row: number) {
     if (this.detail || !this.rows || !this.#viewport || row < 0) return;
-    // After a new window size, the binding still has the old height.
-    this.viewHeight = this.#viewport.clientHeight;
+    // After a resize or layout-mode change, the observer may not have delivered the new height yet.
+    if (this.#listViewHeight === 0 || this.#listViewLayout !== this.#viewLayoutKey) {
+      this.#listViewHeight = this.#viewport.clientHeight;
+      this.#listViewLayout = this.#viewLayoutKey;
+    }
     const next = this.#scrollFor(row);
     if (next !== undefined) await this.#scrollTo(next);
   }
@@ -1135,12 +1228,28 @@ export class MapState {
   async open(node: number, field = -1) {
     const wasDetail = this.detail;
     const switched = wasDetail && this.openNode !== node;
-    if (!wasDetail && this.#viewport) this.scrollTop = this.#viewport.scrollTop;
+    const willDetail =
+      node >= 0 &&
+      Boolean(this.host.sheet?.isRegister(node)) &&
+      this.host.source !== "below" &&
+      !this.adding &&
+      this.host.arranging.prompt?.kind !== "folder";
+    if (!wasDetail && this.#viewport) {
+      this.scrollTop = this.#viewport.scrollTop;
+      if (willDetail) {
+        if (this.scrollTop !== 0) this.#viewport.scrollTop = 0;
+        this.#resetOnMount = true;
+      }
+    } else if (switched && this.#viewport && this.#viewport.scrollTop !== 0) {
+      this.#viewport.scrollTop = 0;
+    }
+    if (!wasDetail && willDetail) this.#releaseFocus();
+    if (willDetail && this.openNode !== node) this.#openNameWidth = 0;
     this.query = "";
     this.#uncover(node);
     this.host.select({ node, field }, true);
     await tick();
-    if (switched && this.#viewport) this.#viewport.scrollTop = 0;
+    this.#resetOnMount = false;
     await this.#focus(node, field);
   }
 
@@ -1279,14 +1388,14 @@ export class MapState {
     this.#applied = this.#query;
   }
 
-  async #syncSearchScroll() {
+  async #syncSearchScroll(wasDetail = false) {
     const row = this.target >= 0 ? (this.rows?.of(this.target) ?? -1) : -1;
     let next: number | undefined;
     if (row >= 0) next = this.#scrollFor(row);
     else if (this.scrollTop !== 0) next = 0;
     if (next !== undefined) {
       this.scrollTop = Math.max(0, next);
-      await this.#scrollTo(this.scrollTop);
+      if (!wasDetail || this.detail) await this.#scrollTo(this.scrollTop);
     }
   }
 
@@ -1294,16 +1403,18 @@ export class MapState {
     this.#query = query;
     if (query === "" || typeof requestAnimationFrame !== "function") {
       this.#cancelSearch();
+      const wasDetail = this.detail;
       this.#applied = query;
-      await this.#syncSearchScroll();
+      await this.#syncSearchScroll(wasDetail);
       return;
     }
     if (this.#searchFrame !== undefined) return;
     this.#searchFrame = requestAnimationFrame(() => {
       this.#searchFrame = undefined;
       if (this.#applied === this.#query) return;
+      const wasDetail = this.detail;
       this.#applied = this.#query;
-      void this.#syncSearchScroll();
+      void this.#syncSearchScroll(wasDetail);
     });
   }
 }

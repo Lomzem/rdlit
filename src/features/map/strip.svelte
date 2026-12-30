@@ -1,15 +1,18 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { addressParts, sharedText, type Sheet } from "#features/compile";
   import type { MapState } from "./map.svelte.ts";
   import { hexOf } from "#lib/hex.ts";
   import { maskOf, otherFact, resetOf, resetWord } from "./numbers.ts";
+  import { borderHeightOf, observeBox } from "./observe.ts";
 
   let { map, sheet, node }: { map: MapState; sheet: Sheet; node: number } = $props();
 
   let list = $state<HTMLElement>();
   let listHeight = $state(0);
   let content = $state(0);
-  let scrolled = $derived(list?.scrollTop ?? 0);
+  let scrolled = $state(0);
+  let lastScrollKey = "";
 
   const fields = $derived(map.fieldsOf(node));
   const isOpen = $derived(map.openNode === node);
@@ -39,8 +42,36 @@
   const hasMore = $derived(content > listHeight + 1);
   const isLast = $derived(scrolled + listHeight >= content - 1);
 
+  const syncScroll = () => {
+    if (!list) return;
+    const limit = Math.max(0, content - listHeight);
+    if (scrolled > limit) scrolled = list.scrollTop;
+  };
+  const observeList = observeBox((entry) => {
+    listHeight = entry.contentRect.height;
+    syncScroll();
+  });
+  const observeContent = observeBox((entry) => {
+    content = borderHeightOf(entry);
+    syncScroll();
+  });
+
+  function resetScroll(element: HTMLElement) {
+    const key = `${node}:${isOpen}`;
+    if (lastScrollKey === key) return;
+    lastScrollKey = key;
+    untrack(() => {
+      if (scrolled !== 0) {
+        element.scrollTop = 0;
+        scrolled = 0;
+      }
+    });
+  }
+
   function turn() {
-    if (list) list.scrollTop = isLast ? 0 : list.scrollTop + page;
+    if (!list) return;
+    list.scrollTop = isLast ? 0 : list.scrollTop + page;
+    scrolled = list.scrollTop;
   }
 </script>
 
@@ -73,43 +104,42 @@
       {/if}
     </div>
   {/if}
-  {#key node}
-    <div
-      class={["list", { paged: hasMore }]}
-      style:--line-height="{line}px"
-      bind:this={list}
-      bind:clientHeight={listHeight}
-      onscroll={() => (scrolled = list?.scrollTop ?? 0)}
-    >
-      <div class="items" bind:offsetHeight={content}>
-        {#if isOpen}
-          {#if isShortened}<span class="item whole">{name}</span>{/if}
-          {#if notation && !notation.isInside}<span class="item">{notation.text}</span>{/if}
-          {#if field?.resetSource && map.host.editing.word === undefined}
-            <span class="item whole">{resetOf(field)}</span>
-          {/if}
-          {#each map.otherValues as { value, name: use }, index (index)}
-            <span class="item"><span class="number">{value}</span>{use}</span>
-          {/each}
-          {#each others as fact, index (index)}
-            <span class="item">{otherFact(fact)}</span>
-          {/each}
-          {#each hints as fact, index (index)}<span class="item">{fact}</span>{/each}
-          {#if encode}<span class="item whole">{encode}</span>{/if}
-          {#each members as { name, value }, index (index)}
-            <span class="item"><span class="number">{hexOf(value)}</span>{name}</span>
-          {/each}
-        {:else}
-          {#each fields as shown, index (index)}
-            <button class="item" onclick={() => map.open(node, index)}>
-              <span class="number">[{shown.bits}]</span>
-              {shown.name}
-            </button>
-          {/each}
+  <div
+    class={["list", { paged: hasMore }]}
+    style:--line-height="{line}px"
+    bind:this={list}
+    {@attach observeList}
+    {@attach resetScroll}
+    onscroll={() => (scrolled = list?.scrollTop ?? 0)}
+  >
+    <div class="items" {@attach observeContent}>
+      {#if isOpen}
+        {#if isShortened}<span class="item whole">{name}</span>{/if}
+        {#if notation && !notation.isInside}<span class="item">{notation.text}</span>{/if}
+        {#if field?.resetSource && map.host.editing.word === undefined}
+          <span class="item whole">{resetOf(field)}</span>
         {/if}
-      </div>
+        {#each map.otherValues as { value, name: use }, index (index)}
+          <span class="item"><span class="number">{value}</span>{use}</span>
+        {/each}
+        {#each others as fact, index (index)}
+          <span class="item">{otherFact(fact)}</span>
+        {/each}
+        {#each hints as fact, index (index)}<span class="item">{fact}</span>{/each}
+        {#if encode}<span class="item whole">{encode}</span>{/if}
+        {#each members as { name, value }, index (index)}
+          <span class="item"><span class="number">{hexOf(value)}</span>{name}</span>
+        {/each}
+      {:else}
+        {#each fields as shown, index (index)}
+          <button class="item" onclick={() => map.open(node, index)}>
+            <span class="number">[{shown.bits}]</span>
+            {shown.name}
+          </button>
+        {/each}
+      {/if}
     </div>
-  {/key}
+  </div>
   {#if hasMore}
     <button class="more" aria-label="More fields" onclick={turn}>{isLast ? "↑" : "↓"}</button>
   {/if}

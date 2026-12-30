@@ -83,9 +83,9 @@
 
   // A keyboard trigger normally asks the SDK to focus item one after mount.
   // That would replace a match typed while the worker was finding the choices.
-  export function openChoices(at: "first" | "last" = "first") {
+  export function openChoices(at: "first" | "last" | "none" = "first") {
     void controller?.open({ focus: "none" });
-    edge = at;
+    edge = at === "none" ? undefined : at;
   }
 
   function openByKey(event: KeyboardEvent) {

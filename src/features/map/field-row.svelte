@@ -1,3 +1,8 @@
+<script lang="ts" module>
+  const SW_CODES = ["rw", "r", "w", "w1c"] as const;
+  const HW_CODES = ["r", "rw", "w", "na"] as const;
+</script>
+
 <script lang="ts">
   import type { Sheet, Field } from "#features/compile";
   import { ValueBox } from "#features/edit";
@@ -20,7 +25,6 @@
 
   let { map, field, index, sheet, node, isStop, disabled }: Props = $props();
 
-  let nameWidth = $state(0);
   let rangeOpen = $state(false);
 
   const { editing } = $derived(map.host);
@@ -51,7 +55,12 @@
     return editing.isWrong(bits) || editing.also.length > 0;
   });
   const displayName = $derived(sheet.settings({ node, field: index }).get("name"));
-  const short = $derived(balancedName(field.name, nameWidth - 10, map.measureField));
+  const nameRoom = $derived(
+    (displayName && map.fieldColWidth >= 260 ? map.fieldColWidth / 2 : map.fieldColWidth) - 10,
+  );
+  const short = $derived(
+    nameRoom > 0 ? balancedName(field.name, nameRoom, map.measureField) : field.name,
+  );
 </script>
 
 <span
@@ -113,7 +122,7 @@
   {/if}
 </span>
 <span class={["field", { covered: isCovered }]} role="cell">
-  <span class="name" bind:clientWidth={nameWidth}>
+  <span class="name">
     <ValueBox
       {editing}
       id="field-{index}"
@@ -133,7 +142,7 @@
   <AccessSelect
     key="software"
     value={field.software}
-    codes={["rw", "r", "w", "w1c"]}
+    codes={SW_CODES}
     label="{field.name} SW"
     tabindex={-1}
     disabled={disabled || !editing.canEdit}
@@ -144,7 +153,7 @@
   <AccessSelect
     key="hardware"
     value={field.hardware}
-    codes={["r", "rw", "w", "na"]}
+    codes={HW_CODES}
     label="{field.name} HW"
     tabindex={-1}
     disabled={disabled || !editing.canEdit}

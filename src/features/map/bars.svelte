@@ -31,56 +31,97 @@
   }: Props = $props();
 
   const words = $derived(wordsOf(sheet.width(node), sheet.isMsb0(node)));
-  const pixelsPerBit = $derived(map.barWidth / 32);
+  const barWidth = $derived(detail ? map.openBarWidth : map.barWidth);
+  const pixelsPerBit = $derived(barWidth / 32);
+  const strips = $derived.by(() => {
+    const searching = map.searching;
+    const hideLabels = broken || barWidth <= 0;
+    const localWidth = map.catalog ? sheet.width(node) : undefined;
+    return words.map((word) => {
+      const raw = blocksOf(fields, word);
+      let shared = 0;
+      if (raw.length > 1) {
+        let seen = 0;
+        for (const { column, bits } of raw) {
+          const mask = (0xffffffff >>> (32 - bits)) << (column - 1);
+          shared |= seen & mask;
+          seen |= mask;
+        }
+      }
+      const blocks = raw.map(({ field, column, bits }) => {
+        const mask = shared ? (0xffffffff >>> (32 - bits)) << (column - 1) : 0;
+        const overlaps = (shared & mask) !== 0;
+        const { name, access } = fields[field] ?? { name: "", access: "none" };
+        const isHit = searching && matchesField(name, map.parsed);
+        const label =
+          hideLabels || (map.catalog && !isHit) || (overlaps && !detail)
+            ? ""
+            : fieldLabel(name, bits * pixelsPerBit, map.measureLabel);
+        const marked = isHit && label === name ? markText(label, map.parsed) : undefined;
+        return {
+          field,
+          column,
+          bits,
+          access,
+          overlaps,
+          isHit,
+          label,
+          marked,
+          short: barWidth > 0 && label !== name,
+        };
+      });
+      return {
+        word,
+        hasRuler: detail || needsNumbers(word, sheet, localWidth),
+        blocks,
+        changed: changed.length ? blocksOf(changed, word) : [],
+      };
+    });
+  });
 </script>
 
 <div class={["bars", { broken, detail, compact: map.catalog }]}>
-  {#each words as word (word.low)}
-    {const { numbers, column, bits } = $derived(word)}
-    {const blocks = $derived(blocksOf(fields, word))}
-    {#if detail || needsNumbers(word, sheet, map.catalog ? sheet.width(node) : undefined)}
-      <div class="numbers"><Ruler width={map.barWidth} {numbers} {column} {bits} /></div>
+  {#each strips as strip (strip.word.low)}
+    {#if strip.hasRuler}
+      <div class="numbers">
+        <Ruler
+          width={barWidth}
+          numbers={strip.word.numbers}
+          column={strip.word.column}
+          bits={strip.word.bits}
+        />
+      </div>
     {/if}
     <div class="strip">
-      <span class="track" style:--column={column} style:--bits={bits}></span>
-      {#each blocks as { field, column, bits } (field)}
-        {const overlaps = $derived(
-          blocks.some(
-            (other) =>
-              other.field !== field &&
-              other.column < column + bits &&
-              column < other.column + other.bits,
-          ),
-        )}
-        {const { name, access } = $derived(fields[field] ?? { name: "", access: "none" })}
-        {const isHit = $derived(map.searching && matchesField(name, map.parsed))}
-        {const label = $derived(
-          broken || (map.catalog && !isHit) || (overlaps && !detail)
-            ? ""
-            : fieldLabel(name, bits * pixelsPerBit, map.measureLabel),
-        )}
+      <span class="track" style:--column={strip.word.column} style:--bits={strip.word.bits}></span>
+      {#each strip.blocks as block (block.field)}
         <span
-          class={["block", { active: field === active, hit: isHit, overlaps }]}
-          style:--column={column}
-          style:--bits={bits}
-          data-access={access}
-          data-field={field}
-          data-short={label === name ? undefined : ""}
+          class={[
+            "block",
+            { active: block.field === active, hit: block.isHit, overlaps: block.overlaps },
+          ]}
+          style:--column={block.column}
+          style:--bits={block.bits}
+          data-access={block.access}
+          data-field={block.field}
+          data-short={block.short ? "" : undefined}
         >
-          {#if label === name && isHit}
-            <Marked parts={markText(label, map.parsed)} onBar />
+          {#if block.marked}
+            <Marked parts={block.marked} onBar />
           {:else}
-            {label}
+            {block.label}
           {/if}
         </span>
       {/each}
-      {#each blocksOf(changed, word) as { field, column, bits } (field)}
-        <span
-          class={["changed", changed[field]?.severity]}
-          style:--column={column}
-          style:--bits={bits}
-        ></span>
-      {/each}
+      {#if strip.changed.length}
+        {#each strip.changed as { field, column, bits } (field)}
+          <span
+            class={["changed", changed[field]?.severity]}
+            style:--column={column}
+            style:--bits={bits}
+          ></span>
+        {/each}
+      {/if}
     </div>
   {/each}
 </div>

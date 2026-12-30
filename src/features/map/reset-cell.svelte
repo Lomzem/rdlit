@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { flushSync } from "svelte";
   import {
     resetName,
     type Field,
@@ -13,6 +14,7 @@
   import { enumCommands } from "./enum-commands.ts";
   import type { MapState } from "./map.svelte.ts";
   import { moveInFields } from "./cells.ts";
+  import { observeBox } from "./observe.ts";
   import { balancedName } from "./strip.ts";
 
   interface Props {
@@ -25,6 +27,10 @@
   }
   let { map, sheet, node, field, index, disabled }: Props = $props();
   let width = $state(0);
+  let openedNode = $state(-1);
+  let menu = $state<ReturnType<typeof CommandMenu>>();
+  let cell: HTMLElement | undefined;
+  const isMenuMounted = $derived(openedNode === node);
   const { editing } = $derived(map.host);
   const at = $derived({ node, field: index });
   const encode = $derived(sheet.settings(at).get("encode"));
@@ -45,15 +51,51 @@
   );
   // The numeric box always reserves three digits, even beside a long name.
   const short = $derived(
-    value.length <= 3 ? value : balancedName(value, width - 9, map.measureField),
+    value.length <= 3 || width <= 9 ? value : balancedName(value, width - 9, map.measureField),
   );
+  const measure = observeBox((entry) => (width = entry.contentRect.width));
 
-  function measure(element: HTMLElement) {
-    const observer = new ResizeObserver(([entry]) => {
-      if (entry) width = entry.contentRect.width;
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
+  function mountMenu() {
+    if (openedNode !== node) flushSync(() => (openedNode = node));
+    return cell?.querySelector<HTMLElement>(`[data-key="${box.key}-menu"]`);
+  }
+
+  function registerMenu(element: HTMLElement) {
+    cell = element;
+    const handle = {
+      openChoices(edge: "first" | "last" = "first") {
+        const trigger = mountMenu();
+        trigger?.focus({ preventScroll: true });
+        menu?.openChoices(edge);
+      },
+    };
+    map.resetMenus[index] = handle;
+    return () => {
+      if (cell === element) cell = undefined;
+      if (map.resetMenus[index] === handle) map.resetMenus[index] = undefined;
+    };
+  }
+
+  function openByKey(event: KeyboardEvent) {
+    if (event.isComposing || event.keyCode === 229 || event.getModifierState("AltGraph")) return;
+    const { key } = event;
+    const arrow = key === "ArrowUp" || key === "ArrowDown";
+    if (!arrow && key !== "Enter" && key !== " ") return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+    if (arrow && moveInFields(event)) return;
+    const trigger = mountMenu();
+    trigger?.focus({ preventScroll: true });
+    menu?.openChoices(key === "ArrowUp" ? "last" : "first");
+  }
+
+  function openByClick(event: MouseEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    const trigger = mountMenu();
+    trigger?.focus({ preventScroll: true });
+    menu?.openChoices("none");
   }
 
   function set(next: ResetValue) {
@@ -61,8 +103,11 @@
     return map.focusBox({ field: index, key: "reset" });
   }
 
-  const { actions, assign } = $derived(enumCommands(map, index, known, encode, "row"));
+  const { actions, assign } = $derived(
+    isMenuMounted ? enumCommands(map, index, known, encode, "row") : { actions: [], assign: [] },
+  );
   const commands = $derived.by((): readonly Command[] => {
+    if (!isMenuMounted) return [];
     if (decoded !== undefined) {
       const ordered =
         members.length <= PAGE_SIZE
@@ -121,9 +166,29 @@
   });
 </script>
 
+{#snippet triggerContent()}
+  {#if decoded === undefined && binding}
+    <span class="choice">{type}::</span><span class="variant">{variant}</span>
+  {:else if !unassigned}
+    <span class="choice">{label}</span>
+  {/if}
+  <svg
+    aria-hidden="true"
+    width="14"
+    height="14"
+    viewBox="0 0 14 14"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.5"
+  >
+    <path d="m3 5 4 4 4-4" />
+  </svg>
+{/snippet}
+
 <span
   role="cell"
   class={["reset", { assigned: !unassigned && (decoded === undefined || members.length > 0) }]}
+  {@attach registerMenu}
 >
   <span
     class="number"
@@ -142,51 +207,57 @@
     />
   </span>
   {#if decoded === undefined || members.length}
-    <CommandMenu
-      bind:this={map.resetMenus[index]}
-      searchChoices
-      onarrow={(event) => !!moveInFields(event)}
-      {commands}
-      extra={
-        decoded === undefined && assign.length ? { label: "Assign", commands: assign } : undefined
-      }
-      wrap
-      after="none"
-      isReady={decoded !== undefined || known !== undefined}
-      onopen={() => {
-        map.selectField(node, index);
-        if (decoded === undefined) map.host.ask("resets");
-      }}
-    >
-      {#snippet trigger({ props })}
-        <button
-          {...props}
-          tabindex="-1"
-          data-key="{box.key}-menu"
-          disabled={disabled || (!editing.canEdit && decoded === undefined)}
-          class={{ bound: decoded === undefined && binding !== "", "secondary-action": unassigned }}
-          title={label}
-          aria-label="{field.name} {box.key} enum{label === 'Enum' ? '' : ` ${label}`}"
-        >
-          {#if decoded === undefined && binding}
-            <span class="choice">{type}::</span><span class="variant">{variant}</span>
-          {:else if !unassigned}
-            <span class="choice">{label}</span>
-          {/if}
-          <svg
-            aria-hidden="true"
-            width="14"
-            height="14"
-            viewBox="0 0 14 14"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.5"
+    {#if isMenuMounted}
+      <CommandMenu
+        bind:this={menu}
+        searchChoices
+        onarrow={(event) => !!moveInFields(event)}
+        {commands}
+        extra={
+          decoded === undefined && assign.length ? { label: "Assign", commands: assign } : undefined
+        }
+        wrap
+        after="none"
+        isReady={decoded !== undefined || known !== undefined}
+        onopen={() => {
+          map.selectField(node, index);
+          if (decoded === undefined) map.host.ask("resets");
+        }}
+      >
+        {#snippet trigger({ props })}
+          <button
+            {...props}
+            tabindex="-1"
+            data-key="{box.key}-menu"
+            disabled={disabled || (!editing.canEdit && decoded === undefined)}
+            class={{
+              bound: decoded === undefined && binding !== "",
+              "secondary-action": unassigned,
+            }}
+            title={label}
+            aria-label="{field.name} {box.key} enum{label === 'Enum' ? '' : ` ${label}`}"
           >
-            <path d="m3 5 4 4 4-4" />
-          </svg>
-        </button>
-      {/snippet}
-    </CommandMenu>
+            {@render triggerContent()}
+          </button>
+        {/snippet}
+      </CommandMenu>
+    {:else}
+      <button
+        type="button"
+        tabindex="-1"
+        data-key="{box.key}-menu"
+        aria-haspopup="menu"
+        aria-expanded="false"
+        disabled={disabled || (!editing.canEdit && decoded === undefined)}
+        class={{ bound: decoded === undefined && binding !== "", "secondary-action": unassigned }}
+        title={label}
+        aria-label="{field.name} {box.key} enum{label === 'Enum' ? '' : ` ${label}`}"
+        onkeydown={openByKey}
+        onclick={openByClick}
+      >
+        {@render triggerContent()}
+      </button>
+    {/if}
   {/if}
 </span>
 

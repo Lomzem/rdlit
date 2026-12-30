@@ -5,7 +5,7 @@
   import FolderPicker from "./folder-picker.svelte";
   import type { MapState } from "./map.svelte.ts";
   import Overview from "./overview.svelte";
-  import RegisterRow from "./register-row.svelte";
+  import RegisterDetail from "./register-detail.svelte";
   import Row from "./row.svelte";
   import Ruler from "./ruler.svelte";
   import Strip from "./strip.svelte";
@@ -147,7 +147,7 @@
 >
   {#if !map.detail}
     <div class={["axis", { blank: !sheet && !isMoving }]}>
-      <div bind:clientWidth={map.nameWidth}>
+      <div {@attach map.observeListName}>
         {#if map.catalog}<h1>Registers</h1>{/if}
         <div class="count">
           {#if heading || map.searching}
@@ -199,7 +199,7 @@
           {/if}
         </div>
       </div>
-      <div bind:clientWidth={map.barWidth}>
+      <div {@attach map.observeListBar}>
         {#if !map.catalog}
           <Ruler width={map.barWidth} numbers={numbersOf(sheet?.msb0 ?? false)} />
         {/if}
@@ -209,73 +209,71 @@
       <AddRegister {map} prompt={adding} />
     {/if}
   {/if}
-  {#key map.detail}
-    <div
-      class="viewport"
-      id="registers"
-      style:--map-strips={map.stripCount}
-      role="presentation"
-      inert={isMoving}
-      aria-hidden={isMoving}
-      bind:clientHeight={map.viewHeight}
-      onkeydown={map.page}
-      onscroll={(event) => {
-        if (!map.detail) map.scrollTop = event.currentTarget.scrollTop;
-        pointed = undefined;
-      }}
-      onfocusin={(event) => map.followFocus(event)}
-      onfocusout={(event) => map.leaveFocus(event)}
-      onpointerover={point}
-      onpointerdown={press}
-      onpointerup={release}
-      onpointercancel={release}
-      onpointermove={release}
-      oncontextmenu={(event) => map.isHeld && event.preventDefault()}
-      ondragstart={drag}
-      ondragover={dragOver}
-      ondrop={drop}
-      onpointerleave={() => (pointed = undefined)}
-      {@attach map.attach}
-    >
-      {#if sheet && map.detail}
-        <div class="register" data-node={selected}>
-          <RegisterRow {map} {sheet} row={map.selectedRow} />
-        </div>
-      {:else if sheet && rows}
-        <div
-          class={["canvas", { adding: adding && !map.atAxis }]}
-          style:--map-height="{rows.height}px"
-          style:--map-top="{rows.insertTop}px"
-          style:--map-strips={map.stripCount}
-        >
-          {#if adding && !map.atAxis}
-            <div class="insertion" style:--map-top="{rows.insertTop}px">
-              <AddRegister {map} prompt={adding} />
-            </div>
-          {/if}
-          {#each map.range as row (`${rows.node(row)}:${rows.elements(row)?.first ?? ""}`)}
-            {const node = $derived(rows.node(row))}
-            <section style:--map-top="{rows.top(row)}px" data-node={node}>
-              <Row {map} {sheet} {rows} {row} />
-            </section>
-          {/each}
-        </div>
-        {#if map.searching && rows.length === 0 && !adding}
-          <div class="nothing">∅</div>
-        {:else if rows.length === 0 && map.canArrange && !adding}
-          <button
-            class="first"
-            id="add-register"
-            aria-keyshortcuts="N"
-            title="Add register (N)"
-            onclick={() => map.startInsertion("axis")}
-          >
-            + Register
-          </button>
+  <div
+    class="viewport"
+    id="registers"
+    style:--map-strips={map.stripCount}
+    role="presentation"
+    inert={isMoving}
+    aria-hidden={isMoving}
+    onkeydown={map.page}
+    onscroll={(event) => {
+      if (!map.detail) map.scrollTop = event.currentTarget.scrollTop;
+      pointed = undefined;
+    }}
+    onfocusin={(event) => map.followFocus(event)}
+    onfocusout={(event) => map.leaveFocus(event)}
+    onpointerover={point}
+    onpointerdown={press}
+    onpointerup={release}
+    onpointercancel={release}
+    onpointermove={release}
+    oncontextmenu={(event) => map.isHeld && event.preventDefault()}
+    ondragstart={drag}
+    ondragover={dragOver}
+    ondrop={drop}
+    onpointerleave={() => (pointed = undefined)}
+    {@attach map.attach}
+  >
+    {#if sheet && map.detail}
+      <div class="register" data-node={selected} {@attach map.attachDetail}>
+        <RegisterDetail {map} {sheet} node={map.openNode} />
+      </div>
+    {:else if sheet && rows}
+      <div
+        class={["canvas", { adding: adding && !map.atAxis }]}
+        style:--map-height="{rows.height}px"
+        style:--map-top="{rows.insertTop}px"
+        style:--map-strips={map.stripCount}
+        {@attach map.attachCanvas}
+      >
+        {#if adding && !map.atAxis}
+          <div class="insertion" style:--map-top="{rows.insertTop}px">
+            <AddRegister {map} prompt={adding} />
+          </div>
         {/if}
+        {#each map.range as row (`${rows.node(row)}:${rows.elements(row)?.first ?? ""}`)}
+          {const node = $derived(rows.node(row))}
+          <section style:--map-top="{rows.top(row)}px" data-node={node}>
+            <Row {map} {sheet} {rows} {row} />
+          </section>
+        {/each}
+      </div>
+      {#if map.searching && rows.length === 0 && !adding}
+        <div class="nothing">∅</div>
+      {:else if rows.length === 0 && map.canArrange && !adding}
+        <button
+          class="first"
+          id="add-register"
+          aria-keyshortcuts="N"
+          title="Add register (N)"
+          onclick={() => map.startInsertion("axis")}
+        >
+          + Register
+        </button>
       {/if}
-    </div>
-  {/key}
+    {/if}
+  </div>
   <div class="reading" role="status" aria-label={reading ? "Reading" : undefined}>
     {reading ? "◷" : ""}
   </div>

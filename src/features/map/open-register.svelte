@@ -75,7 +75,7 @@
     >
       <div class="cells labels" role="row">
         <span role="columnheader">Bits</span>
-        <span role="columnheader">Field</span>
+        <span role="columnheader" {@attach map.observeFieldColumn}>Field</span>
         <span role="columnheader">SW</span>
         <span role="columnheader">HW</span>
         <span role="columnheader">{editing.word === undefined ? "Reset" : "Value"}</span>
