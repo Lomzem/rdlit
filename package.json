@@ -84,7 +84,7 @@
     "verify:edits": "bun scripts/verify-formal.ts Edits Inspector Resets Creation Keyboard && bun test tests/compile/resets tests/compile/creation",
     "verify:commits": "bun scripts/verify-formal.ts EditsProgress EditsReload EditsFields",
     "verify:changes": "bun scripts/verify-formal.ts Changes ChangesRevert ChangesProgress",
-    "verify:details": "bun scripts/verify-formal.ts Sections Details && bun test tests/compile/sections tests/compile/details",
+    "verify:details": "bun scripts/verify-formal.ts Sections Details View && bun test tests/compile/sections tests/compile/details",
     "replay:compile": "bun test tests/compile/boxes tests/compile/edits tests/compile/inspector tests/compile/late tests/compile/replay tests/compile/settle",
     "replay:changes": "bun test tests/compile/changes",
     "browser": "playwright install chromium firefox --no-shell",
