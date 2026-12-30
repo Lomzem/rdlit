@@ -44,41 +44,22 @@ const LONG_FIELD_TEXT = `addrmap top {
 `;
 
 function clippedIn(page: Page) {
-  return page.locator("[data-panel]").evaluate((element) => {
-    const right = element.getBoundingClientRect().right;
-    const parts = [
-      ...element.querySelectorAll<HTMLElement>("button, .line > span:first-child"),
-      ...document.querySelectorAll<HTMLElement>('[role="toolbar"][aria-label="Actions"] button'),
-    ];
-    return parts
-      .filter((part) => {
-        const boxRect = part.getBoundingClientRect();
-        return boxRect.x + boxRect.width > right + 0.5;
-      })
-      .map((part) => part.textContent.trim());
-  });
-}
-
-async function assertFlushWithNext(page: Page, nextRegister: string) {
-  const { formBottom, nextTop, overflow } = await page.evaluate((nextName) => {
-    const form = document.querySelector<HTMLElement>(".form");
-    const nextButton = [...document.querySelectorAll<HTMLElement>("button[id^=register-]")].find(
-      (button) => button.getAttribute("aria-label")?.startsWith(`${nextName},`),
-    );
-    const nextSection = nextButton?.closest("section");
-    if (!form || !nextSection) {
-      return { formBottom: NaN, nextTop: NaN, overflow: NaN };
-    }
-    const formRect = form.getBoundingClientRect();
-    const nextRect = nextSection.getBoundingClientRect();
-    return {
-      formBottom: formRect.bottom,
-      nextTop: nextRect.top,
-      overflow: form.scrollHeight - form.clientHeight,
-    };
-  }, nextRegister);
-  expect(overflow).toBeLessThanOrEqual(1);
-  expect(Math.abs(formBottom - nextTop)).toBeLessThanOrEqual(1.5);
+  return page.locator('[data-panel], [role="toolbar"][aria-label="Actions"]').evaluateAll((areas) =>
+    areas.flatMap((area) => {
+      const { left, right } = area.getBoundingClientRect();
+      const parts = area.querySelectorAll("button, input, select, .line > span:first-child");
+      return [...parts]
+        .filter((part) => {
+          const bounds = part.getBoundingClientRect();
+          return (
+            bounds.width > 0 &&
+            (bounds.left < Math.max(left, 0) - 0.5 ||
+              bounds.right > Math.min(right, innerWidth) + 0.5)
+          );
+        })
+        .map((part) => part.getAttribute("aria-label") ?? part.textContent.trim());
+    }),
+  );
 }
 
 test("changing fields commits complete enums and discards incomplete ones", async ({ page }) => {
@@ -141,6 +122,28 @@ async function inspectFirstField(page: Page) {
   await box(page, "FIELD_1 name").click();
   await page.getByRole("button", { name: "Properties", exact: true }).click();
 }
+
+test("Declaration keeps an invalid field identifier in Properties until it is corrected", async ({
+  page,
+}) => {
+  await inspectFirstField(page);
+  const identifier = box(page, "Identifier");
+  const declaration = page.getByRole("button", { name: "Declaration" });
+  await identifier.fill("9BAD");
+  await expect(identifier).toHaveAttribute("aria-invalid", "true");
+  await declaration.click();
+  await expect(identifier).toHaveValue("9BAD");
+  await expect(identifier).toBeFocused();
+  await expect(identifier).toBeInViewport({ ratio: 1 });
+  await expect(identifier).toHaveAttribute("aria-invalid", "true");
+  await expect(page.locator("#declaration")).toHaveCount(0);
+
+  await identifier.fill("READY");
+  await declaration.click();
+  await expect(page.locator("#declaration")).toContainText("READY[1:1]");
+  await expect(page.locator("[data-panel]")).toHaveCount(0);
+  await expect(box(page, "READY name")).toHaveValue("READY");
+});
 
 async function draftEnum(page: Page) {
   await page.getByRole("button", { name: /^Enum encoding\b/u }).click();
@@ -301,8 +304,11 @@ for (const narrow of [false, true]) {
       "Field FIELD_1",
     );
     await page.getByRole("button", { name: "Declaration" }).click();
-    const declaration = page.getByLabel("Declaration");
+    const declaration = page.locator("#declaration");
     await expect(declaration).toContainText(/encode = flag_e;[^}]*\} FIELD_0/u);
+    await expect(page.locator("[data-panel]")).toHaveCount(0);
+    await page.getByRole("button", { name: "Properties", exact: true }).click();
+    await expect(declaration).toHaveCount(0);
     await expect(page.getByRole("group", { name: "Enum" })).toHaveCount(0);
     const encode = page.getByRole("button", { name: /^Enum encoding\b/u });
     await expect(encode).not.toContainText("flag_e");
@@ -397,51 +403,66 @@ addrmap top { reg {
 });
 
 for (const width of [1440, 1100, 960, 390, 320]) {
-  test.describe(`virtual-list height and scope tabs at ${width} px`, () => {
-    test.use({ viewport: { width, height: 900 } });
+  test.describe(`focused register at ${width} px`, () => {
+    test.use({ viewport: { width, height: width === 320 ? 568 : 900 } });
 
-    test("the next register stays flush as the inspector changes scope and edits enums", async ({
+    test("only the selected register appears as properties, enums and the declaration open", async ({
       page,
     }) => {
       await open(page, MULTI_FIELDS);
+      const panel = page.locator("[data-panel]");
+      const declaration = page.locator("#declaration");
+      const properties = page.getByRole("button", { name: "Properties", exact: true });
+      const table = page.getByRole("table", { name: "Fields" });
 
       for (const [reg, field, next] of [
         ["R2", "FIELD_1", "NEXT2"],
         ["R6", "MODE", "NEXT6"],
       ] as const) {
+        await expect(registerIn(page, next)).toBeVisible();
         await registerIn(page, reg).click();
-        await assertFlushWithNext(page, next);
-
+        await expect(box(page, "Register name")).toHaveValue(reg);
+        await expect(registerIn(page, next)).toHaveCount(0);
+        await expect(panel).toHaveCount(0);
+        await expect(declaration).toHaveCount(0);
         await box(page, `${field} name`).click();
-        await page.getByRole("button", { name: "Properties", exact: true }).click();
-        await expect(page.getByRole("group", { name: "Field properties" })).toBeVisible();
-        await assertFlushWithNext(page, next);
+        await properties.click();
+        await expect(panel).toHaveAccessibleName("Field properties");
+        const identifier = box(page, "Identifier");
+        await expect(identifier).toHaveValue(field);
+        await expect(identifier).toBeInViewport({ ratio: 1 });
+        const height = await table.evaluate((el) => el.getBoundingClientRect().height);
 
-        // Switch scope tab in place to Register and back to Field with zero table jump.
-        const entriesBefore = await page.locator(".entries").boundingBox();
-        await page.getByRole("button", { name: "Register properties" }).click();
-        await expect(page.getByRole("group", { name: "Register properties" })).toBeVisible();
-        const entriesReg = await page.locator(".entries").boundingBox();
-        expect(entriesReg?.y).toBe(entriesBefore?.y);
-        expect(entriesReg?.height).toBe(entriesBefore?.height);
-        await assertFlushWithNext(page, next);
+        await panel.getByRole("button", { name: "Register properties" }).click();
+        await expect(panel).toHaveAccessibleName("Register properties");
+        await expect(identifier).toHaveValue(reg);
+        await expect(identifier).toBeInViewport({ ratio: 1 });
+        expect(await table.evaluate((el) => el.getBoundingClientRect().height)).toBe(height);
+        await panel.getByRole("button", { name: `Field ${field}`, exact: true }).click();
+        await expect(identifier).toHaveValue(field);
+        expect(await table.evaluate((el) => el.getBoundingClientRect().height)).toBe(height);
 
-        await page.locator("[data-panel] .field-scope").click();
-        await expect(page.getByRole("group", { name: "Field properties" })).toBeVisible();
-        const entriesBack = await page.locator(".entries").boundingBox();
-        expect(entriesBack?.y).toBe(entriesBefore?.y);
-        expect(entriesBack?.height).toBe(entriesBefore?.height);
-        await assertFlushWithNext(page, next);
-
-        // Open Enum mode and verify exact height match.
         await page.getByRole("button", { name: /^Enum encoding\b/u }).click();
         await page.getByRole("menuitem", { name: "New enum", exact: true }).click();
-        await expect(page.getByRole("group", { name: "Enum" })).toBeVisible();
-        await assertFlushWithNext(page, next);
+        await expect(box(page, "Enum name")).toBeInViewport({ ratio: 1 });
+        expect(await clippedIn(page)).toEqual([]);
+        await page.keyboard.press("Escape");
+        await expect(page.getByRole("group", { name: "Enum" })).toHaveCount(0);
+        await expect(panel).toBeVisible();
 
+        await page.getByRole("button", { name: "Declaration" }).click();
+        await expect(declaration).toContainText(`} ${reg} @`);
+        await expect(declaration).toBeInViewport();
+        await expect(panel).toHaveCount(0);
+        await properties.click();
+        await expect(declaration).toHaveCount(0);
+        await expect(identifier).toHaveValue(field);
+        await expect(identifier).toBeInViewport({ ratio: 1 });
         await page.keyboard.press("Escape");
-        await page.keyboard.press("Escape");
-        await assertFlushWithNext(page, next);
+        await expect(panel).toHaveCount(0);
+        await expect(registerIn(page, next)).toHaveCount(0);
+        await page.getByRole("button", { name: "Back to registers" }).click();
+        await expect(registerIn(page, reg)).toBeFocused();
       }
     });
 
@@ -456,7 +477,7 @@ for (const width of [1440, 1100, 960, 390, 320]) {
       const shortClose = await close.boundingBox();
 
       await box(page, `${LONG_FIELD} name`).click();
-      const fieldTab = panel.locator(".field-scope");
+      const fieldTab = panel.getByRole("button", { name: `Field ${LONG_FIELD}`, exact: true });
       await expect(fieldTab).toHaveAttribute("title", LONG_FIELD);
       await expect(fieldTab).toHaveCSS("text-overflow", "ellipsis");
 
@@ -539,6 +560,7 @@ test("Tab keeps the field controls above the reset strip on a phone", async ({ p
     await page.keyboard.press("Tab");
     const button = page.getByRole("button", { name, exact: true });
     await expect(button).toBeFocused();
+    await expect(button).toBeInViewport({ ratio: 1 });
     expect(await button.evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(
       top,
     );
@@ -580,7 +602,7 @@ test("the register and field have independent identifiers, display names and des
   await expect(display).toHaveValue("Enable DMA");
   await expect(description).toHaveValue("Starts the engine");
   await page.getByRole("button", { name: "Declaration" }).click();
-  const source = page.getByLabel("Declaration");
+  const source = page.locator("#declaration");
   await expect(source).toContainText('name = "Control register";');
   await expect(source).toContainText('desc = "Global control";');
   await expect(source).toContainText('name = "Enable DMA";');
@@ -610,17 +632,24 @@ test("changing a shorthand read effect preserves the write effect and implicit a
   await expect(write).toHaveValue("wzt");
   await read.selectOption({ label: "Set" });
   await expect(read).toHaveValue("rset");
-  await page.getByRole("button", { name: "Declaration" }).click();
-  const source = page.getByLabel("Declaration");
+  const declaration = page.getByRole("button", { name: "Declaration" });
+  await declaration.click();
+  const source = page.locator("#declaration");
   await expect(source).toContainText("onread = rset;");
   await expect(source).toContainText("onwrite = wzt;");
   await expect(source).not.toContainText("rclr;");
   await expect(source).not.toContainText("sw = rw;");
+  const properties = page.getByRole("button", { name: "Properties", exact: true });
+  await properties.click();
   await write.selectOption({ label: "Clear on 1" });
+  await declaration.click();
   await expect(source).toContainText("onwrite = woclr;");
   await expect(source).toContainText("onread = rset;");
+  await properties.click();
   await read.selectOption({ label: "Unchanged" });
+  await declaration.click();
   await expect(source).not.toContainText("onread");
+  await properties.click();
   await expect(write).toHaveValue("woclr");
   await box(page, "COUNT name").click();
   await expect(write).toBeDisabled();
@@ -632,7 +661,9 @@ test("changing a shorthand read effect preserves the write effect and implicit a
   await expect(interrupt).toBeEnabled();
   await interrupt.click();
   await expect(counter).toBeDisabled();
+  await declaration.click();
   await expect(source).toContainText("intr");
+  await properties.click();
   await box(page, "WRITE name").click();
   await expect(read).toBeDisabled();
   await expect(write).toBeEnabled();

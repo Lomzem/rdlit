@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import {
+  box,
   chip,
   dropFile,
   editor,
@@ -61,8 +62,12 @@ function placesIn(page: Page) {
   return page.locator("#registers").evaluate((viewport) => {
     const { top, bottom } = viewport.getBoundingClientRect();
     const rows = [...viewport.querySelectorAll("[data-node]")].map((row) => {
-      const box = row.getBoundingClientRect();
-      return { node: Number(row.getAttribute("data-node")), top: box.top, bottom: box.bottom };
+      const bounds = row.getBoundingClientRect();
+      return {
+        node: Number(row.getAttribute("data-node")),
+        top: bounds.top,
+        bottom: bounds.bottom,
+      };
     });
     return { top, bottom, rows };
   });
@@ -80,6 +85,9 @@ async function afterPageDown(page: Page, key: string) {
     return view && view.scrollTop > position + view.clientHeight / 4;
   }, before);
   await page.keyboard.press(key);
+}
+
+async function waitForMapScroll(page: Page) {
   await page.locator("#registers").evaluate(async (view) => {
     let previous;
     do {
@@ -92,6 +100,7 @@ async function afterPageDown(page: Page, key: string) {
 
 async function addAfterPageDown(page: Page, first: Locator) {
   await afterPageDown(page, "n");
+  await waitForMapScroll(page);
   const form = page.getByRole("form", { name: "Add register" });
   const name = form.getByRole("textbox", { name: "New register name" });
   await expect(name).toBeFocused();
@@ -144,21 +153,40 @@ test("PageDown keeps the focused branch and Home brings it back", async ({ page 
   await expect(branch).toBeInViewport({ ratio: 1 });
 });
 
-test("PageDown in a long field table scrolls the fields and leaves the map in place", async ({
+const fields = Array.from({ length: 24 }, (_, i) => `field { sw = rw; } f${i}[${i}:${i}];`);
+const MANY = chip(40).replace("addrmap chip {", `addrmap chip { reg { ${fields.join(" ")} } MANY;`);
+
+test("PageDown scrolls the whole register and the last field clears the reset strip", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  const fields = Array.from({ length: 24 }, (_, i) => `field { sw = rw; } f${i}[${i}:${i}];`);
-  await open(
-    page,
-    chip(40).replace("addrmap chip {", `addrmap chip { reg { ${fields.join(" ")} } MANY;`),
-  );
+  await open(page, MANY);
   await registerIn(page, "MANY").press("Enter");
-  const before = await scrollTop(page);
-  const table = page.getByRole("rowgroup");
-  await table.getByRole("button").first().press("PageDown");
-  await expect.poll(() => table.evaluate((rows) => rows.scrollTop)).toBeGreaterThan(0);
-  expect(await scrollTop(page)).toBe(before);
+  const table = page.getByRole("table", { name: "Fields" });
+  const last = fieldIn(page, "f0");
+  const actions = page.getByRole("button", { name: "Properties", exact: true });
+  await expect(fieldIn(page, "f23")).toBeInViewport({ ratio: 1 });
+  await expect(last).not.toBeInViewport();
+  const tableBottom = await table.evaluate((el) => el.getBoundingClientRect().bottom);
+  expect(await last.evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(
+    tableBottom,
+  );
+
+  await fieldIn(page, "f23").focus();
+  await page.getByRole("button", { name: "f23 bit range" }).press("PageDown");
+  await expect(box(page, "Register name")).not.toBeInViewport();
+  await page.mouse.move(700, 500);
+  await page.mouse.wheel(0, 3000);
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await expect(actions).toBeInViewport({ ratio: 1 });
+  await expect(strip(page)).toBeInViewport({ ratio: 1 });
+  const top = await strip(page).evaluate((el) => el.getBoundingClientRect().top);
+  expect(await actions.evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(
+    top,
+  );
+  await last.click();
+  await expect(last).toBeFocused();
+  await expect(strip(page)).toContainText("Mask 0x00000001");
 });
 
 test.describe("the focus stays on a register that leaves the view at the top", () => {
@@ -200,15 +228,24 @@ test.describe("the focus stays on a register that leaves the view at the top", (
       await addAfterPageDown(page, first);
     });
 
-    test("by PageDown from an open register's controls", async ({ page }) => {
-      await open(page, chip(40));
-      const first = registerIn(page, "DMA0_CTRL");
+    test("Escape returns from a scrolled field to the register and then the map", async ({
+      page,
+    }) => {
+      await open(page, MANY);
+      const first = registerIn(page, "MANY");
       await first.press("Enter");
-      await page.getByRole("combobox").first().focus();
-      await afterPageDown(page, "Escape");
+      await fieldIn(page, "f23").focus();
+      const control = page.getByRole("button", { name: "f23 bit range" });
+      await control.press("PageDown");
+      await expect(control).not.toBeInViewport();
+      await expect(control).toBeFocused();
+      await page.keyboard.press("Escape");
       await expect(first).toBeFocused();
       await expect(first).toBeInViewport({ ratio: 1 });
-      await page.getByRole("button", { name: "Collapse register" }).focus();
+      await expect(box(page, "Register name")).toHaveValue("MANY");
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("table")).toHaveCount(0);
+      await expect(first).toBeFocused();
       await addAfterPageDown(page, first);
     });
 
@@ -216,20 +253,24 @@ test.describe("the focus stays on a register that leaves the view at the top", (
       await open(page, chip(400));
       const first = registerIn(page, "DMA0_CTRL");
       await first.focus();
-      for (const key of ["Home", "Enter"]) {
-        await afterPageDown(page, key);
-        await expect(first).toBeFocused();
-        await expect(first).toBeInViewport({ ratio: 1 });
-      }
-      await expect(first).toHaveAttribute("aria-expanded", "true");
+      await afterPageDown(page, "Home");
+      await waitForMapScroll(page);
+      await expect(first).toBeFocused();
+      await expect(first).toBeInViewport({ ratio: 1 });
+      await afterPageDown(page, "Enter");
+      await opened(page, "DMA0_CTRL");
+      await expect(first).toBeFocused();
+      await expect(first).toBeInViewport({ ratio: 1 });
+      await expect(registerIn(page, "DMA0_STATUS")).toHaveCount(0);
     });
   });
 
-  test("by the wheel, while it is open", async ({ page }) => {
+  test("by the wheel after returning from the register", async ({ page }) => {
     await open(page, chip(400));
     const mask = registerIn(page, "DMA0_MASK");
-    await mask.locator(".name").click();
+    await mask.getByText("DMA0_MASK", { exact: true }).click();
     await opened(page, "DMA0_MASK");
+    await page.getByRole("button", { name: "Back to registers" }).click();
     await expect(mask).toBeFocused();
     await page.mouse.move(700, 500);
     for (let turn = 1; turn <= 9; turn += 1) {
@@ -435,14 +476,14 @@ test("a map that is late moves nothing, and the selection and the edit are right
   await expect(page.getByRole("status", { name: "Reading" })).toBeVisible();
   expect(await below.boundingBox()).toEqual(place);
   await below.click();
-  await expect(below).toHaveAttribute("aria-expanded", "true");
+  await opened(page, "DMA1_CTRL");
   await expect(editor(page)).toContainText("DMA1_CTRL");
   await editor(page).getByText("dma1_ctrl_value").click();
   await page.keyboard.press("Home");
   await page.keyboard.type("// three\n");
 
   await expect(page.getByRole("status", { name: "Reading" })).toHaveCount(0);
-  await expect(below).toHaveAttribute("aria-expanded", "true");
+  await opened(page, "DMA1_CTRL");
   await expect(fieldIn(page, "dma1_ctrl_value")).toBeVisible();
 });
 
@@ -500,7 +541,7 @@ test("a tab that reads along shows the values of a register, but changes none", 
   const page = await context.newPage();
   await openRecent(page);
   await registerIn(page, "DMA0_CTRL").click();
-  const values = page.locator("[data-node] :is(input, select)");
+  const values = page.locator("[data-register-editor] :is(input, select)");
   await expect(values.first()).toBeVisible();
   for (const value of await values.all()) await expect(value).not.toBeEditable();
   await expect(page.getByRole("button", { name: /Field|Move|Register/u })).toHaveCount(0);
@@ -557,7 +598,7 @@ test("a file that is not UTF-8 leaves the open one alone", async ({ page }) => {
   await open(page, chip(3));
   await dropFile(page, Buffer.from([0xff, 0xfe, 0x00]));
   await registerIn(page, "DMA0_CTRL").press("Enter");
-  await expect(registerIn(page, "DMA0_CTRL")).toHaveAttribute("aria-expanded", "true");
+  await opened(page, "DMA0_CTRL");
 });
 
 test("a crash of the Worker costs the user nothing", async ({ page }) => {
@@ -630,31 +671,37 @@ async function clickSlowly(page: Page, target: Locator) {
 }
 
 function opened(page: Page, name: string) {
-  return expect(registerIn(page, name)).toHaveAttribute("aria-expanded", "true");
+  return expect(box(page, "Register name")).toHaveValue(name);
 }
 
 test.describe("one click opens the register under the pointer", () => {
-  test("below an open one, at a field, and near the bottom, where the strip appears", async ({
+  test("after returning to the map, at a field and near the bottom where the strip appears", async ({
     page,
   }) => {
     await open(page, chip(40));
     await clickSlowly(page, registerIn(page, "DMA0_CTRL"));
     await opened(page, "DMA0_CTRL");
+    await page.getByRole("button", { name: "Back to registers" }).click();
     await clickSlowly(page, registerIn(page, "DMA0_CLEAR"));
     await opened(page, "DMA0_CLEAR");
+    await page.getByRole("button", { name: "Back to registers" }).click();
     await clickSlowly(page, registerIn(page, "DMA0_TIMER").locator("[data-field]").first());
     await opened(page, "DMA0_TIMER");
     await expect(fieldIn(page, "dma0_timer_value")).toBeFocused();
 
     await page.reload();
     await open(page, chip(40));
-    const { height } = page.viewportSize() ?? { height: 0 };
-    await page.mouse.move(300, height - 12);
-    const name = await page.locator("[data-node]:hover [id^=register-]").getAttribute("id");
+    const bottom = await page
+      .locator("#registers")
+      .evaluate((el) => el.getBoundingClientRect().bottom);
+    await page.mouse.move(300, bottom - 12);
+    const target = page.locator("[data-node]:hover button[aria-label^=DMA]");
+    const label = await target.getAttribute("aria-label");
+    if (!label) throw new Error("No register under the pointer");
     await page.mouse.down();
     await page.waitForTimeout(120);
     await page.mouse.up();
-    await expect(page.locator(`#${name}`)).toHaveAttribute("aria-expanded", "true");
+    await opened(page, label.slice(0, label.indexOf(",")));
   });
 
   test("beside the source", async ({ page }) => {
@@ -662,10 +709,14 @@ test.describe("one click opens the register under the pointer", () => {
     await open(page, chip(40));
     await clickSlowly(page, registerIn(page, "DMA0_CTRL"));
     await page.keyboard.press("Control+e");
+    await expect(editor(page)).toBeFocused();
+    await page.getByRole("button", { name: "Back to registers" }).click();
     await clickSlowly(page, registerIn(page, "DMA0_CLEAR"));
     await opened(page, "DMA0_CLEAR");
+    await page.getByRole("button", { name: "Back to registers" }).click();
     await clickSlowly(page, registerIn(page, "DMA1_CTRL"));
     await opened(page, "DMA1_CTRL");
+    await expect(editor(page)).toContainText("DMA1_CTRL");
   });
 
   test("by a tap on a phone", async ({ browser, baseURL }) => {
@@ -680,6 +731,8 @@ test.describe("one click opens the register under the pointer", () => {
     for (const name of ["DMA0_CTRL", "DMA0_STATUS", "DMA0_MASK"]) {
       await registerIn(page, name).tap();
       await opened(page, name);
+      await page.getByRole("button", { name: "Back to registers" }).tap();
+      await expect(registerIn(page, name)).toBeInViewport({ ratio: 1 });
     }
     await context.close();
   });

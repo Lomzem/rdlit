@@ -67,27 +67,35 @@ test("repeated sections fold independently and a search opens only the matching 
   await page.keyboard.type("FIRST");
   await expect(registerIn(page, "FIRST")).toHaveAttribute("aria-current", "true");
   await page.keyboard.press("Enter");
-  await expect(registerIn(page, "FIRST")).toHaveAttribute("aria-expanded", "true");
+  await expect(box(page, "Register name")).toHaveValue("FIRST");
+  await expect(ports).toHaveCount(0);
+  await button(page, "Back to registers").click();
+  await expect(registerIn(page, "FIRST")).toBeFocused();
+  await expect(ports.first()).toHaveAttribute("aria-expanded", "true");
+  await expect(button(page, "Bus, 1 register")).toHaveAttribute("aria-expanded", "false");
   await expect(registerIn(page, "MIDDLE")).toHaveCount(0);
   await expect(registerIn(page, "LAST")).toBeVisible();
   await button(page, "Expand all").click();
   await expect(registerIn(page, "MIDDLE")).toBeVisible();
-  await expect(button(page, "Collapse register")).toHaveCount(1);
+  await expect(page.locator("[data-register-editor]")).toHaveCount(0);
 });
 
-test("Collapse all commits a register edit and Expand all leaves a flat map closed", async ({
+test("Back commits a rename and folding the map preserves it without reopening the register", async ({
   page,
 }) => {
   await open(page, FLAT);
   await registerIn(page, "FIRST").click();
   await box(page, "Register name").fill("UPDATED");
+  await button(page, "Back to registers").click();
+  await expect(registerIn(page, "UPDATED")).toBeFocused();
+  await expect(registerIn(page, "FIRST")).toHaveCount(0);
   await button(page, "Collapse all").click();
   await expect(button(page, "Expand all")).toBeFocused();
-  await expect(registerIn(page, "FIRST")).toHaveCount(0);
+  await expect(registerIn(page, "UPDATED")).toHaveCount(0);
   await expect(button(page, "top, 3 registers")).toHaveAttribute("aria-expanded", "false");
   await page.keyboard.press("Enter");
   await expect(registerIn(page, "UPDATED")).toBeVisible();
-  await expect(button(page, "Collapse register")).toHaveCount(0);
+  await expect(page.locator("[data-register-editor]")).toHaveCount(0);
   expect(await textOf(page)).toContain("UPDATED @ 0x0");
 });
 
@@ -95,7 +103,9 @@ test("after Collapse all, move and delete require an explicit selection", async 
   await open(page, FLAT);
   const first = registerIn(page, "FIRST");
   await first.press("Enter");
-  await expect(first).toHaveAttribute("aria-expanded", "true");
+  await expect(box(page, "Register name")).toHaveValue("FIRST");
+  await button(page, "Back to registers").click();
+  await expect(first).toBeFocused();
   await button(page, "Collapse all").click();
   await expect(first).toBeHidden();
   const expand = button(page, "Expand all");
@@ -114,15 +124,21 @@ test("after Collapse all, move and delete require an explicit selection", async 
   await expect(strip(page)).toContainText("Delete 2 registers");
 });
 
-test("a refused collapse keeps the invalid draft visible and focused", async ({ page }) => {
+test("Back keeps an invalid rename visible and focused in the register", async ({ page }) => {
   await open(page, FLAT);
   await registerIn(page, "FIRST").click();
   const name = box(page, "Register name");
   await name.fill("9BAD");
-  await button(page, "Collapse all").click();
+  await button(page, "Back to registers").click();
   await expect(name).toBeFocused();
+  await expect(name).toBeInViewport({ ratio: 1 });
   await expect(name).toHaveValue("9BAD");
   await expect(name).toHaveAttribute("aria-invalid", "true");
+  await expect(registerIn(page, "MIDDLE")).toHaveCount(0);
+  await name.fill("FIXED");
+  await button(page, "Back to registers").click();
+  await expect(registerIn(page, "FIXED")).toBeFocused();
+  expect(await textOf(page)).toContain("FIXED @ 0x0");
 });
 
 test("a group inside a singleton and an array keeps the selected element through collapse and insertion", async ({
@@ -153,6 +169,7 @@ test("a group inside a singleton and an array keeps the selected element through
   await page.keyboard.type("NEW");
   await page.keyboard.press("Enter");
   await expect(box(page, "Register name")).toHaveValue("NEW");
+  await button(page, "Back to registers").click();
   await expect(registerIn(page, "NEW")).toHaveAccessibleName(/0x0000_0144/u);
 });
 
