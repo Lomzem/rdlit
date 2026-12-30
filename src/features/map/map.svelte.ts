@@ -974,8 +974,9 @@ export class MapState {
     }
   }
 
-  /** A new map can move a field to another row, and the focus goes with it. */
+  /** A new map can move the register into a folded group or the field to another row. */
   async followField() {
+    if (this.openNode >= 0) this.#uncover(this.openNode);
     const field = this.host.selected?.field ?? -1;
     const control = document.activeElement;
     const row = control?.closest("[data-row]");

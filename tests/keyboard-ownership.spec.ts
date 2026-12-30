@@ -189,6 +189,19 @@ test("Commands offers edits for the first register but moves only a selection", 
   await expect(moves).toHaveCount(3);
 });
 
+test("Shift+Arrow leaves register navigation available in the editor", async ({ page }) => {
+  await open(page, chip(3));
+  const middle = registerIn(page, "DMA0_STATUS");
+  await middle.press("Enter");
+  for (const key of ["Shift+ArrowDown", "Shift+ArrowUp"]) {
+    await page.keyboard.press(key);
+    await expect(middle).toBeFocused();
+    await expect(page.getByRole("button", { name: "Next register" })).toBeEnabled();
+  }
+  await page.keyboard.press("Alt+Shift+ArrowDown");
+  await expect(box(page, "Register name")).toHaveValue("DMA0_MASK");
+});
+
 for (const key of ["Shift+ArrowDown", "Shift+ArrowUp"]) {
   test(`${key} after Collapse all cannot select a hidden register`, async ({ page }) => {
     const source = chip(3);

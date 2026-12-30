@@ -49,6 +49,7 @@ function jump(map: MapState, target: Jump, label: string, key: string): Shortcut
 function mapShortcuts(session: Session) {
   const { arranging, changes, map } = session;
   const canArrange = () => map.canArrange;
+  const canSelect = () => canArrange() && !session.open;
   const hasRegisters = () =>
     canArrange() && (map.shortcutRegister() !== undefined || arranging.chosen.length > 0);
   const list = () => (changes.isOpen ? changes.review : map);
@@ -80,7 +81,7 @@ function mapShortcuts(session: Session) {
       group: "Map",
       label: "Select",
       at: "register",
-      when: () => canArrange() && !session.open,
+      when: canSelect,
       keys: { " ": () => session.selected && arranging.toggle(session.selected.node) },
     },
     extend: {
@@ -88,7 +89,7 @@ function mapShortcuts(session: Session) {
       label: "Select more",
       at: "map",
       repeat: true,
-      when: canArrange,
+      when: canSelect,
       keys: {
         "shift+ArrowDown": () => extend(session, "next"),
         "shift+ArrowUp": () => extend(session, "previous"),

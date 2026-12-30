@@ -80,6 +80,37 @@ test("repeated sections fold independently and a search opens only the matching 
   await expect(page.locator("[data-register-editor]")).toHaveCount(0);
 });
 
+for (const action of ["Edit group", "Full source"]) {
+  test(`${action} keeps the open register navigable when it joins a folded group`, async ({
+    page,
+  }) => {
+    await open(page, GROUPS);
+    await button(page, "Bus, 1 register").click();
+    await expect(registerIn(page, "MIDDLE")).toBeHidden();
+    const first = registerIn(page, "FIRST");
+    await first.press("Enter");
+    if (action === "Edit group") {
+      await button(page, "More").click();
+      await page.getByRole("menuitem", { name: "Edit group" }).click();
+      await box(page, "Group").fill("Bus");
+      await page.keyboard.press("Enter");
+    } else {
+      await page.keyboard.press("Control+e");
+      await editor(page).getByText("FIRST->doc_group").click();
+      await page.keyboard.press("Home");
+      await page.keyboard.press("Shift+End");
+      await page.keyboard.insertText(`FIRST->doc_group = '{"Bus"};`);
+    }
+    await expect(page.getByTitle("Bus", { exact: true })).toBeVisible();
+    await expect(box(page, "Register name")).toHaveValue("FIRST");
+    await expect(button(page, "Next register")).toBeEnabled();
+    await first.press("p");
+    await expect(box(page, "Description")).toBeFocused();
+    await button(page, "Next register").click();
+    await expect(box(page, "Register name")).toHaveValue("MIDDLE");
+  });
+}
+
 test("Back commits a rename and folding the map preserves it without reopening the register", async ({
   page,
 }) => {
