@@ -21,7 +21,7 @@
   const isSelected = $derived(map.host.selected?.node === node);
   const isTarget = $derived(map.target === node);
   const address = $derived(addressParts(map.addressOf(node)));
-  const [, offset] = $derived(markAddress(address, map.parsed));
+  const [prefix, offset] = $derived(markAddress(address, map.parsed));
   const context = $derived.by(() => {
     const names: string[] = [];
     for (let at = sheet.parent(node); at >= 0; at = sheet.parent(at)) {
@@ -34,9 +34,14 @@
   const fullName = $derived(`${sheet.name(node)} ${sheet.dimensions(node)}`.trim());
   const displayName = $derived(sheet.settings({ node, field: -1 }).get("name"));
   const depth = $derived(map.searching ? 0 : sheet.depth(node));
-  const nameRoom = $derived(map.nameWidth - map.frame.nameMargin - depth * map.frame.indent);
+  /** Address, gutter and gap before the bit strip. */
+  const catalogMargin = $derived(map.frame.phone ? 124 : 204);
+  const nameMargin = $derived(map.catalog ? catalogMargin : map.frame.nameMargin);
+  const nameRoom = $derived(map.nameWidth - nameMargin - depth * map.frame.indent);
   const displayRoom = $derived(
-    displayName ? Math.min(nameRoom / 3, map.measureOthers(displayName) + 10) : 0,
+    displayName && !(map.catalog && map.frame.phone)
+      ? Math.min(nameRoom / 3, map.measureOthers(displayName) + 10)
+      : 0,
   );
   const name = $derived(shortName(fullName, nameRoom - displayRoom, map.measureName));
   /** What another compiler does with it. */
@@ -154,7 +159,11 @@
       </button>
     </div>
     <div class="heading" role="presentation" data-register-editor onkeydown={keydown}>
-      <span class="name" bind:clientWidth={map.nameWidth}>
+      <span
+        class="name"
+        bind:clientWidth={map.nameWidth}
+        style:--characters={(register?.name ?? sheet.name(node)).length}
+      >
         <ValueBox
           {editing}
           box={{ field: -1, key: "name" }}
@@ -214,6 +223,7 @@
     class={[
       "row target",
       {
+        compact: map.catalog,
         broken: isBroken,
         selected: isSelected && map.host.source !== "closed",
         marked: isTarget,
@@ -244,7 +254,9 @@
         </span>
         {#if displayName}<span class="display">{displayName}</span>{/if}
       </span>
-      <span class="address"><Marked parts={offset} /></span>
+      <span class="address">
+        {#if map.catalog}<Marked parts={prefix} />{/if}<Marked parts={offset} />
+      </span>
       {#if hit}
         <span class="preview">
           <Marked parts={markText(hit.name, map.parsed)} />
@@ -273,7 +285,7 @@
   }
   .open {
     anchor-name: --open-row;
-    padding-bottom: 22px;
+    padding-bottom: 0;
   }
   .navigation {
     display: flex;
@@ -317,8 +329,40 @@
     color: var(--line-strong);
   }
   .open .target {
+    scroll-margin-block: 8px;
     display: block;
     width: 100%;
+  }
+  .compact {
+    grid-template-columns: var(--name) minmax(0, 1fr) 36px;
+    box-shadow: inset 0 -1px var(--line-subtle);
+  }
+  .compact::after {
+    content: "";
+    justify-self: end;
+    margin-right: 12px;
+    width: 7px;
+    height: 7px;
+    border: solid var(--quiet);
+    border-width: 1.5px 1.5px 0 0;
+    transform: rotate(45deg);
+  }
+  .compact .identity {
+    grid-template-columns: calc(var(--gutter) + var(--depth) * 19px) 150px minmax(0, 1fr);
+  }
+  .compact .address {
+    grid-area: 1 / 2;
+    text-align: left;
+    font-size: 14px;
+  }
+  .compact .preview {
+    grid-column: 3;
+  }
+  .compact .names {
+    gap: 14px;
+  }
+  .compact .display {
+    font-size: 14px;
   }
   .selected,
   .marked,
@@ -426,7 +470,7 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 4px 18px;
-    margin: 12px 0 25px;
+    margin: 12px 0 29px;
   }
   .heading .name,
   .heading .address {
@@ -440,10 +484,13 @@
   }
   .heading .name {
     font-size: var(--open-size);
-    width: min(100%, max(12ch, calc(100% - 23ch)));
-    flex: 1 1 12ch;
+    width: min(100%, max(6ch, calc(var(--characters) * 1ch + 10px)));
+    flex: 0 1 auto;
     min-width: 0;
     letter-spacing: -0.03em;
+  }
+  .heading .name:focus-within {
+    flex-grow: 1;
   }
   .path {
     --box: 0 2px;
@@ -465,6 +512,26 @@
     .identity {
       grid-template-columns: calc(var(--gutter) + var(--depth) * 12px) minmax(0, 1fr) 44px;
     }
+    .compact {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 2px;
+    }
+    .compact::after {
+      display: none;
+    }
+    .compact .identity {
+      grid-template-columns: calc(var(--gutter) + var(--depth) * 12px) minmax(0, 1fr) auto;
+    }
+    .compact .address {
+      grid-area: 1 / 3;
+      font-size: 12px;
+    }
+    .compact .preview {
+      grid-column: 2 / -1;
+    }
+    .compact .display {
+      display: none;
+    }
     .navigation button {
       height: 44px;
     }
@@ -474,7 +541,7 @@
     .heading {
       display: grid;
       grid-template-columns: minmax(0, 1fr);
-      margin: 10px 0 15px;
+      margin: 10px 0 27px;
       gap: 0;
     }
     .heading .name {
@@ -485,9 +552,7 @@
       font-size: 14px;
       height: 30px;
     }
-    .open {
-      padding-bottom: 12px;
-    }
+
     :global(.below) .address {
       padding-right: 7px;
     }

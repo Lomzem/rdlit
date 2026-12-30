@@ -229,7 +229,11 @@ export class MapState {
     });
   });
 
-  readonly measureName = $derived.by(() => this.#measure("active", this.frame.nameSize));
+  readonly nameSize = $derived.by(() => {
+    if (!this.catalog) return this.frame.nameSize;
+    return this.frame.phone ? 15 : 16;
+  });
+  readonly measureName = $derived.by(() => this.#measure("active", this.nameSize));
   readonly measureOpenName = $derived.by(() => this.#measure("active", this.frame.openSize));
   readonly measureField = $derived.by(() => this.#measure("source", this.frame.fieldSize));
   /** What else moves with a value, beside its box and in the properties. */
@@ -256,8 +260,9 @@ export class MapState {
     }
     this.host.editing.refreshPreview();
     await tick();
-    const target = this.#viewport?.querySelector("#declaration") ?? button;
-    target.scrollIntoView({ block: "nearest" });
+    this.#viewport?.querySelector("#declaration")?.scrollIntoView({ block: "nearest" });
+    // A tall declaration can push its toggle past the top of the viewport.
+    button.scrollIntoView({ block: "nearest" });
   }
 
   readonly declaration = $derived.by(() =>
@@ -279,6 +284,7 @@ export class MapState {
       sections,
       collapsed: this.#collapsed,
       heights: this.#heights,
+      localRulers: this.localRulers,
       openElement,
       hits: undefined,
     });
@@ -294,6 +300,7 @@ export class MapState {
       sections,
       collapsed: this.#collapsed,
       heights: this.#heights,
+      localRulers: this.localRulers,
       openElement,
       hits: this.hits,
     });
@@ -311,6 +318,10 @@ export class MapState {
       !this.adding &&
       this.host.arranging.prompt?.kind !== "folder",
   );
+  readonly localRulers = $derived.by(
+    () => this.host.source === "closed" && this.host.arranging.prompt?.kind !== "folder",
+  );
+  readonly catalog = $derived.by(() => !this.detail && this.localRulers);
   readonly insertAfter = $derived(this.adding?.after);
   readonly atAxis = $derived(this.adding?.axisScroll !== undefined);
   insertHeight = $state(0);
@@ -510,6 +521,12 @@ export class MapState {
   /** Follows the focus to a value of the open register, or away from all of them. */
   followFocus({ target }: FocusEvent) {
     const isPanel = target instanceof HTMLElement && target.closest("[data-panel]") !== null;
+    if (
+      target instanceof Element &&
+      target.closest("[data-keeps-draft]") &&
+      this.host.editing.hasDraft
+    )
+      return;
     if (this.host.source !== "below") this.#panelControl = isPanel ? target : undefined;
     // A menu takes focus from its trigger. Keep the shared fields in view as the user chooses.
     const element = target instanceof Element ? target : undefined;
@@ -704,7 +721,9 @@ export class MapState {
     const { editing } = this.host;
     if (editing.enumeration.isTyped && !editing.enumeration.commit()) return false;
     if (!editing.commit()) {
-      if (editing.box) void this.focusBox(editing.box);
+      if (this.#panelControl?.isConnected && this.#panelControl.matches("[aria-invalid=true]"))
+        focusControl(this.#panelControl);
+      else if (editing.box) void this.focusBox(editing.box);
       return false;
     }
     return true;
@@ -1037,7 +1056,9 @@ export class MapState {
     const node = this.openNode;
     await this.reveal(node);
     await this.#focus(node);
-    this.#revealField();
+    this.#viewport
+      ?.querySelector("[aria-expanded=true][id^=register-]")
+      ?.scrollIntoView({ block: "nearest" });
   }
 
   #revealField() {

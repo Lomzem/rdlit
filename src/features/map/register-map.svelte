@@ -133,12 +133,13 @@
     source,
     {
       detail: map.detail,
+      catalog: map.catalog,
       moving: isMoving,
       anchored: map.atAxis,
       picking: arranging.isPicking || arranging.chosen.length > 0,
     },
   ]}
-  style:--name-size="{map.frame.nameSize}px"
+  style:--name-size="{map.nameSize}px"
   style:--open-size="{map.frame.openSize}px"
   style:--label-size="{map.frame.labelSize}px"
   {@attach map.keepAboveStrips}
@@ -147,6 +148,7 @@
   {#if !map.detail}
     <div class={["axis", { blank: !sheet && !isMoving }]}>
       <div bind:clientWidth={map.nameWidth}>
+        {#if map.catalog}<h1>Registers</h1>{/if}
         <div class="count">
           {#if heading || map.searching}
             <span>{heading ?? count}</span>
@@ -198,7 +200,9 @@
         </div>
       </div>
       <div bind:clientWidth={map.barWidth}>
-        <Ruler width={map.barWidth} numbers={numbersOf(sheet?.msb0 ?? false)} />
+        {#if !map.catalog}
+          <Ruler width={map.barWidth} numbers={numbersOf(sheet?.msb0 ?? false)} />
+        {/if}
       </div>
     </div>
     {#if adding && map.atAxis}
@@ -334,15 +338,57 @@
   }
   .map {
     --margin: 24px;
+    --editor-width: 1000px;
     display: grid;
     position: relative;
     grid-template-rows: var(--ruler) minmax(0, 1fr);
     height: 100%;
     padding: 0 var(--edge) 0 var(--inset);
   }
+  .catalog {
+    --name: 60%;
+    --ruler: clamp(80px, 12vh, 112px);
+    --left: max(var(--inset), (100% - var(--editor-width)) / 2);
+    --end: max(var(--edge), (100% - var(--editor-width)) / 2);
+    padding-inline: var(--left) var(--end);
+  }
+  .catalog .axis {
+    position: relative;
+    grid-template-columns: var(--name) minmax(0, 1fr) 36px;
+  }
+  h1 {
+    font-size: 29px;
+    font-weight: 600;
+    letter-spacing: -0.03em;
+  }
+  .catalog .count {
+    position: absolute;
+    right: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    gap: 16px;
+    padding: 0;
+    font-size: 15px;
+  }
+  .catalog .add {
+    height: 40px;
+    padding: 0 15px;
+    border: 1px solid var(--line);
+  }
+  .catalog .fold {
+    font-size: 14px;
+  }
+  .catalog .rail {
+    right: calc(var(--end) - 58px);
+  }
+  .catalog .foot:not(.command) {
+    left: var(--left);
+    right: var(--end);
+    --name: min(38%, 340px);
+  }
   .detail {
-    --editor-width: 1000px;
-    grid-template-rows: minmax(0, 1fr) auto;
+    grid-template-rows: minmax(0, max-content) auto;
+    align-content: start;
     grid-template-columns: minmax(0, 1fr);
     padding-right: var(--inset);
   }
@@ -558,6 +604,9 @@
     white-space: nowrap;
   }
   @media (width <= 1160px) {
+    .catalog .rail {
+      right: calc(var(--end) - 49px);
+    }
     .rail,
     .reading {
       width: 32px;
@@ -571,6 +620,38 @@
   @media (width < 720px) {
     .map {
       --margin: 8px;
+    }
+    .catalog {
+      --name: 100%;
+      --ruler: 76px;
+    }
+    .catalog .axis {
+      grid-template-columns: minmax(0, 1fr);
+      padding: 0;
+    }
+    .catalog h1 {
+      font-size: 22px;
+    }
+    .catalog .axis > div:last-child {
+      position: absolute;
+      width: 100%;
+    }
+    .catalog .count {
+      height: 44px;
+      gap: 2px;
+      font-size: 14px;
+    }
+    .catalog .add {
+      padding: 0 8px;
+      height: 44px;
+      font-size: 14px;
+      font-weight: 500;
+    }
+    .catalog .fold span {
+      display: none;
+    }
+    .catalog .rail {
+      right: 8px;
     }
     .anchored {
       grid-template-rows: auto var(--ruler) minmax(0, 1fr);
@@ -592,10 +673,10 @@
       height: 0;
       padding: 0;
     }
-    .map:not(.moving) .count span {
+    .map:not(.moving, .catalog) .count span {
       display: none;
     }
-    .map:not(.moving) .count {
+    .map:not(.moving, .catalog) .count {
       position: absolute;
       bottom: 100%;
       right: var(--inset);

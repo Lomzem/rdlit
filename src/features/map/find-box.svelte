@@ -148,10 +148,6 @@
       width: 100%;
       height: 44px;
     }
-    :global(header:has(+ main .count .group)) .find {
-      width: calc(100% - 190px);
-    }
-
     input {
       font-size: 16px;
     }

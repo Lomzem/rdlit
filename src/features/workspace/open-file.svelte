@@ -344,15 +344,6 @@
       margin-right: var(--inset);
       --keys-width: 68px;
     }
-    header:has(+ main :global(.count #fold-all)) {
-      --after-keys: 44px;
-    }
-    header:has(+ main :global(.count #add-register)) {
-      --after-keys: 96px;
-    }
-    header:has(+ main :global(.count #group-registers)) {
-      --after-keys: 182px;
-    }
     header > :global(.find) {
       grid-row: 2;
       grid-column: 1 / -1;

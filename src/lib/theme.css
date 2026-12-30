@@ -117,7 +117,8 @@
 }
 @media (height <= 600px) {
   :root {
-    --peek: 42px;
+    /* One register (52px) or array branch (54px) above the source. */
+    --peek: 54px;
     --strip: 82px;
   }
 }

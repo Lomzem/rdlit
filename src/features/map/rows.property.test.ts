@@ -109,9 +109,9 @@ test("the runs of an array cover each element once", () => {
   );
 });
 
-function heightsOf(shown: Sheet, query = "") {
+function heightsOf(shown: Sheet, query = "", localRulers = false) {
   const hits = query === "" ? undefined : find(shown, queryOf(query));
-  const list = new RowList({ sheet: shown, heights, openElement: () => 0, hits });
+  const list = new RowList({ sheet: shown, heights, localRulers, openElement: () => 0, hits });
   const rows = new Rows(list);
   const all = Array.from({ length: rows.length }, (_, row) => row);
   return Object.fromEntries(all.map((row) => [shown.name(rows.node(row)), rows.bodyHeight(row)]));
@@ -135,6 +135,12 @@ test("a strip has its own bit numbers only if the ruler above the map has other 
     SWAPPED: 30,
     LONG: 60,
   });
+});
+
+test("without a shared ruler only ordinary 32-bit registers omit bit numbers", async () => {
+  expect(heightsOf(sheet, "", true)).toMatchObject({ FIRST: 30, WIDE: 70 });
+  const reversed = await sheetOf("addrmap top { msb0; reg { field {} value[0:31]; } SWAPPED; };");
+  expect(heightsOf(reversed, "", true)).toEqual({ SWAPPED: 40 });
 });
 
 test("previous and next skip containers, collapsed folders and the ends of the map", () => {

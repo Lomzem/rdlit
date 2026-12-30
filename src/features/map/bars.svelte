@@ -34,18 +34,18 @@
   const pixelsPerBit = $derived(map.barWidth / 32);
 </script>
 
-<div class={["bars", { broken, detail }]}>
+<div class={["bars", { broken, detail, compact: map.catalog }]}>
   {#each words as word (word.low)}
     {const { numbers, column, bits } = $derived(word)}
     {const blocks = $derived(blocksOf(fields, word))}
-    {#if detail || needsNumbers(word, sheet)}
+    {#if detail || needsNumbers(word, sheet, map.catalog ? sheet.width(node) : undefined)}
       <div class="numbers"><Ruler width={map.barWidth} {numbers} {column} {bits} /></div>
     {/if}
     <div class="strip">
       <span class="track" style:--column={column} style:--bits={bits}></span>
       {#each blocks as { field, column, bits } (field)}
         {const overlaps = $derived(
-          detail &&
+          (detail || map.catalog) &&
             blocks.some(
               (other) =>
                 other.field !== field &&
@@ -64,10 +64,12 @@
           style:--bits={bits}
           data-access={access}
           data-field={field}
-          data-short={label === name ? undefined : ""}
+          data-short={!map.catalog && label === name ? undefined : ""}
         >
           {#if label === name && isHit}
             <Marked parts={markText(label, map.parsed)} onBar />
+          {:else if map.catalog && !broken}
+            <span class="field-name">{name}</span>
           {:else}
             {label}
           {/if}
@@ -153,6 +155,46 @@
     --stroke-edge: 3px;
     outline: 2px solid var(--focus);
     outline-offset: 0;
+  }
+  .compact .track {
+    background: var(--track);
+    height: 20px;
+  }
+  .compact .block {
+    margin-right: 1px;
+    height: 20px;
+    --stroke-ends: 1px;
+  }
+  .compact .overlaps {
+    height: 9.5px;
+    margin-bottom: 3px;
+    align-self: end;
+  }
+  .compact .overlaps[data-access="read"] {
+    margin: 3px 1px 0 0;
+    align-self: start;
+  }
+  .field-name {
+    display: block;
+    height: 100%;
+    overflow: hidden;
+    opacity: 0;
+  }
+  .compact .block::after {
+    height: 1px;
+  }
+  @media (width < 720px) {
+    .compact .track,
+    .compact .block {
+      height: 12px;
+    }
+    .compact .overlaps {
+      height: 5.5px;
+      margin-bottom: 7px;
+    }
+    .compact .overlaps[data-access="read"] {
+      margin-top: 7px;
+    }
   }
   .detail .numbers {
     transform: none;

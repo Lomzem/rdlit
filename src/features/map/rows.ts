@@ -26,6 +26,7 @@ export interface RowsInput {
   readonly sections?: Sections;
   readonly collapsed?: ReadonlySet<string>;
   readonly heights: RowHeights;
+  readonly localRulers?: boolean;
   /** The open element of a container, or -1. */
   readonly openElement: (node: number) => number;
   /** Without them, all registers have a row. */
@@ -121,7 +122,9 @@ export class RowList {
     const known = this.#heightOfWidth.get(key);
     if (known !== undefined) return known;
     const words = wordsOf(width, msb0);
-    const rulers = words.filter((word) => needsNumbers(word, sheet)).length;
+    const rulers = words.filter((word) =>
+      needsNumbers(word, sheet, this.input.localRulers ? width : undefined),
+    ).length;
     const height = heights.register + (words.length - 1) * heights.word + rulers * heights.ruler;
     this.#heightOfWidth.set(key, height);
     return height;

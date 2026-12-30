@@ -47,8 +47,13 @@ export function wordsOf(width: number, msb0: boolean): readonly Word[] {
   });
 }
 
-/** Whether the ruler above the map has other numbers than this strip. */
-export function needsNumbers({ numbers }: Word, map: { readonly msb0: boolean }) {
+/** With no shared ruler, only ordinary 32-bit registers can omit their numbers. */
+export function needsNumbers(
+  { numbers }: Word,
+  map: { readonly msb0: boolean },
+  localWidth?: number,
+) {
+  if (localWidth !== undefined) return localWidth !== WORD || numbers.step === 1;
   return numbers.first !== numbersOf(map.msb0).first;
 }
 
