@@ -103,38 +103,44 @@ test("the range checks the draft and Escape and Cancel leave the source untouche
   expect(await textOf(page)).toBe(chip(1));
 });
 
-test("a single bit can grow in either direction by touch on a narrow screen", async ({ page }) => {
-  await page.setViewportSize({ width: 320, height: 568 });
-  const text = "addrmap top { reg { field { sw = rw; hw = r; } N[15:15]; } R; };\n";
-  await open(page, text);
-  await registerIn(page, "R").click();
-  await page.getByRole("button", { name: "N bit range" }).click();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog).toBeInViewport({ ratio: 1 });
-  await expect(dialog.getByRole("status")).toHaveText("1 bit");
-  const client = await page.context().newCDPSession(page);
-  for (const [end, offset] of [
-    ["MSB", -60],
-    ["LSB", 60],
-  ] as const) {
-    const handle = dialog.getByRole("slider", { name: end });
-    const place = await handle.boundingBox();
-    if (!place) throw new Error("Missing slider");
-    const x = place.x + place.width / 2 + 4;
-    const y = place.y + place.height / 2;
-    await client.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
-    await client.send("Input.dispatchTouchEvent", {
-      type: "touchMove",
-      touchPoints: [{ x: x + offset, y }],
-    });
-    await client.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-    const bit = Number(await handle.inputValue());
-    if (end === "MSB") expect(bit).toBeGreaterThan(15);
-    else expect(bit).toBeLessThan(15);
-    await expect(dialog.getByRole("spinbutton", { name: end })).toHaveValue(String(bit));
-  }
-  await dialog.getByRole("button", { name: "Cancel" }).click();
-  expect(await textOf(page)).toBe(text);
+test.describe("on a narrow touch screen", () => {
+  test.use({ hasTouch: true, viewport: { width: 320, height: 568 } });
+
+  test("a single bit can grow in either direction", async ({ page }) => {
+    const text = "addrmap top { reg { field { sw = rw; hw = r; } N[15:15]; } R; };\n";
+    await open(page, text);
+    await registerIn(page, "R").tap();
+    await page.getByRole("button", { name: "N bit range" }).tap();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeInViewport({ ratio: 1 });
+    await expect(dialog.getByRole("status")).toHaveText("1 bit");
+    const client = await page.context().newCDPSession(page);
+    for (const [end, offset] of [
+      ["MSB", -60],
+      ["LSB", 60],
+    ] as const) {
+      const handle = dialog.getByRole("slider", { name: end });
+      const place = await handle.boundingBox();
+      if (!place) throw new Error("Missing slider");
+      const x = place.x + place.width / 2 + 4;
+      const y = place.y + place.height / 2;
+      await client.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ x, y }],
+      });
+      await client.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: x + offset, y }],
+      });
+      await client.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      const bit = Number(await handle.inputValue());
+      if (end === "MSB") expect(bit).toBeGreaterThan(15);
+      else expect(bit).toBeLessThan(15);
+      await expect(dialog.getByRole("spinbutton", { name: end })).toHaveValue(String(bit));
+    }
+    await dialog.getByRole("button", { name: "Cancel" }).tap();
+    expect(await textOf(page)).toBe(text);
+  });
 });
 
 test("the keyboard edits a wide msb0 register in source order", async ({ page }) => {
