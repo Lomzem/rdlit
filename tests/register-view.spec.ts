@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page } from "@playwright/test";
-import { box, chip, fieldIn, open, registerIn, test, textOf } from "./chip.ts";
+import { box, caretLine, chip, editor, fieldIn, open, registerIn, test, textOf } from "./chip.ts";
 
 function button(page: Page, name: string) {
   return page.getByRole("button", { name, exact: true });
@@ -38,20 +38,78 @@ test("one click opens a field alone and Back restores its place in a long map", 
   await expect.poll(top).toBe(before);
 });
 
-test("read and write segments on the same bits each open their own field", async ({ page }) => {
-  await open(
-    page,
-    `addrmap top {
+const sharedBits = `addrmap top {
   reg {
     field { sw = r; hw = w; } status[7:4];
     field { sw = w; hw = r; } command[7:4];
   } PORT;
-};`,
-  );
+};`;
+
+for (const source of ["closed", "beside"]) {
+  test(`read and write segments each open their own field with source ${source}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(page, sharedBits);
+    if (source === "beside") {
+      await page.keyboard.press("Control+e");
+      await expect(editor(page)).toBeFocused();
+    }
+    const register = registerIn(page, "PORT");
+    await openField(page, register.locator('[data-field][data-access="read"]'), "status");
+    await button(page, "Back to registers").click();
+    await openField(page, register.locator('[data-field][data-access="write"]'), "command");
+  });
+}
+
+test("shared bits take the caret to each field in the source below", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, sharedBits);
+  await page.keyboard.press("Control+e");
+  await expect(editor(page)).toBeFocused();
   const register = registerIn(page, "PORT");
-  await openField(page, register.locator('[data-field][data-access="read"]'), "status");
-  await button(page, "Back to registers").click();
-  await openField(page, register.locator('[data-field][data-access="write"]'), "command");
+  await register.locator('[data-access="read"]').click();
+  await expect.poll(() => caretLine(page)).toBe("3");
+  await register.locator('[data-access="write"]').click();
+  await expect.poll(() => caretLine(page)).toBe("4");
+  await expect(register).toHaveAttribute("aria-expanded", "false");
+});
+
+test("the selected segment follows the field name highlight in both themes", async ({ page }) => {
+  await open(page, sharedBits);
+  const register = registerIn(page, "PORT");
+  const read = register.locator('[data-access="read"]');
+  const write = register.locator('[data-access="write"]');
+  await register.press("Enter");
+  await expect(register).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await expect(register).toHaveAccessibleDescription("status [7:4]");
+    const color = await fieldIn(page, "status").evaluate((field) => getComputedStyle(field).color);
+    await expect(read).toHaveCSS("outline-style", "solid");
+    await expect(read).toHaveCSS("outline-color", color);
+    await page.keyboard.press("ArrowDown");
+    await expect(register).toHaveAccessibleDescription("command [7:4]");
+    await expect(read).toHaveCSS("outline-style", "none");
+    await expect(write).toHaveCSS("outline-style", "solid");
+    await expect(write).toHaveCSS("outline-color", color);
+    await page.keyboard.press("ArrowUp");
+  }
+});
+
+test("a wide register on a phone leaves room between its name and bit numbers", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, "addrmap top { reg { regwidth = 64; field {} value[63:0]; } WIDE; };");
+  const register = registerIn(page, "WIDE");
+  const name = register.getByText("WIDE", { exact: true });
+  const first = register.getByText("63", { exact: true });
+  const bottom = await name.evaluate((element) => element.getBoundingClientRect().bottom);
+  expect(await first.evaluate((element) => element.getBoundingClientRect().top)).toBeGreaterThan(
+    bottom,
+  );
 });
 
 test("buttons and shortcuts skip a folded group and stop at either end", async ({ page }) => {

@@ -45,18 +45,17 @@
       <span class="track" style:--column={column} style:--bits={bits}></span>
       {#each blocks as { field, column, bits } (field)}
         {const overlaps = $derived(
-          (detail || map.catalog) &&
-            blocks.some(
-              (other) =>
-                other.field !== field &&
-                other.column < column + bits &&
-                column < other.column + other.bits,
-            ),
+          blocks.some(
+            (other) =>
+              other.field !== field &&
+              other.column < column + bits &&
+              column < other.column + other.bits,
+          ),
         )}
         {const { name, access } = $derived(fields[field] ?? { name: "", access: "none" })}
         {const isHit = $derived(map.searching && matchesField(name, map.parsed))}
         {const label = $derived(
-          broken || (map.catalog && !isHit)
+          broken || (map.catalog && !isHit) || (overlaps && !detail)
             ? ""
             : fieldLabel(name, bits * pixelsPerBit, map.measureLabel),
         )}
@@ -146,15 +145,24 @@
   [data-access="clear"] {
     line-height: 20px;
   }
-  .block:hover,
-  .active {
+  .block:hover {
     outline: 2px solid var(--bit-ink);
     outline-offset: -2px;
   }
+  .block.active,
   .hit {
     --stroke-edge: 3px;
     outline: 2px solid var(--focus);
-    outline-offset: 0;
+  }
+  .block.active {
+    outline-offset: -1px;
+    box-shadow: inset 0 0 0 2px var(--bg);
+  }
+  .overlaps {
+    align-self: end;
+  }
+  .overlaps[data-access="read"] {
+    align-self: start;
   }
   .compact .track {
     background: var(--track);
@@ -168,13 +176,14 @@
   .compact .overlaps {
     height: 9.5px;
     margin-bottom: 3px;
-    align-self: end;
   }
   .compact .overlaps[data-access="read"] {
     margin: 3px 1px 0 0;
-    align-self: start;
   }
   @media (width < 720px) {
+    .compact .numbers {
+      transform: none;
+    }
     .compact .track,
     .compact .block {
       height: 12px;
@@ -211,12 +220,8 @@
     height: 100%;
     font-weight: 500;
   }
-  .detail .overlaps {
+  .bars:not(.compact) .overlaps {
     height: calc(50% - 1px);
-    align-self: end;
-  }
-  .detail .overlaps[data-access="read"] {
-    align-self: start;
   }
   @media (width < 720px), (height <= 600px) {
     .detail .strip {
