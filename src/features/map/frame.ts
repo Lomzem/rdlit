@@ -20,12 +20,10 @@ export interface Frame {
   readonly labelSize: number;
   /** The type size in the table of fields. */
   readonly fieldSize: number;
-  /** What the chevron, the whole address and the gaps take from the name of an open register. */
-  readonly openMargin: number;
 }
 
-const DESKTOP: RowHeights = { folder: 43, register: 42, word: 28, ruler: 18, hit: 22, branch: 54 };
-const PHONE: RowHeights = { folder: 36, register: 66, word: 28, ruler: 18, hit: 22, branch: 64 };
+const DESKTOP: RowHeights = { folder: 43, register: 52, word: 28, ruler: 18, hit: 22, branch: 54 };
+const PHONE: RowHeights = { folder: 36, register: 74, word: 28, ruler: 18, hit: 22, branch: 64 };
 
 const SHORT_WINDOW = 600;
 
@@ -41,12 +39,11 @@ export function frameOf(width: number, height: number, split: boolean, open: boo
       fieldRow: 38,
       sourceRow: 20,
       nameSize: 14,
-      openSize: 14,
+      openSize: 23,
       nameMargin: 64,
       indent: 12,
       labelSize: 12,
       fieldSize: 12,
-      openMargin: 152,
     };
   }
   const isNarrow = width <= 1160 || split;
@@ -61,12 +58,11 @@ export function frameOf(width: number, height: number, split: boolean, open: boo
     fieldRow: 32,
     sourceRow: 24,
     nameSize: isNarrow ? 14 : 15,
-    openSize: split ? 14 : 15,
+    openSize: isNarrow ? 24 : 29,
     nameMargin: split ? 68 : 100,
     indent: 19,
     labelSize: isNarrow ? 12 : 13,
     fieldSize: width <= 1160 ? 13 : 14,
-    openMargin: split ? 128 : 145,
   };
 }
 

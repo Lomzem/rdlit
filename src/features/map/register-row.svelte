@@ -6,15 +6,15 @@
   import type { MapState } from "./map.svelte.ts";
   import Marked from "./marked.svelte";
   import OpenRegister from "./open-register.svelte";
-  import { otherFact, resetOf } from "./numbers.ts";
+  import { elementOf, otherFact, resetOf } from "./numbers.ts";
   import { shortName } from "./strip.ts";
 
   let { map, sheet, row }: { map: MapState; sheet: Sheet; row: number } = $props();
 
-  const node = $derived(map.rows?.node(row) ?? 0);
+  const node = $derived(map.detail ? map.openNode : (map.rows?.node(row) ?? 0));
   const height = $derived(map.rows?.bodyHeight(row) ?? 0);
   const fields = $derived(map.fieldsOf(node));
-  const isOpen = $derived(map.openNode === node);
+  const isOpen = $derived(map.detail);
   const { editing } = $derived(map.host);
   const register = $derived(isOpen ? editing.register : undefined);
   const isBroken = $derived(map.host.broken.has(node));
@@ -22,6 +22,15 @@
   const isTarget = $derived(map.target === node);
   const address = $derived(addressParts(map.addressOf(node)));
   const [, offset] = $derived(markAddress(address, map.parsed));
+  const context = $derived.by(() => {
+    const names: string[] = [];
+    for (let at = sheet.parent(node); at >= 0; at = sheet.parent(at)) {
+      const index = sheet.count(at) > 1 ? elementOf(sheet.dimensions(at), map.elementOf(at)) : "";
+      names.unshift(sheet.name(at) + index);
+    }
+    if (!names.length || sheet.hasGroup(node)) names.push(sheet.folder(node));
+    return names.join(" / ");
+  });
   const fullName = $derived(`${sheet.name(node)} ${sheet.dimensions(node)}`.trim());
   const displayName = $derived(sheet.settings({ node, field: -1 }).get("name"));
   const depth = $derived(map.searching ? 0 : sheet.depth(node));
@@ -92,28 +101,60 @@
   const isChosen = $derived(map.host.arranging.chosen.includes(node));
 
   function click(event: MouseEvent) {
-    if (map.takeClick(node, event)) return;
+    if (!isOpen && map.takeClick(node, event)) return;
     const bits = event.target instanceof Element ? event.target.closest("[data-field]") : null;
     const field = Number(bits?.getAttribute("data-field") ?? -1);
     if (map.host.source === "below" || isBroken) map.host.select({ node, field }, false);
     else if (field >= 0) void map.open(node, field);
-    else if (event.detail === 0) void map.toggle(node);
     else if (!isOpen) void map.open(node);
   }
 </script>
 
 {#if isOpen}
-  <div class={["row open", { broken: isBroken }]} style:--height="{height}px">
-    <div class="heading" role="presentation" data-register-editor onkeydown={keydown}>
+  <div class={["open", { broken: isBroken }]}>
+    <div class="navigation" data-register-editor>
       <button
-        class="fold"
-        aria-label="Collapse register"
-        data-map-shortcut="addRegister"
+        class="back"
+        data-keeps-draft
+        aria-label="Back to registers"
+        title="Back to registers · Esc"
         onclick={() => map.close()}
       >
-        {isBroken ? "!" : "⌄"}
+        <svg width="17" height="17" viewBox="0 0 20 20" aria-hidden="true">
+          <path d="M17 10H3m6-6-6 6 6 6" />
+        </svg>
+        Registers
       </button>
-      <span class="name">
+      <span class="context" title={context}>{context}</span>
+      <button
+        class="step"
+        data-keeps-draft
+        aria-label="Previous register"
+        aria-keyshortcuts="Alt+Shift+ArrowUp"
+        title="Previous register · Alt Shift ↑"
+        disabled={map.adjacent(-1) === undefined}
+        onclick={() => map.stepRegister(-1)}
+      >
+        <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true">
+          <path d="m12 5-5 5 5 5" />
+        </svg>
+      </button>
+      <button
+        class="step"
+        data-keeps-draft
+        aria-label="Next register"
+        aria-keyshortcuts="Alt+Shift+ArrowDown"
+        title="Next register · Alt Shift ↓"
+        disabled={map.adjacent(1) === undefined}
+        onclick={() => map.stepRegister(1)}
+      >
+        <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true">
+          <path d="m8 5 5 5-5 5" />
+        </svg>
+      </button>
+    </div>
+    <div class="heading" role="presentation" data-register-editor onkeydown={keydown}>
+      <span class="name" bind:clientWidth={map.nameWidth}>
         <ValueBox
           {editing}
           box={{ field: -1, key: "name" }}
@@ -152,6 +193,7 @@
     </div>
     <button
       class="target"
+      bind:clientWidth={map.barWidth}
       id="register-{node}"
       aria-expanded="true"
       aria-describedby={activeField >= 0 ? "current-field" : undefined}
@@ -160,7 +202,7 @@
       aria-label={label}
       onclick={click}
     >
-      <Bars {map} {sheet} {node} {fields} {changed} active={activeField} broken={isBroken} />
+      <Bars {map} {sheet} {node} {fields} {changed} active={activeField} broken={isBroken} detail />
     </button>
   </div>
   <span class="current-field" id="current-field" aria-live="polite">
@@ -229,11 +271,54 @@
     width: 100%;
     min-height: var(--height);
   }
-  .row.open {
+  .open {
     anchor-name: --open-row;
-    border-top: 1px solid var(--line-strong);
-    border-bottom: 1px solid var(--line);
-    background: var(--head);
+    padding-bottom: 22px;
+  }
+  .navigation {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--quiet);
+  }
+  .navigation button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    height: 38px;
+    flex: none;
+  }
+  .navigation button:hover:enabled {
+    background: var(--hover);
+    color: var(--fg);
+  }
+  .navigation svg {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.6;
+  }
+  .step {
+    border: 1px solid var(--line);
+    width: 40px;
+  }
+  .back {
+    padding-right: 8px;
+  }
+  .context {
+    overflow: hidden;
+    margin-right: auto;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .context::before {
+    content: "/";
+    margin-right: 12px;
+    color: var(--line-strong);
+  }
+  .open .target {
+    display: block;
+    width: 100%;
   }
   .selected,
   .marked,
@@ -311,8 +396,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .sign,
-  .broken .fold {
+  .sign {
     color: var(--bad);
     font-size: 18px;
     font-weight: 600;
@@ -337,38 +421,36 @@
     display: none;
   }
   .heading {
-    display: grid;
+    display: flex;
     position: relative;
-    align-self: stretch;
-    grid-template-columns: var(--open-gutter, 21px) minmax(0, 1fr) var(--whole-address, 100px);
+    flex-wrap: wrap;
     align-items: center;
-    padding-right: var(--open-gap, 20px);
+    gap: 4px 18px;
+    margin: 12px 0 25px;
   }
-  .heading > .name,
-  .heading > .address {
-    --box: 0 2px;
-    height: 32px;
+  .heading .name,
+  .heading .address {
+    --box: 0 3px;
+    height: 42px;
   }
   .heading .address {
-    --box: 0 3px 0 2px;
-    font-size: var(--address-size, 13px);
+    width: 21ch;
+    font-size: 16px;
+    text-align: left;
   }
   .heading .name {
     font-size: var(--open-size);
-    text-overflow: ellipsis;
+    width: min(100%, max(12ch, calc(100% - 23ch)));
+    flex: 1 1 12ch;
+    min-width: 0;
+    letter-spacing: -0.03em;
   }
   .path {
     --box: 0 2px;
     position: absolute;
-    inset: 0 5px 0 21px;
+    inset: 0;
     z-index: 2;
     background: var(--pad);
-  }
-  .fold {
-    width: 22px;
-    height: 36px;
-    color: var(--fg);
-    text-align: center;
   }
   .broken .heading .name,
   .broken .heading .address {
@@ -380,28 +462,34 @@
       gap: 5px;
       align-content: center;
     }
-    .row.open {
-      grid-template-columns: minmax(0, 1fr);
-      gap: 0;
-    }
     .identity {
       grid-template-columns: calc(var(--gutter) + var(--depth) * 12px) minmax(0, 1fr) 44px;
     }
-    .heading {
-      grid-template-columns: 24px minmax(0, 1fr) 100px;
-      height: 34px;
-      padding: 0 24px 8px 0;
+    .navigation button {
+      height: 44px;
     }
-    .fold {
-      width: 24px;
-      margin: -5px 0 -5px -2px;
+    .step {
+      width: 44px;
+    }
+    .heading {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      margin: 10px 0 15px;
+      gap: 0;
+    }
+    .heading .name {
+      width: 100%;
+      height: 34px;
+    }
+    .heading .address {
+      font-size: 14px;
+      height: 30px;
+    }
+    .open {
+      padding-bottom: 12px;
     }
     :global(.below) .address {
       padding-right: 7px;
-    }
-    .heading > .name,
-    .heading > .address {
-      height: 26px;
     }
   }
 </style>

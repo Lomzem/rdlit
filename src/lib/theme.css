@@ -122,7 +122,7 @@
   }
 }
 @media (720px <= width < 960px) and (height <= 600px) {
-  :root:has(.row.open) {
+  :root:has(.map.detail) {
     --strip: 71px;
   }
 }

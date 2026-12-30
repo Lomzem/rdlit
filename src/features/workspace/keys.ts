@@ -134,6 +134,20 @@ function mapShortcuts(session: Session) {
 function fieldShortcuts(session: Session) {
   const { arranging, map } = session;
   return {
+    previousRegister: {
+      group: "Fields",
+      label: "Previous register",
+      at: "map",
+      when: () => map.adjacent(-1) !== undefined,
+      keys: { "alt+shift+ArrowUp": () => map.stepRegister(-1) },
+    },
+    nextRegister: {
+      group: "Fields",
+      label: "Next register",
+      at: "map",
+      when: () => map.adjacent(1) !== undefined,
+      keys: { "alt+shift+ArrowDown": () => map.stepRegister(1) },
+    },
     stepField: {
       group: "Fields",
       label: "Next or previous",
@@ -358,6 +372,7 @@ export function nameOf(event: Key) {
   const mod = ctrlKey || metaKey;
   // With Alt, a Mac gives another letter.
   if (altKey) {
+    if (!mod && shiftKey && (key === "ArrowUp" || key === "ArrowDown")) return `alt+shift+${key}`;
     if (mod || shiftKey || event.code !== "KeyR") return undefined;
     return "alt+r";
   }

@@ -16,16 +16,15 @@ const sheet = await sheetOf(`addrmap top {
 `);
 const channel = nodeNamed(sheet, "channel");
 
-function rowsOf(openElement: number, height: number) {
-  const node = nodeNamed(sheet, "WIDE");
+function rowsOf(openElement: number) {
   const input = { sheet, heights, openElement: () => openElement, hits: undefined };
-  return new Rows(new RowList(input), { node, height });
+  return new Rows(new RowList(input));
 }
 
 test("the rows follow each other without a gap, and each place belongs to one row", () => {
   return assert(
-    property(integer({ min: -1, max: 7 }), nat(300), nat(), (openElement, height, place) => {
-      const rows = rowsOf(openElement, height);
+    property(integer({ min: -1, max: 7 }), nat(), (openElement, place) => {
+      const rows = rowsOf(openElement);
       const all = Array.from({ length: rows.length }, (_, row) => row);
       for (const row of all) {
         expect(rows.bottom(row)).toBeGreaterThan(rows.bodyTop(row));
@@ -44,12 +43,11 @@ test("inserting after a row leaves its own height intact and shifts only the row
   const list = new RowList({ sheet, heights, openElement: () => 2, hits: undefined });
   const all = list.nodes.map((_, row) => row);
   return assert(
-    property(nat(500), nat(300), nat(), nat(), (height, extra, first, second) => {
+    property(nat(300), nat(), (extra, second) => {
       const registers = all.filter((row) => !list.elements[row]);
-      const open = { node: list.nodes[registers[first % registers.length] ?? 0] ?? -1, height };
       const after = registers[second % registers.length] ?? 0;
-      const before = new Rows(list, open);
-      const rows = new Rows(list, open, { after: before.node(after), height: extra });
+      const before = new Rows(list);
+      const rows = new Rows(list, { after: before.node(after), height: extra });
       expect(rows.insertTop).toBe(before.bottom(after));
       expect(rows.height).toBe(before.height + extra);
       for (const row of all) {
@@ -64,7 +62,7 @@ test("inserting after a row leaves its own height intact and shifts only the row
 
 test("an open element of an array shows its registers, and the others stay together", () => {
   const list = (openElement: number) => {
-    const rows = rowsOf(openElement, 0);
+    const rows = rowsOf(openElement);
     return Array.from({ length: rows.length }, (_, row) => {
       const elements = rows.elements(row);
       const name = sheet.name(rows.node(row));
@@ -82,7 +80,7 @@ test("an open element of an array shows its registers, and the others stay toget
     "channel 3-7",
     "LAST",
   ]);
-  expect(rowsOf(2, 0).of(channel)).toBe(3);
+  expect(rowsOf(2).of(channel)).toBe(3);
 });
 
 test("a folder has a new heading where the first digits of the address change", async () => {
@@ -115,7 +113,7 @@ test("the runs of an array cover each element once", () => {
 function heightsOf(shown: Sheet, query = "") {
   const hits = query === "" ? undefined : find(shown, queryOf(query));
   const list = new RowList({ sheet: shown, heights, openElement: () => 0, hits });
-  const rows = new Rows(list, { node: -1, height: 0 });
+  const rows = new Rows(list);
   const all = Array.from({ length: rows.length }, (_, row) => row);
   return Object.fromEntries(all.map((row) => [shown.name(rows.node(row)), rows.bodyHeight(row)]));
 }
@@ -182,4 +180,26 @@ test("the inspector leaves room for its controls and enum rows", () => {
     });
     expect(hField).toBeGreaterThan(hClosed);
   }
+});
+
+test("previous and next skip containers, collapsed folders and the ends of the map", () => {
+  const rows = rowsOf(2);
+  const wide = nodeNamed(sheet, "WIDE");
+  const last = nodeNamed(sheet, "LAST");
+  expect(rows.adjacent(0, -1)).toBeUndefined();
+  expect(rows.adjacent(rows.of(last), 1)).toBeUndefined();
+  expect(rows.adjacent(rows.of(wide), 1)).toBe(nodeNamed(sheet, "A"));
+  expect(rows.adjacent(rows.of(last), -1)).toBe(nodeNamed(sheet, "B"));
+  const closed = rowsOf(-1);
+  expect(closed.adjacent(closed.of(wide), 1)).toBe(last);
+  const firstGroup = rows.group(0);
+  const list = new RowList({
+    sheet,
+    heights,
+    openElement: () => 0,
+    hits: undefined,
+    collapsed: new Set([firstGroup?.key ?? ""]),
+  });
+  const folded = new Rows(list);
+  expect(folded.adjacent(folded.of(nodeNamed(sheet, "A")), -1)).toBeUndefined();
 });

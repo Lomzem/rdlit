@@ -15,31 +15,51 @@
     fields: readonly Field[];
     active?: number;
     broken?: boolean;
+    detail?: boolean;
     changed?: readonly Underline[];
   }
 
-  let { map, sheet, node, fields, active = -1, broken = false, changed = [] }: Props = $props();
+  let {
+    map,
+    sheet,
+    node,
+    fields,
+    active = -1,
+    broken = false,
+    detail = false,
+    changed = [],
+  }: Props = $props();
 
   const words = $derived(wordsOf(sheet.width(node), sheet.isMsb0(node)));
   const pixelsPerBit = $derived(map.barWidth / 32);
 </script>
 
-<div class={["bars", { broken }]}>
+<div class={["bars", { broken, detail }]}>
   {#each words as word (word.low)}
     {const { numbers, column, bits } = $derived(word)}
-    {#if needsNumbers(word, sheet)}
+    {const blocks = $derived(blocksOf(fields, word))}
+    {#if detail || needsNumbers(word, sheet)}
       <div class="numbers"><Ruler width={map.barWidth} {numbers} {column} {bits} /></div>
     {/if}
     <div class="strip">
       <span class="track" style:--column={column} style:--bits={bits}></span>
-      {#each blocksOf(fields, word) as { field, column, bits } (field)}
+      {#each blocks as { field, column, bits } (field)}
+        {const overlaps = $derived(
+          detail &&
+            blocks.some(
+              (other) =>
+                other.field !== field &&
+                other.column < column + bits &&
+                column < other.column + other.bits,
+            ),
+        )}
         {const { name, access } = $derived(fields[field] ?? { name: "", access: "none" })}
         {const label = $derived(
           broken ? "" : fieldLabel(name, bits * pixelsPerBit, map.measureLabel),
         )}
         {const isHit = $derived(map.searching && matchesField(name, map.parsed))}
         <span
-          class={["block", { active: field === active, hit: isHit }]}
+          class={["block", { active: field === active, hit: isHit, overlaps }]}
           style:--column={column}
           style:--bits={bits}
           data-access={access}
@@ -133,6 +153,48 @@
     --stroke-edge: 3px;
     outline: 2px solid var(--focus);
     outline-offset: 0;
+  }
+  .detail .numbers {
+    transform: none;
+    height: 26px;
+  }
+  .detail .strip {
+    grid-template-rows: 64px;
+  }
+  .detail .strip:not(:last-child) {
+    margin-bottom: 12px;
+  }
+  .detail .track {
+    height: 100%;
+    background: repeating-linear-gradient(
+      to right,
+      var(--track) 0 calc(3.125% - 1px),
+      var(--bg) calc(3.125% - 1px) 3.125%
+    );
+  }
+  .detail .block {
+    display: grid;
+    align-items: center;
+    height: 100%;
+    font-weight: 500;
+  }
+  .detail .overlaps {
+    height: calc(50% - 1px);
+    align-self: end;
+  }
+  .detail .overlaps[data-access="read"] {
+    align-self: start;
+  }
+  @media (width < 720px), (height <= 600px) {
+    .detail .strip {
+      grid-template-rows: 46px;
+    }
+    .detail .numbers {
+      height: 21px;
+    }
+    .detail .block {
+      margin-right: 1px;
+    }
   }
   .broken .block::before {
     position: absolute;

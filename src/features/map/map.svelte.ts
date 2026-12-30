@@ -12,7 +12,7 @@ import { propertyOf, type Box, type Editing } from "#features/edit";
 import { ChangeMarks } from "./change-marks.ts";
 import { find, queryOf, type Hits } from "./find.ts";
 import { focusControl, isListOpen } from "./cells.ts";
-import { formHeight, frameOf, panelMetrics, phoneDeclaration, type PanelSpec } from "./frame.ts";
+import { formHeight, frameOf, panelMetrics, type PanelSpec } from "./frame.ts";
 import { loadFonts, measureIn, wrapLines, type Family } from "#lib/ui/measure.ts";
 import { hexOf } from "#lib/hex.ts";
 import { resetValue, valueText } from "./numbers.ts";
@@ -46,6 +46,7 @@ export type Jump =
 
 type PanelScope =
   | { readonly kind: "closed" }
+  | { readonly kind: "declaration"; readonly node: number }
   | { readonly kind: "register"; readonly node: number }
   | { readonly kind: "field"; readonly node: number };
 
@@ -172,7 +173,13 @@ export class MapState {
   /** The field with its properties open, -1 for the register, or `undefined`. */
   readonly properties = $derived.by(() => {
     const node = this.openNode;
-    if (node < 0 || this.#panel.kind === "closed" || this.#panel.node !== node) return undefined;
+    if (
+      node < 0 ||
+      this.#panel.kind === "closed" ||
+      this.#panel.kind === "declaration" ||
+      this.#panel.node !== node
+    )
+      return undefined;
     if (this.#panel.kind === "register") return -1;
     const count = this.host.sheet?.fieldCount(node) ?? 0;
     if (count === 0) return -1;
@@ -245,32 +252,26 @@ export class MapState {
   readonly measureFact = $derived.by(() => this.#measure("label", this.frame.phone ? 14 : 15));
   readonly measureLabel = $derived.by(() => this.#measure("label", this.frame.labelSize));
 
-  #declarationNode = $state(-1);
   readonly showsDeclaration = $derived.by(
     () =>
-      this.openNode >= 0 &&
-      this.#declarationNode === this.openNode &&
+      this.#panel.kind === "declaration" &&
+      this.#panel.node === this.openNode &&
       this.host.source === "closed",
   );
 
   async toggleDeclaration(button: HTMLButtonElement) {
-    this.#declarationNode = this.showsDeclaration ? -1 : this.openNode;
-    this.host.editing.refreshPreview();
-    if (!this.frame.stacked) {
-      await this.reveal(this.openNode);
-      return;
+    if (this.showsDeclaration) {
+      this.#panel = { kind: "closed" };
+      button.focus({ preventScroll: true });
+    } else {
+      if (this.properties !== undefined && !this.#commitDraft()) return;
+      this.closeProperties();
+      this.#panel = { kind: "declaration", node: this.openNode };
     }
+    this.host.editing.refreshPreview();
     await tick();
-    const viewport = this.#viewport;
-    if (!viewport) return;
-    const top = viewport.getBoundingClientRect().top;
-    const toggle = button.getBoundingClientRect();
-    const source = viewport.querySelector("#declaration")?.getBoundingClientRect();
-    const height = this.usableHeight;
-    const room = height - 2 * this.frame.sourceRow;
-    const start = source && source.top - toggle.top > room ? source.top : toggle.top;
-    const overflow = (source ?? toggle).bottom - top - height;
-    viewport.scrollBy({ top: Math.min(start - top, Math.max(0, overflow)) });
+    const target = this.#viewport?.querySelector("#declaration") ?? button;
+    target.scrollIntoView({ block: "nearest" });
   }
 
   /** The declaration of the open register. A phone breaks its lines here, so that the height is known. */
@@ -328,6 +329,15 @@ export class MapState {
     const { prompt } = this.host.arranging;
     return prompt?.kind === "add" && this.host.source !== "below" ? prompt : undefined;
   });
+  /** Search and insertion use the list even when they start inside a register. */
+  readonly detail = $derived.by(
+    () =>
+      this.openNode >= 0 &&
+      Boolean(this.host.sheet?.isRegister(this.openNode)) &&
+      !this.searching &&
+      !this.adding &&
+      this.host.arranging.prompt?.kind !== "folder",
+  );
   readonly insertAfter = $derived(this.adding?.after);
   readonly atAxis = $derived(this.adding?.axisScroll !== undefined);
   insertHeight = $state(0);
@@ -339,7 +349,7 @@ export class MapState {
       this.insertAfter === undefined || this.atAxis
         ? undefined
         : { after: this.insertAfter, height: this.#slotHeight };
-    return new Rows(this.#list, { node: this.openNode, height: this.formHeight }, insert);
+    return new Rows(this.#list, insert);
   });
   readonly selectedRow = $derived.by(() => this.rows?.of(this.host.selected?.node ?? -1) ?? -1);
   /** Numbers, so that a scroll of a few pixels changes nothing. */
@@ -449,29 +459,23 @@ export class MapState {
 
   /** A strip covers the end of the view while a register has the focus. */
   get usableHeight() {
-    if (this.host.source === "below") return this.viewHeight;
+    if (
+      this.host.source === "below" ||
+      (this.detail && this.showsStrip && !this.host.arranging.hasStrip)
+    )
+      return this.viewHeight;
     return this.viewHeight - this.frame.strip * Math.max(1, this.stripCount);
-  }
-
-  /** On a phone, how far below the strip the actions of the open register end. */
-  readonly hiddenActions = $derived.by(() => {
-    const row = this.rows?.of(this.openNode) ?? -1;
-    if (!this.rows || row < 0 || !this.frame.phone) return 0;
-    const end = this.rows.bottom(row) - phoneDeclaration(this.declaration.length);
-    return Math.max(0, end - this.scrollTop - this.usableHeight);
-  });
-
-  showActions() {
-    this.#viewport?.scrollBy({ top: this.hiddenActions + 6 });
   }
 
   attach = (viewport: HTMLElement) => {
     this.#viewport = viewport;
+    untrack(() => {
+      if (!this.detail) viewport.scrollTop = this.scrollTop;
+    });
     [this.width, this.height] = [innerWidth, innerHeight];
     void loadFonts().then(() => (this.#fontsLoaded = true));
     return () => {
-      this.#cancelSearch();
-      this.#viewport = undefined;
+      if (this.#viewport === viewport) this.#viewport = undefined;
     };
   };
 
@@ -519,7 +523,7 @@ export class MapState {
 
   /** The name of an open register, as long as its row allows. */
   openName(node: number) {
-    const room = this.nameWidth - this.frame.openMargin;
+    const room = this.nameWidth - 8;
     const { register } = this.host.editing;
     const name = register?.node === node ? register.name : this.host.sheet?.name(node);
     return balancedName(name ?? "", room, this.measureOpenName);
@@ -567,8 +571,11 @@ export class MapState {
 
   /** The shared cursor can move through the map, the source or a restored selection. */
   followSelection() {
-    if (this.#declarationNode !== this.openNode) this.#declarationNode = -1;
     if (this.#panel.kind === "closed") return;
+    if (this.#panel.kind === "declaration") {
+      if (this.#panel.node !== this.openNode) this.#panel = { kind: "closed" };
+      return;
+    }
     const field = this.properties;
     if (field === undefined) {
       this.closeProperties();
@@ -589,8 +596,13 @@ export class MapState {
     }
     const selected = this.host.selected?.field ?? -1;
     this.#showPanel(of === "register" ? -1 : Math.max(0, selected));
-    if (this.frame.phone && !fromKeyboard) return this.settled();
+    if (this.frame.phone && !fromKeyboard) return this.#revealPanel();
     return this.focusBox({ field: this.properties ?? -1, key: "desc" });
+  }
+
+  async #revealPanel() {
+    await tick();
+    this.#viewport?.querySelector("[data-panel]")?.scrollIntoView({ block: "nearest" });
   }
 
   #showPanel(field: number) {
@@ -607,7 +619,7 @@ export class MapState {
 
   closeProperties() {
     this.host.editing.enumeration.leave();
-    this.#panel = { kind: "closed" };
+    if (this.#panel.kind !== "declaration") this.#panel = { kind: "closed" };
   }
 
   /** The focus goes back to where it was before the properties. */
@@ -714,16 +726,20 @@ export class MapState {
     focusControl(form?.querySelector<HTMLElement>(isOver ? "[data-decode]" : "[data-key=word]"));
   }
 
-  #finishRegister() {
-    if (this.openNode < 0) return true;
+  #commitDraft() {
     const { editing } = this.host;
     if (editing.enumeration.isTyped && !editing.enumeration.commit()) return false;
     if (!editing.commit()) {
       if (editing.box) void this.focusBox(editing.box);
       return false;
     }
-    this.#declarationNode = -1;
-    this.closeProperties();
+    return true;
+  }
+
+  #finishRegister() {
+    if (this.openNode < 0) return true;
+    if (!this.#commitDraft()) return false;
+    this.#panel = { kind: "closed" };
     this.host.closeRegister();
     return true;
   }
@@ -855,6 +871,10 @@ export class MapState {
 
   async #scrollTo(top: number) {
     await tick();
+    if (this.detail) {
+      this.scrollTop = Math.max(0, top);
+      return;
+    }
     if (!this.#viewport) return;
     this.#viewport.scrollTop = top;
     const next = top <= 0 ? 0 : this.#viewport.scrollTop;
@@ -881,7 +901,7 @@ export class MapState {
     this.viewHeight = this.#viewport.clientHeight;
     const height = this.usableHeight;
     const page = Math.max(1, Math.floor(height / 2), height - this.frame.heights.register);
-    void this.#scrollTo(this.#viewport.scrollTop + (down ? page : -page));
+    this.#viewport.scrollTop += down ? page : -page;
   };
 
   /** Scrolls only if the register is not fully visible. */
@@ -902,7 +922,7 @@ export class MapState {
   }
 
   async #revealRow(row: number) {
-    if (!this.rows || !this.#viewport || row < 0) return;
+    if (this.detail || !this.rows || !this.#viewport || row < 0) return;
     // After a new window size, the binding still has the old height.
     this.viewHeight = this.#viewport.clientHeight;
     const next = this.#scrollFor(row);
@@ -1030,7 +1050,8 @@ export class MapState {
       else await this.hideProperties();
       return;
     }
-    if (editing.word !== undefined) editing.endDecode();
+    if (this.showsDeclaration) this.#panel = { kind: "closed" };
+    else if (editing.word !== undefined) editing.endDecode();
     else if (control === undefined) {
       await this.close();
       return;
@@ -1100,26 +1121,27 @@ export class MapState {
     await this.#focus(node);
   }
 
-  /** Opens a register below its row, and moves it up only if its form would not fit. */
   async open(node: number, field = -1) {
-    const isSearch = this.searching;
+    const wasDetail = this.detail;
+    if (!wasDetail && this.#viewport) this.scrollTop = this.#viewport.scrollTop;
     this.query = "";
     this.#uncover(node);
-    if (this.viewHeight === 0 && this.#viewport) this.viewHeight = this.#viewport.clientHeight;
-    const before = this.rows?.bodyTop(this.rows.of(node)) ?? 0;
-    const scrollTop = isSearch ? this.scrollTop : (this.#viewport?.scrollTop ?? this.scrollTop);
     this.host.select({ node, field }, true);
-    const row = this.rows?.of(node) ?? -1;
-    if (!this.rows || row < 0) return;
-    const top = this.rows.bodyTop(row);
-    const keep = scrollTop > before ? this.rows.top(row) : scrollTop + top - before;
-    const fits = Math.min(top, this.rows.bottom(row) - this.usableHeight);
-    const next = Math.max(0, isSearch ? top - this.frame.heights.folder : Math.max(keep, fits));
-    if (isSearch || next !== this.scrollTop) {
-      this.scrollTop = next;
-      await this.#scrollTo(next);
-    }
+    await tick();
+    if (wasDetail && this.detail && this.#viewport) this.#viewport.scrollTop = 0;
     await this.#focus(node, field);
+  }
+
+  adjacent(direction: 1 | -1) {
+    if (!this.detail || this.host.arranging.isAsking || this.host.arranging.isBusy)
+      return undefined;
+    return this.rows?.adjacent(this.selectedRow, direction);
+  }
+
+  async stepRegister(direction: 1 | -1) {
+    const next = this.adjacent(direction);
+    if (next === undefined || !this.#commitDraft()) return;
+    await this.open(next);
   }
 
   async goTo({ node, field }: Declaration) {
@@ -1134,22 +1156,17 @@ export class MapState {
   }
 
   async close() {
-    this.#declarationNode = -1;
     const { selected } = this.host;
-    this.closeProperties();
-    this.host.closeRegister();
+    if (!this.#finishRegister()) return;
     if (selected) {
       await this.reveal(selected.node);
       await this.#focus(selected.node);
     }
   }
 
-  toggle(node: number) {
-    return this.openNode === node ? this.close() : this.open(node);
-  }
-
   /** Moves the marked hit, or the focus in the list of registers. */
   step(to: Step) {
+    if (this.detail) return Promise.resolve();
     return this.hits ? this.#stepHit(this.hits, to) : this.#stepRow(to);
   }
 
@@ -1194,7 +1211,7 @@ export class MapState {
   /** Where the rows in view end, from the top of the view. */
   readonly rowEnds = $derived.by(() => {
     const { rows, scrollTop, viewHeight } = this;
-    if (!rows || rows.length === 0) return [];
+    if (this.detail || !rows || rows.length === 0) return [];
     const first = rows.at(scrollTop);
     const count = rows.at(scrollTop + viewHeight) - first + 1;
     return Array.from({ length: count }, (_, index) => first + index).flatMap((row) => {

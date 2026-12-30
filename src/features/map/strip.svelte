@@ -50,7 +50,7 @@
   aria-atomic="true"
 >
   {#if isOpen}
-    <div class={["caption", { cued: map.hiddenActions > 1 }]}>
+    <div class="caption">
       <span>Reset word <span class="number">{resetWord(fields, width)}</span></span>
       {#if field}
         <span>Mask <span class="number">{maskOf(field, width)}</span></span>
@@ -107,9 +107,6 @@
       {/if}
     </div>
   {/key}
-  {#if map.hiddenActions > 1}
-    <button class="cue" aria-label="Show actions" onclick={() => map.showActions()}>↓</button>
-  {/if}
   {#if hasMore}
     <button class="more" aria-label="More fields" onclick={turn}>{isLast ? "↑" : "↓"}</button>
   {/if}
@@ -122,6 +119,33 @@
     height: 100%;
     padding: 11px 0 6px;
   }
+  .strip.open {
+    position: relative;
+    height: auto;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    padding-block: 10px;
+  }
+  .open .caption {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 2px 28px;
+    padding: 0;
+  }
+  .open .caption > span {
+    height: auto;
+    line-height: 23px;
+    max-width: 100%;
+  }
+  .open .caption .number {
+    color: var(--fg);
+  }
+  .open .list {
+    max-height: 46px;
+  }
+  .open .list:empty {
+    display: none;
+  }
   .wide .caption > span {
     display: flex;
     white-space: nowrap;
@@ -129,15 +153,6 @@
   .wide .caption .number {
     overflow-x: auto;
     scrollbar-width: none;
-  }
-  @media (width >= 720px) {
-    .strip.wide {
-      grid-template-columns: max-content minmax(0, 1fr);
-    }
-    .wide .caption {
-      min-width: var(--name);
-      max-width: 50vw;
-    }
   }
   .caption {
     display: flex;
@@ -213,16 +228,6 @@
     overflow-wrap: anywhere;
     white-space: normal;
   }
-  .cue {
-    position: absolute;
-    top: 0;
-    right: 0;
-    width: 36px;
-    height: 34px;
-    color: var(--focus);
-    font-size: 18px;
-    text-align: center;
-  }
   .more {
     position: absolute;
     top: 12px;
@@ -268,15 +273,6 @@
       justify-content: space-between;
       padding: 0;
     }
-    .cued {
-      padding-right: 34px;
-    }
-    .effect {
-      position: absolute;
-      right: 0;
-      bottom: 8px;
-      background: var(--bg);
-    }
     .caption b {
       font-size: 14px;
     }
@@ -293,7 +289,7 @@
     }
     .strip.open {
       position: relative;
-      grid-template-rows: auto minmax(0, 1fr);
+      grid-template-rows: auto auto;
       row-gap: 4px;
     }
     .open .caption {
