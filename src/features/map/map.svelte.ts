@@ -115,6 +115,7 @@ export class MapState {
   #openNameWidth = $state(0);
   fieldColWidth = $state(0);
   scrollTop = $state(0);
+  #scrollBeforeTemporaryList = 0;
   #resetOnMount = false;
   /** The container that has the focus. */
   focused = $state.raw<Container>();
@@ -753,7 +754,10 @@ export class MapState {
     const overview = this.detail ? undefined : this.#viewport;
     const scroll =
       atAxis && this.host.sheet?.size ? (overview?.scrollTop ?? this.scrollTop) : undefined;
-    if (!atAxis) this.#uncover(after);
+    if (!atAxis) {
+      if (this.detail) this.#scrollBeforeTemporaryList = this.scrollTop;
+      this.#uncover(after);
+    }
     this.host.arranging.askRegister(after, scroll);
   }
 
@@ -765,6 +769,7 @@ export class MapState {
         return;
       }
     } else if ((this.rows?.of(after) ?? -1) >= 0 && this.host.sheet?.isRegister(after)) {
+      if (this.detail) this.scrollTop = this.#scrollBeforeTemporaryList;
       await this.focusRegister(after);
       return;
     }
@@ -1395,17 +1400,22 @@ export class MapState {
   }
 
   async #syncSearchScroll(wasDetail = false) {
+    if (this.detail) {
+      this.scrollTop = this.#scrollBeforeTemporaryList;
+      return;
+    }
     const row = this.target >= 0 ? (this.rows?.of(this.target) ?? -1) : -1;
     let next: number | undefined;
     if (row >= 0) next = this.#scrollFor(row);
     else if (this.scrollTop !== 0) next = 0;
     if (next !== undefined) {
       this.scrollTop = Math.max(0, next);
-      if (!wasDetail || this.detail) await this.#scrollTo(this.scrollTop);
+      if (!wasDetail) await this.#scrollTo(this.scrollTop);
     }
   }
 
   async search(query: string) {
+    if (this.detail) this.#scrollBeforeTemporaryList = this.scrollTop;
     this.#query = query;
     if (query === "" || typeof requestAnimationFrame !== "function") {
       this.#cancelSearch();

@@ -86,6 +86,39 @@ test("closing a scrolled tall register restores exact overview scroll without du
   await expect.poll(() => viewport.evaluate((el) => el.scrollTop)).toBe(0);
 });
 
+for (const action of ["inline Add", "cleared Find"]) {
+  test(`cancelling ${action} in a register preserves the overview position`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(page, chip(200));
+    const viewport = page.locator("#registers");
+    const target = registerIn(page, "DMA6_CTRL");
+    await viewport.evaluate((el) => {
+      el.scrollTop = 2100;
+    });
+    await expect(target).toBeInViewport({ ratio: 1 });
+    await target.click();
+    await expect(box(page, "Register name")).toHaveValue("DMA6_CTRL");
+
+    if (action === "inline Add") {
+      await page.keyboard.press("n");
+      await expect(box(page, "New register name")).toBeFocused();
+    } else {
+      await page.keyboard.press("/");
+      const find = box(page, "Find");
+      await find.fill("DMA0");
+      await expect(registerIn(page, "DMA0_CTRL")).toBeInViewport();
+      await find.selectText();
+      await find.press("Backspace");
+      await expect(box(page, "Register name")).toHaveValue("DMA6_CTRL");
+    }
+    await page.keyboard.press("Escape");
+    await expect(target).toBeFocused();
+    await page.getByRole("button", { name: "Back to registers" }).click();
+    await expect(target).toBeFocused();
+    await expect.poll(() => viewport.evaluate((el) => el.scrollTop)).toBe(2100);
+  });
+}
+
 test("overview and field column shortening stay accurate across open/close and panel narrowing", async ({
   page,
 }) => {
