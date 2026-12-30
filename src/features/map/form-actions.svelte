@@ -70,6 +70,7 @@
     {/if}
     <ToolbarButton
       aria-label="Properties"
+      data-keeps-draft
       data-map-shortcut="properties"
       aria-pressed={map.properties !== undefined}
       title="P"

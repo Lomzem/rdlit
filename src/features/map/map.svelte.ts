@@ -250,11 +250,11 @@ export class MapState {
   );
 
   async toggleDeclaration(button: HTMLButtonElement) {
+    if (!this.#commitDraft()) return;
     if (this.showsDeclaration) {
       this.#panel = { kind: "closed" };
       button.focus({ preventScroll: true });
     } else {
-      if (this.properties !== undefined && !this.#commitDraft()) return;
       this.closeProperties();
       this.#panel = { kind: "declaration", node: this.openNode };
     }
@@ -396,10 +396,7 @@ export class MapState {
       await this.open(node);
       if (field >= 0) this.selectField(node, field);
     }
-    if (target === "properties") {
-      if (this.properties !== undefined) return this.hideProperties();
-      return this.showProperties("field", true);
-    }
+    if (target === "properties") return this.toggleProperties(true);
     if (target === "decode") return this.toggleDecode();
     if (target === "addField") {
       if (arranging.isFull) focusControl(this.#viewport?.querySelector("[data-key=fields]"));
@@ -629,8 +626,11 @@ export class MapState {
     else await this.focusSelected();
   }
 
-  toggleProperties() {
-    return this.properties === undefined ? this.showProperties("field") : this.hideProperties();
+  toggleProperties(fromKeyboard = false) {
+    if (!this.#commitDraft()) return this.settled();
+    return this.properties === undefined
+      ? this.showProperties("field", fromKeyboard)
+      : this.hideProperties();
   }
 
   /** The registers with a row between two others, with those two. */

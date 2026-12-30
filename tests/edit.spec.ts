@@ -1,6 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import {
   box,
+  chip,
   editor,
   fieldIn,
   hold,
@@ -635,6 +636,41 @@ test("a message goes with the next key, and Escape takes only the message", asyn
   await page.keyboard.press("Escape");
   await expect(remove).toBeHidden();
   await expect(box(page, "Address")).toBeVisible();
+});
+
+for (const action of ["opening", "closing"]) {
+  test(`${action} Declaration commits the current field before the next edit`, async ({ page }) => {
+    const text = chip(1);
+    await open(page, text);
+    await registerIn(page, "DMA0_CTRL").click();
+    const declaration = page.getByRole("button", { name: "Declaration" });
+    if (action === "closing") await declaration.click();
+
+    await fieldIn(page, "mode").fill("speed");
+    await declaration.click();
+    await expect(declaration).toHaveAttribute("aria-expanded", String(action === "opening"));
+    await fieldIn(page, "start").fill("run");
+    await page.keyboard.press("Enter");
+    const renamed = text.replace("mode[", "speed[");
+    await expect.poll(() => textOf(page)).toBe(renamed.replace("start[", "run["));
+    await page.keyboard.press("Control+z");
+    await expect.poll(() => textOf(page)).toBe(renamed);
+  });
+}
+
+test("an invalid field keeps focus and prevents changing panes", async ({ page }) => {
+  await open(page, chip(1));
+  await registerIn(page, "DMA0_CTRL").click();
+  const mode = fieldIn(page, "mode");
+  await mode.fill("9bad");
+  for (const name of ["Declaration", "Properties"]) {
+    await page.getByRole("button", { name, exact: true }).click();
+    await expect(mode).toBeFocused();
+    await expect(mode).toHaveValue("9bad");
+    await expect(mode).toHaveAttribute("aria-invalid", "true");
+    await expect(page.getByLabel("Declaration")).toBeHidden();
+    await expect(page.getByRole("group", { name: "Field properties" })).toBeHidden();
+  }
 });
 
 test("Declaration keeps earlier pending edits through Escape and Undo", async ({ page }) => {
