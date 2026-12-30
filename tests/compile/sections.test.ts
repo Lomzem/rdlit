@@ -144,7 +144,7 @@ const replay = Effect.fnUntraced(function* (trace: readonly Step[]) {
     const { step, target } = state;
     path.push(`${step} ${target}`.trim());
     const node = target === "READY" ? 0 : 2;
-    if (step === "Collapse") map.collapseAll();
+    if (step === "Collapse") yield* Effect.promise(() => map.collapseAll());
     else if (step === "Expand") map.expandAll();
     else if (step === "Toggle" && target === "port")
       yield* Effect.promise(() => map.chooseElement(1, 1));
