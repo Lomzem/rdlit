@@ -56,7 +56,7 @@ async function act(page: Page, { step, target }: Step, before: Step) {
   const register = REGISTERS[target.node];
   if (step === "Fold") await button(page, "BUS, 1 register").click();
   else if (step === "Open")
-    await registerIn(page, register).getByText(fieldName(target.field), { exact: true }).click();
+    await registerIn(page, register).locator(`[data-field="${target.field}"]`).click();
   else if (step === "Find") {
     await page.keyboard.press("/");
     await expect(box(page, "Find")).toBeFocused();

@@ -1,8 +1,17 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { box, chip, fieldIn, open, registerIn, test, textOf } from "./chip.ts";
 
 function button(page: Page, name: string) {
   return page.getByRole("button", { name, exact: true });
+}
+
+async function openField(page: Page, segment: Locator, name: string) {
+  await segment.hover();
+  const label = page.locator(".pointed");
+  await expect(label).toBeVisible();
+  await expect(label).toContainText(name);
+  await segment.click();
+  await expect(fieldIn(page, name)).toBeFocused();
 }
 
 test("one click opens a field alone and Back restores its place in a long map", async ({
@@ -19,8 +28,7 @@ test("one click opens a field alone and Back restores its place in a long map", 
   const top = () => register.evaluate((row) => row.getBoundingClientRect().top);
   const before = await top();
 
-  await register.getByText("dma49_enable_value", { exact: true }).click();
-  await expect(fieldIn(page, "dma49_enable_value")).toBeFocused();
+  await openField(page, register.locator('[data-field="0"]'), "dma49_enable_value");
   await expect(neighbor).toBeHidden();
   await expect(overview).toBeHidden();
   await button(page, "Back to registers").click();
@@ -28,6 +36,22 @@ test("one click opens a field alone and Back restores its place in a long map", 
   await expect(neighbor).toBeInViewport();
   await expect(overview).toBeVisible();
   await expect.poll(top).toBe(before);
+});
+
+test("read and write segments on the same bits each open their own field", async ({ page }) => {
+  await open(
+    page,
+    `addrmap top {
+  reg {
+    field { sw = r; hw = w; } status[7:4];
+    field { sw = w; hw = r; } command[7:4];
+  } PORT;
+};`,
+  );
+  const register = registerIn(page, "PORT");
+  await openField(page, register.locator('[data-field][data-access="read"]'), "status");
+  await button(page, "Back to registers").click();
+  await openField(page, register.locator('[data-field][data-access="write"]'), "command");
 });
 
 test("buttons and shortcuts skip a folded group and stop at either end", async ({ page }) => {
@@ -83,9 +107,10 @@ test("Back and stepping keep invalid drafts and commit corrected fields", async 
     await expect(mode).toHaveAttribute("aria-invalid", "true");
   }
   await mode.fill("speed");
+  const speed = fieldIn(page, "speed");
   await page.keyboard.press("Alt+Shift+ArrowDown");
-  await expect(mode).toBeFocused();
-  await expect(mode).toHaveValue("speed");
+  await expect(speed).toBeFocused();
+  await expect(speed).toHaveValue("speed");
   await expect(box(page, "Register name")).toHaveValue("DMA0_CTRL");
   await next.click();
   await expect(box(page, "Register name")).toHaveValue("DMA0_STATUS");
