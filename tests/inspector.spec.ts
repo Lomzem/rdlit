@@ -62,6 +62,41 @@ function clippedIn(page: Page) {
   );
 }
 
+test("the narrow editor names the full register and labels both pane buttons", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  const name = "PERIPHERAL_CONFIGURATION_CONTROL_REGISTER_0";
+  await open(page, TWO_FIELDS.replace("foo", name));
+  await registerIn(page, name).press("Enter");
+  await expect(page.getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
+  const actions = page.getByRole("toolbar", { name: "Actions" });
+  for (const label of ["Properties", "Declaration"]) {
+    await expect(actions.getByRole("button", { name: label })).toHaveText(label, {
+      useInnerText: true,
+    });
+  }
+  const rows = await actions
+    .getByRole("button")
+    .evaluateAll((buttons) => buttons.map((button) => button.getBoundingClientRect().top));
+  expect(new Set(rows).size).toBe(1);
+  expect(await clippedIn(page)).toEqual([]);
+});
+
+test("the diagram edits the selected field unless a specific segment is clicked", async ({
+  page,
+}) => {
+  await open(page, TWO_FIELDS);
+  const diagram = registerIn(page, "foo");
+  await diagram.press("Enter");
+  await diagram.press("Space");
+  await expect(box(page, "FIELD_1 name")).toBeFocused();
+  await diagram.locator('[data-field="1"]').click();
+  await expect(box(page, "FIELD_0 name")).toBeFocused();
+  await diagram.click();
+  await expect(box(page, "FIELD_0 name")).toBeFocused();
+  await diagram.press("Enter");
+  await expect(box(page, "FIELD_0 name")).toBeFocused();
+});
+
 test("changing fields commits complete enums and discards incomplete ones", async ({ page }) => {
   await inspectFirstField(page);
   const panel = page.getByRole("group", { name: "Field properties" });

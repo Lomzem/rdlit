@@ -97,9 +97,6 @@
       event.preventDefault();
       map.host.arranging.leaveFieldName();
       void map.stepField(event.key === "ArrowDown" ? 1 : -1);
-    } else if (event.key === "Enter" && fields.length) {
-      event.preventDefault();
-      void map.focusBox({ field: Math.max(0, activeField), key: "field" });
     }
   }
 
@@ -112,6 +109,8 @@
     if (map.host.source === "below" || isBroken) map.host.select({ node, field }, false);
     else if (field >= 0) void map.open(node, field);
     else if (!isOpen) void map.open(node);
+    else if (fields.length) void map.focusBox({ field: Math.max(0, activeField), key: "field" });
+    else void map.focusBox({ field: -1, key: "name" });
   }
 </script>
 
@@ -159,8 +158,9 @@
       </button>
     </div>
     <div class="heading" role="presentation" data-register-editor onkeydown={keydown}>
-      <span
+      <h1
         class="name"
+        aria-label={fullName}
         bind:clientWidth={map.nameWidth}
         style:--characters={(register?.name ?? sheet.name(node)).length}
       >
@@ -173,7 +173,7 @@
           tabindex={map.properties === -1 ? -1 : 0}
           disabled={isBroken}
         />
-      </span>
+      </h1>
       <span class="address">
         <ValueBox
           {editing}

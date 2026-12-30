@@ -77,12 +77,7 @@
       disabled={isBroken}
       onclick={() => map.toggleProperties()}
     >
-      <svg class="sliders" aria-hidden="true" viewBox="0 0 24 24">
-        <path d="M2 7h4m5 0h11M2 17h11m5 0h4" />
-        <circle cx="8.5" cy="7" r="2.5" />
-        <circle cx="15.5" cy="17" r="2.5" />
-      </svg>
-      <span class="properties">Properties</span>
+      Properties
     </ToolbarButton>
     {#if editing.word !== undefined}
       <span class="word">
@@ -107,15 +102,11 @@
       <ToolbarButton
         class="declaration"
         data-keeps-draft
-        title="Declaration"
         aria-expanded={map.showsDeclaration}
         aria-controls={map.showsDeclaration ? "declaration" : undefined}
         onclick={({ currentTarget }) => map.toggleDeclaration(currentTarget)}
       >
-        <svg class="code" aria-hidden="true" viewBox="0 0 24 24">
-          <path d="m7 6-6 6 6 6m10-12 6 6-6 6M14 3l-4 18" />
-        </svg>
-        <span class="label">Declaration</span>
+        Declaration
       </ToolbarButton>
     {/if}
     {#if map.canArrange}
@@ -188,14 +179,6 @@
   .field {
     margin-left: 4px;
   }
-  svg {
-    display: none;
-    width: 18px;
-    margin: auto;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 1.7;
-  }
   @container fields (width < 640px) {
     .actions > :global([role="toolbar"]) {
       gap: 0;
@@ -212,20 +195,12 @@
       margin-bottom: 6px;
     }
   }
-  @container fields (width < 390px) {
-    .label {
-      display: none;
+  @container fields (width < 340px) {
+    .actions > :global([role="toolbar"]) {
+      font-size: 13px;
     }
-    .code {
-      display: block;
-    }
-  }
-  @container fields (width < 310px) {
-    .properties {
-      display: none;
-    }
-    .sliders {
-      display: block;
+    .actions :global(button) {
+      padding-inline: 4px;
     }
   }
 </style>
