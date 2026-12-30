@@ -504,21 +504,23 @@ export class MapState {
     });
     [this.width, this.height] = [innerWidth, innerHeight];
     if (!this.#fontsLoaded) void loadFonts().then(() => (this.#fontsLoaded = true));
-    let detailHeight = 0;
+    let detailHeight: number | undefined;
     const stop = observeBox((entry) => {
       if (this.detail) {
         const previous = detailHeight;
         detailHeight = entry.contentRect.height;
-        if (detailHeight >= previous) return;
+        // A direct field jump can grow the strip before the first detail measurement.
+        if (previous !== undefined && detailHeight >= previous) return;
         const control = viewport.ownerDocument.activeElement;
         if (!control?.closest("[data-field-row]") || !viewport.contains(control)) return;
-        const bottom =
-          control.getBoundingClientRect().bottom - viewport.getBoundingClientRect().top;
-        if (bottom > detailHeight && bottom <= previous)
+        const { top, bottom } = control.getBoundingClientRect();
+        const origin = viewport.getBoundingClientRect().top;
+        // Leave a field alone if the user already scrolled it out of view.
+        if (bottom > origin + detailHeight && (previous === undefined || top < origin + previous))
           control.scrollIntoView({ block: "nearest" });
         return;
       }
-      detailHeight = 0;
+      detailHeight = undefined;
       this.#listViewHeight = borderHeightOf(entry);
       this.#listViewLayout = this.#viewLayoutKey;
     })(viewport);

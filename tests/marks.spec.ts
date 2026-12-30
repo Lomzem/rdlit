@@ -423,7 +423,7 @@ addrmap top { reg {
   await expect(footer.getByText(name)).toBeInViewport({ ratio: 1 });
 });
 
-async function openSharedArray(page: Page) {
+async function loadSharedArray(page: Page) {
   const modes = Array.from({ length: 16 }, (_, i) => `configuration_mode_${i} = ${i};`);
   await open(
     page,
@@ -438,14 +438,14 @@ addrmap chip {
   shared_wide_channel_ctrl_t B[16] @ 0x200 += 0x10;
 };`,
   );
-  await page.getByText("A [16]", { exact: true }).click();
 }
 
 test("the reset word, mask, array and shared type stay clear of each other and the pager", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 925, height: 568 });
-  await openSharedArray(page);
+  await loadSharedArray(page);
+  await page.getByText("A [16]", { exact: true }).click();
   await fieldInput(page, "MODE name").click();
   const footer = mapStrip(page);
   const more = footer.getByRole("button", { name: "More details" });
@@ -474,7 +474,8 @@ for (const width of [320, 925]) {
     page,
   }) => {
     await page.setViewportSize({ width, height: 568 });
-    await openSharedArray(page);
+    await loadSharedArray(page);
+    await page.getByText("A [16]", { exact: true }).click();
     const mode = fieldInput(page, "MODE name");
     if (width === 320) await mode.click();
     else await fieldInput(page, "payload name").press("ArrowDown");
@@ -491,3 +492,44 @@ for (const width of [320, 925]) {
     await expect(mode).toBeFocused();
   });
 }
+
+for (const route of ["a bit block", "Find"]) {
+  test(`opening a field from ${route} keeps it visible after the legend appears`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 320, height: 568 });
+    await loadSharedArray(page);
+    if (route === "Find") {
+      await page.keyboard.press("/");
+      await fieldInput(page, "Find").fill("MODE");
+      await page.keyboard.press("Enter");
+    } else {
+      await page
+        .getByRole("button", { name: /^A \[16\]/u })
+        .locator('[data-field="1"]')
+        .click();
+    }
+    const mode = fieldInput(page, "MODE name");
+    await expect(mode).toBeFocused();
+    await expect(mapStrip(page).getByRole("button", { name: "More details" })).toBeInViewport({
+      ratio: 1,
+    });
+    await expect(mode).toBeInViewport({ ratio: 1 });
+  });
+}
+
+test("clicking the visible part of a field reveals it above its legend", async ({ page }) => {
+  await page.setViewportSize({ width: 925, height: 568 });
+  await loadSharedArray(page);
+  await page.getByText("A [16]", { exact: true }).click();
+  const mode = fieldInput(page, "MODE name");
+  await expect(mode).toBeInViewport();
+  await expect(mode).not.toBeInViewport({ ratio: 1 });
+  const { left, top } = await mode.evaluate((el) => el.getBoundingClientRect());
+  await page.mouse.click(left + 12, top + 6);
+  await expect(mode).toBeFocused();
+  await expect(mapStrip(page).getByRole("button", { name: "More details" })).toBeInViewport({
+    ratio: 1,
+  });
+  await expect(mode).toBeInViewport({ ratio: 1 });
+});
