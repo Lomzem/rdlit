@@ -83,6 +83,14 @@ Properties ==
     /\ selected' = IF selected.field = -1 THEN At(selected.node, 0) ELSE selected
     /\ UNCHANGED <<open, folded, draft>>
 
+\* Only refused clicks inside Field properties. The mutant lets blur
+\* discard the identifier before the panel can check it.
+LeaveProperties ==
+    /\ Invalid /\ "Properties" \in panels
+    /\ Did("CloseProperties") \/ Did("RegisterScope")
+    /\ draft' = IF Mutant = "InvalidStays" THEN "" ELSE draft
+    /\ UNCHANGED <<selected, open, folded, focus, panels>>
+
 Declaration ==
     /\ Did("Declaration")
     /\ IF Invalid THEN UNCHANGED <<draft, panels, focus, savedLow>>
@@ -102,7 +110,8 @@ Type ==
 Next ==
     \/ open /\ Declaration
     \/ /\ UNCHANGED savedLow
-       /\ IF open THEN Escape \/ (~Valid /\ (Navigate \/ Type \/ Properties)) ELSE Browse
+       /\ IF open THEN Escape \/ (~Valid /\ (Navigate \/ Type \/ Properties \/ LeaveProperties))
+          ELSE Browse
 
 Spec == Init /\ [][Next]_vars
 

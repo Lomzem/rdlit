@@ -31,6 +31,8 @@ const Step = Schema.Struct({
     "Invalid",
     "Valid",
     "Properties",
+    "CloseProperties",
+    "RegisterScope",
     "Shortcut",
     "Declaration",
   ]),
@@ -80,6 +82,8 @@ async function act(page: Page, { step, target }: Step, before: Step) {
   else if (step === "Map") await button(page, "Back to registers").click();
   else if (step === "Escape") await page.keyboard.press("Escape");
   else if (step === "Shortcut") await page.keyboard.press("p");
+  else if (step === "CloseProperties") await button(page, "Close").click();
+  else if (step === "RegisterScope") await button(page, "Register properties").click();
   else if (step === "Properties" || step === "Declaration") await button(page, step).click();
 }
 
