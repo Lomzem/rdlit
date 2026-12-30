@@ -329,7 +329,6 @@
     color: var(--line-strong);
   }
   .open .target {
-    scroll-margin-block: 8px;
     display: block;
     width: 100%;
   }

@@ -54,22 +54,22 @@
             ),
         )}
         {const { name, access } = $derived(fields[field] ?? { name: "", access: "none" })}
-        {const label = $derived(
-          broken ? "" : fieldLabel(name, bits * pixelsPerBit, map.measureLabel),
-        )}
         {const isHit = $derived(map.searching && matchesField(name, map.parsed))}
+        {const label = $derived(
+          broken || (map.catalog && !isHit)
+            ? ""
+            : fieldLabel(name, bits * pixelsPerBit, map.measureLabel),
+        )}
         <span
           class={["block", { active: field === active, hit: isHit, overlaps }]}
           style:--column={column}
           style:--bits={bits}
           data-access={access}
           data-field={field}
-          data-short={!map.catalog && label === name ? undefined : ""}
+          data-short={label === name ? undefined : ""}
         >
           {#if label === name && isHit}
             <Marked parts={markText(label, map.parsed)} onBar />
-          {:else if map.catalog && !broken}
-            <span class="field-name">{name}</span>
           {:else}
             {label}
           {/if}
@@ -173,12 +173,6 @@
   .compact .overlaps[data-access="read"] {
     margin: 3px 1px 0 0;
     align-self: start;
-  }
-  .field-name {
-    display: block;
-    height: 100%;
-    overflow: hidden;
-    opacity: 0;
   }
   .compact .block::after {
     height: 1px;

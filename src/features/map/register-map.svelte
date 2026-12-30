@@ -395,6 +395,8 @@
   .detail .viewport {
     margin: 0;
     padding: 0;
+    /* Keep the focus outline clear of the viewport edge after a reveal. */
+    scroll-padding-top: 8px;
     scrollbar-width: thin;
   }
   .register,
@@ -406,7 +408,7 @@
     padding: clamp(12px, 3.5vh, 36px) 0 20px;
   }
   .detail:has(.foot:not(.command)) .viewport {
-    scroll-padding-bottom: 0;
+    scroll-padding-bottom: 8px;
   }
   .detail .foot:not(.command) {
     position: relative;
