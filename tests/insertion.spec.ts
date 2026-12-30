@@ -217,6 +217,29 @@ for (const width of [390, 900]) {
   });
 }
 
+test("canceling + Register from detail restores focus and the place in the map", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, chip(400));
+  await registerIn(page, "DMA0_CTRL").press("End");
+  const register = registerIn(page, "DMA49_ENABLE");
+  await expect(register).toBeInViewport({ ratio: 1 });
+  const top = (await edges(register)).top;
+  await register.click();
+  await page.keyboard.press("Control+k");
+  await page.getByRole("combobox", { name: "Commands" }).fill("+ Register");
+  await page.keyboard.press("Enter");
+  await expect(box(page, "New register name")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(register).toHaveAttribute("aria-expanded", "true");
+  await expect(register).toBeFocused();
+  await expect(register).toBeInViewport({ ratio: 1 });
+  await page.getByRole("button", { name: "Back to registers" }).click();
+  await expect(register).toBeFocused();
+  await expect.poll(async () => (await edges(register)).top).toBe(top);
+});
+
 test("the menu keeps an explicit split and a new register reaches its source", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await open(page, chip(2));

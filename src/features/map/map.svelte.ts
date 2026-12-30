@@ -663,15 +663,21 @@ export class MapState {
     this.flushSearch();
     const after = this.searching ? this.target : this.host.selected?.node;
     const atAxis = from === "axis" || after === undefined || after < 0;
+    const overview = this.detail ? undefined : this.#viewport;
     const scroll =
-      atAxis && this.host.sheet?.size ? (this.#viewport?.scrollTop ?? this.scrollTop) : undefined;
+      atAxis && this.host.sheet?.size ? (overview?.scrollTop ?? this.scrollTop) : undefined;
     if (!atAxis) this.#uncover(after);
     this.host.arranging.askRegister(after, scroll);
   }
 
   async #returnFromInsertion(after: number, scroll: number | undefined) {
-    if (scroll !== undefined) await this.#scrollTo(scroll);
-    else if ((this.rows?.of(after) ?? -1) >= 0 && this.host.sheet?.isRegister(after)) {
+    if (scroll !== undefined) {
+      await this.#scrollTo(scroll);
+      if (this.detail) {
+        await this.focusSelected();
+        return;
+      }
+    } else if ((this.rows?.of(after) ?? -1) >= 0 && this.host.sheet?.isRegister(after)) {
       await this.focusRegister(after);
       return;
     }
@@ -751,8 +757,10 @@ export class MapState {
     }
     const open = this.openNode;
     if (!this.#finishRegister()) return;
-    if (open >= 0) arranging.pick(open);
-    else arranging.beginPicking();
+    if (open >= 0) {
+      arranging.pick(open);
+      void this.focusRegister(open);
+    } else arranging.beginPicking();
   }
 
   readonly hasCollapsed = $derived.by(() => {
@@ -765,7 +773,7 @@ export class MapState {
     return keys !== undefined && !keys.isSubsetOf(this.#collapsed);
   });
 
-  collapseAll() {
+  async collapseAll() {
     if (
       !this.#sections ||
       this.searching ||
@@ -774,6 +782,7 @@ export class MapState {
     )
       return;
     this.#collapsed = this.#sections.keys;
+    await tick();
     document.getElementById("fold-all")?.focus({ preventScroll: true });
   }
 
