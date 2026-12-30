@@ -180,6 +180,33 @@ test("Declaration keeps an invalid field identifier in Properties until it is co
   await expect(box(page, "READY name")).toHaveValue("READY");
 });
 
+for (const [action, original, next] of [
+  ["Register properties", "FIELD_1", "foo"],
+  ["Field FIELD_1", "foo", "FIELD_1"],
+  ["Close", "FIELD_1", undefined],
+] as const) {
+  test(`Properties keeps an invalid identifier on ${action} until Escape`, async ({ page }) => {
+    await inspectFirstField(page);
+    if (original === "foo") await page.getByRole("button", { name: "Register properties" }).click();
+    const identifier = box(page, "Identifier");
+    const button = page.getByRole("button", { name: action, exact: true });
+    await identifier.fill("9bad");
+    await button.click();
+    await expect(identifier).toBeFocused();
+    await expect(identifier).toBeInViewport({ ratio: 1 });
+    await expect(identifier).toHaveValue("9bad");
+    await expect(identifier).toHaveAttribute("aria-invalid", "true");
+
+    await page.keyboard.press("Escape");
+    await expect(identifier).toHaveValue(original);
+    await identifier.fill("READY");
+    await button.click();
+    if (next) await expect(identifier).toHaveValue(next);
+    else await expect(identifier).toBeHidden();
+    await expect.poll(() => textOf(page)).toBe(TWO_FIELDS.replace(original, "READY"));
+  });
+}
+
 async function draftEnum(page: Page) {
   await page.getByRole("button", { name: /^Enum encoding\b/u }).click();
   await page.getByRole("menuitem", { name: "New enum", exact: true }).click();

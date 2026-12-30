@@ -122,19 +122,21 @@
       {#if fieldCount > 0}
         <button
           class={["scope field-scope", { active: field >= 0 }]}
+          data-keeps-draft
           aria-current={field >= 0 ? "true" : undefined}
           aria-label="Field {activeFieldName}"
           title={activeFieldName}
-          onclick={() => map.showProperties("field")}
+          onclick={() => map.changeProperties("field")}
         >
           Field <span class="identifier">{activeFieldName}</span>
         </button>
       {/if}
       <button
         class={["scope", { active: field < 0 }]}
+        data-keeps-draft
         aria-current={field < 0 ? "true" : undefined}
         aria-label="Register properties"
-        onclick={() => map.showProperties("register")}
+        onclick={() => map.changeProperties("register")}
       >
         Register <span class="identifier">{sheet.name(node)}</span>
       </button>
@@ -149,7 +151,13 @@
           Remove <span class="suffix">field</span>
         </button>
       {/if}
-      <button class="close" aria-label="Close" title="Close" onclick={() => map.hideProperties()}>
+      <button
+        class="close"
+        data-keeps-draft
+        aria-label="Close"
+        title="Close"
+        onclick={() => map.changeProperties("closed")}
+      >
         ×
       </button>
     </div>

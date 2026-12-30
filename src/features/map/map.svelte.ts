@@ -711,11 +711,13 @@ export class MapState {
     else await this.focusSelected();
   }
 
-  toggleProperties(fromKeyboard = false) {
+  changeProperties(to: "register" | "field" | "closed", fromKeyboard = false) {
     if (!this.#commitDraft()) return this.settled();
-    return this.properties === undefined
-      ? this.showProperties("field", fromKeyboard)
-      : this.hideProperties();
+    return to === "closed" ? this.hideProperties() : this.showProperties(to, fromKeyboard);
+  }
+
+  toggleProperties(fromKeyboard = false) {
+    return this.changeProperties(this.properties === undefined ? "field" : "closed", fromKeyboard);
   }
 
   /** The registers with a row between two others, with those two. */
