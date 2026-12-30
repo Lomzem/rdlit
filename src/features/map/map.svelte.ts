@@ -537,9 +537,11 @@ export class MapState {
 
   /** Detach focus before swapping views so removing the old subtree skips Blink's focus reflow. */
   #releaseFocus() {
-    if (typeof document === "undefined") return;
-    const active = document.activeElement;
-    if (active instanceof HTMLElement && this.#viewport?.contains(active)) active.blur();
+    const viewport = this.#viewport;
+    if (!viewport) return;
+    const active = viewport.ownerDocument?.activeElement;
+    const Element = viewport.ownerDocument?.defaultView?.HTMLElement;
+    if (Element && active instanceof Element && viewport.contains(active)) active.blur();
   }
 
   focusInsertion = (input: HTMLInputElement) => {
