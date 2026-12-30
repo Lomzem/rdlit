@@ -323,16 +323,44 @@ test("the selected register stays in view when the window gets low", async ({ pa
     .toBe(true);
 });
 
-test("an open register with a long name shows all of it in the strip", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  const name = `INTERRUPT_${"CONTROLLER_".repeat(6)}ENABLE`;
-  await open(page, `addrmap top { ${REGISTER} ${name}; ${REGISTER} SHORT; };`);
-  await registerIn(page, name).click();
-  await expect(page.locator(".foot").getByText(name)).toBeVisible();
-  await page.getByRole("button", { name: "Next register" }).click();
-  await expect(registerIn(page, "SHORT")).toHaveAttribute("aria-expanded", "true");
-  await expect(page.locator(".foot").getByText("SHORT")).toHaveCount(0);
-});
+for (const width of [390, 1440]) {
+  test(`long register names keep their suffix and full strip text across steps at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const prefix = `INTERRUPT_${"CONTROLLER_".repeat(width === 390 ? 2 : 6)}`;
+    const first = `${prefix}ENABLE`;
+    const second = `${prefix}STATUS`;
+    await open(
+      page,
+      `addrmap top { ${REGISTER} ${first}; ${REGISTER} ${second}; ${REGISTER} SHORT; };`,
+    );
+    const footer = mapStrip(page);
+    const heading = page.getByRole("heading", { level: 1 });
+    const shown = () =>
+      heading.locator("[data-short]").evaluate((el) => getComputedStyle(el, "::after").content);
+    await registerIn(page, first).click();
+    await expect.poll(shown).toMatch(/^"INT.*….*ENABLE"$/u);
+    await expect(footer.getByText(first)).toBeInViewport({ ratio: 1 });
+
+    const next = page.getByRole("button", { name: "Next register" });
+    if (width === 390) await next.click();
+    else await page.keyboard.press("Alt+Shift+ArrowDown");
+    await expect.poll(shown).toMatch(/^"INT.*….*STATUS"$/u);
+    await expect(footer.getByText(second)).toBeInViewport({ ratio: 1 });
+
+    if (width === 390) {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await expect(footer.getByText(second)).toHaveCount(0);
+      await page.setViewportSize({ width, height: 900 });
+      await expect.poll(shown).toMatch(/^"INT.*….*STATUS"$/u);
+      await expect(footer.getByText(second)).toBeInViewport({ ratio: 1 });
+    }
+    await next.click();
+    await expect(registerIn(page, "SHORT")).toHaveAttribute("aria-expanded", "true");
+    await expect(footer.getByText("SHORT")).toHaveCount(0);
+  });
+}
 
 test("More fields reaches the end of a wrapped name and updates when it reflows", async ({
   page,

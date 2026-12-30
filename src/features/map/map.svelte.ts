@@ -1247,8 +1247,10 @@ export class MapState {
     } else if (switched && this.#viewport && this.#viewport.scrollTop !== 0) {
       this.#viewport.scrollTop = 0;
     }
-    if (!wasDetail && willDetail) this.#releaseFocus();
-    if (willDetail && this.openNode !== node) this.#openNameWidth = 0;
+    if (!wasDetail && willDetail) {
+      this.#releaseFocus();
+      this.#openNameWidth = 0;
+    }
     this.query = "";
     this.#uncover(node);
     this.host.select({ node, field }, true);
