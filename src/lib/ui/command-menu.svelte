@@ -205,7 +205,7 @@
 
 <span
   role="presentation"
-  class={["menu", { main: isMain, wrap }]}
+  class={["menu", { main: isMain, wrap, paged }]}
   onkeydowncapture={searchChoices && !isWanted ? openByKey : undefined}
   onpointerdowncapture={isWaiting ? consume : undefined}
   onclickcapture={isWaiting ? consume : undefined}
@@ -253,6 +253,9 @@
     background: var(--pad);
     color: var(--fg);
     font-size: 15px;
+  }
+  .paged :global([role="menu"]) {
+    height: 60dvh;
   }
   .menu :global([role="menuitem"]) {
     display: flex;
