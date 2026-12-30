@@ -464,6 +464,26 @@ addrmap top { reg {
   }
 });
 
+for (const [register, field] of [
+  ["VERY_LONG_PERIPHERAL_CONFIGURATION_CONTROL_REGISTER_WITH_EVEN_MORE_WORDS", "mode_sel"],
+  ["CTRL", LONG_FIELD],
+] as const) {
+  const short = field === LONG_FIELD ? register : field;
+  test(`Properties beside Source shows the full name ${short}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(page, TWO_FIELDS.replace("foo", register).replace("FIELD_1", field));
+    await registerIn(page, register).press("Enter");
+    await page.keyboard.press("Control+e");
+    await box(page, `${field} name`).click();
+    await page.getByRole("button", { name: "Properties", exact: true }).click();
+    const panel = page.getByRole("group", { name: "Field properties" });
+    const scope = panel.getByRole("button").filter({ hasText: short });
+    await expect(scope).toContainText(short, { useInnerText: true });
+    expect(await scope.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    expect(await clippedIn(page)).toEqual([]);
+  });
+}
+
 for (const width of [1440, 1100, 960, 390, 320]) {
   test.describe(`focused register at ${width} px`, () => {
     test.use({ viewport: { width, height: width === 320 ? 568 : 900 } });

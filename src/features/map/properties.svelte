@@ -286,7 +286,9 @@
     min-width: 0;
   }
   .scope {
+    flex: 1;
     min-width: 64px;
+    max-width: max-content;
     height: 44px;
     padding-inline: 6px;
     overflow: hidden;
