@@ -400,11 +400,14 @@ test("bits and values keep the numbers of an msb0 register", async ({ page }) =>
   await expect(box(page, "LOW value")).toHaveValue("0xCD");
 });
 
-test("the strip has the name that the user types", async ({ page }) => {
+test("the strip shows the full draft when the register name overflows", async ({ page }) => {
   await open(page, TEXT);
-  const long = "A_NAME_THAT_IS_MUCH_TOO_LONG_FOR_THE_ROW_OF_ITS_REGISTER";
+  const long =
+    "A_NAME_THAT_IS_MUCH_TOO_LONG_FOR_THE_ROW_OF_ITS_REGISTER_EVEN_WHEN_THE_ADDRESS_WRAPS";
   await registerIn(page, "DIV").click();
-  await box(page, "Register name").fill(long);
+  const name = box(page, "Register name");
+  await name.fill(long);
+  expect(await name.evaluate((input) => input.scrollWidth > input.clientWidth)).toBe(true);
   await expect(strip(page)).toContainText(long);
   await expect(strip(page)).not.toContainText("DIV");
 });
