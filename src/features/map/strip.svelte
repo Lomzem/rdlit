@@ -86,14 +86,12 @@
       {#if field}
         <span>Mask <span class="number">{maskOf(field, width)}</span></span>
       {/if}
-      {#if sheet.dimensions(node) || effect}
-        <span class="array">
-          {#if sheet.dimensions(node)}
-            {sheet.dimensions(node)} <span class="number">+= {hexOf(sheet.stride(node))}</span>
-          {/if}
-          <span class="effect">{effect}</span>
+      {#if sheet.dimensions(node)}
+        <span>
+          {sheet.dimensions(node)} <span class="number">+= {hexOf(sheet.stride(node))}</span>
         </span>
       {/if}
+      {#if effect}<span class="effect">{effect}</span>{/if}
     </div>
   {:else}
     <div class="caption">
@@ -165,6 +163,7 @@
   .open .caption {
     flex-direction: row;
     flex-wrap: wrap;
+    align-content: center;
     gap: 2px 28px;
     padding: 0;
   }
@@ -182,7 +181,7 @@
   .open .list:has(.items:empty) {
     display: none;
   }
-  .wide .caption > span {
+  .wide .caption > span:has(.number) {
     display: flex;
     white-space: nowrap;
   }
@@ -211,9 +210,6 @@
     color: var(--fg);
     font: 500 15px / 21px var(--font-label);
   }
-  .caption:has(.array) {
-    gap: 0;
-  }
   .caption:has(.change) {
     gap: 3px;
   }
@@ -223,6 +219,7 @@
     white-space: nowrap;
   }
   .effect {
+    overflow-wrap: anywhere;
     color: var(--fg);
   }
   .change {
@@ -275,6 +272,15 @@
     color: var(--focus);
     text-align: center;
   }
+  .open .paged {
+    grid-column: span 2;
+    margin-right: 0;
+  }
+  .open .more {
+    position: static;
+    grid-area: 1 / 2;
+    align-self: center;
+  }
   @media (width <= 1100px) {
     .items {
       column-gap: 12px;
@@ -286,10 +292,6 @@
     }
     .caption {
       gap: 0;
-    }
-    .caption:has(.array) > span {
-      height: 21px;
-      line-height: 21px;
     }
   }
   @media (width < 720px) {
@@ -330,7 +332,6 @@
       row-gap: 4px;
     }
     .open .caption {
-      align-content: center;
       gap: 0 12px;
     }
     .open .caption > span {
@@ -346,15 +347,6 @@
     .open .caption > span > .number {
       margin-left: 0;
       white-space: nowrap;
-    }
-    .open .paged {
-      grid-column: span 2;
-      margin-right: 0;
-    }
-    .open .more {
-      position: static;
-      grid-area: 1 / 2;
-      align-self: center;
     }
   }
 </style>

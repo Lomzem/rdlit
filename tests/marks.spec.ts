@@ -422,3 +422,45 @@ addrmap top { reg {
   await expect(more).toHaveCount(0);
   await expect(footer.getByText(name)).toBeInViewport({ ratio: 1 });
 });
+
+test("the reset word, mask, array and shared type stay clear of each other and the pager", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 925, height: 568 });
+  const modes = Array.from({ length: 16 }, (_, i) => `configuration_mode_${i} = ${i};`);
+  await open(
+    page,
+    `enum mode_e { ${modes.join(" ")} };
+reg shared_wide_channel_ctrl_t {
+  regwidth = 64;
+  field { sw = rw; encode = mode_e; } MODE[3:0] = 2;
+  field {} payload[63:4] = 0;
+};
+addrmap chip {
+  shared_wide_channel_ctrl_t A[16] @ 0x0 += 0x10;
+  shared_wide_channel_ctrl_t B[16] @ 0x200 += 0x10;
+};`,
+  );
+  await page.getByRole("button", { name: /^A \[16\]/u }).click();
+  await fieldInput(page, "MODE name").click();
+  const footer = mapStrip(page);
+  const more = footer.getByRole("button", { name: "More details" });
+  await expect(more).toBeInViewport({ ratio: 1 });
+  const groups = footer
+    .getByText(/^(?:Reset word|Mask|\[16\])/u)
+    .or(footer.getByText("shared_wide_channel_ctrl_t × 2"));
+  await expect(groups).toHaveCount(4);
+  const pager = await more.evaluate((el) => el.getBoundingClientRect());
+  const boxes = await groups.evaluateAll((els) => els.map((el) => el.getBoundingClientRect()));
+  for (const [i, box] of boxes.entries()) {
+    const previous = boxes[i - 1];
+    if (previous && box.top < previous.bottom)
+      expect(box.left - previous.right).toBeGreaterThanOrEqual(12);
+    expect(box.right).toBeLessThan(pager.left);
+  }
+  const legend = footer.getByText(/configuration_mode_0$/u);
+  await expect(legend).toBeInViewport({ ratio: 1 });
+  expect(await legend.evaluate((el) => el.getBoundingClientRect().top)).toBeGreaterThanOrEqual(
+    Math.max(...boxes.map((box) => box.bottom)),
+  );
+});
