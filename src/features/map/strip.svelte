@@ -8,7 +8,8 @@
 
   let list = $state<HTMLElement>();
   let listHeight = $state(0);
-  let scrolled = $state(0);
+  let content = $state(0);
+  let scrolled = $derived(list?.scrollTop ?? 0);
 
   const fields = $derived(map.fieldsOf(node));
   const isOpen = $derived(map.openNode === node);
@@ -35,9 +36,8 @@
   );
   const line = $derived(map.frame.phone ? 24 : 22);
   const page = $derived(Math.max(line, Math.floor(listHeight / line) * line));
-  const content = $derived(listHeight && list ? list.scrollHeight : 0);
   const hasMore = $derived(content > listHeight + 1);
-  const isLast = $derived(scrolled + page >= content - 1);
+  const isLast = $derived(scrolled + listHeight >= content - 1);
 
   function turn() {
     if (list) list.scrollTop = isLast ? 0 : list.scrollTop + page;
@@ -76,35 +76,38 @@
   {#key node}
     <div
       class={["list", { paged: hasMore }]}
+      style:--line-height="{line}px"
       bind:this={list}
       bind:clientHeight={listHeight}
       onscroll={() => (scrolled = list?.scrollTop ?? 0)}
     >
-      {#if isOpen}
-        {#if isShortened}<span class="item whole">{name}</span>{/if}
-        {#if notation && !notation.isInside}<span class="item">{notation.text}</span>{/if}
-        {#if field?.resetSource && map.host.editing.word === undefined}
-          <span class="item whole">{resetOf(field)}</span>
+      <div class="items" bind:offsetHeight={content}>
+        {#if isOpen}
+          {#if isShortened}<span class="item whole">{name}</span>{/if}
+          {#if notation && !notation.isInside}<span class="item">{notation.text}</span>{/if}
+          {#if field?.resetSource && map.host.editing.word === undefined}
+            <span class="item whole">{resetOf(field)}</span>
+          {/if}
+          {#each map.otherValues as { value, name: use }, index (index)}
+            <span class="item"><span class="number">{value}</span>{use}</span>
+          {/each}
+          {#each others as fact, index (index)}
+            <span class="item">{otherFact(fact)}</span>
+          {/each}
+          {#each hints as fact, index (index)}<span class="item">{fact}</span>{/each}
+          {#if encode}<span class="item whole">{encode}</span>{/if}
+          {#each members as { name, value }, index (index)}
+            <span class="item"><span class="number">{hexOf(value)}</span>{name}</span>
+          {/each}
+        {:else}
+          {#each fields as shown, index (index)}
+            <button class="item" onclick={() => map.open(node, index)}>
+              <span class="number">[{shown.bits}]</span>
+              {shown.name}
+            </button>
+          {/each}
         {/if}
-        {#each map.otherValues as { value, name: use }, index (index)}
-          <span class="item"><span class="number">{value}</span>{use}</span>
-        {/each}
-        {#each others as fact, index (index)}
-          <span class="item">{otherFact(fact)}</span>
-        {/each}
-        {#each hints as fact, index (index)}<span class="item">{fact}</span>{/each}
-        {#if encode}<span class="item whole">{encode}</span>{/if}
-        {#each members as { name, value }, index (index)}
-          <span class="item"><span class="number">{hexOf(value)}</span>{name}</span>
-        {/each}
-      {:else}
-        {#each fields as shown, index (index)}
-          <button class="item" onclick={() => map.open(node, index)}>
-            <span class="number">[{shown.bits}]</span>
-            {shown.name}
-          </button>
-        {/each}
-      {/if}
+      </div>
     </div>
   {/key}
   {#if hasMore}
@@ -141,9 +144,9 @@
     color: var(--fg);
   }
   .open .list {
-    max-height: 46px;
+    max-height: calc(2 * var(--line-height));
   }
-  .open .list:empty {
+  .open .list:has(.items:empty) {
     display: none;
   }
   .wide .caption > span {
@@ -200,11 +203,13 @@
     color: var(--quiet);
     font-family: var(--font-number);
   }
-  .list {
+  .items {
     display: flex;
     flex-wrap: wrap;
     align-content: start;
     column-gap: 20px;
+  }
+  .list {
     overflow: auto;
     scroll-snap-type: y mandatory;
     scrollbar-width: none;
@@ -217,10 +222,10 @@
     color: var(--fg);
   }
   .item {
-    height: 22px;
+    height: var(--line-height);
     scroll-snap-align: start;
     font-size: 13px;
-    line-height: 22px;
+    line-height: var(--line-height);
     white-space: nowrap;
   }
   .item.whole {
@@ -238,7 +243,7 @@
     text-align: center;
   }
   @media (width <= 1100px) {
-    .list {
+    .items {
       column-gap: 12px;
     }
   }
@@ -276,13 +281,11 @@
     .caption b {
       font-size: 14px;
     }
-    .list {
+    .items {
       column-gap: 10px;
     }
     .item {
-      height: 24px;
       font-size: 12px;
-      line-height: 24px;
     }
     .more {
       top: 32px;

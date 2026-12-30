@@ -1,5 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 import {
+  box as fieldInput,
   chip,
   dropFile,
   editor,
@@ -325,4 +326,60 @@ test("an open register with a long name shows all of it in the strip", async ({ 
   await page.getByRole("button", { name: "Next register" }).click();
   await expect(registerIn(page, "SHORT")).toHaveAttribute("aria-expanded", "true");
   await expect(page.locator(".foot").getByText("SHORT")).toHaveCount(0);
+});
+
+test("More fields reaches the end of a wrapped name and updates when it reflows", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  const name = `INTERRUPT_${"CONTROLLER_".repeat(8)}ENABLE`;
+  await open(page, `addrmap top { ${REGISTER} ${name}; };`);
+  await registerIn(page, name).click();
+  const footer = mapStrip(page);
+  const whole = footer.getByText(name);
+  const more = footer.getByRole("button", { name: "More fields" });
+  await expect(more).toHaveText("↓");
+  const initialTop = await whole.evaluate((el) => el.getBoundingClientRect().top);
+  const bottom = await footer.evaluate((el) => el.getBoundingClientRect().bottom);
+  expect(await whole.evaluate((el) => el.getBoundingClientRect().bottom)).toBeGreaterThan(bottom);
+  await more.click();
+  await expect(more).toHaveText("↑");
+  expect(await whole.evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(
+    bottom,
+  );
+  await more.click();
+  await expect(more).toHaveText("↓");
+  expect(await whole.evaluate((el) => el.getBoundingClientRect().top)).toBe(initialTop);
+  await page.setViewportSize({ width: 690, height: 568 });
+  await expect(whole).toBeInViewport({ ratio: 1 });
+  await expect(more).toHaveCount(0);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await expect(more).toHaveText("↓");
+});
+
+test("a two-line register name needs a second page only with a field legend", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const name = "VERY_LONG_PERIPHERAL_CONFIGURATION_CONTROL_REGISTER_0";
+  await open(
+    page,
+    `enum mode_e { idle = 0; active = 1; paused = 2; };
+addrmap top { reg {
+  field { sw = rw; } ENABLE[0:0];
+  field { sw = rw; encode = mode_e; } MODE[3:1];
+} ${name}; };`,
+  );
+  await registerIn(page, name).click();
+  const footer = mapStrip(page);
+  const more = footer.getByRole("button", { name: "More fields" });
+  await expect(footer.getByText(name)).toBeInViewport({ ratio: 1 });
+  await expect(more).toHaveCount(0);
+  await fieldInput(page, "MODE name").click();
+  const last = footer.getByText(/paused/u);
+  await expect(last).not.toBeInViewport();
+  await more.click();
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await expect(more).toHaveText("↑");
+  await fieldInput(page, "ENABLE name").click();
+  await expect(more).toHaveCount(0);
+  await expect(footer.getByText(name)).toBeInViewport({ ratio: 1 });
 });
