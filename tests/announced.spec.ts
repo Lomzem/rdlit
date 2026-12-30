@@ -49,18 +49,34 @@ async function edgesOf(element: Locator) {
   return { left: x, top: y, right: x + width, bottom: y + height };
 }
 
-/** The letters of a heading, without the space around them. */
 function lettersOf(element: Locator) {
-  return element.evaluate((heading) => {
+  return element.evaluate((node) => {
     const range = document.createRange();
-    range.selectNodeContents(heading);
+    range.selectNodeContents(node);
     const { left, top, right, bottom } = range.getBoundingClientRect();
     return { left, top, right, bottom };
   });
 }
 
-/** The texts of the map that this element covers only in part. */
-function cutBy(element: Locator) {
+async function expectAddressMessage(page: Page, label: string | RegExp) {
+  const message = page.locator(".band");
+  const address = box(page, "Address");
+  const ruler = page.locator(".ruler");
+  await expect(message).toContainText(label);
+  for (const element of [address, message, ruler]) {
+    await expect(element).toBeInViewport({ ratio: 1 });
+  }
+  const band = await edgesOf(message);
+  const text = await lettersOf(message);
+  expect(band.top).toBeGreaterThanOrEqual((await edgesOf(address)).bottom);
+  expect(band.bottom).toBeLessThanOrEqual((await edgesOf(ruler)).top);
+  expect(text.left).toBeGreaterThanOrEqual(band.left);
+  expect(text.right).toBeLessThanOrEqual(band.right);
+  expect(text.top).toBeGreaterThanOrEqual(band.top);
+  expect(text.bottom).toBeLessThanOrEqual(band.bottom);
+}
+
+function textCoveredBy(element: Locator) {
   return element.evaluate((cover) => {
     const band = cover.getBoundingClientRect();
     const main = document.querySelector("main") ?? document.body;
@@ -75,9 +91,7 @@ function cutBy(element: Locator) {
       const { left, top, right, bottom } = range.getBoundingClientRect();
       const isBeside = left >= band.right || right <= band.left;
       const isApart = isBeside || top >= band.bottom || bottom <= band.top;
-      // The lines of a text are higher than its letters.
-      const isInside = left >= band.left && right <= band.right && top >= band.top - 2;
-      if (!isApart && !(isInside && bottom <= band.bottom + 2)) cut.push(text.textContent ?? "");
+      if (!isApart) cut.push(text.textContent ?? "");
     }
     return cut;
   });
@@ -118,8 +132,10 @@ for (const viewport of [...SIZES, { width: 1100, height: 900 }]) {
       await box(page, "Address").fill("3");
       const band = page.locator(".band");
       await expect(band).toContainText("Align to 4 bytes");
-      expect(await cutBy(band)).toEqual([]);
+      await expect(band).toBeInViewport({ ratio: 1 });
+      expect(await textCoveredBy(band)).toEqual([]);
       await page.keyboard.press("Escape");
+      await page.getByRole("button", { name: "Back to registers" }).click();
     }
   });
 
@@ -128,10 +144,7 @@ for (const viewport of [...SIZES, { width: 1100, height: 900 }]) {
     await open(page, ARRAY.replace("regfile { r_t A; r_t B; } G[4];", "r_t A; r_t B;"));
     await registerIn(page, "A").click();
     await box(page, "Address").fill("3");
-    const band = await edgesOf(page.locator(".band"));
-    const ruler = await edgesOf(page.locator(".ruler").first());
-    expect(band.top).toBeGreaterThanOrEqual(ruler.bottom);
-    expect(band.bottom).toBeLessThanOrEqual((await edgesOf(box(page, "Address"))).top);
+    await expectAddressMessage(page, "Align to 4 bytes");
   });
 
   test(`no access code touches the next one at ${viewport.width} pixels`, async ({ page }) => {
@@ -196,22 +209,13 @@ for (const viewport of SIZES) {
       ["a refusal", "41", /Align to 4 bytes/u],
     ] as const;
     for (const [what, address, label] of labels) {
-      test(`${what} at a new address cover the whole heading above it`, async ({ page }) => {
+      test(`the ruler stays in place below ${what} at a new address`, async ({ page }) => {
         await open(page, TEXT);
         await registerIn(page, "CTRL").click();
         const row = await edgesOf(registerIn(page, "CTRL"));
         await box(page, "Address").fill(address);
-        const line = page.locator(".band");
-        await expect(line).toContainText(label);
-        const [band, heading] = [
-          await edgesOf(line),
-          await lettersOf(page.getByRole("heading", { name: "top" })),
-        ];
+        await expectAddressMessage(page, label);
         expect(await edgesOf(registerIn(page, "CTRL"))).toEqual(row);
-        expect(band.left).toBeLessThanOrEqual(heading.left);
-        expect(band.top).toBeLessThanOrEqual(heading.top);
-        expect(band.bottom).toBeGreaterThanOrEqual(heading.bottom);
-        expect(band.right).toBeLessThanOrEqual(width);
       });
     }
 

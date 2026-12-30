@@ -118,14 +118,15 @@ test("a cut across the start of the open register keeps it open, and undo repair
   for (let step = 0; step < 8; step += 1) await page.keyboard.press("ArrowRight");
   for (const key of ["ArrowUp", "Home", "ArrowLeft"]) await page.keyboard.press(`Shift+${key}`);
   await page.keyboard.press("Delete");
-  await expect(page.locator(".form")).toBeVisible();
+  const fields = page.getByRole("table", { name: "Fields" });
+  await expect(fields).toBeVisible();
   const name = page.getByRole("textbox", { name: "Register name" });
-  await expect(page.locator(".row.open.broken")).toBeVisible();
+  await expect(name).toBeDisabled();
   await expect(name).toHaveValue("B");
   await page.keyboard.press("Control+z");
-  await expect(page.locator(".row.open:not(.broken)")).toBeVisible();
+  await expect(name).toBeEnabled();
   await expect(name).toHaveValue("B");
-  await expect(page.locator(".form")).toBeVisible();
+  await expect(fields).toBeVisible();
 });
 
 test("an array with two dimensions names each element, and the arrows reach its closed runs", async ({
@@ -192,67 +193,59 @@ for (const width of [320, 820]) {
   });
 }
 
-test("a long declaration of a short register turns its pages", async ({ page }) => {
+test("PageDown reaches the end of a long declaration of a short register", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const lines = Array.from({ length: 40 }, (_, index) => `// line ${index}`).join("\n");
   await open(page, `addrmap top {\nreg {\n${lines}\nfield { sw = rw; } value[8];\n} A;\n};`);
   await registerIn(page, "A").click();
   await page.getByRole("button", { name: "Declaration" }).click();
-  const more = page.getByRole("button", { name: "More source" });
-  await expect(more).toBeVisible();
-  for (let turn = 0; turn < 12 && (await more.isVisible()); turn += 1) {
-    await more.click();
-    await page.waitForTimeout(50);
-  }
-  await expect(more).toHaveCount(0);
-  await expect(page.getByLabel("Declaration")).toBeVisible();
-  const { top, end } = await page.getByLabel("Declaration").evaluate((source) => ({
-    top: source.scrollTop,
-    end: source.scrollHeight - source.clientHeight,
-  }));
-  expect(end - top).toBeLessThan(32);
+  const source = page.getByLabel("Declaration");
+  await expect(source).toContainText(lines);
+  await expect(source).toContainText("} A;");
+  const bottom = () => source.evaluate((el) => el.getBoundingClientRect().bottom);
+  const edge = await mapStrip(page).evaluate((el) => el.getBoundingClientRect().top);
+  expect(await bottom()).toBeGreaterThan(edge);
+  await page.keyboard.press("PageDown");
+  await expect.poll(bottom).toBeLessThanOrEqual(edge);
+  await expect(source).toBeInViewport();
 });
 
 const PPC = `reg { field { sw = rw; } MODE[0:3] = 0x9; field { sw = r; } COUNT[8:31]; }`;
 
 /** The bit number above each end of a field, in the ruler that belongs to its strip. */
 function numbersAt(page: Page, register: string, field: string) {
-  return page.evaluate(
-    ([registerName, fieldName]) => {
-      const target = [...document.querySelectorAll("button[id^=register]")].find((button) =>
-        button.getAttribute("aria-label")?.startsWith(`${registerName},`),
-      );
-      const block = [...(target?.querySelectorAll("[data-field]") ?? [])].find((bits) =>
-        bits.textContent.includes(fieldName ?? ""),
-      );
-      const strip = block?.closest(".strip");
-      const own = strip?.previousElementSibling;
-      const ruler = own?.matches(".numbers") ? own : document.querySelector(".axis");
-      const { left = 0, right = 0 } = block?.getBoundingClientRect() ?? {};
+  return registerIn(page, register)
+    .getByText(field, { exact: true })
+    .evaluate((block) => {
+      const ruler = block.closest(".strip")?.previousElementSibling;
+      const { left, right } = block.getBoundingClientRect();
       const numbers = [...(ruler?.querySelectorAll(".ruler span") ?? [])].filter((number) => {
         const box = number.getBoundingClientRect();
         const middle = (box.left + box.right) / 2;
         return left < middle && middle < right && number.textContent !== "";
       });
       return [numbers.at(0)?.textContent, numbers.at(-1)?.textContent];
-    },
-    [register, field] as const,
-  );
+    });
 }
 
 test("the numbers above a field are the ones in its text, also with msb0", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await open(page, `addrmap top { msb0; ${PPC} PPC; };`);
   await expect(registerIn(page, "PPC")).toHaveAccessibleName(/MODE \[0:3\]/u);
+  await registerIn(page, "PPC").click();
   expect(await numbersAt(page, "PPC", "MODE")).toEqual(["0", "3"]);
   expect(await numbersAt(page, "PPC", "COUNT")).toEqual(["8", "31"]);
 
   const plain = "reg { field { sw = rw; } LEVEL[3:0]; } PLAIN;";
   await dropFile(page, `addrmap top { ${plain} addrmap { msb0; ${PPC} PPC; } bridge; };`);
   await registerIn(page, "PLAIN").waitFor();
+  const ruler = registerIn(page, "PPC").locator(".ruler span");
+  await expect(ruler.first()).toHaveText("0");
+  await expect(ruler.last()).toHaveText("31");
+  await registerIn(page, "PLAIN").click();
   expect(await numbersAt(page, "PLAIN", "LEVEL")).toEqual(["3", "0"]);
+  await page.getByRole("button", { name: "Next register" }).click();
   expect(await numbersAt(page, "PPC", "MODE")).toEqual(["0", "3"]);
-  await registerIn(page, "PPC").click();
   await expectFieldRow(page, "MODE", { bits: "0:3", sw: "rw", hw: "rw", reset: "0x9" });
 });
 
@@ -329,6 +322,7 @@ test("an open register with a long name shows all of it in the strip", async ({ 
   await open(page, `addrmap top { ${REGISTER} ${name}; ${REGISTER} SHORT; };`);
   await registerIn(page, name).click();
   await expect(page.locator(".foot").getByText(name)).toBeVisible();
-  await registerIn(page, "SHORT").click();
+  await page.getByRole("button", { name: "Next register" }).click();
+  await expect(registerIn(page, "SHORT")).toHaveAttribute("aria-expanded", "true");
   await expect(page.locator(".foot").getByText("SHORT")).toHaveCount(0);
 });

@@ -139,9 +139,8 @@ for (const width of [320, 390, 820, 1440]) {
       await anchor.press("Enter");
       await expect(page.getByRole("table")).toBeVisible();
       await page.keyboard.press("n");
-      const before = page.getByRole("toolbar", { name: "Actions" });
       const after = registerIn(page, "DMA0_STATUS");
-      await expectBetween(page, before, after);
+      await expectBetween(page, anchor, after);
       const addr = box(page, "New address");
       await addr.fill("20210000");
       await addr.press("Enter");
@@ -149,7 +148,7 @@ for (const width of [320, 390, 820, 1440]) {
       await expect(addr).toHaveAttribute("aria-invalid", "true");
       await expect(addr).toHaveAccessibleDescription(/In use by DMA0_CTRL/u);
       await expect(form(page)).toBeInViewport({ ratio: 1 });
-      await expectBetween(page, before, after);
+      await expectBetween(page, anchor, after);
       await page.keyboard.press("Escape");
       await expect(anchor).toBeFocused();
       await expect(anchor).toHaveAttribute("aria-expanded", "true");
@@ -168,7 +167,11 @@ for (const width of [390, 1440]) {
     const name = box(page, "New register name");
     const first = registerIn(page, "DMA0_CTRL");
     for (const selected of [false, true]) {
-      if (selected) await first.press("Enter");
+      if (selected) {
+        await first.press("Enter");
+        await page.getByRole("button", { name: "Back to registers" }).click();
+        await expect(first).toBeFocused();
+      }
       await viewport.evaluate((el) => el.scrollTo(0, 3600));
       if (selected) await choose(page, "+ Register");
       else await addButton(page).click();
@@ -185,12 +188,9 @@ for (const width of [390, 1440]) {
       expect(await viewport.evaluate((el) => el.scrollTop)).toBe(3600);
       await viewport.evaluate((el) => el.scrollTo(0, 0));
     }
+    await first.press("Enter");
     await first.press("n");
-    await expectBetween(
-      page,
-      page.getByRole("toolbar", { name: "Actions" }),
-      registerIn(page, "DMA0_STATUS"),
-    );
+    await expectBetween(page, first, registerIn(page, "DMA0_STATUS"));
   });
 }
 
@@ -258,7 +258,8 @@ test("an empty filter keeps the register action and returns focus to it", async 
   await expect(page.getByText("∅")).toBeVisible();
   const trigger = addButton(page);
   await expect(trigger).toBeInViewport({ ratio: 1 });
-  expect((await edges(find)).right).toBeLessThanOrEqual((await edges(trigger)).left);
+  await expect(find).toBeInViewport({ ratio: 1 });
+  expect((await edges(find)).bottom).toBeLessThanOrEqual((await edges(trigger)).top);
   await trigger.click();
   await expect(box(page, "New register name")).toBeFocused();
   await page.keyboard.press("Escape");
