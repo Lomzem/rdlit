@@ -389,7 +389,7 @@
     font-size: 14px;
   }
   .catalog .rail {
-    right: calc(var(--end) - 58px);
+    right: calc(var(--edge) - 58px);
   }
   .catalog .foot:not(.command) {
     left: var(--left);
@@ -621,7 +621,7 @@
   }
   @media (width <= 1160px) {
     .catalog .rail {
-      right: calc(var(--end) - 49px);
+      right: calc(var(--edge) - 49px);
     }
     .rail,
     .reading {
