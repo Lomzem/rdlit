@@ -133,7 +133,7 @@
     });
   }
 
-  // Cached choices open on pointerdown. The following mousedown would refocus the trigger.
+  // The menu opens on pointerdown. The following mousedown would refocus the trigger.
   function keepFocus(event: MouseEvent) {
     if (
       event.button === 0 &&
@@ -209,13 +209,13 @@
   onkeydowncapture={searchChoices && !isWanted ? openByKey : undefined}
   onpointerdowncapture={isWaiting ? consume : undefined}
   onclickcapture={isWaiting ? consume : undefined}
-  onmousedown={searchChoices && isOpen ? keepFocus : undefined}
+  onmousedown={isOpen ? keepFocus : undefined}
   onfocusout={leave}
 >
   <Menu {controller} presentation="popover" bind:open={() => isOpen, open}>
     <MenuTrigger render={trigger} />
     <MenuContent
-      {@attach searchChoices && isOpen ? focusMenu : undefined}
+      {@attach isOpen ? focusMenu : undefined}
       align="start"
       sideOffset={isMain ? 8 : 0}
       finalFocus={isChosen ? after : "trigger"}
