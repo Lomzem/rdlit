@@ -98,9 +98,7 @@ test("ArrowDown on + Value keeps the enum draft in the open register", async ({ 
   await expect(box(page, "Value 2 name")).toBeFocused();
 });
 
-test("a draft stays open when tabbing back to Properties and Collapse register", async ({
-  page,
-}) => {
+test("a draft stays open when tabbing to Properties and Back to registers", async ({ page }) => {
   const { name } = await draftEnum(page);
   for (let i = 0; i < 8; i++) await page.keyboard.press("Shift+Tab");
   await expect(page.getByRole("button", { name: "+ Field" })).toBeFocused();
@@ -110,12 +108,14 @@ test("a draft stays open when tabbing back to Properties and Collapse register",
   await page.keyboard.press("p");
   await expect(properties).toBeFocused();
   await expect(name).toHaveValue("my_mode_e");
-  for (let i = 0; i < 4; i++) await page.keyboard.press("Shift+Tab");
-  const fold = page.getByRole("button", { name: "Collapse register" });
-  await expect(fold).toBeFocused();
+  const back = page.getByRole("button", { name: "Back to registers" });
+  for (let i = 0; i < 8 && !(await back.and(page.locator(":focus")).count()); i++) {
+    await page.keyboard.press("Shift+Tab");
+  }
+  await expect(back).toBeFocused();
   await page.keyboard.press("n");
   await expect(box(page, "New register name")).toHaveCount(0);
-  await expect(fold).toBeFocused();
+  await expect(back).toBeFocused();
   await expect(name).toHaveValue("my_mode_e");
 });
 
@@ -129,20 +129,22 @@ test("editor buttons cannot start register deletion or move focus to the map", a
     "+ Field",
     "Properties",
     "dma0_ctrl_value reset enum",
-    "Collapse register",
+    "Next register",
+    "Back to registers",
   ]) {
     const button = page.getByRole("button", { name, exact: true });
     await button.press("Delete");
     await expect(strip(page)).not.toContainText("Delete 1 register");
-    if (name !== "Collapse register") await page.keyboard.press("n");
+    await page.keyboard.press("n");
     if (name !== "Properties") await page.keyboard.press("p");
     await page.keyboard.press("r");
     await expect(button).toBeFocused();
   }
   await page.keyboard.press("ArrowDown");
-  await expect(page.getByRole("button", { name: "Collapse register" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Back to registers" })).toBeFocused();
   await page.keyboard.press("Space");
-  await expect(register).toHaveAttribute("aria-expanded", "false");
+  await expect(register).toBeFocused();
+  await expect(registerIn(page, "DMA0_STATUS")).toBeVisible();
 });
 
 test("the bit range button accepts Commands and its dialog owns the keyboard", async ({ page }) => {
@@ -194,6 +196,8 @@ for (const key of ["Shift+ArrowDown", "Shift+ArrowUp"]) {
     const first = registerIn(page, "DMA0_CTRL");
     await first.press("Enter");
     await expect(first).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("Escape");
+    await expect(first).toBeFocused();
     await page.getByRole("button", { name: "Collapse all" }).press("Enter");
     await expect(page.getByRole("button", { name: "Expand all" })).toBeFocused();
     await expect(first).toBeHidden();

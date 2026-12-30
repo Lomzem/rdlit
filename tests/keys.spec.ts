@@ -87,6 +87,8 @@ async function moveMask(page: Page) {
   await box(page, "Address").fill("0x20211000");
   await page.keyboard.press("Enter");
   await expect(fileIn(page)).toHaveAccessibleName("chip.rdl, unsaved");
+  await page.getByRole("button", { name: "Back to registers" }).click();
+  await expect(registerIn(page, "DMA0_MASK")).toBeFocused();
   await registerIn(page, "DMA0_CTRL").focus();
 }
 

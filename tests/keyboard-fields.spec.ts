@@ -22,6 +22,8 @@ test("Escape returns to the register and Properties keeps the field found by nam
   await page.keyboard.type("mode");
   await page.keyboard.press("Enter");
   await expect(fieldIn(page, "mode")).toBeFocused();
+  const sibling = registerIn(page, "DMA0_STATUS");
+  await expect(sibling).toBeHidden();
   await page.keyboard.press("Escape");
   const register = registerIn(page, "DMA0_CTRL");
   await expect(register).toBeFocused();
@@ -35,6 +37,10 @@ test("Escape returns to the register and Properties keeps the field found by nam
   await page.keyboard.press("Escape");
   await expect(register).toBeFocused();
   await expect(page.getByRole("row", { name: /mode/u })).toHaveAttribute("aria-current", "true");
+  await page.keyboard.press("Escape");
+  await expect(register).toBeFocused();
+  await expect(sibling).toBeVisible();
+  await expect(fieldIn(page, "mode")).toBeHidden();
 });
 
 test("the open register selects a field, edits it, and returns to map navigation", async ({
@@ -201,7 +207,8 @@ test("a pending field cannot rename a field in a different register", async ({ p
   await registerIn(page, "DMA0_CTRL").focus();
   const release = await holdReplies(page);
   await page.keyboard.type("fSTOP");
-  await registerIn(page, "DMA0_STATUS").press("Enter");
+  await page.getByRole("button", { name: "Next register" }).click();
+  await expect(box(page, "Register name")).toHaveValue("DMA0_STATUS");
   await release();
   await expect(fieldIn(page, "FIELD_4")).toHaveValue("FIELD_4");
   await expect.poll(() => textOf(page)).toContain("FIELD_4[4:4]");
