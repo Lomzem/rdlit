@@ -504,8 +504,21 @@ export class MapState {
     });
     [this.width, this.height] = [innerWidth, innerHeight];
     if (!this.#fontsLoaded) void loadFonts().then(() => (this.#fontsLoaded = true));
+    let detailHeight = 0;
     const stop = observeBox((entry) => {
-      if (this.detail) return;
+      if (this.detail) {
+        const previous = detailHeight;
+        detailHeight = entry.contentRect.height;
+        if (detailHeight >= previous) return;
+        const control = viewport.ownerDocument.activeElement;
+        if (!control?.closest("[data-field-row]") || !viewport.contains(control)) return;
+        const bottom =
+          control.getBoundingClientRect().bottom - viewport.getBoundingClientRect().top;
+        if (bottom > detailHeight && bottom <= previous)
+          control.scrollIntoView({ block: "nearest" });
+        return;
+      }
+      detailHeight = 0;
       this.#listViewHeight = borderHeightOf(entry);
       this.#listViewLayout = this.#viewLayoutKey;
     })(viewport);

@@ -423,17 +423,14 @@ addrmap top { reg {
   await expect(footer.getByText(name)).toBeInViewport({ ratio: 1 });
 });
 
-test("the reset word, mask, array and shared type stay clear of each other and the pager", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 925, height: 568 });
+async function openSharedArray(page: Page) {
   const modes = Array.from({ length: 16 }, (_, i) => `configuration_mode_${i} = ${i};`);
   await open(
     page,
     `enum mode_e { ${modes.join(" ")} };
 reg shared_wide_channel_ctrl_t {
   regwidth = 64;
-  field { sw = rw; encode = mode_e; } MODE[3:0] = 2;
+  field { sw = rw; encode = mode_e; } MODE[3:0] = mode_e::configuration_mode_2;
   field {} payload[63:4] = 0;
 };
 addrmap chip {
@@ -441,7 +438,14 @@ addrmap chip {
   shared_wide_channel_ctrl_t B[16] @ 0x200 += 0x10;
 };`,
   );
-  await page.getByRole("button", { name: /^A \[16\]/u }).click();
+  await page.getByText("A [16]", { exact: true }).click();
+}
+
+test("the reset word, mask, array and shared type stay clear of each other and the pager", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 925, height: 568 });
+  await openSharedArray(page);
   await fieldInput(page, "MODE name").click();
   const footer = mapStrip(page);
   const more = footer.getByRole("button", { name: "More details" });
@@ -464,3 +468,26 @@ addrmap chip {
     Math.max(...boxes.map((box) => box.bottom)),
   );
 });
+
+for (const width of [320, 925]) {
+  test(`the focused field stays above a growing strip until PageUp at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 568 });
+    await openSharedArray(page);
+    const mode = fieldInput(page, "MODE name");
+    if (width === 320) await mode.click();
+    else await fieldInput(page, "payload name").press("ArrowDown");
+
+    await expect(mapStrip(page).getByRole("button", { name: "More details" })).toBeInViewport();
+    await expect(mode).toBeFocused();
+    await expect(mode).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press("PageUp");
+    await expect(mode).not.toBeInViewport();
+    await page.setViewportSize({ width, height: 520 });
+    await expect(page.getByRole("button", { name: "Back to registers" })).toBeInViewport({
+      ratio: 1,
+    });
+    await expect(mode).toBeFocused();
+  });
+}
