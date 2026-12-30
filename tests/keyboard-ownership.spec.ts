@@ -189,6 +189,62 @@ test("Commands offers edits for the first register but moves only a selection", 
   await expect(moves).toHaveCount(3);
 });
 
+test("Escape returns from each navigation button to the register diagram before the map", async ({
+  page,
+}) => {
+  await open(page, chip(3));
+  const middle = registerIn(page, "DMA0_STATUS");
+  await middle.press("Enter");
+  for (const name of ["Back to registers", "Previous register", "Next register"]) {
+    await page.getByRole("button", { name }).press("Escape");
+    await expect(middle).toBeFocused();
+    await expect(middle).toBeInViewport();
+    await expect(box(page, "Register name")).toHaveValue("DMA0_STATUS");
+  }
+  await page.keyboard.press("Escape");
+  await expect(middle).toBeFocused();
+  await expect(registerIn(page, "DMA0_MASK")).toBeVisible();
+});
+
+test("register shortcuts work on navigation and toolbar buttons and in Declaration", async ({
+  page,
+}) => {
+  await open(page, chip(2));
+  const first = registerIn(page, "DMA0_CTRL");
+  const second = registerIn(page, "DMA0_STATUS");
+  await first.press("Enter");
+  await page.getByRole("button", { name: "More", exact: true }).press("Enter");
+  await page.getByRole("menuitem", { name: "Edit group" }).press("Alt+Shift+ArrowDown");
+  await expect(page.getByRole("menu")).toBeVisible();
+  await expect(box(page, "Register name")).toHaveValue("DMA0_CTRL");
+  await page.keyboard.press("Escape");
+  for (const name of ["Next register", "Back to registers", "Properties"]) {
+    await page.getByRole("button", { name, exact: true }).press("Alt+Shift+ArrowDown");
+    await expect(second).toBeFocused();
+    await page.getByRole("button", { name: "Previous register" }).press("Alt+Shift+ArrowUp");
+    await expect(first).toBeFocused();
+  }
+  await page.getByRole("button", { name: "Declaration" }).click();
+  await page.getByLabel("Declaration").press("Alt+Shift+ArrowDown");
+  await expect(second).toBeFocused();
+});
+
+test("register shortcuts work in clean field inputs and leave composition alone", async ({
+  page,
+}) => {
+  await open(page, chip(2));
+  await registerIn(page, "DMA0_CTRL").press("i");
+  const field = box(page, "dma0_ctrl_value name");
+  await expect(field).toBeFocused();
+  const step = { key: "ArrowDown", altKey: true, shiftKey: true };
+  expect(await keydown(field, { ...step, isComposing: true })).toBe(true);
+  expect(await keydown(field, { ...step, modifierAltGraph: true })).toBe(true);
+  await page.keyboard.press("Alt+Shift+ArrowDown");
+  await expect(box(page, "Register name")).toHaveValue("DMA0_STATUS");
+  await box(page, "mode bits").press("Alt+Shift+ArrowUp");
+  await expect(box(page, "Register name")).toHaveValue("DMA0_CTRL");
+});
+
 test("Shift+Arrow leaves register navigation available in the editor", async ({ page }) => {
   await open(page, chip(3));
   const middle = registerIn(page, "DMA0_STATUS");

@@ -401,6 +401,13 @@ function focusOf({ target }: KeyboardEvent, session: Session): Focus {
   return "page";
 }
 
+function canStepFrom(target: EventTarget | null, session: Session) {
+  if (!(target instanceof Element) || !target.closest("[data-register-editor]")) return false;
+  if (target instanceof HTMLInputElement)
+    return target.type === "text" && !session.editing.hasDraft;
+  return target.matches("button, pre");
+}
+
 interface Context {
   readonly asked: boolean;
   readonly covered: boolean;
@@ -445,7 +452,12 @@ export function handlerOf(shortcuts: Shortcuts, session: Session) {
       Object.hasOwn(shortcuts[action].keys, name) &&
       !session.editing.hasDraft &&
       !session.arranging.isBusy;
-    const places = placesOf(isButtonShortcut ? "page" : focus, {
+    const isRegisterStep =
+      focus === "editor" &&
+      (Object.hasOwn(shortcuts.previousRegister.keys, name) ||
+        Object.hasOwn(shortcuts.nextRegister.keys, name)) &&
+      canStepFrom(event.target, session);
+    const places = placesOf(isButtonShortcut || isRegisterStep ? "page" : focus, {
       asked: session.arranging.hasQuestion,
       covered: session.isCovered,
       changes: session.changes.screen,

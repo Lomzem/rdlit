@@ -76,12 +76,15 @@
   }
 
   function keydown(event: KeyboardEvent) {
-    if (event.defaultPrevented || event.isComposing) return;
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     const { target, key } = event;
-    if (!(target instanceof HTMLInputElement) || (key !== "Enter" && key !== "Escape")) return;
-    event.preventDefault();
-    if (key === "Escape") void map.escapeRegister(target);
-    else void map.enterHeading(target.dataset.key);
+    if (key === "Escape") {
+      event.preventDefault();
+      void map.escapeRegister(target);
+    } else if (key === "Enter" && target instanceof HTMLInputElement) {
+      event.preventDefault();
+      void map.enterHeading(target.dataset.key);
+    }
   }
 
   function navigate(event: KeyboardEvent) {
@@ -116,7 +119,7 @@
 
 {#if isOpen}
   <div class={["open", { broken: isBroken }]}>
-    <div class="navigation" data-register-editor>
+    <div class="navigation" role="presentation" data-register-editor onkeydown={keydown}>
       <button
         class="back"
         data-keeps-draft
