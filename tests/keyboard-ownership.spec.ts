@@ -244,7 +244,7 @@ test("register shortcuts work on navigation and toolbar buttons and in Declarati
   await expect(page.getByRole("menu")).toBeVisible();
   await expect(box(page, "Register name")).toHaveValue("DMA0_CTRL");
   await page.keyboard.press("Escape");
-  for (const name of ["Next register", "Back to registers", "Properties"]) {
+  for (const name of ["Next register", "Back to registers", "Properties", "More"]) {
     await page.getByRole("button", { name, exact: true }).press("Alt+Shift+ArrowDown");
     await expect(second).toBeFocused();
     await page.getByRole("button", { name: "Previous register" }).press("Alt+Shift+ArrowUp");
@@ -254,6 +254,80 @@ test("register shortcuts work on navigation and toolbar buttons and in Declarati
   await page.getByLabel("Declaration").press("Alt+Shift+ArrowDown");
   await expect(second).toBeFocused();
 });
+
+test("closed access and Properties controls step between registers without editing", async ({
+  page,
+}) => {
+  const source = chip(2);
+  await open(page, source);
+  const first = registerIn(page, "DMA0_CTRL");
+  const second = registerIn(page, "DMA0_STATUS");
+  await first.press("Enter");
+  const software = page.getByRole("combobox", { name: "mode SW" });
+  const picker = page.locator("select:open");
+  await software.press("Alt+Shift+ArrowUp");
+  await expect(picker).toHaveCount(0);
+  await expect(software).toBeFocused();
+  await page.keyboard.press("Alt+Shift+ArrowDown");
+  await expect(second).toBeFocused();
+  await page.getByRole("combobox", { name: "mode HW" }).press("Alt+Shift+ArrowUp");
+  await expect(first).toBeFocused();
+  await first.press("p");
+  await page.getByRole("combobox", { name: "On read" }).press("Alt+Shift+ArrowDown");
+  await expect(second).toBeFocused();
+  await second.press("p");
+  await page.getByRole("button", { name: /^Enum encoding/u }).press("Alt+Shift+ArrowUp");
+  await expect(first).toBeFocused();
+  expect(await textOf(page)).toBe(source);
+
+  await software.press("Alt+ArrowDown");
+  await expect(picker).toHaveAccessibleName("mode SW");
+  await page.keyboard.press("Alt+Shift+ArrowDown");
+  await expect(picker).toHaveAccessibleName("mode SW");
+  await expect(first).toBeVisible();
+});
+
+for (const column of ["reset", "value"]) {
+  test(`closed ${column} menus step between fields and registers before and after use`, async ({
+    page,
+  }) => {
+    const source = `addrmap top {
+      enum mode_e { IDLE = 0; RUN = 1; };
+      reg cfg_t {
+        field { encode = mode_e; } high[3:2] = 0;
+        field { encode = mode_e; } low[1:0] = 0;
+      };
+      cfg_t FIRST;
+      cfg_t SECOND;
+      cfg_t THIRD;
+    };`;
+    await open(page, source);
+    const first = registerIn(page, "FIRST");
+    const second = registerIn(page, "SECOND");
+    const high = page.getByRole("button", { name: `high ${column} enum` });
+    const low = page.getByRole("button", { name: `low ${column} enum` });
+    await first.press("Enter");
+    for (const used of [false, true]) {
+      if (column === "value") await page.keyboard.press("d");
+      if (used) {
+        await low.press("Enter");
+        await expect(page.getByRole("menu")).toBeVisible();
+        await page.keyboard.press("Alt+Shift+ArrowUp");
+        await expect(page.getByRole("menu")).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(low).toBeFocused();
+      }
+      await low.focus();
+      expect(await keydown(low, { key: "ArrowUp", keyCode: 229 })).toBe(true);
+      await expect(low).toBeFocused();
+      await page.keyboard.press("Shift+Enter");
+      await expect(high).toBeFocused();
+      await low.press(used ? "Alt+Shift+ArrowUp" : "Alt+Shift+ArrowDown");
+      await expect(used ? first : second).toBeFocused();
+      await expect(page.getByRole("menu")).toHaveCount(0);
+    }
+  });
+}
 
 test("register shortcuts work in clean field inputs and leave composition alone", async ({
   page,

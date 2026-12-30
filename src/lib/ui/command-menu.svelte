@@ -1,5 +1,18 @@
 <script lang="ts" module>
   export type { Command } from "./commands.ts";
+
+  export function choiceEdge(event: KeyboardEvent, move?: (event: KeyboardEvent) => boolean) {
+    const { key } = event;
+    const arrow = key === "ArrowUp" || key === "ArrowDown";
+    if (!arrow && key !== "Enter" && key !== " ") return;
+    event.stopPropagation();
+    if (event.isComposing || event.keyCode === 229 || event.getModifierState("AltGraph")) return;
+    event.preventDefault();
+    if (event.ctrlKey || event.altKey || event.metaKey) return;
+    if ((arrow || (key === "Enter" && event.shiftKey)) && move?.(event)) return;
+    if (event.shiftKey) return;
+    return key === "ArrowUp" ? "last" : "first";
+  }
 </script>
 
 <script lang="ts">
@@ -22,7 +35,7 @@
     commands: readonly Command[];
     extra?: CommandGroup;
     searchChoices?: boolean;
-    onarrow?: (event: KeyboardEvent) => boolean;
+    onmove?: (event: KeyboardEvent) => boolean;
     trigger: Snippet<[TriggerProps]>;
     /** Where the focus goes after a command. */
     after?: "trigger" | "none";
@@ -38,7 +51,7 @@
     commands,
     extra,
     searchChoices = false,
-    onarrow,
+    onmove,
     trigger,
     after = "trigger",
     isMain = false,
@@ -89,16 +102,11 @@
   }
 
   function openByKey(event: KeyboardEvent) {
-    if (event.isComposing) return;
-    const { key, target } = event;
+    const { target } = event;
     if (!controller || !(target instanceof HTMLElement) || !target.matches("[aria-haspopup=menu]"))
       return;
-    const arrow = key === "ArrowUp" || key === "ArrowDown";
-    if (!arrow && key !== "Enter" && key !== " ") return;
-    consume(event);
-    if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
-    if (arrow && onarrow?.(event)) return;
-    openChoices(key === "ArrowUp" ? "last" : "first");
+    const at = choiceEdge(event, onmove);
+    if (at) openChoices(at);
   }
 
   /** The user went on without the menu. */

@@ -405,7 +405,7 @@ function canStepFrom(target: EventTarget | null, session: Session) {
   if (!(target instanceof Element) || !target.closest("[data-register-editor]")) return false;
   if (target instanceof HTMLInputElement)
     return target.type === "text" && !session.editing.hasDraft;
-  return target.matches("button, pre");
+  return target.matches("button, pre, select");
 }
 
 interface Context {
@@ -475,7 +475,10 @@ export function handlerOf(shortcuts: Shortcuts, session: Session) {
     );
     const [shortcut] = found;
     const command = shortcut?.keys[name];
-    if (!command || (event.repeat && !shortcut.repeat)) return;
+    if (!command || (event.repeat && !shortcut.repeat)) {
+      if (isRegisterStep && event.target instanceof HTMLSelectElement) event.preventDefault();
+      return;
+    }
     if (focus === "local" && (shortcut === shortcuts.undo || shortcut === shortcuts.redo)) return;
     event.preventDefault();
     if (own.includes(shortcut)) void command();

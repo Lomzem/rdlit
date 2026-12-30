@@ -25,6 +25,20 @@
   const tools = $derived(session.tools);
   const shortcuts = $derived(shortcutsOf(session));
   const keydown = $derived(handlerOf(shortcuts, session));
+
+  function stepFromMenu(event: KeyboardEvent) {
+    if (
+      event.altKey &&
+      event.shiftKey &&
+      (event.key === "ArrowUp" || event.key === "ArrowDown") &&
+      event.target instanceof HTMLButtonElement &&
+      event.target.matches("[data-register-editor] [aria-haspopup=menu][aria-expanded=false]")
+    ) {
+      keydown(event);
+      event.stopPropagation();
+    }
+  }
+
   const place = $derived.by(() => {
     if (changes.isOpen) return "Changes";
     if (showsSource) return "Source";
@@ -166,7 +180,7 @@
     </button>
   </div>
 </header>
-<main tabindex="-1" {@attach focusNew}>
+<main tabindex="-1" {@attach focusNew} onkeydowncapture={stepFromMenu}>
   <div class="contents" inert={tools.isShowingKeys}>
     {#if changes.isOpen}
       <ChangesScreen {changes} level={session.strips.length} />

@@ -9,7 +9,7 @@
   } from "#features/compile";
   import { bitsIn, ValueBox } from "#features/edit";
   import { hexOf } from "#lib/hex.ts";
-  import CommandMenu, { type Command } from "#lib/ui/command-menu.svelte";
+  import CommandMenu, { choiceEdge, type Command } from "#lib/ui/command-menu.svelte";
   import { grouped, PAGE_SIZE } from "#lib/ui/commands.ts";
   import { enumCommands } from "./enum-commands.ts";
   import type { MapState } from "./map.svelte.ts";
@@ -76,18 +76,18 @@
     };
   }
 
+  function moveFromMenu(event: KeyboardEvent) {
+    const moved = moveInFields(event);
+    if (moved === "end") void map.returnToRegister();
+    return !!moved;
+  }
+
   function openByKey(event: KeyboardEvent) {
-    if (event.isComposing || event.keyCode === 229 || event.getModifierState("AltGraph")) return;
-    const { key } = event;
-    const arrow = key === "ArrowUp" || key === "ArrowDown";
-    if (!arrow && key !== "Enter" && key !== " ") return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
-    if (arrow && moveInFields(event)) return;
+    const edge = choiceEdge(event, moveFromMenu);
+    if (!edge) return;
     const trigger = mountMenu();
     trigger?.focus({ preventScroll: true });
-    menu?.openChoices(key === "ArrowUp" ? "last" : "first");
+    menu?.openChoices(edge);
   }
 
   function openByClick(event: MouseEvent) {
@@ -211,7 +211,7 @@
       <CommandMenu
         bind:this={menu}
         searchChoices
-        onarrow={(event) => !!moveInFields(event)}
+        onmove={moveFromMenu}
         {commands}
         extra={
           decoded === undefined && assign.length ? { label: "Assign", commands: assign } : undefined
