@@ -1,5 +1,15 @@
 import { expect, type Page } from "@playwright/test";
-import { box, holdReplies, open, registerIn, strip, test, textOf, untilStored } from "./chip.ts";
+import {
+  box,
+  chip,
+  holdReplies,
+  open,
+  registerIn,
+  strip,
+  test,
+  textOf,
+  untilStored,
+} from "./chip.ts";
 
 const FIELD = "field { sw = rw; hw = r; }";
 const TEXT = `property doc_group { type = string[]; component = reg; };
@@ -15,6 +25,36 @@ addrmap top {
 };
 `;
 const OLDER = TEXT.replace("run = 0x0", "run = 0x1");
+
+test("Collapse all from an open register focuses Expand all", async ({ page }) => {
+  await open(page, chip(4));
+  await registerIn(page, "DMA0_CTRL").press("Enter");
+  await page.keyboard.press("Control+k");
+  await page.getByRole("combobox", { name: "Commands" }).fill("Collapse all");
+  await page.keyboard.press("Enter");
+  const expand = page.getByRole("button", { name: "Expand all" });
+  await expect(expand).toBeFocused();
+  await expect(expand).toBeInViewport({ ratio: 1 });
+});
+
+test("Group registers reveals and focuses the register reached in detail", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 568 });
+  await open(page, chip(16));
+  const register = registerIn(page, "DMA0_LIMIT");
+  await expect(register).not.toBeInViewport();
+  await registerIn(page, "DMA0_CTRL").press("Enter");
+  for (let step = 0; step < 7; step += 1) await page.keyboard.press("Alt+Shift+ArrowDown");
+  await expect(box(page, "Register name")).toHaveValue("DMA0_LIMIT");
+  await page.keyboard.press("Control+k");
+  await page.getByRole("combobox", { name: "Commands" }).fill("Group registers");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Select DMA0_LIMIT" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(register).toBeFocused();
+  await expect(register).toBeInViewport({ ratio: 1 });
+});
 
 async function holdAfterFirstEdit(page: Page) {
   await open(page, TEXT);
@@ -240,6 +280,7 @@ test("a slash means the same in both boxes for a folder", async ({ page }) => {
   await page.getByRole("menuitem", { name: "Edit group" }).click();
   await box(page, "Group").fill("Bus / I/O");
   await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Back to registers" }).click();
   await expect(page.locator("h2").first()).toContainText("Bus");
   expect(await textOf(page)).toBe(moved);
 });
@@ -248,8 +289,7 @@ test("only a block of a bar shows its name at the pointer", async ({ page }) => 
   await open(page, TEXT);
   await registerIn(page, "Q0").focus();
   const label = page.locator(".pointed");
-  // The form of the register above it takes the place of this block.
-  await page.locator("[data-field][data-short='']").nth(1).hover();
+  await registerIn(page, "Q1").locator("[data-field]").first().hover();
   await expect(label).toContainText("FLAG [8] rw");
   await page.keyboard.press("Enter");
   await expect(box(page, "LEVEL reset")).toBeVisible();

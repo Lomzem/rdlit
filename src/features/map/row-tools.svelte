@@ -14,28 +14,26 @@
   }
 </script>
 
-{#if map.openNode !== node}
+<button
+  class={{ chosen: isChosen }}
+  style:--folder-height="{map.rows?.hasFolder(row) ? map.frame.heights.folder : 0}px"
+  aria-label="Select {sheet.name(node)}"
+  aria-pressed={isChosen}
+  tabindex="-1"
+  onclick={pick}
+>
+  {isChosen ? "✓" : "□"}
+</button>
+{#if !map.searching && !arranging.hasQuestion}
   <button
-    class={{ chosen: isChosen }}
-    style:--folder-height="{map.rows?.hasFolder(row) ? map.frame.heights.folder : 0}px"
-    aria-label="Select {sheet.name(node)}"
-    aria-pressed={isChosen}
+    class="insert"
+    aria-label="Add register after {sheet.name(node)}"
+    title="Add register after {sheet.name(node)}"
     tabindex="-1"
-    onclick={pick}
+    onclick={() => arranging.askRegister(node)}
   >
-    {isChosen ? "✓" : "□"}
+    +
   </button>
-  {#if !map.searching && !arranging.hasQuestion}
-    <button
-      class="insert"
-      aria-label="Add register after {sheet.name(node)}"
-      title="Add register after {sheet.name(node)}"
-      tabindex="-1"
-      onclick={() => arranging.askRegister(node)}
-    >
-      +
-    </button>
-  {/if}
 {/if}
 
 <style>

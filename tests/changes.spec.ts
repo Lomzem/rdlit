@@ -104,6 +104,32 @@ test("the marks in the map name the change, and B goes to the next breaking one"
   await expect(box(page, "Register name")).toHaveValue("R2");
 });
 
+test("a command and a workspace error leave the last change on the overview rail reachable", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const rows = Array.from({ length: 40 }, (_, index) => register(`R${index}`, 4 * index));
+  await open(page, map(...rows, register("LAST", 160)));
+  const changed = map(...rows, register("LAST", 160, { reset: 1 }));
+  await replaceText(page, changed);
+  const last = page.getByTitle(/LAST · Reset/u);
+  await expect(last).toBeVisible();
+  await registerIn(page, "R0").press("Delete");
+  await expect(page.getByRole("button", { name: "Delete", exact: true })).toBeFocused();
+  await last.hover();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+e");
+  await expect(editor(page)).toBeFocused();
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.press("End");
+  await page.keyboard.insertText("\n  reg {} EMPTY_REG @ 0x100;");
+  await expect(page.getByRole("status").filter({ hasText: "must contain fields" })).toBeVisible();
+  await page.keyboard.press("Control+e");
+  await expect(editor(page)).toHaveCount(0);
+  await last.click();
+  await expect(box(page, "Register name")).toHaveValue("LAST");
+});
+
 test("a revert is one step of undo, and the last one leaves no change", async ({ page }) => {
   await openChanged(page);
   await page.keyboard.press("c");

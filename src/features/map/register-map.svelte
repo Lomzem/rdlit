@@ -5,6 +5,7 @@
   import FolderPicker from "./folder-picker.svelte";
   import type { MapState } from "./map.svelte.ts";
   import Overview from "./overview.svelte";
+  import RegisterDetail from "./register-detail.svelte";
   import Row from "./row.svelte";
   import Ruler from "./ruler.svelte";
   import Strip from "./strip.svelte";
@@ -12,7 +13,13 @@
 
   let { map, reading }: { map: MapState; reading: boolean } = $props();
 
-  let pointed = $state.raw<{ rows: object; text: string; left: number; top: number }>();
+  let pointed = $state.raw<{
+    rows: object;
+    detail: boolean;
+    text: string;
+    left: number;
+    top: number;
+  }>();
 
   const sheet = $derived(map.host.sheet);
   const rows = $derived(map.rows);
@@ -99,6 +106,7 @@
     const { left, width, top } = block.getBoundingClientRect();
     pointed = {
       rows,
+      detail: map.detail,
       text: `${name} [${bits}] ${software}`,
       left: left + width / 2,
       top,
@@ -124,75 +132,82 @@
     "map",
     source,
     {
+      detail: map.detail,
+      catalog: map.catalog,
       moving: isMoving,
       anchored: map.atAxis,
       picking: arranging.isPicking || arranging.chosen.length > 0,
     },
   ]}
-  style:--name-size="{map.frame.nameSize}px"
+  style:--name-size="{map.nameSize}px"
   style:--open-size="{map.frame.openSize}px"
   style:--label-size="{map.frame.labelSize}px"
   {@attach map.keepAboveStrips}
   {@attach source === "below" ? undefined : map.resumeInspection}
 >
-  <div class={["axis", { blank: !sheet && !isMoving }]}>
-    <div bind:clientWidth={map.nameWidth}>
-      <div class="count">
-        {#if heading || map.searching}
-          <span>{heading ?? count}</span>
-        {:else if sheet && rows?.length && source !== "below"}
-          <button
-            class="fold"
-            id="fold-all"
-            data-keeps-draft
-            title={fold}
-            aria-label={fold}
-            disabled={arranging.hasQuestion}
-            onclick={() => (map.hasCollapsed ? map.expandAll() : map.collapseAll())}
-          >
-            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-              <path
-                d={map.hasCollapsed ? "m4 6 4-4 4 4m-8 4 4 4 4-4" : "m4 2 4 4 4-4m-8 12 4-4 4 4"}
-              />
-            </svg>
-            <span>{fold}</span>
-          </button>
-          {#if map.canArrange}
+  {#if !map.detail}
+    <div class={["axis", { blank: !sheet && !isMoving }]}>
+      <div {@attach map.observeListName}>
+        {#if map.catalog}<h1>Registers</h1>{/if}
+        <div class="count">
+          {#if heading || map.searching}
+            <span>{heading ?? count}</span>
+          {:else if sheet && rows?.length && source !== "below"}
             <button
-              class="group"
-              id="group-registers"
-              title="Select registers to group"
-              aria-label="Group registers"
-              aria-pressed={arranging.isPicking || arranging.chosen.length > 0}
-              disabled={arranging.hasQuestion}
+              class="fold"
+              id="fold-all"
               data-keeps-draft
-              onclick={() => map.beginGroup()}
+              title={fold}
+              aria-label={fold}
+              disabled={arranging.hasQuestion}
+              onclick={() => (map.hasCollapsed ? map.expandAll() : map.collapseAll())}
             >
-              Group
+              <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+                <path
+                  d={map.hasCollapsed ? "m4 6 4-4 4 4m-8 4 4 4 4-4" : "m4 2 4 4 4-4m-8 12 4-4 4 4"}
+                />
+              </svg>
+              <span>{fold}</span>
+            </button>
+            {#if map.canArrange}
+              <button
+                class="group"
+                id="group-registers"
+                title="Select registers to group"
+                aria-label="Group registers"
+                aria-pressed={arranging.isPicking || arranging.chosen.length > 0}
+                disabled={arranging.hasQuestion}
+                data-keeps-draft
+                onclick={() => map.beginGroup()}
+              >
+                Group
+              </button>
+            {/if}
+          {/if}
+          {#if sheet && (rows?.length || map.searching) && map.canArrange && !isMoving}
+            <button
+              id="add-register"
+              class="add"
+              aria-label="+ Register"
+              aria-keyshortcuts="N"
+              title="Add register (N)"
+              disabled={arranging.hasQuestion}
+              onclick={() => map.startInsertion("axis")}
+            >
+              + Register
             </button>
           {/if}
-        {/if}
-        {#if sheet && (rows?.length || map.searching) && map.canArrange && !isMoving}
-          <button
-            id="add-register"
-            class="add"
-            aria-label="+ Register"
-            aria-keyshortcuts="N"
-            title="Add register (N)"
-            disabled={arranging.hasQuestion}
-            onclick={() => map.startInsertion("axis")}
-          >
-            + Register
-          </button>
+        </div>
+      </div>
+      <div {@attach map.observeListBar}>
+        {#if !map.catalog}
+          <Ruler width={map.barWidth} numbers={numbersOf(sheet?.msb0 ?? false)} />
         {/if}
       </div>
     </div>
-    <div bind:clientWidth={map.barWidth}>
-      <Ruler width={map.barWidth} numbers={numbersOf(sheet?.msb0 ?? false)} />
-    </div>
-  </div>
-  {#if adding && map.atAxis}
-    <AddRegister {map} prompt={adding} />
+    {#if adding && map.atAxis}
+      <AddRegister {map} prompt={adding} />
+    {/if}
   {/if}
   <div
     class="viewport"
@@ -201,10 +216,9 @@
     role="presentation"
     inert={isMoving}
     aria-hidden={isMoving}
-    bind:clientHeight={map.viewHeight}
     onkeydown={map.page}
     onscroll={(event) => {
-      map.scrollTop = event.currentTarget.scrollTop;
+      if (!map.detail) map.scrollTop = event.currentTarget.scrollTop;
       pointed = undefined;
     }}
     onfocusin={(event) => map.followFocus(event)}
@@ -221,12 +235,17 @@
     onpointerleave={() => (pointed = undefined)}
     {@attach map.attach}
   >
-    {#if sheet && rows}
+    {#if sheet && map.detail}
+      <div class="register" data-node={selected} {@attach map.attachDetail}>
+        <RegisterDetail {map} {sheet} node={map.openNode} />
+      </div>
+    {:else if sheet && rows}
       <div
         class={["canvas", { adding: adding && !map.atAxis }]}
         style:--map-height="{rows.height}px"
         style:--map-top="{rows.insertTop}px"
         style:--map-strips={map.stripCount}
+        {@attach map.attachCanvas}
       >
         {#if adding && !map.atAxis}
           <div class="insertion" style:--map-top="{rows.insertTop}px">
@@ -258,7 +277,14 @@
   <div class="reading" role="status" aria-label={reading ? "Reading" : undefined}>
     {reading ? "◷" : ""}
   </div>
-  {#if sheet && rows?.length && rows.height > map.viewHeight && source !== "below" && !isMoving}
+  {#if
+    !map.detail &&
+    sheet &&
+    rows?.length &&
+    rows.height > map.viewHeight &&
+    source !== "below" &&
+    !isMoving
+  }
     <div class="rail" style:--map-top="{map.atAxis ? map.insertHeight : 0}px">
       <Overview {map} {sheet} {rows} />
     </div>
@@ -285,7 +311,7 @@
       {/if}
     </div>
   {/if}
-  {#if pointed && pointed.rows === rows}
+  {#if pointed && pointed.rows === rows && pointed.detail === map.detail}
     <div class="pointed" style:--left="{pointed.left}px" style:--top="{pointed.top}px">
       {pointed.text}
     </div>
@@ -310,11 +336,106 @@
   }
   .map {
     --margin: 24px;
+    --editor-width: 1000px;
     display: grid;
     position: relative;
     grid-template-rows: var(--ruler) minmax(0, 1fr);
     height: 100%;
     padding: 0 var(--edge) 0 var(--inset);
+  }
+  .catalog {
+    --name: 60%;
+    --axis-center: clamp(40px, 6vh, 56px);
+    --ruler: calc(2 * var(--axis-center));
+    --left: max(var(--inset), (100% - var(--editor-width)) / 2);
+    --end: max(var(--edge), (100% - var(--editor-width)) / 2);
+    padding-inline: var(--left) var(--end);
+  }
+  .catalog .axis {
+    position: relative;
+    grid-template-columns: var(--name) minmax(0, 1fr) 36px;
+  }
+  h1 {
+    font-size: 29px;
+    font-weight: 600;
+    letter-spacing: -0.03em;
+  }
+  .catalog .count {
+    position: absolute;
+    right: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    gap: 16px;
+    padding: 0;
+    font-size: 15px;
+  }
+  .catalog .add {
+    height: 40px;
+    padding: 0 15px;
+    border: 1px solid var(--line);
+  }
+  @media (width >= 720px) {
+    /* Leave the button in place and bring the draft up to its lower edge. */
+    .catalog.anchored {
+      --ruler: calc(var(--axis-center) + 20px + 12px);
+    }
+    .catalog.anchored .axis {
+      height: 40px;
+      align-self: end;
+      margin-bottom: 12px;
+    }
+  }
+  .catalog .fold {
+    font-size: 14px;
+  }
+  .catalog .rail {
+    right: calc(var(--edge) - 58px);
+  }
+  .catalog .foot:not(.command) {
+    left: var(--left);
+    right: var(--end);
+    --name: min(38%, 340px);
+  }
+  .detail {
+    grid-template-rows: minmax(0, max-content) auto;
+    align-content: start;
+    grid-template-columns: minmax(0, 1fr);
+    padding-right: var(--inset);
+  }
+  .detail .viewport {
+    margin: 0;
+    padding: 0;
+    /* Keep the focus outline clear of the viewport edge after a reveal. */
+    scroll-padding-top: 8px;
+    scrollbar-width: thin;
+  }
+  .register,
+  .detail .foot {
+    width: min(100%, var(--editor-width));
+    margin: 0 auto;
+  }
+  .detail .command {
+    grid-column: 1 / -1;
+    inset-inline: 0;
+  }
+  .register {
+    padding: clamp(12px, 3.5vh, 36px) 0 20px;
+  }
+  .detail:has(.foot:not(.command)) .viewport {
+    scroll-padding-bottom: 8px;
+  }
+  .detail .foot:not(.command) {
+    position: relative;
+    inset: auto;
+    height: auto;
+    box-shadow: none;
+  }
+  .detail .foot::before {
+    display: none;
+  }
+  .detail:has(.command) .viewport,
+  .detail:not(:has(.foot)) .viewport {
+    padding-bottom: calc(var(--map-strips) * var(--strip));
   }
   .anchored {
     grid-template-rows: var(--ruler) auto minmax(0, 1fr);
@@ -432,10 +553,6 @@
     --gutter: 18px;
     --count-gutter: 23px;
     --offset: 40px;
-    --open-gutter: 16px;
-    --open-gap: 17px;
-    --whole-address: 91px;
-    --address-size: 12px;
     --list-end: calc(var(--edge) + var(--source) + 64px);
     padding-right: var(--list-end);
   }
@@ -503,6 +620,9 @@
     white-space: nowrap;
   }
   @media (width <= 1160px) {
+    .catalog .rail {
+      right: calc(var(--edge) - 49px);
+    }
     .rail,
     .reading {
       width: 32px;
@@ -517,10 +637,42 @@
     .map {
       --margin: 8px;
     }
-    .anchored {
+    .catalog {
+      --name: 100%;
+      --ruler: clamp(60px, 10vh, 76px);
+    }
+    .catalog .axis {
+      grid-template-columns: minmax(0, 1fr);
+      padding: 0;
+    }
+    .catalog h1 {
+      font-size: clamp(18px, 5.75vw, 22px);
+    }
+    .catalog .axis > div:last-child {
+      position: absolute;
+      width: 100%;
+    }
+    .catalog .count {
+      height: 44px;
+      gap: 2px;
+      font-size: 14px;
+    }
+    .catalog .add {
+      padding: 0 8px;
+      height: 44px;
+      font-size: 14px;
+      font-weight: 500;
+    }
+    .catalog .fold span {
+      display: none;
+    }
+    .catalog .rail {
+      right: 8px;
+    }
+    .anchored:not(.catalog) {
       grid-template-rows: auto var(--ruler) minmax(0, 1fr);
     }
-    .anchored .axis {
+    .anchored:not(.catalog) .axis {
       grid-row: 2;
     }
     .canvas.adding {
@@ -537,10 +689,10 @@
       height: 0;
       padding: 0;
     }
-    .map:not(.moving) .count span {
+    .map:not(.moving, .catalog) .count span {
       display: none;
     }
-    .map:not(.moving) .count {
+    .map:not(.moving, .catalog) .count {
       position: absolute;
       bottom: 100%;
       right: var(--inset);

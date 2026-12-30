@@ -38,18 +38,3 @@ export function measureIn(family: Family, size: number) {
     return measured;
   };
 }
-
-/** Breaks lines after a space, or inside a word that is longer than a line. */
-export function wrapLines(text: string, columns: number): readonly string[] {
-  return text.split("\n").flatMap((line) => {
-    const parts: string[] = [];
-    let rest = line;
-    while (rest.length > columns) {
-      const space = rest.lastIndexOf(" ", columns);
-      const end = rest.slice(0, space + 1).trim() === "" ? columns : space + 1;
-      parts.push(rest.slice(0, end));
-      rest = rest.slice(end);
-    }
-    return [...parts, rest];
-  });
-}

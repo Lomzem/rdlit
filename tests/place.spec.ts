@@ -40,12 +40,14 @@ for (const width of [390, 1440]) {
     }) => {
       await open(page, TEXT.replaceAll("\n", "\r\n"));
       await registerIn(page, "CTRL").click();
-      const place = await registerIn(page, "LOAD").boundingBox();
+      const fields = page.getByRole("table", { name: "Fields" });
+      await expect(fields).toBeVisible();
+      const place = await fields.boundingBox();
       await box(page, "Address").fill("20");
       const label = labelIn(page, "0x0000_0020");
       await expect(label).toHaveText(/0x0000_0020\s*\+ LOAD/u);
       await expect(label).toBeInViewport({ ratio: 1 });
-      expect(await registerIn(page, "LOAD").boundingBox()).toEqual(place);
+      expect(await fields.boundingBox()).toEqual(place);
       const placed = TEXT.replace("CTRL;", "CTRL @ 0x20;");
       await expectOneStep(page, TEXT, placed, () => page.keyboard.press("Enter"));
 

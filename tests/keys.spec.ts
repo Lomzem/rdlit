@@ -87,6 +87,8 @@ async function moveMask(page: Page) {
   await box(page, "Address").fill("0x20211000");
   await page.keyboard.press("Enter");
   await expect(fileIn(page)).toHaveAccessibleName("chip.rdl, unsaved");
+  await page.getByRole("button", { name: "Back to registers" }).click();
+  await expect(registerIn(page, "DMA0_MASK")).toBeFocused();
   await registerIn(page, "DMA0_CTRL").focus();
 }
 
@@ -227,6 +229,16 @@ const effects: Readonly<Record<string, Effect>> = {
     await registerIn(page, "DMA0_MASK").focus();
     await act(key);
     await expect(strip(page)).toContainText("Delete 1 register");
+  },
+  "Fields: Previous register": async (page, [key = ""], act) => {
+    await registerIn(page, "DMA0_STATUS").press("Enter");
+    await act(key);
+    await expect(box(page, "Register name")).toHaveValue("DMA0_CTRL");
+  },
+  "Fields: Next register": async (page, [key = ""], act) => {
+    await registerIn(page, "DMA0_STATUS").press("Enter");
+    await act(key);
+    await expect(box(page, "Register name")).toHaveValue("DMA0_MASK");
   },
   "Fields: Next or previous": async (page, [next = "", previous = ""], act) => {
     await registerIn(page, "DMA0_CTRL").press("Enter");

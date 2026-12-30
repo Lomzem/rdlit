@@ -62,12 +62,17 @@ test("Commands opens from the file menu and Escape returns to the filename", asy
   await expect(page.getByRole("menu")).toHaveCount(0);
 });
 
-test("a low window shows every command of the menu", async ({ page }) => {
+test("End reaches the last command in a low window before the next frame", async ({ page }) => {
   await page.setViewportSize({ width: 800, height: 420 });
+  await page.clock.install({ time: 0 });
   await open(page, chip(1));
+  await page.clock.pauseAt(60_000);
   await fileIn(page).click();
   await page.keyboard.press("End");
   const last = page.getByRole("menuitem", { name: "Commands" });
+  await expect(last).toBeFocused();
+  await page.clock.resume();
+  await page.evaluate(() => new Promise(requestAnimationFrame));
   await expect(last).toBeFocused();
   await expect(last).toBeInViewport({ ratio: 1 });
 });

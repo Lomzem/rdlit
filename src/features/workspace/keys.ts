@@ -49,6 +49,7 @@ function jump(map: MapState, target: Jump, label: string, key: string): Shortcut
 function mapShortcuts(session: Session) {
   const { arranging, changes, map } = session;
   const canArrange = () => map.canArrange;
+  const canSelect = () => canArrange() && !session.open;
   const hasRegisters = () =>
     canArrange() && (map.shortcutRegister() !== undefined || arranging.chosen.length > 0);
   const list = () => (changes.isOpen ? changes.review : map);
@@ -80,7 +81,7 @@ function mapShortcuts(session: Session) {
       group: "Map",
       label: "Select",
       at: "register",
-      when: () => canArrange() && !session.open,
+      when: canSelect,
       keys: { " ": () => session.selected && arranging.toggle(session.selected.node) },
     },
     extend: {
@@ -88,7 +89,7 @@ function mapShortcuts(session: Session) {
       label: "Select more",
       at: "map",
       repeat: true,
-      when: canArrange,
+      when: canSelect,
       keys: {
         "shift+ArrowDown": () => extend(session, "next"),
         "shift+ArrowUp": () => extend(session, "previous"),
@@ -134,6 +135,20 @@ function mapShortcuts(session: Session) {
 function fieldShortcuts(session: Session) {
   const { arranging, map } = session;
   return {
+    previousRegister: {
+      group: "Fields",
+      label: "Previous register",
+      at: "map",
+      when: () => map.adjacent(-1) !== undefined,
+      keys: { "alt+shift+ArrowUp": () => map.stepRegister(-1) },
+    },
+    nextRegister: {
+      group: "Fields",
+      label: "Next register",
+      at: "map",
+      when: () => map.adjacent(1) !== undefined,
+      keys: { "alt+shift+ArrowDown": () => map.stepRegister(1) },
+    },
     stepField: {
       group: "Fields",
       label: "Next or previous",
@@ -358,6 +373,7 @@ export function nameOf(event: Key) {
   const mod = ctrlKey || metaKey;
   // With Alt, a Mac gives another letter.
   if (altKey) {
+    if (!mod && shiftKey && (key === "ArrowUp" || key === "ArrowDown")) return `alt+shift+${key}`;
     if (mod || shiftKey || event.code !== "KeyR") return undefined;
     return "alt+r";
   }
@@ -383,6 +399,13 @@ function focusOf({ target }: KeyboardEvent, session: Session): Focus {
   if (target.closest("[id^=register-]")) return "register";
   if (target.closest("[id^=change-]")) return "change";
   return "page";
+}
+
+function canStepFrom(target: EventTarget | null, session: Session) {
+  if (!(target instanceof Element) || !target.closest("[data-register-editor]")) return false;
+  if (target instanceof HTMLInputElement)
+    return target.type === "text" && !session.editing.hasDraft;
+  return target.matches("button, pre, select");
 }
 
 interface Context {
@@ -429,7 +452,12 @@ export function handlerOf(shortcuts: Shortcuts, session: Session) {
       Object.hasOwn(shortcuts[action].keys, name) &&
       !session.editing.hasDraft &&
       !session.arranging.isBusy;
-    const places = placesOf(isButtonShortcut ? "page" : focus, {
+    const isRegisterStep =
+      focus === "editor" &&
+      (Object.hasOwn(shortcuts.previousRegister.keys, name) ||
+        Object.hasOwn(shortcuts.nextRegister.keys, name)) &&
+      canStepFrom(event.target, session);
+    const places = placesOf(isButtonShortcut || isRegisterStep ? "page" : focus, {
       asked: session.arranging.hasQuestion,
       covered: session.isCovered,
       changes: session.changes.screen,
@@ -447,7 +475,10 @@ export function handlerOf(shortcuts: Shortcuts, session: Session) {
     );
     const [shortcut] = found;
     const command = shortcut?.keys[name];
-    if (!command || (event.repeat && !shortcut.repeat)) return;
+    if (!command || (event.repeat && !shortcut.repeat)) {
+      if (isRegisterStep && event.target instanceof HTMLSelectElement) event.preventDefault();
+      return;
+    }
     if (focus === "local" && (shortcut === shortcuts.undo || shortcut === shortcuts.redo)) return;
     event.preventDefault();
     if (own.includes(shortcut)) void command();

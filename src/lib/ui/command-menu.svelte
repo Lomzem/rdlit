@@ -1,5 +1,18 @@
 <script lang="ts" module>
   export type { Command } from "./commands.ts";
+
+  export function choiceEdge(event: KeyboardEvent, move?: (event: KeyboardEvent) => boolean) {
+    const { key } = event;
+    const arrow = key === "ArrowUp" || key === "ArrowDown";
+    if (!arrow && key !== "Enter" && key !== " ") return;
+    event.stopPropagation();
+    if (event.isComposing || event.keyCode === 229 || event.getModifierState("AltGraph")) return;
+    event.preventDefault();
+    if (event.ctrlKey || event.altKey || event.metaKey) return;
+    if ((arrow || (key === "Enter" && event.shiftKey)) && move?.(event)) return;
+    if (event.shiftKey) return;
+    return key === "ArrowUp" ? "last" : "first";
+  }
 </script>
 
 <script lang="ts">
@@ -22,7 +35,7 @@
     commands: readonly Command[];
     extra?: CommandGroup;
     searchChoices?: boolean;
-    onarrow?: (event: KeyboardEvent) => boolean;
+    onmove?: (event: KeyboardEvent) => boolean;
     trigger: Snippet<[TriggerProps]>;
     /** Where the focus goes after a command. */
     after?: "trigger" | "none";
@@ -38,7 +51,7 @@
     commands,
     extra,
     searchChoices = false,
-    onarrow,
+    onmove,
     trigger,
     after = "trigger",
     isMain = false,
@@ -83,22 +96,17 @@
 
   // A keyboard trigger normally asks the SDK to focus item one after mount.
   // That would replace a match typed while the worker was finding the choices.
-  export function openChoices(at: "first" | "last" = "first") {
+  export function openChoices(at: "first" | "last" | "none" = "first") {
     void controller?.open({ focus: "none" });
-    edge = at;
+    edge = at === "none" ? undefined : at;
   }
 
   function openByKey(event: KeyboardEvent) {
-    if (event.isComposing) return;
-    const { key, target } = event;
+    const { target } = event;
     if (!controller || !(target instanceof HTMLElement) || !target.matches("[aria-haspopup=menu]"))
       return;
-    const arrow = key === "ArrowUp" || key === "ArrowDown";
-    if (!arrow && key !== "Enter" && key !== " ") return;
-    consume(event);
-    if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
-    if (arrow && onarrow?.(event)) return;
-    openChoices(key === "ArrowUp" ? "last" : "first");
+    const at = choiceEdge(event, onmove);
+    if (at) openChoices(at);
   }
 
   /** The user went on without the menu. */
@@ -133,7 +141,7 @@
     });
   }
 
-  // Cached choices open on pointerdown. The following mousedown would refocus the trigger.
+  // The menu opens on pointerdown. The following mousedown would refocus the trigger.
   function keepFocus(event: MouseEvent) {
     if (
       event.button === 0 &&
@@ -205,17 +213,17 @@
 
 <span
   role="presentation"
-  class={["menu", { main: isMain, wrap }]}
+  class={["menu", { main: isMain, wrap, paged }]}
   onkeydowncapture={searchChoices && !isWanted ? openByKey : undefined}
   onpointerdowncapture={isWaiting ? consume : undefined}
   onclickcapture={isWaiting ? consume : undefined}
-  onmousedown={searchChoices && isOpen ? keepFocus : undefined}
+  onmousedown={isOpen ? keepFocus : undefined}
   onfocusout={leave}
 >
   <Menu {controller} presentation="popover" bind:open={() => isOpen, open}>
     <MenuTrigger render={trigger} />
     <MenuContent
-      {@attach searchChoices && isOpen ? focusMenu : undefined}
+      {@attach isOpen ? focusMenu : undefined}
       align="start"
       sideOffset={isMain ? 8 : 0}
       finalFocus={isChosen ? after : "trigger"}
@@ -253,6 +261,9 @@
     background: var(--pad);
     color: var(--fg);
     font-size: 15px;
+  }
+  .paged :global([role="menu"]) {
+    height: 60dvh;
   }
   .menu :global([role="menuitem"]) {
     display: flex;

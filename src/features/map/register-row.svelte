@@ -1,11 +1,9 @@
 <script lang="ts">
   import { addressParts, type Sheet } from "#features/compile";
-  import { addressText, ValueBox } from "#features/edit";
   import Bars from "./bars.svelte";
   import { markAddress, markText, matchingField } from "./find.ts";
   import type { MapState } from "./map.svelte.ts";
   import Marked from "./marked.svelte";
-  import OpenRegister from "./open-register.svelte";
   import { otherFact, resetOf } from "./numbers.ts";
   import { shortName } from "./strip.ts";
 
@@ -14,22 +12,26 @@
   const node = $derived(map.rows?.node(row) ?? 0);
   const height = $derived(map.rows?.bodyHeight(row) ?? 0);
   const fields = $derived(map.fieldsOf(node));
-  const isOpen = $derived(map.openNode === node);
-  const { editing } = $derived(map.host);
-  const register = $derived(isOpen ? editing.register : undefined);
   const isBroken = $derived(map.host.broken.has(node));
   const isSelected = $derived(map.host.selected?.node === node);
   const isTarget = $derived(map.target === node);
   const address = $derived(addressParts(map.addressOf(node)));
-  const [, offset] = $derived(markAddress(address, map.parsed));
+  const markedAddress = $derived(map.searching ? markAddress(address, map.parsed) : undefined);
   const fullName = $derived(`${sheet.name(node)} ${sheet.dimensions(node)}`.trim());
   const displayName = $derived(sheet.settings({ node, field: -1 }).get("name"));
   const depth = $derived(map.searching ? 0 : sheet.depth(node));
-  const nameRoom = $derived(map.nameWidth - map.frame.nameMargin - depth * map.frame.indent);
+  /** Address, gutter and gap before the bit strip. */
+  const catalogMargin = $derived(map.frame.phone ? 124 : 204);
+  const nameMargin = $derived(map.catalog ? catalogMargin : map.frame.nameMargin);
+  const nameRoom = $derived(map.nameWidth - nameMargin - depth * map.frame.indent);
   const displayRoom = $derived(
-    displayName ? Math.min(nameRoom / 3, map.measureOthers(displayName) + 10) : 0,
+    displayName && !(map.catalog && map.frame.phone)
+      ? Math.min(nameRoom / 3, map.measureOthers(displayName) + 10)
+      : 0,
   );
-  const name = $derived(shortName(fullName, nameRoom - displayRoom, map.measureName));
+  const name = $derived(
+    map.nameWidth <= 0 ? fullName : shortName(fullName, nameRoom - displayRoom, map.measureName),
+  );
   /** What another compiler does with it. */
   const others = $derived.by(() => {
     const numbers = map.otherNumbersOf(node, { first: 0, last: sheet.count(node) - 1 });
@@ -55,41 +57,12 @@
     return fields[matchingField(sheet.name(node), names, map.parsed)];
   });
   const activeField = $derived(isSelected ? (map.host.selected?.field ?? -1) : -1);
+  const isChosen = $derived(map.host.arranging.chosen.includes(node));
 
   /** The page moves with a selection, so a press of the mouse waits for the click. */
   function focus() {
     if (!isSelected && !map.isPressed) map.host.select({ node, field: -1 }, false);
   }
-
-  function keydown(event: KeyboardEvent) {
-    if (event.defaultPrevented || event.isComposing) return;
-    const { target, key } = event;
-    if (!(target instanceof HTMLInputElement) || (key !== "Enter" && key !== "Escape")) return;
-    event.preventDefault();
-    if (key === "Escape") void map.escapeRegister(target);
-    else void map.enterHeading(target.dataset.key);
-  }
-
-  function navigate(event: KeyboardEvent) {
-    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || isBroken) return;
-    if (event.ctrlKey || event.altKey || event.metaKey || event.getModifierState("AltGraph"))
-      return;
-    if (map.host.arranging.typeFieldName(node, event.key, event.shiftKey)) {
-      event.preventDefault();
-      return;
-    }
-    if (event.shiftKey) return;
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-      map.host.arranging.leaveFieldName();
-      void map.stepField(event.key === "ArrowDown" ? 1 : -1);
-    } else if (event.key === "Enter" && fields.length) {
-      event.preventDefault();
-      void map.focusBox({ field: Math.max(0, activeField), key: "field" });
-    }
-  }
-
-  const isChosen = $derived(map.host.arranging.chosen.includes(node));
 
   function click(event: MouseEvent) {
     if (map.takeClick(node, event)) return;
@@ -97,131 +70,66 @@
     const field = Number(bits?.getAttribute("data-field") ?? -1);
     if (map.host.source === "below" || isBroken) map.host.select({ node, field }, false);
     else if (field >= 0) void map.open(node, field);
-    else if (event.detail === 0) void map.toggle(node);
-    else if (!isOpen) void map.open(node);
+    else void map.open(node);
   }
 </script>
 
-{#if isOpen}
-  <div class={["row open", { broken: isBroken }]} style:--height="{height}px">
-    <div class="heading" role="presentation" data-register-editor onkeydown={keydown}>
-      <button
-        class="fold"
-        aria-label="Collapse register"
-        data-map-shortcut="addRegister"
-        onclick={() => map.close()}
-      >
-        {isBroken ? "!" : "⌄"}
-      </button>
+<button
+  class={[
+    "row target",
+    {
+      compact: map.catalog,
+      selected: isSelected && map.host.source !== "closed",
+      marked: isTarget,
+      chosen: isChosen,
+    },
+  ]}
+  aria-current={isTarget || undefined}
+  id="register-{node}"
+  style:--height="{height}px"
+  aria-expanded="false"
+  aria-label={label}
+  draggable={map.canArrange && !isBroken}
+  onclick={click}
+  onfocus={focus}
+>
+  <span class="identity" style:--depth={depth}>
+    {#if isBroken}
+      <span class="sign">!</span>
+    {:else}
+      <span class="signs" title={title || undefined}>
+        {#if change}<span class={["change", change.severity]}>{change.sign}</span>{/if}
+        {others.length > 0 ? "≠" : ""}
+      </span>
+    {/if}
+    <span class="names" title={[fullName, displayName].filter(Boolean).join(" · ")}>
       <span class="name">
-        <ValueBox
-          {editing}
-          box={{ field: -1, key: "name" }}
-          value={register?.name ?? sheet.name(node)}
-          short={map.openName(node)}
-          label="Register name"
-          tabindex={map.properties === -1 ? -1 : 0}
-          disabled={isBroken}
-        />
+        {#if map.searching && name === fullName}
+          <Marked parts={markText(name, map.parsed)} />
+        {:else}
+          {name}
+        {/if}
       </span>
-      <span class="address">
-        <ValueBox
-          {editing}
-          box={{ field: -1, key: "address" }}
-          value={addressText(register?.address ?? map.addressOf(node))}
-          label="Address"
-          disabled={isBroken}
-        />
-      </span>
-      {#if map.editsFolder}
-        <span
-          class="path"
-          onfocusout={({ relatedTarget }) => {
-            if (!(relatedTarget instanceof Element && relatedTarget.closest("[data-keeps-draft]")))
-              map.editsFolder = false;
-          }}
-        >
-          <ValueBox
-            {editing}
-            box={{ field: -1, key: "folder" }}
-            value={sheet.group(node) ?? ""}
-            label="Group"
-          />
-        </span>
-      {/if}
-    </div>
-    <button
-      class="target"
-      id="register-{node}"
-      aria-expanded="true"
-      aria-describedby={activeField >= 0 ? "current-field" : undefined}
-      onkeydown={navigate}
-      onblur={() => map.host.arranging.leaveFieldName()}
-      aria-label={label}
-      onclick={click}
-    >
-      <Bars {map} {sheet} {node} {fields} {changed} active={activeField} broken={isBroken} />
-    </button>
-  </div>
-  <span class="current-field" id="current-field" aria-live="polite">
-    {#if fields[activeField]}{fields[activeField]?.name} [{fields[activeField]?.bits}]{/if}
-  </span>
-  <OpenRegister {map} {sheet} {node} {fields} {isBroken} />
-{:else}
-  <button
-    class={[
-      "row target",
-      {
-        broken: isBroken,
-        selected: isSelected && map.host.source !== "closed",
-        marked: isTarget,
-        chosen: isChosen,
-      },
-    ]}
-    aria-current={isTarget || undefined}
-    id="register-{node}"
-    style:--height="{height}px"
-    aria-expanded="false"
-    aria-label={label}
-    draggable={map.canArrange && !isBroken}
-    onclick={click}
-    onfocus={focus}
-  >
-    <span class="identity" style:--depth={depth}>
-      {#if isBroken}
-        <span class="sign">!</span>
+      {#if displayName}<span class="display">{displayName}</span>{/if}
+    </span>
+    <span class="address">
+      {#if markedAddress}
+        {#if map.catalog}<Marked parts={markedAddress[0]} />{/if}<Marked parts={markedAddress[1]} />
       {:else}
-        <span class="signs" title={title || undefined}>
-          {#if change}<span class={["change", change.severity]}>{change.sign}</span>{/if}
-          {others.length > 0 ? "≠" : ""}
-        </span>
-      {/if}
-      <span class="names" title={[fullName, displayName].filter(Boolean).join(" · ")}>
-        <span class="name">
-          {#if name === fullName}<Marked parts={markText(name, map.parsed)} />{:else}{name}{/if}
-        </span>
-        {#if displayName}<span class="display">{displayName}</span>{/if}
-      </span>
-      <span class="address"><Marked parts={offset} /></span>
-      {#if hit}
-        <span class="preview">
-          <Marked parts={markText(hit.name, map.parsed)} />
-          [{hit.bits}] · {hit.software} · {resetOf(hit)}
-        </span>
+        {map.catalog ? address.join("") : address[1]}
       {/if}
     </span>
-    <Bars {map} {sheet} {node} {fields} {changed} active={activeField} broken={isBroken} />
-  </button>
-{/if}
+    {#if hit}
+      <span class="preview">
+        <Marked parts={markText(hit.name, map.parsed)} />
+        [{hit.bits}] · {hit.software} · {resetOf(hit)}
+      </span>
+    {/if}
+  </span>
+  <Bars {map} {sheet} {node} {fields} {changed} active={activeField} broken={isBroken} />
+</button>
 
 <style>
-  .current-field {
-    position: absolute;
-    clip-path: inset(50%);
-    height: 1px;
-    width: 1px;
-    overflow: hidden;
-  }
   .row {
     display: grid;
     grid-template-columns: var(--name) minmax(0, 1fr);
@@ -229,11 +137,36 @@
     width: 100%;
     min-height: var(--height);
   }
-  .row.open {
-    anchor-name: --open-row;
-    border-top: 1px solid var(--line-strong);
-    border-bottom: 1px solid var(--line);
-    background: var(--head);
+  .compact {
+    grid-template-columns: var(--name) minmax(0, 1fr) 36px;
+    box-shadow: inset 0 -1px var(--line-subtle);
+  }
+  .compact::after {
+    content: "";
+    justify-self: end;
+    margin-right: 12px;
+    width: 7px;
+    height: 7px;
+    border: solid var(--quiet);
+    border-width: 1.5px 1.5px 0 0;
+    transform: rotate(45deg);
+  }
+  .compact .identity {
+    grid-template-columns: calc(var(--gutter) + var(--depth) * 19px) 150px minmax(0, 1fr);
+  }
+  .compact .address {
+    grid-area: 1 / 2;
+    text-align: left;
+    font-size: 14px;
+  }
+  .compact .preview {
+    grid-column: 3;
+  }
+  .compact .names {
+    gap: 14px;
+  }
+  .compact .display {
+    font-size: 14px;
   }
   .selected,
   .marked,
@@ -311,8 +244,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .sign,
-  .broken .fold {
+  .sign {
     color: var(--bad);
     font-size: 18px;
     font-weight: 600;
@@ -336,72 +268,37 @@
   .target.row:not(:focus, .selected) :global(.changed) {
     display: none;
   }
-  .heading {
-    display: grid;
-    position: relative;
-    align-self: stretch;
-    grid-template-columns: var(--open-gutter, 21px) minmax(0, 1fr) var(--whole-address, 100px);
-    align-items: center;
-    padding-right: var(--open-gap, 20px);
-  }
-  .heading > .name,
-  .heading > .address {
-    --box: 0 2px;
-    height: 32px;
-  }
-  .heading .address {
-    --box: 0 3px 0 2px;
-    font-size: var(--address-size, 13px);
-  }
-  .heading .name {
-    font-size: var(--open-size);
-    text-overflow: ellipsis;
-  }
-  .path {
-    --box: 0 2px;
-    position: absolute;
-    inset: 0 5px 0 21px;
-    z-index: 2;
-    background: var(--pad);
-  }
-  .fold {
-    width: 22px;
-    height: 36px;
-    color: var(--fg);
-    text-align: center;
-  }
-  .broken .heading .name,
-  .broken .heading .address {
-    opacity: 0.68;
-  }
   @media (width < 720px) {
     .row {
       grid-template-columns: minmax(0, 1fr);
       gap: 5px;
       align-content: center;
     }
-    .row.open {
-      grid-template-columns: minmax(0, 1fr);
-      gap: 0;
-    }
     .identity {
       grid-template-columns: calc(var(--gutter) + var(--depth) * 12px) minmax(0, 1fr) 44px;
     }
-    .heading {
-      grid-template-columns: 24px minmax(0, 1fr) 100px;
-      height: 34px;
-      padding: 0 24px 8px 0;
+    .compact {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 2px;
     }
-    .fold {
-      width: 24px;
-      margin: -5px 0 -5px -2px;
+    .compact::after {
+      display: none;
+    }
+    .compact .identity {
+      grid-template-columns: calc(var(--gutter) + var(--depth) * 12px) minmax(0, 1fr) auto;
+    }
+    .compact .address {
+      grid-area: 1 / 3;
+      font-size: 12px;
+    }
+    .compact .preview {
+      grid-column: 2 / -1;
+    }
+    .compact .display {
+      display: none;
     }
     :global(.below) .address {
       padding-right: 7px;
-    }
-    .heading > .name,
-    .heading > .address {
-      height: 26px;
     }
   }
 </style>

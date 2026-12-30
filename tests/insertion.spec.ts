@@ -32,18 +32,24 @@ async function expectBetween(page: Page, before: Locator, after: Locator) {
 async function checkAxisPlacement(page: Page, trigger: Locator, phone: boolean, height: number) {
   const viewport = page.locator("#registers");
   const position = () => viewport.evaluate((el) => el.scrollTop);
-  const top = (await edges(trigger)).bottom;
+  const triggerBottom = (await edges(trigger)).bottom;
   if (phone) {
     await expect(page.getByRole("button", { name: /^Select DMA/u })).toHaveCount(0);
     await trigger.tap();
   } else await trigger.click();
   const add = form(page);
   const name = box(page, "New register name");
+  async function checkGap() {
+    expect((await edges(trigger)).bottom).toBe(triggerBottom);
+    const gap = (await edges(add)).top - triggerBottom;
+    expect(gap).toBeGreaterThanOrEqual(0);
+    expect(gap).toBeLessThanOrEqual(16);
+  }
   await expect(name).toBeFocused();
   await expect(add).toBeInViewport({ ratio: 1 });
   if (phone)
     await expect.poll(async () => (await edges(add)).bottom).toBeLessThanOrEqual(height / 2 + 1);
-  expect((await edges(add)).top - top).toBeLessThanOrEqual(16);
+  await checkGap();
   expect(await position()).toBe(0);
   await name.press("Escape");
   await expect(trigger).toBeFocused();
@@ -51,7 +57,7 @@ async function checkAxisPlacement(page: Page, trigger: Locator, phone: boolean, 
   await viewport.evaluate((el) => el.scrollTo(0, 1560));
   await trigger.click();
   await expect(name).toBeFocused();
-  expect((await edges(add)).top - top).toBeLessThanOrEqual(16);
+  await checkGap();
   expect(await position()).toBe(1560);
   await add.getByRole("button", { name: "Cancel" }).click();
   await expect(trigger).toBeFocused();
@@ -139,9 +145,8 @@ for (const width of [320, 390, 820, 1440]) {
       await anchor.press("Enter");
       await expect(page.getByRole("table")).toBeVisible();
       await page.keyboard.press("n");
-      const before = page.getByRole("toolbar", { name: "Actions" });
       const after = registerIn(page, "DMA0_STATUS");
-      await expectBetween(page, before, after);
+      await expectBetween(page, anchor, after);
       const addr = box(page, "New address");
       await addr.fill("20210000");
       await addr.press("Enter");
@@ -149,7 +154,7 @@ for (const width of [320, 390, 820, 1440]) {
       await expect(addr).toHaveAttribute("aria-invalid", "true");
       await expect(addr).toHaveAccessibleDescription(/In use by DMA0_CTRL/u);
       await expect(form(page)).toBeInViewport({ ratio: 1 });
-      await expectBetween(page, before, after);
+      await expectBetween(page, anchor, after);
       await page.keyboard.press("Escape");
       await expect(anchor).toBeFocused();
       await expect(anchor).toHaveAttribute("aria-expanded", "true");
@@ -168,7 +173,11 @@ for (const width of [390, 1440]) {
     const name = box(page, "New register name");
     const first = registerIn(page, "DMA0_CTRL");
     for (const selected of [false, true]) {
-      if (selected) await first.press("Enter");
+      if (selected) {
+        await first.press("Enter");
+        await page.getByRole("button", { name: "Back to registers" }).click();
+        await expect(first).toBeFocused();
+      }
       await viewport.evaluate((el) => el.scrollTo(0, 3600));
       if (selected) await choose(page, "+ Register");
       else await addButton(page).click();
@@ -185,12 +194,9 @@ for (const width of [390, 1440]) {
       expect(await viewport.evaluate((el) => el.scrollTop)).toBe(3600);
       await viewport.evaluate((el) => el.scrollTo(0, 0));
     }
+    await first.press("Enter");
     await first.press("n");
-    await expectBetween(
-      page,
-      page.getByRole("toolbar", { name: "Actions" }),
-      registerIn(page, "DMA0_STATUS"),
-    );
+    await expectBetween(page, first, registerIn(page, "DMA0_STATUS"));
   });
 }
 
@@ -216,6 +222,29 @@ for (const width of [390, 900]) {
     await expect(addButton(page)).toBeFocused();
   });
 }
+
+test("canceling + Register from detail restores focus and the place in the map", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, chip(400));
+  await registerIn(page, "DMA0_CTRL").press("End");
+  const register = registerIn(page, "DMA49_ENABLE");
+  await expect(register).toBeInViewport({ ratio: 1 });
+  const top = (await edges(register)).top;
+  await register.click();
+  await page.keyboard.press("Control+k");
+  await page.getByRole("combobox", { name: "Commands" }).fill("+ Register");
+  await page.keyboard.press("Enter");
+  await expect(box(page, "New register name")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(register).toHaveAttribute("aria-expanded", "true");
+  await expect(register).toBeFocused();
+  await expect(register).toBeInViewport({ ratio: 1 });
+  await page.getByRole("button", { name: "Back to registers" }).click();
+  await expect(register).toBeFocused();
+  await expect.poll(async () => (await edges(register)).top).toBe(top);
+});
 
 test("the menu keeps an explicit split and a new register reaches its source", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -258,7 +287,8 @@ test("an empty filter keeps the register action and returns focus to it", async 
   await expect(page.getByText("∅")).toBeVisible();
   const trigger = addButton(page);
   await expect(trigger).toBeInViewport({ ratio: 1 });
-  expect((await edges(find)).right).toBeLessThanOrEqual((await edges(trigger)).left);
+  await expect(find).toBeInViewport({ ratio: 1 });
+  expect((await edges(find)).bottom).toBeLessThanOrEqual((await edges(trigger)).top);
   await trigger.click();
   await expect(box(page, "New register name")).toBeFocused();
   await page.keyboard.press("Escape");

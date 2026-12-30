@@ -133,19 +133,26 @@ test("a save stops at a form that is not complete", async ({ page }) => {
   await expect(page.getByRole("alert")).toHaveText([""]);
 });
 
-test("another register takes a whole form to the text, and drops a wrong one", async ({ page }) => {
+test("Next register keeps an incomplete enum open and commits it when complete", async ({
+  page,
+}) => {
   await open(page, TEXT);
   await openProperties(page, "CFG", "mode");
   await choose(page, "New enum");
   await box(page, "Value 0 name").fill("off");
-  await registerIn(page, "CTRL").click();
+  const next = page.getByRole("button", { name: "Next register", exact: true });
+  await next.click();
+  await expect(box(page, "Register name")).toHaveValue("CFG");
+  await expect(box(page, "Value 1 name")).toBeFocused();
+  await expect(
+    page.getByRole("group", { name: "Enum", exact: true }).getByRole("alert"),
+  ).toHaveText("Name required");
   expect(await linesOf(page)).toBe(TEXT);
 
-  await openProperties(page, "CFG", "mode");
-  await choose(page, "New enum");
-  await box(page, "Value 0 name").fill("off");
+  await expect(box(page, "Value 0 name")).toHaveValue("off");
   await box(page, "Value 1 name").fill("on");
-  await registerIn(page, "CTRL").click();
+  await next.click();
+  await expect(box(page, "Register name")).toHaveValue("STAT");
   await expect.poll(() => linesOf(page)).toContain("encode = mode_e;");
 });
 
@@ -551,6 +558,13 @@ function resetMenu(page: Page, name: string) {
   return page.getByRole("button", { name: new RegExp(`^${name} reset enum`, "u") });
 }
 
+async function openUnassignedReset(page: Page, name: string) {
+  await box(page, `${name} reset`).hover();
+  const picker = resetMenu(page, name);
+  await picker.click();
+  return picker;
+}
+
 const BINDINGS = `enum mode_e { off = 0; on = 1; };
 enum flag_e { idle = 0; busy = 1; };
 addrmap top {
@@ -632,8 +646,7 @@ for (const width of [390, 1440]) {
 test("a new enum from the reset menu can supply the first reset", async ({ page }) => {
   await open(page, "addrmap top { reg { field {} mode[2]; } CTRL; };\n");
   await registerIn(page, "CTRL").click();
-  const picker = resetMenu(page, "mode");
-  await picker.click();
+  const picker = await openUnassignedReset(page, "mode");
   await page.getByRole("menuitem", { name: "New enum" }).click();
   await expect(box(page, "Enum name")).toBeFocused();
   await box(page, "Value 0 name").fill("idle");
@@ -708,12 +721,13 @@ test("the reset menu shows that the edit changes other uses of the same register
 }) => {
   await open(page, TEXT);
   await registerIn(page, "CFG").click();
-  await resetMenu(page, "mode").click();
+  await openUnassignedReset(page, "mode");
   await expect(page.getByRole("menu")).toBeVisible();
   await expect(strip(page)).toContainText("port_t × 2");
   await page.getByRole("menuitem", { name: /rate_e::slow/u }).click();
   await expect(box(page, "mode reset")).toHaveValue("0x0");
-  await registerIn(page, "STAT").click();
+  await page.getByRole("button", { name: "Next register", exact: true }).click();
+  await expect(box(page, "Register name")).toHaveValue("STAT");
   await expect(resetMenu(page, "mode")).toContainText("rate_e::slow");
 });
 
@@ -723,7 +737,7 @@ test("a signal reset stays distinct from no reset and from zero", async ({ page 
   await registerIn(page, "CTRL").click();
   const reset = box(page, "P reset");
   await expect(reset).toHaveAttribute("placeholder", "rst");
-  await resetMenu(page, "P").click();
+  await openUnassignedReset(page, "P");
   await page.getByRole("menuitem", { name: "Clear reset" }).click();
   await expect(reset).toHaveAttribute("placeholder", "—");
   await expect.poll(() => linesOf(page)).not.toContain("reset = rst");
@@ -774,8 +788,7 @@ test("the reset menu can assign and edit an escaped local enum", async ({ page }
 `;
   await open(page, text);
   await registerIn(page, "CTRL").click();
-  const picker = resetMenu(page, "F");
-  await picker.click();
+  const picker = await openUnassignedReset(page, "F");
   await page.getByRole("menuitem", { name: "Assign reg" }).click();
   await expect.poll(() => linesOf(page)).toContain("encode = \\reg;");
   await picker.click();
@@ -863,7 +876,8 @@ addrmap top { port_t CFG; port_t STAT; port_t AUX; CFG.mode->reset = 1; };
   }
   await expect(strip(page)).not.toContainText("port_t");
   await page.keyboard.press("Escape");
-  await registerIn(page, "STAT").click();
+  await page.getByRole("button", { name: "Next register", exact: true }).click();
+  await expect(box(page, "Register name")).toHaveValue("STAT");
   await resetMenu(page, "mode").click();
   await expect(strip(page)).toContainText("port_t × 2");
 });
@@ -923,8 +937,7 @@ test("a large reset menu finds a distant member or encoding and Escape returns t
   await page.setViewportSize({ width: 390, height: 850 });
   await open(page, MANY);
   await registerIn(page, "CTRL").click();
-  const picker = resetMenu(page, "plain");
-  await picker.click();
+  const picker = await openUnassignedReset(page, "plain");
   const filter = page.getByRole("searchbox", { name: "Filter" });
   await expect(filter).toBeVisible();
   await page.keyboard.type("op29_34");
@@ -956,8 +969,7 @@ test("typing from a middle page button keeps the whole filter and searches all p
 }) => {
   await open(page, MANY);
   await registerIn(page, "CTRL").click();
-  const picker = resetMenu(page, "plain");
-  await picker.click();
+  const picker = await openUnassignedReset(page, "plain");
   const next = page.getByRole("button", { name: "Next page" });
   await next.click();
   await expect(next).toBeFocused();
@@ -1286,15 +1298,14 @@ const PAGES =
   Array.from({ length: 18 }, (_, i) => `enum e${i}_t { ready${i} = 0; };`).join("\n") +
   "\naddrmap top { reg { field {} mode[2]; } CTRL; };\n";
 
-for (const route of ["Tab", "PageDown", "Next page"]) {
+for (const route of ["Tab", "PageDown", "Next page", "pointer"]) {
   test(`the menu keeps focus at the page boundary via ${route}`, async ({ page }) => {
     await open(page, PAGES);
     await registerIn(page, "CTRL").click();
-    const picker = resetMenu(page, "mode");
-    await picker.click();
+    const picker = await openUnassignedReset(page, "mode");
     const menu = page.getByRole("menu");
     const filter = page.getByRole("searchbox", { name: "Filter" });
-    const next = page.getByRole("button", { name: "Next page" });
+    const next = menu.getByRole("button", { name: "Next page", exact: true });
     await expect(filter).toBeVisible();
     if (route === "Tab") {
       await page.keyboard.press("Shift+Tab");
@@ -1310,20 +1321,26 @@ for (const route of ["Tab", "PageDown", "Next page"]) {
       await expect(box(page, "mode name")).toHaveValue("mode");
       await page.keyboard.press("Escape");
     } else {
+      const place = await menu.boundingBox();
       if (route === "PageDown") {
-        await page.getByRole("menuitem").nth(10).focus();
+        await menu.getByRole("menuitem", { name: /^e8_t::ready8\b/u }).focus();
         await page.keyboard.press("PageDown");
+      } else if (route === "pointer") {
+        await next.click();
       } else {
         await next.focus();
         await page.keyboard.press("Enter");
       }
       await expect(next).toBeDisabled();
-      await expect(menu.locator(":focus")).toHaveCount(1);
+      await expect(filter).toBeFocused();
+      expect(await menu.boundingBox()).toEqual(place);
       await page.keyboard.press("ArrowDown");
       await expect(menu.getByRole("menuitem").first()).toBeFocused();
-      await page.getByRole("button", { name: "Previous page" }).click();
+      if (route === "Next page") await page.keyboard.press("PageUp");
+      else await menu.getByRole("button", { name: "Previous page", exact: true }).click();
       await expect(next).toBeEnabled();
-      await expect(menu.locator(":focus")).toHaveCount(1);
+      await expect(filter).toBeFocused();
+      expect(await menu.boundingBox()).toEqual(place);
     }
     await page.keyboard.press("Escape");
     await expect(picker).toBeFocused();
@@ -1335,7 +1352,7 @@ for (const route of ["Tab", "PageDown", "Next page"]) {
 test("typing after visiting a result refines the existing filter", async ({ page }) => {
   await open(page, PAGES);
   await registerIn(page, "CTRL").click();
-  await resetMenu(page, "mode").click();
+  await openUnassignedReset(page, "mode");
   const filter = page.getByRole("searchbox", { name: "Filter" });
   await filter.fill("ready1");
   await expect(page.getByRole("menuitem").first()).toContainText("e1_t::ready1");

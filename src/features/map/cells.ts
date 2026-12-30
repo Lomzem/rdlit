@@ -1,3 +1,5 @@
+import type { Box } from "#features/edit";
+
 const CONTROLS = ":is(input, select, button):enabled:not([data-range])";
 
 function controlsOf(row: Element | null | undefined) {
@@ -28,16 +30,19 @@ function leavesText(control: HTMLElement, isForward: boolean) {
 }
 
 /**
- * Moves the focus between the values of the fields. Gives `false` if the key means something else
- * there, and "end" after the last field.
+ * Moves within the table. Crossing between the word and a field returns the box to focus
+ * after validation. Enter past the table returns "end".
  */
-export function moveInFields(event: KeyboardEvent): boolean | "end" {
+export function moveInFields(event: KeyboardEvent): boolean | "end" | Box {
   const control =
     event.target instanceof Element ? event.target.closest<HTMLElement>(CONTROLS) : null;
-  const row = control?.closest("[data-row]");
-  if (!control || !row || event.altKey || event.ctrlKey || event.metaKey) return false;
+  if (!control || event.altKey || event.ctrlKey || event.metaKey) return false;
   const { key, shiftKey } = event;
   if (shiftKey && key.startsWith("Arrow")) return false;
+  const column = control.dataset.key;
+  if (key === "ArrowDown" && column === "word") return { field: 0, key: "value" };
+  const row = control.closest("[data-row]");
+  if (!row) return false;
   if (key === "Tab" || key === "ArrowLeft" || key === "ArrowRight") {
     const forward = key === "Tab" ? !shiftKey : key === "ArrowRight";
     if (key !== "Tab" && !leavesText(control, forward)) return false;
@@ -50,8 +55,8 @@ export function moveInFields(event: KeyboardEvent): boolean | "end" {
   if (key !== "ArrowDown" && key !== "ArrowUp" && key !== "Enter") return false;
   const down = key === "ArrowDown" || (key === "Enter" && !shiftKey);
   const next = down ? row.nextElementSibling : row.previousElementSibling;
+  if (!next && key === "ArrowUp" && column === "value") return { field: -1, key: "word" };
   if (!next) return key === "Enter" ? "end" : true;
-  const column = control.dataset.key;
   const same = next.querySelector<HTMLElement>(`[data-key="${column}"]`);
   const fallback = column === "value-menu" ? "[data-key=value]" : "input";
   focusControl(same ?? next.querySelector<HTMLElement>(fallback));

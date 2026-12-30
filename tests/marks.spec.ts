@@ -1,5 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 import {
+  box as fieldInput,
   chip,
   dropFile,
   editor,
@@ -118,14 +119,15 @@ test("a cut across the start of the open register keeps it open, and undo repair
   for (let step = 0; step < 8; step += 1) await page.keyboard.press("ArrowRight");
   for (const key of ["ArrowUp", "Home", "ArrowLeft"]) await page.keyboard.press(`Shift+${key}`);
   await page.keyboard.press("Delete");
-  await expect(page.locator(".form")).toBeVisible();
+  const fields = page.getByRole("table", { name: "Fields" });
+  await expect(fields).toBeVisible();
   const name = page.getByRole("textbox", { name: "Register name" });
-  await expect(page.locator(".row.open.broken")).toBeVisible();
+  await expect(name).toBeDisabled();
   await expect(name).toHaveValue("B");
   await page.keyboard.press("Control+z");
-  await expect(page.locator(".row.open:not(.broken)")).toBeVisible();
+  await expect(name).toBeEnabled();
   await expect(name).toHaveValue("B");
-  await expect(page.locator(".form")).toBeVisible();
+  await expect(fields).toBeVisible();
 });
 
 test("an array with two dimensions names each element, and the arrows reach its closed runs", async ({
@@ -163,9 +165,15 @@ test("a register that gets the focus from a program after a click is selected", 
   page,
 }) => {
   await open(page, chip(20));
-  await registerIn(page, "DMA0_CTRL").click();
-  await registerIn(page, "DMA0_CTRL").click();
+  const ctrl = registerIn(page, "DMA0_CTRL");
+  await ctrl.click();
+  await ctrl.click();
+  await expect(page.getByRole("textbox", { name: "dma0_ctrl_value name" })).toBeFocused();
   await page.keyboard.press("Escape");
+  await expect(ctrl).toBeFocused();
+  await expect(ctrl).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("Escape");
+  await expect(ctrl).toHaveAttribute("aria-expanded", "false");
   await registerIn(page, "DMA0_TIMER").evaluate((register) => register.focus());
   await page.keyboard.press("ArrowDown");
   await expect(registerIn(page, "DMA0_COUNT")).toBeFocused();
@@ -192,67 +200,59 @@ for (const width of [320, 820]) {
   });
 }
 
-test("a long declaration of a short register turns its pages", async ({ page }) => {
+test("PageDown reaches the end of a long declaration of a short register", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const lines = Array.from({ length: 40 }, (_, index) => `// line ${index}`).join("\n");
   await open(page, `addrmap top {\nreg {\n${lines}\nfield { sw = rw; } value[8];\n} A;\n};`);
   await registerIn(page, "A").click();
   await page.getByRole("button", { name: "Declaration" }).click();
-  const more = page.getByRole("button", { name: "More source" });
-  await expect(more).toBeVisible();
-  for (let turn = 0; turn < 12 && (await more.isVisible()); turn += 1) {
-    await more.click();
-    await page.waitForTimeout(50);
-  }
-  await expect(more).toHaveCount(0);
-  await expect(page.getByLabel("Declaration")).toBeVisible();
-  const { top, end } = await page.getByLabel("Declaration").evaluate((source) => ({
-    top: source.scrollTop,
-    end: source.scrollHeight - source.clientHeight,
-  }));
-  expect(end - top).toBeLessThan(32);
+  const source = page.getByLabel("Declaration");
+  await expect(source).toContainText(lines);
+  await expect(source).toContainText("} A;");
+  const bottom = () => source.evaluate((el) => el.getBoundingClientRect().bottom);
+  const edge = await mapStrip(page).evaluate((el) => el.getBoundingClientRect().top);
+  expect(await bottom()).toBeGreaterThan(edge);
+  await page.keyboard.press("PageDown");
+  await expect.poll(bottom).toBeLessThanOrEqual(edge);
+  await expect(source).toBeInViewport();
 });
 
 const PPC = `reg { field { sw = rw; } MODE[0:3] = 0x9; field { sw = r; } COUNT[8:31]; }`;
 
 /** The bit number above each end of a field, in the ruler that belongs to its strip. */
 function numbersAt(page: Page, register: string, field: string) {
-  return page.evaluate(
-    ([registerName, fieldName]) => {
-      const target = [...document.querySelectorAll("button[id^=register]")].find((button) =>
-        button.getAttribute("aria-label")?.startsWith(`${registerName},`),
-      );
-      const block = [...(target?.querySelectorAll("[data-field]") ?? [])].find((bits) =>
-        bits.textContent.includes(fieldName ?? ""),
-      );
-      const strip = block?.closest(".strip");
-      const own = strip?.previousElementSibling;
-      const ruler = own?.matches(".numbers") ? own : document.querySelector(".axis");
-      const { left = 0, right = 0 } = block?.getBoundingClientRect() ?? {};
+  return registerIn(page, register)
+    .getByText(field, { exact: true })
+    .evaluate((block) => {
+      const ruler = block.closest(".strip")?.previousElementSibling;
+      const { left, right } = block.getBoundingClientRect();
       const numbers = [...(ruler?.querySelectorAll(".ruler span") ?? [])].filter((number) => {
         const box = number.getBoundingClientRect();
         const middle = (box.left + box.right) / 2;
         return left < middle && middle < right && number.textContent !== "";
       });
       return [numbers.at(0)?.textContent, numbers.at(-1)?.textContent];
-    },
-    [register, field] as const,
-  );
+    });
 }
 
 test("the numbers above a field are the ones in its text, also with msb0", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await open(page, `addrmap top { msb0; ${PPC} PPC; };`);
   await expect(registerIn(page, "PPC")).toHaveAccessibleName(/MODE \[0:3\]/u);
+  await registerIn(page, "PPC").click();
   expect(await numbersAt(page, "PPC", "MODE")).toEqual(["0", "3"]);
   expect(await numbersAt(page, "PPC", "COUNT")).toEqual(["8", "31"]);
 
   const plain = "reg { field { sw = rw; } LEVEL[3:0]; } PLAIN;";
   await dropFile(page, `addrmap top { ${plain} addrmap { msb0; ${PPC} PPC; } bridge; };`);
   await registerIn(page, "PLAIN").waitFor();
+  const ruler = registerIn(page, "PPC").locator(".ruler span");
+  await expect(ruler.first()).toHaveText("0");
+  await expect(ruler.last()).toHaveText("31");
+  await registerIn(page, "PLAIN").click();
   expect(await numbersAt(page, "PLAIN", "LEVEL")).toEqual(["3", "0"]);
+  await page.getByRole("button", { name: "Next register" }).click();
   expect(await numbersAt(page, "PPC", "MODE")).toEqual(["0", "3"]);
-  await registerIn(page, "PPC").click();
   await expectFieldRow(page, "MODE", { bits: "0:3", sw: "rw", hw: "rw", reset: "0x9" });
 });
 
@@ -323,12 +323,213 @@ test("the selected register stays in view when the window gets low", async ({ pa
     .toBe(true);
 });
 
-test("an open register with a long name shows all of it in the strip", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  const name = `INTERRUPT_${"CONTROLLER_".repeat(6)}ENABLE`;
-  await open(page, `addrmap top { ${REGISTER} ${name}; ${REGISTER} SHORT; };`);
+for (const width of [390, 1440]) {
+  test(`long register names keep their suffix and full strip text across steps at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const prefix = `INTERRUPT_${"CONTROLLER_".repeat(width === 390 ? 2 : 6)}`;
+    const first = `${prefix}ENABLE`;
+    const second = `${prefix}STATUS`;
+    await open(
+      page,
+      `addrmap top { ${REGISTER} ${first}; ${REGISTER} ${second}; ${REGISTER} SHORT; };`,
+    );
+    const footer = mapStrip(page);
+    const heading = page.getByRole("heading", { level: 1 });
+    const shown = () =>
+      heading.locator("[data-short]").evaluate((el) => getComputedStyle(el, "::after").content);
+    await registerIn(page, first).click();
+    await expect.poll(shown).toMatch(/^"INT.*….*ENABLE"$/u);
+    await expect(footer.getByText(first)).toBeInViewport({ ratio: 1 });
+
+    const next = page.getByRole("button", { name: "Next register" });
+    if (width === 390) await next.click();
+    else await page.keyboard.press("Alt+Shift+ArrowDown");
+    await expect.poll(shown).toMatch(/^"INT.*….*STATUS"$/u);
+    await expect(footer.getByText(second)).toBeInViewport({ ratio: 1 });
+
+    if (width === 390) {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await expect(footer.getByText(second)).toHaveCount(0);
+      await page.setViewportSize({ width, height: 900 });
+      await expect.poll(shown).toMatch(/^"INT.*….*STATUS"$/u);
+      await expect(footer.getByText(second)).toBeInViewport({ ratio: 1 });
+    }
+    await next.click();
+    await expect(registerIn(page, "SHORT")).toHaveAttribute("aria-expanded", "true");
+    await expect(footer.getByText("SHORT")).toHaveCount(0);
+  });
+}
+
+test("More details reaches the end of a wrapped name and updates when it reflows", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  const name = `INTERRUPT_${"CONTROLLER_".repeat(8)}ENABLE`;
+  await open(page, `addrmap top { ${REGISTER} ${name}; };`);
   await registerIn(page, name).click();
-  await expect(page.locator(".foot").getByText(name)).toBeVisible();
-  await registerIn(page, "SHORT").click();
-  await expect(page.locator(".foot").getByText("SHORT")).toHaveCount(0);
+  const footer = mapStrip(page);
+  const whole = footer.getByText(name);
+  const more = footer.getByRole("button");
+  await expect(more).toHaveText("↓");
+  const target = await more.evaluate((el) => el.getBoundingClientRect());
+  expect(target.width).toBeGreaterThanOrEqual(44);
+  expect(target.height).toBeGreaterThanOrEqual(44);
+  await expect(more).toHaveAccessibleName("More details");
+  const initialTop = await whole.evaluate((el) => el.getBoundingClientRect().top);
+  expect(initialTop).toBeGreaterThan(target.bottom);
+  const bottom = await footer.evaluate((el) => el.getBoundingClientRect().bottom);
+  expect(await whole.evaluate((el) => el.getBoundingClientRect().bottom)).toBeGreaterThan(bottom);
+  await more.click();
+  await expect(more).toHaveText("↑");
+  expect(await whole.evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(
+    bottom,
+  );
+  await more.click();
+  await expect(more).toHaveText("↓");
+  expect(await whole.evaluate((el) => el.getBoundingClientRect().top)).toBe(initialTop);
+  await page.setViewportSize({ width: 690, height: 568 });
+  await expect(whole).toBeInViewport({ ratio: 1 });
+  await expect(more).toHaveCount(0);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await expect(more).toHaveText("↓");
+});
+
+test("a two-line register name needs a second page only with a field legend", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  const name = "VERY_LONG_PERIPHERAL_CONFIGURATION_CONTROL_REGISTER_0_WITH_EVEN_MORE_WORDS";
+  await open(
+    page,
+    `enum mode_e { idle = 0; active = 1; paused = 2; };
+addrmap top { reg {
+  field { sw = rw; } ENABLE[0:0];
+  field { sw = rw; encode = mode_e; } MODE[3:1];
+} ${name}; };`,
+  );
+  await registerIn(page, name).click();
+  const footer = mapStrip(page);
+  const more = footer.getByRole("button", { name: "More details" });
+  await expect(footer.getByText(name)).toBeInViewport({ ratio: 1 });
+  await expect(more).toHaveCount(0);
+  await fieldInput(page, "MODE name").click();
+  const last = footer.getByText(/paused/u);
+  await expect(last).not.toBeInViewport();
+  await more.click();
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await expect(more).toHaveText("↑");
+  await fieldInput(page, "ENABLE name").click();
+  await expect(more).toHaveCount(0);
+  await expect(footer.getByText(name)).toBeInViewport({ ratio: 1 });
+});
+
+async function loadSharedArray(page: Page) {
+  const modes = Array.from({ length: 16 }, (_, i) => `configuration_mode_${i} = ${i};`);
+  await open(
+    page,
+    `enum mode_e { ${modes.join(" ")} };
+reg shared_wide_channel_ctrl_t {
+  regwidth = 64;
+  field { sw = rw; encode = mode_e; } MODE[3:0] = mode_e::configuration_mode_2;
+  field {} payload[63:4] = 0;
+};
+addrmap chip {
+  shared_wide_channel_ctrl_t A[16] @ 0x0 += 0x10;
+  shared_wide_channel_ctrl_t B[16] @ 0x200 += 0x10;
+};`,
+  );
+}
+
+test("the reset word, mask, array and shared type stay clear of each other and the pager", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 925, height: 568 });
+  await loadSharedArray(page);
+  await page.getByText("A [16]", { exact: true }).click();
+  await fieldInput(page, "MODE name").click();
+  const footer = mapStrip(page);
+  const more = footer.getByRole("button", { name: "More details" });
+  await expect(more).toBeInViewport({ ratio: 1 });
+  const groups = footer
+    .getByText(/^(?:Reset word|Mask|\[16\])/u)
+    .or(footer.getByText("shared_wide_channel_ctrl_t × 2"));
+  await expect(groups).toHaveCount(4);
+  const pager = await more.evaluate((el) => el.getBoundingClientRect());
+  const boxes = await groups.evaluateAll((els) => els.map((el) => el.getBoundingClientRect()));
+  for (const [i, box] of boxes.entries()) {
+    const previous = boxes[i - 1];
+    if (previous && box.top < previous.bottom)
+      expect(box.left - previous.right).toBeGreaterThanOrEqual(12);
+    expect(box.right).toBeLessThan(pager.left);
+  }
+  const legend = footer.getByText(/configuration_mode_0$/u);
+  await expect(legend).toBeInViewport({ ratio: 1 });
+  expect(await legend.evaluate((el) => el.getBoundingClientRect().top)).toBeGreaterThanOrEqual(
+    Math.max(...boxes.map((box) => box.bottom)),
+  );
+});
+
+for (const width of [320, 925]) {
+  test(`the focused field stays above a growing strip until PageUp at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 568 });
+    await loadSharedArray(page);
+    await page.getByText("A [16]", { exact: true }).click();
+    const mode = fieldInput(page, "MODE name");
+    if (width === 320) await mode.click();
+    else await fieldInput(page, "payload name").press("ArrowDown");
+
+    await expect(mapStrip(page).getByRole("button", { name: "More details" })).toBeInViewport();
+    await expect(mode).toBeFocused();
+    await expect(mode).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press("PageUp");
+    await expect(mode).not.toBeInViewport();
+    await page.setViewportSize({ width, height: 520 });
+    await expect(page.getByRole("button", { name: "Back to registers" })).toBeInViewport({
+      ratio: 1,
+    });
+    await expect(mode).toBeFocused();
+  });
+}
+
+for (const route of ["a bit block", "Find"]) {
+  test(`opening a field from ${route} keeps it visible after the legend appears`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 320, height: 568 });
+    await loadSharedArray(page);
+    if (route === "Find") {
+      await page.keyboard.press("/");
+      await fieldInput(page, "Find").fill("MODE");
+      await page.keyboard.press("Enter");
+    } else {
+      await page
+        .getByRole("button", { name: /^A \[16\]/u })
+        .locator('[data-field="1"]')
+        .click();
+    }
+    const mode = fieldInput(page, "MODE name");
+    await expect(mode).toBeFocused();
+    await expect(mapStrip(page).getByRole("button", { name: "More details" })).toBeInViewport({
+      ratio: 1,
+    });
+    await expect(mode).toBeInViewport({ ratio: 1 });
+  });
+}
+
+test("clicking the visible part of a field reveals it above its legend", async ({ page }) => {
+  await page.setViewportSize({ width: 925, height: 568 });
+  await loadSharedArray(page);
+  await page.getByText("A [16]", { exact: true }).click();
+  const mode = fieldInput(page, "MODE name");
+  await expect(mode).toBeInViewport();
+  await expect(mode).not.toBeInViewport({ ratio: 1 });
+  const { left, top } = await mode.evaluate((el) => el.getBoundingClientRect());
+  await page.mouse.click(left + 12, top + 6);
+  await expect(mode).toBeFocused();
+  await expect(mapStrip(page).getByRole("button", { name: "More details" })).toBeInViewport({
+    ratio: 1,
+  });
+  await expect(mode).toBeInViewport({ ratio: 1 });
 });

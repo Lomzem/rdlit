@@ -77,12 +77,13 @@ test("undo above the drawn part of a file with CRLF leaves the source whole", as
   await box(page, "Register name").fill("R00");
   await page.keyboard.press("Enter");
   await registerIn(page, "R00").waitFor();
+  await page.getByRole("button", { name: "Back to registers" }).click();
   await registerIn(page, "R2").click();
   await expect(editor(page).getByText("F2[0:0]")).toBeVisible();
   await registerIn(page, "R2").focus();
   await page.keyboard.press("Control+z");
-  await registerIn(page, "R0").waitFor();
   await expectSource(page);
+  await expect(registerIn(page, "R0")).toBeVisible();
   expect(faults).toEqual([]);
 });
 

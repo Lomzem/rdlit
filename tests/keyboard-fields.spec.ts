@@ -22,6 +22,8 @@ test("Escape returns to the register and Properties keeps the field found by nam
   await page.keyboard.type("mode");
   await page.keyboard.press("Enter");
   await expect(fieldIn(page, "mode")).toBeFocused();
+  const sibling = registerIn(page, "DMA0_STATUS");
+  await expect(sibling).toBeHidden();
   await page.keyboard.press("Escape");
   const register = registerIn(page, "DMA0_CTRL");
   await expect(register).toBeFocused();
@@ -35,6 +37,10 @@ test("Escape returns to the register and Properties keeps the field found by nam
   await page.keyboard.press("Escape");
   await expect(register).toBeFocused();
   await expect(page.getByRole("row", { name: /mode/u })).toHaveAttribute("aria-current", "true");
+  await page.keyboard.press("Escape");
+  await expect(register).toBeFocused();
+  await expect(sibling).toBeVisible();
+  await expect(fieldIn(page, "mode")).toBeHidden();
 });
 
 test("the open register selects a field, edits it, and returns to map navigation", async ({
@@ -98,16 +104,73 @@ test("Tab walks field controls in both directions and exits the row at either en
   await expect(access).toBeFocused();
   await keys(page, "Shift+Tab", "Shift+Tab");
   await expect(box(page, "dma0_ctrl_value bits")).toBeFocused();
+  const add = page.getByRole("button", { name: "+ Field" });
   await page.keyboard.press("Shift+Tab");
-  await expect(register).toBeFocused();
-  await page.keyboard.press("h");
+  await visibleFocus(page, add);
+  await page.keyboard.press("Shift+Tab");
+  await visibleFocus(page, register);
+  await page.keyboard.press("Tab");
+  await visibleFocus(page, add);
+  await page.keyboard.press("Tab");
+  await visibleFocus(page, fieldIn(page, "dma0_ctrl_value"));
+  await register.press("h");
   await expect(page.getByRole("combobox", { name: "dma0_ctrl_value HW" })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(box(page, "dma0_ctrl_value reset")).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: /dma0_ctrl_value reset enum/u })).toBeFocused();
   await page.keyboard.press("Tab");
-  await expect(page.getByRole("button", { name: "+ Field" })).toBeFocused();
+  await expect(page.getByRole("table", { name: "Fields" }).locator(":focus")).toHaveCount(0);
+  await page.keyboard.press("Shift+Tab");
+  await visibleFocus(page, fieldIn(page, "dma0_ctrl_value"));
+});
+
+test("Decode joins Hex value to the top of the value column", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 460 });
+  await open(page, chip(1));
+  await registerIn(page, "DMA0_CTRL").press("d");
+  const word = box(page, "Hex value");
+  const top = box(page, "dma0_ctrl_value value");
+  await visibleFocus(page, word);
+  await page.keyboard.type("ABCD0005");
+  await page.keyboard.press("ArrowDown");
+  await visibleFocus(page, top);
+  await expect(top).toHaveValue("0xABCD");
+  await page.keyboard.type("0x1234");
+  await page.keyboard.press("ArrowUp");
+  await visibleFocus(page, word);
+  await expect(word).toHaveValue("0x12340005");
+  await page.keyboard.press("ArrowUp");
+  await expect(word).toBeFocused();
+  await keys(page, "ArrowDown", "ArrowDown");
+  await visibleFocus(page, box(page, "mode value"));
+  await keys(page, "ArrowDown", "ArrowDown");
+  await visibleFocus(page, box(page, "start value"));
+  await keys(page, "ArrowUp", "ArrowUp", "ArrowUp");
+  await visibleFocus(page, word);
+  expect(await textOf(page)).toBe(chip(1));
+});
+
+test("Decode keeps an invalid value focused when crossing between word and field", async ({
+  page,
+}) => {
+  await open(page, chip(1));
+  await registerIn(page, "DMA0_CTRL").press("d");
+  const word = box(page, "Hex value");
+  await page.keyboard.type("ZZ");
+  await page.keyboard.press("ArrowDown");
+  await expect(word).toBeFocused();
+  await expect(word).toHaveValue("ZZ");
+  await expect(word).toHaveAttribute("aria-invalid", "true");
+  await keys(page, "Escape", "ArrowDown");
+  const top = box(page, "dma0_ctrl_value value");
+  await expect(top).toBeFocused();
+  await page.keyboard.type("65536");
+  await page.keyboard.press("ArrowUp");
+  await expect(top).toBeFocused();
+  await expect(top).toHaveValue("65536");
+  await expect(top).toHaveAttribute("aria-invalid", "true");
+  await expect(word).toHaveValue("0x00000004");
 });
 
 test("Decode exits before the register and never writes a reset", async ({ page }) => {
@@ -201,7 +264,8 @@ test("a pending field cannot rename a field in a different register", async ({ p
   await registerIn(page, "DMA0_CTRL").focus();
   const release = await holdReplies(page);
   await page.keyboard.type("fSTOP");
-  await registerIn(page, "DMA0_STATUS").press("Enter");
+  await page.getByRole("button", { name: "Next register" }).click();
+  await expect(box(page, "Register name")).toHaveValue("DMA0_STATUS");
   await release();
   await expect(fieldIn(page, "FIELD_4")).toHaveValue("FIELD_4");
   await expect.poll(() => textOf(page)).toContain("FIELD_4[4:4]");

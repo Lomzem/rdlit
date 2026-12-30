@@ -186,8 +186,10 @@ test("a wrong value stops a save, and stays in its box", async ({ page, disk }) 
   const path = join(disk, "chip.rdl");
   await openOnDisk(page, path);
   await type(page, "0x");
-  await registerIn(page, "DMA0_MASK").focus();
-  await type(page, "0x");
+  await page.getByRole("button", { name: "Next register", exact: true }).click();
+  await expect(box(page, "Register name")).toHaveValue("DMA0_CTRL");
+  await expect(reset(page)).toBeFocused();
+  await expect(reset(page)).toHaveValue("0x");
   await page.keyboard.press("Control+s");
   await expect(reset(page)).toBeFocused();
   await expect(reset(page)).toHaveValue("0x");

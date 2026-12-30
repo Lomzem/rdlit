@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { flushSync } from "svelte";
   import {
     resetName,
     type Field,
@@ -8,11 +9,12 @@
   } from "#features/compile";
   import { bitsIn, ValueBox } from "#features/edit";
   import { hexOf } from "#lib/hex.ts";
-  import CommandMenu, { type Command } from "#lib/ui/command-menu.svelte";
+  import CommandMenu, { choiceEdge, type Command } from "#lib/ui/command-menu.svelte";
   import { grouped, PAGE_SIZE } from "#lib/ui/commands.ts";
   import { enumCommands } from "./enum-commands.ts";
   import type { MapState } from "./map.svelte.ts";
   import { moveInFields } from "./cells.ts";
+  import { observeBox } from "./observe.ts";
   import { balancedName } from "./strip.ts";
 
   interface Props {
@@ -25,6 +27,10 @@
   }
   let { map, sheet, node, field, index, disabled }: Props = $props();
   let width = $state(0);
+  let openedNode = $state(-1);
+  let menu = $state<ReturnType<typeof CommandMenu>>();
+  let cell: HTMLElement | undefined;
+  const isMenuMounted = $derived(openedNode === node);
   const { editing } = $derived(map.host);
   const at = $derived({ node, field: index });
   const encode = $derived(sheet.settings(at).get("encode"));
@@ -36,6 +42,7 @@
   const source = $derived(field.resetSource);
   const binding = $derived(field.reset === undefined ? "" : source);
   const [type, variant] = $derived(binding.split("::"));
+  const unassigned = $derived(decoded === undefined && !binding && !encode);
   const members = $derived(decoded === undefined ? [] : sheet.members(node, index));
   const label = $derived(
     decoded === undefined
@@ -44,15 +51,51 @@
   );
   // The numeric box always reserves three digits, even beside a long name.
   const short = $derived(
-    value.length <= 3 ? value : balancedName(value, width - 6, map.measureField),
+    value.length <= 3 || width <= 9 ? value : balancedName(value, width - 9, map.measureField),
   );
+  const measure = observeBox((entry) => (width = entry.contentRect.width));
 
-  function measure(element: HTMLElement) {
-    const observer = new ResizeObserver(([entry]) => {
-      if (entry) width = entry.contentRect.width;
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
+  function mountMenu() {
+    if (openedNode !== node) flushSync(() => (openedNode = node));
+    return cell?.querySelector<HTMLElement>(`[data-key="${box.key}-menu"]`);
+  }
+
+  function registerMenu(element: HTMLElement) {
+    cell = element;
+    const handle = {
+      openChoices(edge: "first" | "last" = "first") {
+        const trigger = mountMenu();
+        trigger?.focus({ preventScroll: true });
+        menu?.openChoices(edge);
+      },
+    };
+    map.resetMenus[index] = handle;
+    return () => {
+      if (cell === element) cell = undefined;
+      if (map.resetMenus[index] === handle) map.resetMenus[index] = undefined;
+    };
+  }
+
+  function moveFromMenu(event: KeyboardEvent) {
+    const moved = moveInFields(event);
+    if (moved === "end") void map.returnToRegister();
+    return !!moved;
+  }
+
+  function openByKey(event: KeyboardEvent) {
+    const edge = choiceEdge(event, moveFromMenu);
+    if (!edge) return;
+    const trigger = mountMenu();
+    trigger?.focus({ preventScroll: true });
+    menu?.openChoices(edge);
+  }
+
+  function openByClick(event: MouseEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    const trigger = mountMenu();
+    trigger?.focus({ preventScroll: true });
+    menu?.openChoices("none");
   }
 
   function set(next: ResetValue) {
@@ -60,8 +103,11 @@
     return map.focusBox({ field: index, key: "reset" });
   }
 
-  const { actions, assign } = $derived(enumCommands(map, index, known, encode, "row"));
+  const { actions, assign } = $derived(
+    isMenuMounted ? enumCommands(map, index, known, encode, "row") : { actions: [], assign: [] },
+  );
   const commands = $derived.by((): readonly Command[] => {
+    if (!isMenuMounted) return [];
     if (decoded !== undefined) {
       const ordered =
         members.length <= PAGE_SIZE
@@ -120,7 +166,30 @@
   });
 </script>
 
-<span role="cell" class="reset">
+{#snippet triggerContent()}
+  {#if decoded === undefined && binding}
+    <span class="choice">{type}::</span><span class="variant">{variant}</span>
+  {:else if !unassigned}
+    <span class="choice">{label}</span>
+  {/if}
+  <svg
+    aria-hidden="true"
+    width="14"
+    height="14"
+    viewBox="0 0 14 14"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.5"
+  >
+    <path d="m3 5 4 4 4-4" />
+  </svg>
+{/snippet}
+
+<span
+  role="cell"
+  class={["reset", { assigned: !unassigned && (decoded === undefined || members.length > 0) }]}
+  {@attach registerMenu}
+>
   <span
     class="number"
     {@attach value.length > 3 ? measure : undefined}
@@ -138,72 +207,90 @@
     />
   </span>
   {#if decoded === undefined || members.length}
-    <CommandMenu
-      bind:this={map.resetMenus[index]}
-      searchChoices
-      onarrow={(event) => !!moveInFields(event)}
-      {commands}
-      extra={
-        decoded === undefined && assign.length ? { label: "Assign", commands: assign } : undefined
-      }
-      wrap
-      after="none"
-      isReady={decoded !== undefined || known !== undefined}
-      onopen={() => {
-        map.selectField(node, index);
-        if (decoded === undefined) map.host.ask("resets");
-      }}
-    >
-      {#snippet trigger({ props })}
-        <button
-          {...props}
-          tabindex="-1"
-          data-key="{box.key}-menu"
-          disabled={disabled || (!editing.canEdit && decoded === undefined)}
-          class={{ bound: decoded === undefined && binding !== "" }}
-          title={label}
-          aria-label="{field.name} {box.key} enum{label === 'Enum' ? '' : ` ${label}`}"
-        >
-          {#if decoded === undefined && binding}
-            <span class="choice">{type}::</span><span class="variant">{variant}</span>
-          {:else}
-            <span class="choice">{label}</span>
-          {/if}
-          <span class="arrow">⌄</span>
-        </button>
-      {/snippet}
-    </CommandMenu>
+    {#if isMenuMounted}
+      <CommandMenu
+        bind:this={menu}
+        searchChoices
+        onmove={moveFromMenu}
+        {commands}
+        extra={
+          decoded === undefined && assign.length ? { label: "Assign", commands: assign } : undefined
+        }
+        wrap
+        after="none"
+        isReady={decoded !== undefined || known !== undefined}
+        onopen={() => {
+          map.selectField(node, index);
+          if (decoded === undefined) map.host.ask("resets");
+        }}
+      >
+        {#snippet trigger({ props })}
+          <button
+            {...props}
+            tabindex="-1"
+            data-key="{box.key}-menu"
+            disabled={disabled || (!editing.canEdit && decoded === undefined)}
+            class={{
+              bound: decoded === undefined && binding !== "",
+              "secondary-action": unassigned,
+            }}
+            title={label}
+            aria-label="{field.name} {box.key} enum{label === 'Enum' ? '' : ` ${label}`}"
+          >
+            {@render triggerContent()}
+          </button>
+        {/snippet}
+      </CommandMenu>
+    {:else}
+      <button
+        type="button"
+        tabindex="-1"
+        data-key="{box.key}-menu"
+        aria-haspopup="menu"
+        aria-expanded="false"
+        disabled={disabled || (!editing.canEdit && decoded === undefined)}
+        class={{ bound: decoded === undefined && binding !== "", "secondary-action": unassigned }}
+        title={label}
+        aria-label="{field.name} {box.key} enum{label === 'Enum' ? '' : ` ${label}`}"
+        onkeydown={openByKey}
+        onclick={openByClick}
+      >
+        {@render triggerContent()}
+      </button>
+    {/if}
   {/if}
 </span>
 
 <style>
   .reset {
     display: flex;
-    align-items: center;
-    justify-content: end;
     min-width: 0;
-    height: 100%;
-    text-align: right;
   }
   .number {
-    --box: 0 3px;
-    font-family: var(--font-source);
-    flex: 1 0 min(calc(var(--digits) * 1ch + 7px), 60%);
-    min-width: 0;
-    height: 100%;
+    --box: 0 4px;
+    flex: 1 1 calc(var(--digits) * 1ch + 9px);
+    min-width: calc(3ch + 9px);
+    height: 44px;
   }
   button {
-    --arrow: 12px;
     display: flex;
-    flex: 0 1 auto;
     align-items: center;
-    gap: 0;
-    min-width: 0;
-    height: 100%;
-    padding: 0 6px 0 3px;
+    justify-content: center;
+    min-width: 36px;
+    height: 44px;
+    padding-inline: 4px;
     color: var(--quiet);
-    font-size: 13px;
+    font: 13px var(--font-label);
     white-space: nowrap;
+  }
+  svg {
+    flex: none;
+  }
+  .secondary-action {
+    flex: 0 0 44px;
+  }
+  .assigned svg {
+    margin-left: 4px;
   }
   .choice,
   .variant {
@@ -211,8 +298,8 @@
     text-overflow: ellipsis;
   }
   .variant {
-    flex: 0 0 auto;
-    max-width: calc(100% - var(--arrow));
+    flex: none;
+    max-width: calc(100% - 18px);
   }
   .bound {
     color: var(--focus);
@@ -223,24 +310,21 @@
     color: var(--focus);
     background: var(--hover);
   }
-  button:focus-visible {
-    outline: 2px solid var(--focus);
-    outline-offset: -2px;
-  }
-  .arrow {
-    flex: none;
-    width: var(--arrow);
-    text-align: right;
-  }
-  @media (width <= 1100px) {
-    button {
-      font-size: 12px;
-      padding-inline: 1px 3px;
+  @container fields (width < 780px) {
+    .secondary-action {
+      flex: 0 0 32px;
+      min-width: 32px;
     }
-  }
-  @media (width < 720px) {
-    .number {
-      font-size: 12px;
+    .assigned {
+      flex-direction: column;
+    }
+    .assigned .number {
+      flex: none;
+    }
+    .assigned button {
+      align-self: end;
+      max-width: calc(100cqw - 100px);
+      font-family: var(--font-source);
     }
   }
 </style>

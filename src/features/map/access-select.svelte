@@ -10,8 +10,6 @@
   }
 
   let { key, value, codes, label, tabindex, disabled, onchange }: Props = $props();
-
-  const options = $derived(codes.includes(value) ? codes : [...codes, value]);
 </script>
 
 <select
@@ -22,7 +20,8 @@
   {value}
   onchange={(event) => onchange(event.currentTarget.value)}
 >
-  {#each options as code (code)}<option value={code}>{code}</option>{/each}
+  {#each codes as code (code)}<option value={code}>{code}</option>{/each}
+  {#if !codes.includes(value)}<option {value}>{value}</option>{/if}
 </select>
 
 <style>

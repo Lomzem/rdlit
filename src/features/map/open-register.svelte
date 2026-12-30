@@ -4,10 +4,8 @@
   import { isListOpen, moveInFields } from "./cells.ts";
   import FormActions from "./form-actions.svelte";
   import FieldRow from "./field-row.svelte";
-  import { shownFields } from "./frame.ts";
   import type { MapState } from "./map.svelte.ts";
   import Properties from "./properties.svelte";
-  import { wordsOf } from "./strip.ts";
 
   interface Props {
     map: MapState;
@@ -19,55 +17,18 @@
 
   let { map, sheet, node, fields, isBroken }: Props = $props();
 
-  let table = $state<HTMLElement>();
-  let source = $state<HTMLElement>();
-  let first = $state(0);
-  let sourceTop = $state(0);
-
-  const panel = $derived(map.properties);
-  const shown = $derived(
-    shownFields(fields.length, map.showsDeclaration && !map.frame.stacked && panel === undefined),
-  );
-  const isLong = $derived(!map.frame.phone && fields.length > shown);
-  const { editing } = $derived(map.host);
-  const selected = $derived(map.host.selected?.field ?? -1);
-  const accessWidth = $derived(
-    fields.reduce((width, field) => Math.max(width, map.measureOthers(field.software) + 6), 32),
-  );
-  const extraWords = $derived(wordsOf(sheet.width(node), sheet.isMsb0(node)).length - 1);
-
-  /** Inner content height of the declaration `<pre>` (excluding its 2px border and 12px padding). */
-  const declHeight = $derived.by(() => {
-    if (map.frame.phone) return 0;
-    if (!map.frame.stacked) return Math.max(0, map.formHeight - 30);
-    return Math.max(
-      0,
-      (shownFields(fields.length, true) + extraWords + 2) * map.frame.fieldRow - 14,
-    );
-  });
-  const maxSourceScroll = $derived(
-    Math.max(0, map.declaration.length * map.frame.sourceRow - declHeight),
-  );
-  const hasMore = $derived(!map.frame.phone && sourceTop < maxSourceScroll - 2);
-
-  function turn() {
-    const page = Math.max(1, Math.floor(declHeight / map.frame.sourceRow) - 1);
-    source?.scrollBy({ top: page * map.frame.sourceRow });
-  }
-
-  /** Two lists of different lengths reach their ends together. */
-  function follow(from: HTMLElement | undefined, to: HTMLElement | undefined) {
-    if (table) first = Math.round(table.scrollTop / map.frame.fieldRow);
-    if (source) sourceTop = source.scrollTop;
-    if (!from || !to) return;
-    const range = from.scrollHeight - from.clientHeight;
-    if (range <= 0) return;
-    const top = (from.scrollTop / range) * (to.scrollHeight - to.clientHeight);
-    if (Math.abs(to.scrollTop - top) > 1) to.scrollTop = top;
-  }
+  const { editing, selected, source } = $derived(map.host);
+  const active = $derived(selected?.field ?? -1);
+  const swLength = $derived(fields.reduce((n, field) => Math.max(n, field.software.length), 0));
 
   function keydown(event: KeyboardEvent) {
-    if (event.defaultPrevented || event.isComposing) return;
+    if (
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.keyCode === 229 ||
+      event.getModifierState("AltGraph")
+    )
+      return;
     const isBox = event.target instanceof HTMLInputElement;
     if (isListOpen(event)) event.stopPropagation();
     else if (event.key === "Escape") {
@@ -78,7 +39,9 @@
     else {
       const moved = moveInFields(event);
       if (moved) event.preventDefault();
-      if (moved === "end") {
+      if (typeof moved === "object") {
+        if (editing.commit()) void map.focusBox(moved);
+      } else if (moved === "end") {
         if (!event.shiftKey) map.closeProperties();
         void map.returnToRegister();
       }
@@ -87,40 +50,44 @@
 </script>
 
 <div
-  class={["form", { broken: isBroken, alone: !map.showsDeclaration, wide: extraWords > 0 }]}
+  class={["form", { broken: isBroken, split: source !== "closed" }]}
   role="presentation"
   data-register-editor
   onkeydown={keydown}
-  style:--rows={shown}
-  style:--access="{accessWidth}px"
-  style:--strip-space="{map.viewHeight - map.usableHeight}px"
-  style:--height="{map.formHeight}px"
 >
+  <div class="tools">
+    <FormActions {map} {sheet} {node} {isBroken} />
+  </div>
+  {#if map.properties !== undefined}
+    <div class="pane"><Properties {map} {sheet} {node} field={map.properties} /></div>
+  {:else if map.showsDeclaration}
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+    <pre class="pane source" id="declaration" aria-label="Declaration" tabindex="0">{
+      map.declaration.join("\n")
+    }</pre>
+  {/if}
   <div class="table-col">
-    <div role="table" aria-label="Fields">
-      <div class="cells labels" role="row" style:--extra={extraWords}>
+    <div
+      role="table"
+      aria-label="Fields"
+      style:--sw="{swLength}ch"
+      style:--field-size="{map.frame.fieldSize}px"
+    >
+      <div class="cells labels" role="row">
         <span role="columnheader">Bits</span>
-        <span role="columnheader">
-          Field
-          {#if isLong}
-            <b class="range">
-              {first + 1}–{first + shown} / {fields.length}
-              {first + shown < fields.length ? "↓" : ""}
-            </b>
-          {/if}
-        </span>
+        <span role="columnheader" {@attach map.observeFieldColumn}>Field</span>
         <span role="columnheader">SW</span>
         <span role="columnheader">HW</span>
         <span role="columnheader">{editing.word === undefined ? "Reset" : "Value"}</span>
       </div>
-      <div class="entries" role="rowgroup" bind:this={table} onscroll={() => follow(table, source)}>
+      <div class="entries" role="rowgroup">
         {#each fields as field, index (index)}
           <div
-            class={["cells entry", { selected: index === selected }]}
+            class="cells entry"
             role="row"
             data-row={index}
             data-field-row={index}
-            aria-current={index === selected || undefined}
+            aria-current={index === active || undefined}
             onfocusin={() => map.selectField(node, index)}
           >
             <FieldRow
@@ -129,216 +96,117 @@
               {index}
               {sheet}
               {node}
-              isStop={index === Math.max(0, selected)}
+              isStop={index === Math.max(0, active)}
               disabled={isBroken}
             />
           </div>
         {/each}
       </div>
     </div>
-    <FormActions {map} {sheet} {node} {isBroken} />
-    {#if panel !== undefined}<Properties {map} {sheet} {node} field={panel} />{/if}
   </div>
-  {#if map.showsDeclaration}
-    <div class="declaration">
-      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-      <pre
-        class="source"
-        id="declaration"
-        aria-label="Declaration"
-        tabindex="0"
-        bind:this={source}
-        onscroll={() => follow(source, table)}
-        >{map.declaration.join("\n")}</pre>
-      {#if hasMore}
-        <button class="more" aria-label="More source" onclick={turn}>↓</button>
-      {/if}
-    </div>
-  {/if}
   <DraftLabel {editing} measure={map.measureOthers} />
 </div>
 
 <style>
   .form {
-    --row: 32px;
-    display: grid;
-    grid-template-columns: 46% minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr);
-    gap: 2.5%;
-    height: var(--height);
-    padding: 7px 14px 8px;
-    border-bottom: 1px solid var(--line);
+    display: flex;
+    flex-flow: row-reverse wrap;
+    align-items: start;
+    gap: 8px 32px;
   }
-  .form :global(:is([role="toolbar"], [data-panel]) :is(button, input, select):focus-visible) {
-    scroll-margin-bottom: calc(var(--strip-space) + 4px);
-  }
-  .form.alone {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr);
-    gap: 0;
+  .tools {
+    container: fields / inline-size;
+    flex-basis: 100%;
   }
   .table-col {
-    display: flex;
-    flex-direction: column;
+    container: fields / inline-size;
+    flex: 3 1 548px;
     min-width: 0;
+  }
+  .pane {
+    flex: 2 1 360px;
+    min-width: 0;
+  }
+  .split .pane {
+    flex-basis: 100%;
   }
   .cells {
-    /* The longest access code, `rw11crs`, with a gap behind it. */
-    --code: 48px;
     display: grid;
-    grid-template-columns: max(78px, 13%) minmax(0, 1fr) max(var(--code), 11%) 10% 33%;
+    grid-template-columns: 114px minmax(0, 1fr) 14% 14% 22%;
     align-items: center;
-    height: var(--row);
-    font-size: 14px;
-  }
-  .cells > * {
-    min-width: 0;
-    padding: 0 4px;
-  }
-  .cells > :first-child {
-    padding-left: 8px;
-  }
-  .cells > :last-child {
-    padding-right: 7px;
-    text-align: right;
-  }
-  .wide .cells {
-    grid-template-columns: max(78px, 13%) minmax(0, 1fr) max(var(--code), 10%) 10% 39%;
+    padding-inline: 10px;
+    font: var(--field-size) var(--font-source);
   }
   .labels {
-    align-items: end;
-    height: calc((1 + var(--extra)) * var(--row));
+    min-height: 36px;
     border-bottom: 1px solid var(--line);
     color: var(--quiet);
-    font-size: 13px;
-    font-weight: 500;
   }
-  .labels > * {
-    line-height: var(--row);
+  .labels span {
+    padding-left: 4px;
+    font: 14px var(--font-label);
   }
-  .range {
-    margin-left: 12px;
-    color: var(--focus);
-    font-weight: 400;
-  }
-  .entries {
-    height: calc(var(--rows) * var(--row));
-    overflow: auto;
-    scrollbar-width: none;
+  .labels span:first-child {
+    padding-left: 20px;
   }
   .entry {
+    align-items: start;
+    padding-block: 4.5px;
     border-bottom: 1px solid var(--line-subtle);
-  }
-  .entry:last-child {
-    border-bottom-color: transparent;
-  }
-  .entry > :global(*) {
-    padding: 0;
   }
   .entry:hover {
     background: var(--hover);
   }
-  .entry.selected {
+  .entry[aria-current] {
     background: var(--row-active);
   }
-  .entry.selected :global(.field .name) {
+  .entry[aria-current] :global(.field .name) {
     color: var(--focus);
   }
-  .declaration {
-    position: relative;
-    min-width: 0;
-    height: 100%;
+  .entry :global(:is(input, select):focus) {
+    background: var(--input-bg);
   }
-  .more {
-    position: absolute;
-    right: 1px;
-    bottom: 1px;
-    width: 30px;
-    height: 30px;
-    border-top: 1px solid var(--line);
-    border-left: 1px solid var(--line);
-    background: var(--foot);
-    color: var(--focus);
-    text-align: center;
+  @media (hover: hover) and (not (any-pointer: coarse)) {
+    .entry:not(:hover, :focus-within, [aria-current])
+      :global(.secondary-action:not([aria-expanded="true"])) {
+      opacity: 0;
+      pointer-events: none;
+    }
   }
   .source {
-    height: 100%;
     margin: 0;
-    padding: 6px 12px;
-    overflow: auto;
+    padding: 12px 16px;
     border: 1px solid var(--line);
     background: var(--well);
-    font: 13px / 24px var(--font-source);
-    scrollbar-width: none;
-    white-space: pre;
+    font: 13px / 1.7 var(--font-source);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
   .broken .entries {
     opacity: 0.68;
   }
-  @media (width <= 1160px) {
-    .form {
-      grid-template-columns: 48% minmax(0, 1fr);
-      gap: 1%;
-    }
+  @container fields (width < 780px) {
     .cells {
-      font-size: 13px;
+      grid-template-columns: 98px minmax(0, 1fr) max(72px, 13%) 11% 26%;
+      padding-inline: 4px;
+    }
+    .labels span:first-child {
+      padding-left: 12px;
     }
   }
-  @media (width <= 1100px) {
-    .form {
-      grid-template-columns: 42% minmax(0, 1fr);
-    }
+  @container fields (width < 520px) {
     .cells {
-      grid-template-columns: max(78px, 14%) minmax(0, 1fr) max(var(--code), 9%) 9% 34%;
+      grid-template-columns: calc(5ch + 38px) minmax(0, 1fr) max(12%, var(--sw) + 8px) 12% max(
+          68px,
+          22%
+        );
+      padding-inline: 0;
     }
-    .cells > * {
-      padding-inline: 1px;
-    }
-    .cells > :first-child {
-      padding-left: 6px;
-    }
-    .source {
-      padding: 6px 8px;
+    .labels span {
       font-size: 12px;
     }
-  }
-  @media (width < 960px) {
-    .form {
-      grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: auto minmax(0, 1fr);
-      gap: 8px;
-    }
-  }
-  @media (width < 720px) {
-    .form {
-      --row: 38px;
-      gap: 0;
-      padding: 7px 4px 8px;
-    }
-    .cells,
-    .wide .cells {
-      grid-template-columns: max(68px, 13%) minmax(0, 1fr) max(var(--access), 9%) max(27px, 9%) 31%;
-    }
-    .labels {
-      height: 30px;
-      font-size: 12px;
-    }
-    .labels > * {
-      line-height: 22px;
-    }
-    .entries {
-      height: auto;
-    }
-    .declaration {
-      height: auto;
-      margin-top: 6px;
-    }
-    .source {
-      height: auto;
-      margin: 0;
-      padding: 6px 8px;
-      font-size: 12px;
-      line-height: 20px;
+    .labels span:first-child {
+      padding-left: 8px;
     }
   }
 </style>

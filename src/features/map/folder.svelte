@@ -16,6 +16,7 @@
 
   const node = $derived(rows.node(row));
   const group = $derived(rows.group(row));
+  const explicit = $derived(sheet.hasGroup(node));
   const title = $derived(sheet.folder(node));
   const address = $derived(addressParts(map.addressOf(node)).join(""));
   const amount = $derived((group?.end ?? 0) - node);
@@ -35,6 +36,11 @@
 </script>
 
 {#snippet content()}
+  {#if explicit}
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M1.5 4a1 1 0 0 1 1-1H6l2 2h5.5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1Z" />
+    </svg>
+  {/if}
   <span class="path"><Marked parts={markText(title, map.parsed)} /></span>
   {#if !map.searching}<span class="amount">{amount.toLocaleString("en-US")}</span>{/if}
   {#if !map.searching}
@@ -44,14 +50,20 @@
   {/if}
 {/snippet}
 
-<h2 class={["folder", { target: isTarget }]} draggable={map.canArrange} aria-label={title}>
+<h2
+  class={["folder", { target: isTarget, compact: map.catalog }]}
+  draggable={map.canArrange}
+  aria-label={title}
+>
   {#if !map.searching && group}
     <button
       id="group-{node}"
       style:--indent="{sheet.depth(node) * map.frame.indent}px"
       aria-label="{title}, {count}"
       aria-expanded={!rows.isCollapsed(row)}
-      aria-describedby="group-address-{node}"
+      aria-describedby={
+        explicit ? "group-address-" + node : "ungrouped-" + node + " group-address-" + node
+      }
       title="{title}, {count}"
       data-keeps-draft
       onclick={() => map.toggleGroup(group)}
@@ -59,6 +71,7 @@
       onblur={() => (map.focusedGroup = -1)}
     >
       <i aria-hidden="true"></i>
+      {#if !explicit}<span hidden id="ungrouped-{node}">Ungrouped</span>{/if}
       {@render content()}
     </button>
   {:else}
@@ -82,12 +95,30 @@
     padding-right: calc(100% - var(--name) + var(--name-gap));
     border-top: 1px solid var(--line-subtle);
   }
+  .compact {
+    padding-right: 0;
+    border-top: 0;
+    border-bottom: 1px solid var(--line);
+    font-size: 16px;
+  }
+  .compact .prefix {
+    position: absolute;
+    clip-path: inset(50%);
+  }
   button {
     height: 100%;
     padding-left: var(--indent);
   }
   button:is(:hover, :focus-visible) {
     color: var(--focus);
+  }
+  svg {
+    flex: none;
+    margin-right: -4px;
+    fill: none;
+    color: var(--quiet);
+    stroke: currentColor;
+    stroke-width: 1.35;
   }
   i {
     flex: none;

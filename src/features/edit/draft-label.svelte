@@ -71,16 +71,8 @@
   .address {
     font-family: var(--font-number);
   }
-  /*
-   * What an address says needs the width of the row above, so it covers the whole text there. The
-   * heading of a group is the highest one, and its address ends behind the box. It stops at the
-   * ruler, and goes below the box if a line has no place there.
-   */
   .band {
-    --cover: 46px;
-    top: max(calc(var(--header) + var(--ruler)), calc(anchor(top) - 2px - var(--cover)));
-    right: calc(anchor(right) - 9px);
-    left: anchor(--open-row left);
+    inset: calc(anchor(bottom) + 2px) anchor(--open-row right) auto anchor(--open-row left);
     display: flex;
     gap: 6px;
     align-items: center;
@@ -112,10 +104,6 @@
     justify-self: end;
   }
   @media (width < 720px) {
-    .band {
-      --cover: 58px;
-      right: anchor(--open-row right);
-    }
     .number {
       right: 22px;
       left: anchor(left);

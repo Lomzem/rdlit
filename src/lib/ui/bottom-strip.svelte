@@ -32,7 +32,7 @@
   .strip {
     display: flex;
     position: absolute;
-    right: var(--edge);
+    right: var(--strip-end, var(--edge));
     bottom: calc(var(--level) * var(--strip));
     left: var(--inset);
     z-index: 9;

@@ -26,6 +26,7 @@ export interface RowsInput {
   readonly sections?: Sections;
   readonly collapsed?: ReadonlySet<string>;
   readonly heights: RowHeights;
+  readonly localRulers?: boolean;
   /** The open element of a container, or -1. */
   readonly openElement: (node: number) => number;
   /** Without them, all registers have a row. */
@@ -52,7 +53,7 @@ export function elementsOf(count: number, open: number): readonly Elements[] {
 }
 
 /**
- * The rows of the map from top to bottom, with their places in pixels while no register is open. A
+ * The rows of the map from top to bottom, with their places in pixels. A
  * register at the top level has its folder above it if the folder or the first address digits
  * change there.
  */
@@ -121,7 +122,9 @@ export class RowList {
     const known = this.#heightOfWidth.get(key);
     if (known !== undefined) return known;
     const words = wordsOf(width, msb0);
-    const rulers = words.filter((word) => needsNumbers(word, sheet)).length;
+    const rulers = words.filter((word) =>
+      needsNumbers(word, sheet, this.input.localRulers ? width : undefined),
+    ).length;
     const height = heights.register + (words.length - 1) * heights.word + rulers * heights.ruler;
     this.#heightOfWidth.set(key, height);
     return height;
@@ -137,26 +140,15 @@ export class RowList {
   }
 }
 
-/** The rows with the form of the open register. A new form costs nothing, however long the list. */
+/** The map reserves space only for a new register at its insertion point. */
 export class Rows {
   readonly #list: RowList;
-  /** The row of the open register, or a row after the last one. */
-  readonly #openRow: number;
-  readonly #formHeight: number;
-
   readonly #insertAt: number;
   readonly #insertHeight: number;
   readonly insertTop: number;
 
-  constructor(
-    list: RowList,
-    open: { readonly node: number; readonly height: number },
-    insert?: { readonly after: number; readonly height: number },
-  ) {
+  constructor(list: RowList, insert?: { readonly after: number; readonly height: number }) {
     this.#list = list;
-    const row = list.rowOfNode[open.node] ?? -1;
-    this.#openRow = row < 0 ? list.nodes.length : row;
-    this.#formHeight = row < 0 ? 0 : open.height;
     const after = insert ? this.of(insert.after) : -1;
     this.#insertAt = after < 0 || this.elements(after) ? this.length : after + 1;
     this.#insertHeight = insert?.height ?? 0;
@@ -198,7 +190,7 @@ export class Rows {
 
   #baseTop(row: number) {
     const { tops } = this.#list;
-    return (tops[row] ?? tops.at(-1) ?? 0) + (row > this.#openRow ? this.#formHeight : 0);
+    return tops[row] ?? tops.at(-1) ?? 0;
   }
 
   /** The top of the row with its folder. */
@@ -218,9 +210,9 @@ export class Rows {
     return row + 1 === this.#insertAt ? this.insertTop : this.top(row + 1);
   }
 
-  /** The height of a row without its folder and its form. */
+  /** The height of a row without its folder. */
   bodyHeight(row: number) {
-    return this.bottom(row) - this.bodyTop(row) - (row === this.#openRow ? this.#formHeight : 0);
+    return this.bottom(row) - this.bodyTop(row);
   }
 
   at(offset: number) {
@@ -228,10 +220,16 @@ export class Rows {
       return Math.max(0, this.#insertAt - 1);
     }
     const base = offset < this.insertTop ? offset : offset - this.#insertHeight;
-    const isAfter = base >= this.#baseTop(this.#openRow + 1);
-    const place = isAfter ? base - this.#formHeight : base;
-    const row = Math.max(0, Math.min(this.length, countUpTo(this.#list.tops, place)) - 1);
-    return isAfter ? row : Math.min(row, this.#openRow);
+    return Math.max(0, Math.min(this.length, countUpTo(this.#list.tops, base)) - 1);
+  }
+
+  /** Walk the visible address order, skipping containers and collapsed folders. */
+  adjacent(row: number, direction: 1 | -1) {
+    if (row < 0) return undefined;
+    for (let next = row + direction; next >= 0 && next < this.length; next += direction) {
+      if (!this.elements(next) && !this.isCollapsed(next)) return this.node(next);
+    }
+    return undefined;
   }
 
   /** The row of a node, or -1. */

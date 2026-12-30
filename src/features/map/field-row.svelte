@@ -1,3 +1,8 @@
+<script lang="ts" module>
+  const SW_CODES = ["rw", "r", "w", "w1c"] as const;
+  const HW_CODES = ["r", "rw", "w", "na"] as const;
+</script>
+
 <script lang="ts">
   import type { Sheet, Field } from "#features/compile";
   import { ValueBox } from "#features/edit";
@@ -20,7 +25,6 @@
 
   let { map, field, index, sheet, node, isStop, disabled }: Props = $props();
 
-  let nameWidth = $state(0);
   let rangeOpen = $state(false);
 
   const { editing } = $derived(map.host);
@@ -51,16 +55,22 @@
     return editing.isWrong(bits) || editing.also.length > 0;
   });
   const displayName = $derived(sheet.settings({ node, field: index }).get("name"));
-  const short = $derived(balancedName(field.name, nameWidth - 10, map.measureField));
+  const nameRoom = $derived(
+    (displayName && map.fieldColWidth >= 260 ? map.fieldColWidth / 2 : map.fieldColWidth) - 10,
+  );
+  const short = $derived(
+    nameRoom > 0 ? balancedName(field.name, nameRoom, map.measureField) : field.name,
+  );
 </script>
 
 <span
-  class={["bits", { long: field.bits.length > 5 }]}
+  class="bits"
   role="cell"
   tabindex="-1"
   onkeydown={openRange}
   aria-keyshortcuts={editable ? "Alt+ArrowDown" : undefined}
 >
+  <i data-access={field.access} aria-hidden="true"></i>
   <ValueBox
     {editing}
     box={bits}
@@ -71,6 +81,7 @@
   />
   {#if editable}
     <button
+      class="secondary-action"
       data-range
       data-key="bitRange"
       data-keeps-draft={editing.textIn(bits) !== undefined || undefined}
@@ -110,8 +121,8 @@
     {/if}
   {/if}
 </span>
-<span class={["field small", { covered: isCovered }]} role="cell">
-  <span class="name" bind:clientWidth={nameWidth}>
+<span class={["field", { covered: isCovered }]} role="cell">
+  <span class="name">
     <ValueBox
       {editing}
       id="field-{index}"
@@ -127,22 +138,22 @@
     <label for="field-{index}" class="display" title={displayName}>{displayName}</label>
   {/if}
 </span>
-<span class="small" role="cell">
+<span class="access" role="cell">
   <AccessSelect
     key="software"
     value={field.software}
-    codes={["rw", "r", "w", "w1c"]}
+    codes={SW_CODES}
     label="{field.name} SW"
     tabindex={-1}
     disabled={disabled || !editing.canEdit}
     onchange={(code) => editing.set({ field: index, key: "software" }, code)}
   />
 </span>
-<span class="small" role="cell">
+<span class="access" role="cell">
   <AccessSelect
     key="hardware"
     value={field.hardware}
-    codes={["r", "rw", "w", "na"]}
+    codes={HW_CODES}
     label="{field.name} HW"
     tabindex={-1}
     disabled={disabled || !editing.canEdit}
@@ -155,30 +166,33 @@
   span {
     --box: 0 4px;
     min-width: 0;
-    height: 100%;
+    height: 44px;
   }
   .bits {
-    --box: 0 3px 0 5px;
     display: flex;
-    font: 12px var(--font-source);
-    text-align: right;
+    align-items: center;
+    --box: 0 2px 0 16px;
   }
-  .long {
-    --box: 0;
-    font-size: 11px;
+  .bits i {
+    flex: none;
+    width: 4px;
+    height: 24px;
+  }
+  .bits i::after {
+    display: none;
   }
   .bits :global(.box) {
     flex: 1;
-    max-width: 55px;
   }
   button[data-keeps-draft] {
     anchor-name: --draft;
   }
-  button {
+  .secondary-action {
     display: grid;
     place-items: center;
     flex: none;
-    width: 24px;
+    width: 38px;
+    height: 100%;
     color: var(--quiet);
   }
   button:hover,
@@ -194,7 +208,7 @@
   .display {
     display: none;
   }
-  @container (width >= 230px) {
+  @container (width >= 260px) {
     .display {
       display: block;
       align-self: center;
@@ -204,35 +218,38 @@
       flex: 1;
       overflow: hidden;
       color: var(--quiet);
+      font: 14px var(--font-label);
     }
   }
   .covered {
     anchor-name: --covered;
     opacity: 0;
+    pointer-events: none;
   }
   .name {
     flex: 1;
-    font-family: var(--font-source);
-    font-weight: 400;
+    font-weight: 500;
   }
-  @media (width <= 1100px) {
-    span {
-      --box: 0 1px;
-    }
+  .access :global(select) {
+    padding-inline: 4px;
   }
-  @media (width < 720px) {
+  @container fields (width < 780px) {
     .bits {
-      --box: 0 2px;
+      --box: 0 2px 0 8px;
     }
-    .long {
-      --box: 0;
-      font-size: 10px;
+    .access :global(select::picker-icon) {
+      display: none;
     }
-    .long button {
-      width: 20px;
+  }
+  @container fields (width < 520px) {
+    .bits {
+      --box: 0 0 0 5px;
     }
-    .small {
-      font-size: 12px;
+    .bits i {
+      width: 3px;
+    }
+    .secondary-action {
+      width: 29px;
     }
   }
 </style>
