@@ -28,7 +28,6 @@
   const { editing } = $derived(map.host);
   const moves = $derived(map.panelMoves);
   const settings = $derived(sheet.settings({ node, field }));
-  const columns = $derived(map.panelMetrics.columns);
   const currentField = $derived(field < 0 ? undefined : map.fieldsOf(node)[field]);
   const software = $derived(currentField && softwareOf(currentField.software));
   const canWrite = $derived(currentField?.hardware === "w" || currentField?.hardware === "rw");
@@ -155,7 +154,7 @@
       </button>
     </div>
   </div>
-  <div class={["body", { columns }]}>
+  <div class="body">
     <div>
       <label class="line">
         <span>Identifier</span>
@@ -191,7 +190,7 @@
         </span>
       </label>
     </div>
-    <div class="behavior">
+    <div>
       {#if isEnum}
         <EnumForm {map} {field} />
       {:else if field >= 0}
@@ -225,7 +224,7 @@
         </div>
       {/if}
       {#if software}
-        <div class="effects" inert={isEnum}>
+        <div inert={isEnum}>
           {@render choice("onread", "On read", reads, software.sw.startsWith("r"))}
           {@render choice("onwrite", "On write", writes, software.sw.includes("w"))}
         </div>
@@ -255,13 +254,11 @@
 
 <style>
   .panel {
-    container-type: inline-size;
-    margin: 6px 0;
-    padding: 0 8px 7px;
-    border-top: 1px solid var(--line-subtle);
-    font-size: 13px;
-    --label: 98px;
-    --control: 26px;
+    container: properties / inline-size;
+    font-size: 14px;
+    --label: 104px;
+    --control: 38px;
+    --row: 48px;
   }
   .head,
   .scopes,
@@ -273,16 +270,16 @@
     gap: 8px;
   }
   .head {
-    height: 32px;
+    min-height: 44px;
     justify-content: space-between;
+    border-bottom: 1px solid var(--line);
   }
   .scopes {
     min-width: 0;
-    height: 100%;
   }
   .scope {
     min-width: 64px;
-    height: 100%;
+    height: 44px;
     padding-inline: 6px;
     overflow: hidden;
     color: var(--quiet);
@@ -302,30 +299,24 @@
   }
   .head-actions {
     flex: none;
-    height: 100%;
   }
   .head-actions button {
-    height: 100%;
+    height: 44px;
     padding-inline: 6px;
   }
   .remove {
     color: var(--bad);
   }
   .close {
-    min-width: 40px;
-    font-size: 19px;
+    min-width: 44px;
+    font-size: 21px;
     text-align: center;
   }
   button:hover:not(:disabled) {
     background: var(--hover);
   }
   .body {
-    padding-top: 5px;
-  }
-  .columns {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    column-gap: 32px;
+    padding-top: 10px;
   }
   .line {
     display: grid;
@@ -341,10 +332,9 @@
   .well,
   select,
   .enum {
-    --box: 0 7px;
+    --box: 0 8px;
     width: 100%;
     height: var(--control);
-    border-radius: 3px;
     box-shadow: inset 0 0 0 1px var(--line);
     background: var(--input-bg);
     color: var(--fg);
@@ -359,16 +349,11 @@
     cursor: pointer;
     font: inherit;
   }
-  select:focus-visible,
-  button:focus-visible {
-    outline: 2px solid var(--focus);
-    outline-offset: -2px;
-  }
   .enum {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding-inline: 7px;
+    padding-inline: 8px;
     gap: 8px;
     white-space: nowrap;
   }
@@ -379,37 +364,30 @@
   .chev {
     color: var(--quiet);
   }
-  .columns .behavior:has(.effects) {
-    --label: 64px;
-  }
-  .columns .effects {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px;
-  }
-  .flags {
-    height: var(--row);
-    gap: 16px;
+  .flags,
+  .access {
+    flex-wrap: wrap;
+    gap: 0 20px;
   }
   .flag {
     display: flex;
     align-items: center;
-    gap: 6px;
-    height: var(--control);
+    min-width: 0;
+    gap: 8px;
+    min-height: 44px;
     white-space: nowrap;
+  }
+  .flag:first-child {
+    flex-basis: 100%;
   }
   .flag::before {
     display: grid;
     flex: none;
     place-content: center;
-    width: 14px;
-    height: 14px;
-    border-radius: 3px;
+    width: 16px;
+    height: 16px;
     box-shadow: inset 0 0 0 1px var(--line-strong);
     content: "";
-  }
-  .flag[aria-pressed="mixed"] {
-    min-width: 0;
   }
   .flag[aria-pressed="mixed"]::before {
     content: "−";
@@ -420,63 +398,49 @@
     content: "✓";
   }
   .access .line {
-    flex: 1;
-    max-width: 280px;
+    flex: 1 0 220px;
   }
   .others {
     display: flex;
     align-items: center;
     grid-column: 1/-1;
     min-width: 0;
-    height: var(--row);
+    min-height: 32px;
+    font-size: 13px;
   }
   [inert],
   :disabled {
     opacity: 0.6;
     cursor: default;
   }
-  @media (width <= 1100px) {
+  @media (any-pointer: coarse) {
     .panel {
-      font-size: 12.5px;
+      --control: 44px;
+      --row: 52px;
     }
   }
-  @media (width < 720px) {
-    .panel {
-      padding-inline: 4px;
-      --control: 32px;
-      --label: 86px;
-    }
-    .head {
-      height: 40px;
-    }
-    .enum {
-      padding-inline: 6px;
-    }
-    .flags {
+  @container properties (width >= 680px) {
+    .body {
       display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      height: calc(2 * var(--row));
-      gap: 0;
-    }
-    .flag:first-child {
-      grid-column: 1/-1;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: 32px;
     }
   }
-  @container (width < 450px) {
+  @container properties (width < 500px) {
     .scope .identifier,
     .suffix {
       display: none;
     }
-    .scope {
-      min-width: 0;
-      padding-inline: 3px;
+  }
+  @container properties (width < 340px) {
+    .head,
+    .scopes,
+    .head-actions {
+      gap: 0;
     }
-    .flags {
-      gap: 4px;
-      font-size: 12px;
-    }
-    .flag {
-      gap: 4px;
+    .body {
+      --label: 90px;
+      font-size: 13px;
     }
   }
 </style>

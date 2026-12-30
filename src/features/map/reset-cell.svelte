@@ -36,6 +36,7 @@
   const source = $derived(field.resetSource);
   const binding = $derived(field.reset === undefined ? "" : source);
   const [type, variant] = $derived(binding.split("::"));
+  const unassigned = $derived(decoded === undefined && !binding && !encode);
   const members = $derived(decoded === undefined ? [] : sheet.members(node, index));
   const label = $derived(
     decoded === undefined
@@ -120,7 +121,10 @@
   });
 </script>
 
-<span role="cell" class="reset">
+<span
+  role="cell"
+  class={["reset", { assigned: !unassigned && (decoded === undefined || members.length > 0) }]}
+>
   <span
     class="number"
     {@attach value.length > 3 ? measure : undefined}
@@ -160,7 +164,7 @@
           tabindex="-1"
           data-key="{box.key}-menu"
           disabled={disabled || (!editing.canEdit && decoded === undefined)}
-          class={{ bound: decoded === undefined && binding !== "" }}
+          class={{ bound: decoded === undefined && binding !== "", "secondary-action": unassigned }}
           title={label}
           aria-label="{field.name} {box.key} enum{label === 'Enum' ? '' : ` ${label}`}"
         >
@@ -169,7 +173,17 @@
           {:else}
             <span class="choice">{label}</span>
           {/if}
-          <span class="arrow">⌄</span>
+          <svg
+            aria-hidden="true"
+            width="14"
+            height="14"
+            viewBox="0 0 14 14"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+          >
+            <path d="m3 5 4 4 4-4" />
+          </svg>
         </button>
       {/snippet}
     </CommandMenu>
@@ -179,31 +193,28 @@
 <style>
   .reset {
     display: flex;
-    align-items: center;
-    justify-content: end;
     min-width: 0;
-    height: 100%;
-    text-align: right;
   }
   .number {
-    --box: 0 3px;
-    font-family: var(--font-source);
-    flex: 1 0 min(calc(var(--digits) * 1ch + 7px), 60%);
+    --box: 0 4px;
+    flex: 1 0 min(calc(var(--digits) * 1ch + 9px), 60%);
     min-width: 0;
-    height: 100%;
+    height: 44px;
   }
   button {
-    --arrow: 12px;
     display: flex;
-    flex: 0 1 auto;
     align-items: center;
-    gap: 0;
+    justify-content: center;
     min-width: 0;
-    height: 100%;
-    padding: 0 6px 0 3px;
+    height: 44px;
+    padding-inline: 4px;
     color: var(--quiet);
-    font-size: 13px;
+    font: 13px var(--font-label);
     white-space: nowrap;
+  }
+  svg {
+    flex: none;
+    margin-left: 4px;
   }
   .choice,
   .variant {
@@ -211,8 +222,8 @@
     text-overflow: ellipsis;
   }
   .variant {
-    flex: 0 0 auto;
-    max-width: calc(100% - var(--arrow));
+    flex: none;
+    max-width: calc(100% - 18px);
   }
   .bound {
     color: var(--focus);
@@ -223,24 +234,26 @@
     color: var(--focus);
     background: var(--hover);
   }
-  button:focus-visible {
-    outline: 2px solid var(--focus);
-    outline-offset: -2px;
-  }
-  .arrow {
-    flex: none;
-    width: var(--arrow);
-    text-align: right;
-  }
-  @media (width <= 1100px) {
-    button {
-      font-size: 12px;
-      padding-inline: 1px 3px;
+  @container fields (width < 780px) {
+    .secondary-action {
+      flex: 0 0 36px;
     }
-  }
-  @media (width < 720px) {
-    .number {
-      font-size: 12px;
+    .secondary-action .choice {
+      display: none;
+    }
+    .secondary-action svg {
+      margin-left: 0;
+    }
+    .assigned {
+      flex-direction: column;
+    }
+    .assigned .number {
+      flex: none;
+    }
+    .assigned button {
+      align-self: end;
+      max-width: calc(100cqw - 100px);
+      font-family: var(--font-source);
     }
   }
 </style>

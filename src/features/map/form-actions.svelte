@@ -51,7 +51,7 @@
   }
 </script>
 
-<div role="presentation" class={["actions", { decoding: isDecoding }]} onkeydown={goUp}>
+<div role="presentation" class="actions" onkeydown={goUp}>
   <Toolbar aria-label="Actions">
     {#if map.host.canEdit}
       <ToolbarButton
@@ -105,6 +105,8 @@
     {#if map.host.source === "closed"}
       <ToolbarButton
         class="declaration"
+        data-keeps-draft
+        aria-label="Declaration"
         title="Declaration"
         aria-expanded={map.showsDeclaration}
         aria-controls={map.showsDeclaration ? "declaration" : undefined}
@@ -129,23 +131,18 @@
 </div>
 
 <style>
-  .actions {
-    container-type: inline-size;
-    height: calc(var(--row) + 6px);
-    border-top: 1px solid var(--line-subtle);
-  }
   .actions > :global([role="toolbar"]) {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 4px;
-    height: 100%;
-    font-size: 13.5px;
+    padding-top: 10px;
+    font-size: 15px;
   }
   .actions :global(button) {
     flex: none;
-    height: calc(100% - 6px);
-    padding-inline: 10px;
-    border-radius: 4px;
+    height: 44px;
+    padding-inline: 12px;
     white-space: nowrap;
     text-align: center;
   }
@@ -163,12 +160,8 @@
     box-shadow: inset 0 -2px var(--focus);
     color: var(--focus);
   }
-  .actions :global(button:focus-visible) {
-    outline: 2px solid var(--focus);
-    outline-offset: -2px;
-  }
   .actions :global(.more) {
-    min-width: 36px;
+    min-width: 44px;
     margin-left: auto;
     letter-spacing: 1px;
   }
@@ -183,57 +176,56 @@
     outline-offset: -4px;
   }
   .word {
-    --box: 0 6px;
-    flex: 1;
-    min-width: 0;
+    --box: 0 8px;
+    flex: 1 0 21ch;
     max-width: 25ch;
-    height: calc(100% - 8px);
+    height: 44px;
     background: var(--input-bg);
+    box-shadow: inset 0 0 0 1px var(--line);
+    font: 14px var(--font-source);
     text-align: right;
   }
   .field {
-    margin-left: 3px;
+    margin-left: 4px;
   }
   svg {
     display: none;
-    width: 17px;
+    width: 18px;
+    margin: auto;
     fill: none;
     stroke: currentColor;
     stroke-width: 1.7;
   }
-  @container (width < 500px) {
+  @container fields (width < 640px) {
     .actions > :global([role="toolbar"]) {
       gap: 0;
-      font-size: 12.5px;
+      font-size: 14px;
     }
     .actions :global(button) {
-      padding-inline: 6px;
+      padding-inline: 8px;
+      min-width: 44px;
     }
-    .decoding .label {
-      display: none;
-    }
-    .decoding .code {
-      display: block;
+    .word {
+      order: -1;
+      flex-basis: 100%;
+      max-width: none;
+      margin-bottom: 6px;
     }
   }
-  @container (width < 310px) {
-    .actions :global(button) {
-      min-width: 30px;
-      padding-inline: 4px;
-    }
-    .decoding .properties,
-    .decoding .field,
+  @container fields (width < 390px) {
     .label {
       display: none;
     }
-    .decoding .sliders,
-    .actions .code {
+    .code {
       display: block;
-      margin: auto;
     }
-    .word {
-      --box: 0 2px;
-      font-size: 11px;
+  }
+  @container fields (width < 310px) {
+    .properties {
+      display: none;
+    }
+    .sliders {
+      display: block;
     }
   }
 </style>

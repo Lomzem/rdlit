@@ -89,7 +89,7 @@
       {@render box({ row: -1, key: "name" }, form.name, "Enum name", "")}
     </div>
     <div class="enum-well">
-      <div class="values" style:--shown={map.panelMetrics.enumRows} bind:this={body}>
+      <div class="values" bind:this={body}>
         {#each form.rows as { name, value }, row (row)}
           <div class="enum-row">
             {@render box({ row, key: "value" }, value, `Value ${row}`, "mono")}
@@ -135,45 +135,40 @@
     align-items: center;
     height: var(--row);
     color: var(--quiet);
-    font-size: 13px;
   }
   .line.head > span:first-child {
-    padding: 0 6px 0 2px;
-    white-space: nowrap;
+    padding-left: 2px;
   }
   .enum-well {
-    --enum-row: 30px;
-    margin: 4px 0;
-    padding: 4px 6px;
+    margin-block: 4px;
+    padding: 8px;
     border: 1px solid var(--line);
-    border-left: 2px solid var(--line-strong);
     background: var(--well);
   }
   .values {
-    height: calc(var(--shown) * var(--enum-row));
+    max-height: max(3 * var(--row), 40dvh);
     overflow: auto;
-    scrollbar-width: none;
+    scrollbar-width: thin;
   }
   .enum-row {
     display: grid;
-    grid-template-columns: clamp(68px, var(--digits) + 18px, 38%) minmax(0, 1fr) 26px;
+    grid-template-columns: clamp(68px, var(--digits) + 18px, 40%) minmax(0, 1fr) 44px;
     gap: 6px;
     align-items: center;
-    height: var(--enum-row);
-    font-size: 13px;
+    height: var(--row);
   }
   input {
     width: 100%;
-    height: 24px;
-    padding: 0 7px;
+    min-width: 0;
+    height: var(--control);
+    padding: 0 8px;
     box-shadow: inset 0 0 0 1px var(--line);
     background: var(--input-bg);
     color: var(--fg);
     font: inherit;
   }
   input.mono {
-    font-family: var(--font-source);
-    font-size: 12.5px;
+    font: 13px var(--font-source);
   }
   input:hover {
     box-shadow: inset 0 0 0 1px var(--line-strong);
@@ -189,11 +184,10 @@
   .drop {
     display: grid;
     place-items: center;
-    width: 24px;
-    height: 24px;
+    width: 44px;
+    height: 44px;
     color: var(--quiet);
-    font-size: 17px;
-    text-align: center;
+    font-size: 20px;
   }
   .drop:hover {
     background: var(--hover);
@@ -201,20 +195,19 @@
   }
   .enum-actions {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
     align-items: center;
-    height: 29px;
-    margin-top: 4px;
-    padding-top: 4px;
+    margin-top: 6px;
+    padding-top: 8px;
     border-top: 1px solid var(--line-subtle);
-    color: var(--fg);
-    font-size: 13px;
     white-space: nowrap;
   }
+  .enum-actions button {
+    height: var(--control);
+    padding: 0 10px;
+  }
   .primary {
-    flex: none;
-    height: 24px;
-    padding: 0 12px;
     background: var(--focus);
     color: var(--focus-ink);
     font-weight: 600;
@@ -227,12 +220,8 @@
     outline-offset: -4px;
   }
   .secondary {
-    flex: none;
-    height: 24px;
-    padding: 0 8px;
     border: 1px solid var(--line-strong);
     background: var(--input-bg);
-    color: var(--fg);
   }
   .secondary:hover {
     border-color: var(--focus);
@@ -242,101 +231,30 @@
     color: var(--quiet);
     font: inherit;
   }
-  @container (width < 310px) {
+  @container (width < 340px) {
     kbd {
       display: none;
     }
   }
   .cancel {
-    flex: none;
-    height: 24px;
-    padding: 0 6px;
     color: var(--quiet);
   }
   .cancel:hover {
-    color: var(--fg);
+    background: var(--hover);
   }
-  .others {
+  .others,
+  .wrong {
     display: flex;
-    flex: 1;
-    min-width: 0;
-    font-size: 12.5px;
+    width: 100%;
+    font-size: 13px;
   }
-  .wrong:not(:empty) + .others {
+  .others:empty,
+  .wrong:empty {
     display: none;
   }
   .wrong {
-    overflow: hidden;
     color: var(--bad);
-    font-size: 12.5px;
-    text-overflow: ellipsis;
-  }
-  @media (width <= 1100px) {
-    .line.head {
-      font-size: 12.5px;
-    }
-    .enum-row {
-      font-size: 12.5px;
-    }
-    .enum-actions {
-      gap: 6px;
-      font-size: 12.5px;
-    }
-  }
-  @media (width < 720px) {
-    .line.head {
-      font-size: 12px;
-    }
-    .enum-well {
-      --enum-row: var(--row);
-    }
-    .enum-row {
-      grid-template-columns: clamp(60px, var(--digits) + 14px, 36%) minmax(0, 1fr) 40px;
-      gap: 4px;
-      font-size: 12px;
-    }
-    input {
-      height: 30px;
-      padding: 0 6px;
-    }
-    input.mono {
-      font-size: 11.5px;
-    }
-    .drop {
-      width: 40px;
-      height: var(--enum-row);
-      font-size: 20px;
-    }
-    .enum-actions {
-      gap: 6px;
-      height: 37px;
-      font-size: 12px;
-    }
-    .primary {
-      height: 32px;
-      padding: 0 9px;
-    }
-    .secondary {
-      height: 32px;
-      padding: 0 6px;
-    }
-    .cancel {
-      height: 32px;
-      padding: 0 4px;
-    }
-  }
-  @container (width < 270px) {
-    .enum-actions {
-      gap: 4px;
-    }
-    .primary {
-      padding-inline: 7px;
-    }
-    .secondary {
-      padding-inline: 4px;
-    }
-    .wrong {
-      font-size: 12px;
-    }
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 </style>
