@@ -76,17 +76,17 @@ test("Back and stepping keep invalid drafts and commit corrected fields", async 
   await expect(mode).toHaveAttribute("aria-invalid", "true");
   const back = button(page, "Back to registers");
   const next = button(page, "Next register");
-  for (const attempt of [
-    () => back.click(),
-    () => next.click(),
-    () => page.keyboard.press("Alt+Shift+ArrowDown"),
-  ]) {
-    await attempt();
+  for (const action of [back, next]) {
+    await action.click();
     await expect(mode).toBeFocused();
     await expect(mode).toHaveValue("9bad");
     await expect(mode).toHaveAttribute("aria-invalid", "true");
   }
   await mode.fill("speed");
+  await page.keyboard.press("Alt+Shift+ArrowDown");
+  await expect(mode).toBeFocused();
+  await expect(mode).toHaveValue("speed");
+  await expect(box(page, "Register name")).toHaveValue("DMA0_CTRL");
   await next.click();
   await expect(box(page, "Register name")).toHaveValue("DMA0_STATUS");
   await mode.fill("state");

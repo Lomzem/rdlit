@@ -230,6 +230,16 @@ const effects: Readonly<Record<string, Effect>> = {
     await act(key);
     await expect(strip(page)).toContainText("Delete 1 register");
   },
+  "Fields: Previous register": async (page, [key = ""], act) => {
+    await registerIn(page, "DMA0_STATUS").press("Enter");
+    await act(key);
+    await expect(box(page, "Register name")).toHaveValue("DMA0_CTRL");
+  },
+  "Fields: Next register": async (page, [key = ""], act) => {
+    await registerIn(page, "DMA0_STATUS").press("Enter");
+    await act(key);
+    await expect(box(page, "Register name")).toHaveValue("DMA0_MASK");
+  },
   "Fields: Next or previous": async (page, [next = "", previous = ""], act) => {
     await registerIn(page, "DMA0_CTRL").press("Enter");
     await fieldIn(page, "start").focus();
