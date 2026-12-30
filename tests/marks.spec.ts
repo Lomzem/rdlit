@@ -165,9 +165,15 @@ test("a register that gets the focus from a program after a click is selected", 
   page,
 }) => {
   await open(page, chip(20));
-  await registerIn(page, "DMA0_CTRL").click();
-  await registerIn(page, "DMA0_CTRL").click();
+  const ctrl = registerIn(page, "DMA0_CTRL");
+  await ctrl.click();
+  await ctrl.click();
+  await expect(page.getByRole("textbox", { name: "dma0_ctrl_value name" })).toBeFocused();
   await page.keyboard.press("Escape");
+  await expect(ctrl).toBeFocused();
+  await expect(ctrl).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("Escape");
+  await expect(ctrl).toHaveAttribute("aria-expanded", "false");
   await registerIn(page, "DMA0_TIMER").evaluate((register) => register.focus());
   await page.keyboard.press("ArrowDown");
   await expect(registerIn(page, "DMA0_COUNT")).toBeFocused();
