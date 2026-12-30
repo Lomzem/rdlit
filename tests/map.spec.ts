@@ -769,3 +769,32 @@ test.describe("one click opens the register under the pointer", () => {
     await opened(page, "R3");
   });
 });
+
+for (const [width, height, source] of [
+  [320, 568, false],
+  [390, 844, false],
+  [1440, 900, false],
+  [1440, 900, true],
+] as const) {
+  test(`register commands span the editor at ${width}px${source ? " beside the source" : ""}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await open(page, chip(3));
+    if (source) await page.keyboard.press("Control+e");
+    await registerIn(page, "DMA0_CTRL").click();
+    const table = page.getByRole("table", { name: "Fields" });
+    const command = page.getByRole("group", { name: "Command", exact: true });
+    for (const action of [/^Move to address/u, /^Delete/u]) {
+      await page.getByRole("button", { name: "More", exact: true }).click();
+      await page.getByRole("menuitem", { name: action }).click();
+      await expect(command).toBeInViewport({ ratio: 1 });
+      const tableBounds = await table.evaluate((el) => el.getBoundingClientRect());
+      const footer = await command.evaluate((el) => el.getBoundingClientRect());
+      expect(footer.left).toBeCloseTo(tableBounds.left, 0);
+      expect(footer.right).toBeCloseTo(tableBounds.right, 0);
+      await command.getByRole("button", { name: "Cancel" }).click();
+      await expect(command).toHaveCount(0);
+    }
+  });
+}

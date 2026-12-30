@@ -32,18 +32,24 @@ async function expectBetween(page: Page, before: Locator, after: Locator) {
 async function checkAxisPlacement(page: Page, trigger: Locator, phone: boolean, height: number) {
   const viewport = page.locator("#registers");
   const position = () => viewport.evaluate((el) => el.scrollTop);
-  const top = (await edges(trigger)).bottom;
+  const triggerBottom = (await edges(trigger)).bottom;
   if (phone) {
     await expect(page.getByRole("button", { name: /^Select DMA/u })).toHaveCount(0);
     await trigger.tap();
   } else await trigger.click();
   const add = form(page);
   const name = box(page, "New register name");
+  async function checkGap() {
+    expect((await edges(trigger)).bottom).toBe(triggerBottom);
+    const gap = (await edges(add)).top - triggerBottom;
+    expect(gap).toBeGreaterThanOrEqual(0);
+    expect(gap).toBeLessThanOrEqual(16);
+  }
   await expect(name).toBeFocused();
   await expect(add).toBeInViewport({ ratio: 1 });
   if (phone)
     await expect.poll(async () => (await edges(add)).bottom).toBeLessThanOrEqual(height / 2 + 1);
-  expect((await edges(add)).top - top).toBeLessThanOrEqual(16);
+  await checkGap();
   expect(await position()).toBe(0);
   await name.press("Escape");
   await expect(trigger).toBeFocused();
@@ -51,7 +57,7 @@ async function checkAxisPlacement(page: Page, trigger: Locator, phone: boolean, 
   await viewport.evaluate((el) => el.scrollTo(0, 1560));
   await trigger.click();
   await expect(name).toBeFocused();
-  expect((await edges(add)).top - top).toBeLessThanOrEqual(16);
+  await checkGap();
   expect(await position()).toBe(1560);
   await add.getByRole("button", { name: "Cancel" }).click();
   await expect(trigger).toBeFocused();

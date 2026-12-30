@@ -412,9 +412,13 @@
     scrollbar-width: thin;
   }
   .register,
-  .detail .foot:not(.command) {
+  .detail .foot {
     width: min(100%, var(--editor-width));
     margin: 0 auto;
+  }
+  .detail .command {
+    grid-column: 1 / -1;
+    inset-inline: 0;
   }
   .register {
     padding: clamp(12px, 3.5vh, 36px) 0 20px;
@@ -428,7 +432,7 @@
     height: auto;
     box-shadow: none;
   }
-  .detail .foot:not(.command)::before {
+  .detail .foot::before {
     display: none;
   }
   .detail:has(.command) .viewport,
@@ -637,7 +641,7 @@
     }
     .catalog {
       --name: 100%;
-      --ruler: 76px;
+      --ruler: clamp(60px, 10vh, 76px);
     }
     .catalog .axis {
       grid-template-columns: minmax(0, 1fr);
@@ -667,10 +671,10 @@
     .catalog .rail {
       right: 8px;
     }
-    .anchored {
+    .anchored:not(.catalog) {
       grid-template-rows: auto var(--ruler) minmax(0, 1fr);
     }
-    .anchored .axis {
+    .anchored:not(.catalog) .axis {
       grid-row: 2;
     }
     .canvas.adding {
