@@ -2,62 +2,63 @@
 @import "tailwindcss";
 
 @font-face {
-  font-family: "Atkinson Hyperlegible Next";
+  font-family: "Host Grotesk";
   font-weight: 400;
-  src: url("./fonts/atkinson-hyperlegible-next-400.woff2") format("woff2");
+  src: url("./fonts/host-grotesk-400.woff2") format("woff2");
 }
 @font-face {
-  font-family: "Atkinson Hyperlegible Next";
+  font-family: "Host Grotesk";
   font-weight: 500;
-  src: url("./fonts/atkinson-hyperlegible-next-500.woff2") format("woff2");
+  src: url("./fonts/host-grotesk-500.woff2") format("woff2");
 }
 @font-face {
-  font-family: "Atkinson Hyperlegible Next";
+  font-family: "Host Grotesk";
   font-weight: 600;
-  src: url("./fonts/atkinson-hyperlegible-next-600.woff2") format("woff2");
+  src: url("./fonts/host-grotesk-600.woff2") format("woff2");
 }
 @font-face {
-  font-family: "Public Sans";
+  font-family: "JetBrains Mono";
   font-weight: 400;
-  src: url("./fonts/public-sans-400.woff2") format("woff2");
+  src: url("./fonts/jetbrains-mono-400.woff2") format("woff2");
 }
 @font-face {
-  font-family: "Spline Sans Mono";
-  font-weight: 400;
-  src: url("./fonts/spline-sans-mono-400.woff2") format("woff2");
+  font-family: "JetBrains Mono";
+  font-weight: 500;
+  src: url("./fonts/jetbrains-mono-500.woff2") format("woff2");
 }
 
 :root {
   color-scheme: light dark;
 
-  --bg: light-dark(#f6f7f5, #16282f);
-  --fg: light-dark(#1b3038, #ecf1ef);
-  --quiet: light-dark(#41565b, #adbec3);
-  --track: light-dark(#cfdcd8, #2b4753);
-  --hover: light-dark(#d8e8e3, #21383f);
-  --pad: light-dark(#edf2f0, #1c323b);
-  --head: light-dark(#e0eae7, #223b45);
-  --row-active: light-dark(#c8dfd8, #284450);
-  --panel: light-dark(#e3ece9, #14242b);
-  --well: light-dark(#eef4f2, #0e1a20);
-  --input-bg: light-dark(#ffffff, #16282f);
-  --foot: light-dark(#e5eeeb, #172a32);
-  --line-subtle: light-dark(#cfdbd7, #2a414a);
-  --line: light-dark(#b2c2bd, #3e5760);
-  --line-strong: light-dark(#788f88, #587781);
-  --bit: light-dark(#9ccbc0, #a1bfba);
-  --read: light-dark(#a8c7db, #9db2c4);
-  --bit-ink: light-dark(#142d32, #10282d);
-  --bit-edge: light-dark(#527b74, #a1bfba);
-  --read-edge: light-dark(#557488, #9db2c4);
-  --focus: light-dark(#005c50, #8ce3cf);
-  --focus-ink: light-dark(#f6f7f5, #0e1e23);
-  --change: light-dark(#744607, #ebc483);
-  --bad: light-dark(#96251b, #ff9686);
-  --match: light-dark(#cee7dc, #8ce3cf);
-  --match-ink: light-dark(#1b3038, #16282f);
-  --bit-match: light-dark(#dceee7, #8ce3cf);
-  --bit-match-ink: light-dark(#142d32, #16282f);
+  --bg: light-dark(#fafafa, #191a1c);
+  --fg: light-dark(#181b1e, #f3f4f5);
+  --quiet: light-dark(#585e64, #a9afb6);
+  --track: light-dark(#e5e7e9, #313437);
+  --hover: light-dark(#eceef0, #2a2d30);
+  --pad: var(--bg);
+  --head: var(--bg);
+  --row-active: light-dark(#e9ebed, #2d3034);
+  --panel: var(--bg);
+  --well: var(--bg);
+  --input-bg: light-dark(#fff, #212326);
+  --foot: var(--bg);
+  --line-subtle: light-dark(#e0e2e4, #34373b);
+  --line: light-dark(#c7cbcf, #484b50);
+  --line-strong: light-dark(#83898e, #72777c);
+  --bit: light-dark(#3f5b78, #a8c0d9);
+  --read: light-dark(#386455, #abcdbd);
+  --write: light-dark(#9a4a12, #e3b484);
+  --bit-ink: light-dark(#fff, #171c21);
+  --bit-edge: light-dark(#496581, #94abc3);
+  --read-edge: light-dark(#436c5b, #98b8ab);
+  --focus: light-dark(#b53b16, #ff885f);
+  --focus-ink: light-dark(#fff, #191a1c);
+  --change: light-dark(#845412, #e4bc7f);
+  --bad: light-dark(#ae143b, #ff829e);
+  --match: light-dark(#ffdeba, #ffbc93);
+  --match-ink: #281609;
+  --bit-match: #ffe1c1;
+  --bit-match-ink: var(--match-ink);
 
   --background: var(--bg);
   --foreground: var(--fg);
@@ -66,7 +67,7 @@
   --popover: var(--pad);
   --popover-foreground: var(--fg);
   --primary: var(--focus);
-  --primary-foreground: var(--bg);
+  --primary-foreground: var(--focus-ink);
   --secondary: var(--track);
   --secondary-foreground: var(--fg);
   --muted: var(--track);
@@ -79,9 +80,9 @@
   --ring: var(--focus);
   --radius: 0rem;
 
-  --font-label: "Atkinson Hyperlegible Next", sans-serif;
-  --font-number: "Public Sans", sans-serif;
-  --font-source: "Spline Sans Mono", monospace;
+  --font-label: "Host Grotesk", sans-serif;
+  --font-number: var(--font-source);
+  --font-source: "JetBrains Mono", monospace;
 
   --inset: clamp(28px, 4.45vw, 80px);
   --reserve: 52px;
@@ -97,7 +98,7 @@
   --peek: 135px;
   --edge: calc(var(--inset) + var(--reserve));
   /* The distance of an access mark from the edge of its bits. */
-  --stroke-edge: 2px;
+  --stroke-edge: 1px;
 }
 @media (width <= 1160px) {
   :root {
@@ -139,20 +140,12 @@
   }
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --stroke-edge: 1px;
-  }
-}
-
 /* A choice in the menu. Without one, the page follows the system. */
 :root[data-theme="light"] {
   color-scheme: light;
-  --stroke-edge: 2px;
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --stroke-edge: 1px;
 }
 
 @theme inline {

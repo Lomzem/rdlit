@@ -58,6 +58,13 @@
   function keepFocus(event: PointerEvent) {
     event.preventDefault();
   }
+
+  function focusNew(main: HTMLElement) {
+    if (!workbench.focusNew || session.progress === "reading") return;
+    workbench.focusNew = false;
+    if (document.activeElement === document.body && !showsSource && !session.isCovered)
+      main.querySelector<HTMLElement>("#add-register")?.focus();
+  }
 </script>
 
 <svelte:window
@@ -86,6 +93,17 @@
     onsearch={() => session.beginSearch()}
     onleave={() => session.endSearch()}
   />
+  <button
+    class="keys"
+    title={titleOf(shortcuts.keys)}
+    aria-label="Shortcut keys"
+    aria-keyshortcuts={keyNames(shortcuts.keys)[0]}
+    aria-expanded={tools.isShowingKeys}
+    onpointerdown={keepFocus}
+    onclick={() => tools.toggleKeys()}
+  >
+    <kbd aria-hidden="true">{keyNames(shortcuts.keys)[0]}</kbd> <span>Keys</span>
+  </button>
   <div class="actions">
     <button
       class="next"
@@ -132,24 +150,30 @@
     </button>
     <button
       class="save"
+      aria-label={session.files.verb}
       title={titleOf(shortcuts.save)}
       aria-keyshortcuts="Control+S"
       disabled={!session.files.canSave}
       onpointerdown={keepFocus}
       onclick={() => session.run(() => session.files.save())}
     >
-      {session.files.verb}
+      {#if session.files.verb === "Download"}
+        <svg class="download" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" />
+        </svg>
+      {/if}
+      <span>{session.files.verb}</span>
     </button>
   </div>
 </header>
-<main tabindex="-1">
+<main tabindex="-1" {@attach focusNew}>
   <div class="contents" inert={tools.isShowingKeys}>
     {#if changes.isOpen}
       <ChangesScreen {changes} level={session.strips.length} />
     {:else}
       <RegisterMap {map} reading={session.progress === "reading"} />
     {/if}
-    {#if showsSource}<SourcePane {session} proportional={workbench.proportional} />{/if}
+    {#if showsSource}<SourcePane {session} />{/if}
     {#if session.files.comparison}
       <ComparisonPanel
         comparison={session.files.comparison}
@@ -195,7 +219,7 @@
 <style>
   header {
     display: grid;
-    grid-template-columns: var(--name) minmax(0, 1fr) auto;
+    grid-template-columns: var(--name) minmax(0, 1fr) auto auto;
     align-items: center;
     height: var(--header);
     margin: 0 var(--edge) 0 var(--inset);
@@ -204,6 +228,23 @@
   main {
     position: relative;
     height: calc(100dvh - var(--header));
+  }
+  .keys {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    justify-content: center;
+    width: 68px;
+    height: 42px;
+    color: var(--quiet);
+  }
+  .keys:hover {
+    background: var(--hover);
+  }
+  kbd {
+    width: 18px;
+    font: 13px/18px var(--font-source);
+    text-align: center;
   }
   .actions {
     display: flex;
@@ -224,6 +265,9 @@
       width: 90px;
     }
   }
+  .actions button:enabled:hover:not(.save) {
+    background: var(--hover);
+  }
   .actions .next {
     display: flex;
     justify-content: center;
@@ -232,7 +276,7 @@
     font-size: 14px;
   }
   .actions .next[hidden] {
-    visibility: hidden;
+    display: none;
   }
   .actions .next:disabled {
     color: inherit;
@@ -241,11 +285,25 @@
     width: 76px;
     font-size: 15px;
   }
+  .download {
+    display: none;
+  }
   .actions .save {
     display: block;
     width: auto;
     margin-left: 10px;
+    height: 34px;
+    padding-inline: 16px;
+    background: var(--fg);
+    color: var(--bg);
     font-size: 15px;
+    font-weight: 600;
+    outline-color: var(--bg);
+    outline-offset: -4px;
+  }
+  .actions .save:enabled:hover {
+    background: var(--focus);
+    color: var(--focus-ink);
   }
   svg {
     width: 20px;
@@ -256,6 +314,7 @@
     stroke-linejoin: round;
     stroke-width: 1.7;
   }
+  .keys[aria-expanded="true"],
   .changes[aria-pressed="true"],
   .source[aria-pressed="true"] {
     box-shadow: inset 0 -2px var(--focus);
@@ -267,25 +326,45 @@
   .source.broken[aria-pressed="true"] {
     box-shadow: inset 0 -2px var(--bad);
   }
-  @media (width <= 860px) {
+  @media (width <= 960px) {
     header {
-      grid-template-columns: minmax(108px, 1fr) minmax(100px, 1.15fr) auto;
+      grid-template-columns: minmax(0, 1fr) minmax(96px, 1.15fr) auto auto;
     }
     .actions {
       gap: 0;
+    }
+    .actions .save {
+      padding-inline: 6px;
     }
   }
   @media (width < 720px) {
     header {
       grid-template-columns: minmax(0, 1fr) auto;
-      grid-template-rows: 45px 44px;
+      grid-template-rows: 44px 44px;
+      margin-right: var(--inset);
+      --keys-width: 68px;
+    }
+    header:has(+ main :global(.count #fold-all)) {
+      --after-keys: 44px;
+    }
+    header:has(+ main :global(.count #add-register)) {
+      --after-keys: 96px;
+    }
+    header:has(+ main :global(.count #group-registers)) {
+      --after-keys: 182px;
     }
     header > :global(.find) {
       grid-row: 2;
       grid-column: 1 / -1;
+      max-width: calc(100% - var(--keys-width) - var(--after-keys, 0px));
     }
-    header:has(+ main :global(.count #add-register)) > :global(.find) {
-      max-width: calc(100% - 104px);
+    .keys {
+      grid-row: 2;
+      grid-column: 1 / -1;
+      justify-self: end;
+      width: var(--keys-width);
+      height: 44px;
+      margin-right: var(--after-keys, 0px);
     }
     .actions button {
       width: 38px;
@@ -303,6 +382,38 @@
       font-size: 14px;
     }
     .more {
+      display: none;
+    }
+  }
+  @media (width < 440px) {
+    header:has(.next:not([hidden])) {
+      --after-keys: 50px;
+    }
+    .actions .next {
+      position: absolute;
+      top: 44px;
+      right: var(--inset);
+    }
+  }
+  @media (width < 380px) {
+    header {
+      --keys-width: 34px;
+    }
+    .keys span {
+      display: none;
+    }
+    .keys kbd {
+      font-size: 16px;
+    }
+    .actions .save:has(.download) {
+      display: grid;
+      width: 38px;
+      margin-left: 0;
+    }
+    .download {
+      display: block;
+    }
+    .download + span {
       display: none;
     }
   }

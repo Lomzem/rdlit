@@ -11,7 +11,6 @@ import {
 } from "#features/documents";
 import { unreadFact, waitingFact, type Fact, type Reason } from "#features/files";
 import { SLOW } from "#lib/slow.ts";
-import { prefer, preference } from "./preferences.ts";
 import { openSession, type Opening, type Session } from "./session.svelte.ts";
 import { forget, remembered } from "./tab.ts";
 
@@ -49,10 +48,10 @@ export class Workbench {
   ended = $state(0);
   /** Whether the document from before a reload is on its way. */
   isRestoring = $state(true);
-  proportional = $state(false);
   isDark = $state(false);
   /** Whether the buttons work. The page has its first paint before that. */
   isReady = $state(false);
+  focusNew = false;
 
   /** The file that is on its way. Only the last one opens. */
   #opening: Fiber.Fiber<void> | undefined;
@@ -103,9 +102,10 @@ export class Workbench {
   /** The page shows the closed file until the next one is ready. */
   readonly #replace = Effect.fnUntraced(
     { self: this },
-    function* (opening: Opening) {
+    function* (opening: Opening & { focusNew?: boolean }) {
       if (!(yield* this.#leave)) return;
       this.unread = undefined;
+      this.focusNew = opening.focusNew === true;
       this.session = yield* this.#whileWaiting(
         opening,
         Effect.interruptible(openSession(opening)),
@@ -184,11 +184,12 @@ export class Workbench {
     this.#open(Effect.succeed({ name, source: id, reads: true }));
   }
 
-  create() {
+  create(focusNew = false) {
     this.#open(
       Effect.map(freeName("new"), (name) => ({
         name,
         source: { newFile: name },
+        focusNew,
       })),
     );
   }
@@ -241,15 +242,17 @@ export class Workbench {
     const isSystem = matchMedia("(prefers-color-scheme: dark)").matches === this.isDark;
     if (isSystem) delete dataset.theme;
     else dataset.theme = theme;
-    prefer("theme", isSystem ? undefined : theme);
+    // If the browser refuses storage, the choice lasts until the next reload.
+    Effect.runSync(
+      Effect.ignore(
+        Effect.try(() => {
+          if (isSystem) localStorage.removeItem("theme");
+          else localStorage.setItem("theme", theme);
+        }),
+      ),
+    );
   }
 
-  toggleFont() {
-    this.proportional = !this.proportional;
-    prefer("font", this.proportional ? "proportional" : undefined);
-  }
-
-  /** Takes up the choices from before a reload, and follows the system where there are none. */
   attach = () => {
     const system = matchMedia("(prefers-color-scheme: dark)");
     const follow = () => {
@@ -257,7 +260,6 @@ export class Workbench {
       this.isDark = theme ? theme === "dark" : system.matches;
     };
     follow();
-    this.proportional = preference("font") !== null;
     this.isReady = true;
     system.addEventListener("change", follow);
     return () => system.removeEventListener("change", follow);

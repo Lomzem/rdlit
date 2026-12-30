@@ -1,0 +1,297 @@
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { box, chip, editor, open, registerIn, strip, textOf } from "./chip.ts";
+
+test("typeahead changes access and keeps focus in the select", async ({ page }) => {
+  await open(page, chip(3));
+  await registerIn(page, "DMA0_CTRL").press("Enter");
+  const hardware = page.getByRole("combobox", { name: "start HW" });
+  await hardware.press("n");
+  await expect(hardware).toBeFocused();
+  await expect(hardware).toHaveValue("na");
+  await expect(box(page, "New register name")).toHaveCount(0);
+  const software = page.getByRole("combobox", { name: "mode SW" });
+  await software.press("w");
+  await expect(software).toHaveValue("w");
+  const read = page.getByRole("combobox", { name: "start SW" });
+  await read.press("r");
+  await expect(read).toHaveValue("r");
+});
+
+function keydown(target: Locator, init: Omit<KeyboardEventInit, "view">) {
+  return target.evaluate((element, options) => {
+    const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...options });
+    return element.dispatchEvent(event);
+  }, init);
+}
+
+test("native editors keep typing and undo", async ({ page }) => {
+  await open(page, chip(3));
+  await page.evaluate(() => {
+    const area = document.createElement("textarea");
+    const editable = document.createElement("div");
+    editable.contentEditable = "true";
+    document.body.append(area, editable);
+  });
+  for (const selector of ["textarea", "[contenteditable=true]"]) {
+    const control = page.locator(selector);
+    await control.focus();
+    await page.keyboard.type("n/?");
+    await expect(control).toBeFocused();
+    if (selector === "textarea") await expect(control).toHaveValue("n/?");
+    else await expect(control).toHaveText("n/?");
+    await page.keyboard.press("Control+z");
+    if (selector === "textarea") await expect(control).toHaveValue("");
+    else await expect(control).toHaveText("");
+  }
+});
+
+test("composition, extra modifiers and autorepeat cannot start a deletion", async ({ page }) => {
+  await open(page, chip(3));
+  const register = registerIn(page, "DMA0_CTRL");
+  await register.focus();
+  for (const flags of [
+    { isComposing: true },
+    { keyCode: 229 },
+    { modifierAltGraph: true },
+    { shiftKey: true },
+    { repeat: true },
+  ]) {
+    expect(await keydown(register, { key: "Delete", ...flags }), JSON.stringify(flags)).toBe(true);
+  }
+  await expect(register).toBeFocused();
+  await page.keyboard.press("Delete");
+  await expect(strip(page)).toContainText("Delete 1 register");
+});
+
+test("holding an arrow continues to move through the map", async ({ page }) => {
+  await open(page, chip(3));
+  await registerIn(page, "DMA0_CTRL").press("ArrowDown");
+  const next = registerIn(page, "DMA0_STATUS");
+  await expect(next).toBeFocused();
+  await keydown(next, { key: "ArrowDown", repeat: true });
+  await expect(registerIn(page, "DMA0_MASK")).toBeFocused();
+});
+
+async function draftEnum(page: Page) {
+  await open(page, chip(2));
+  const register = registerIn(page, "DMA0_CTRL");
+  await register.press("e");
+  await expect(page.getByRole("menuitem", { name: "New enum" })).toBeVisible();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  const name = box(page, "Enum name");
+  await expect(name).toBeFocused();
+  await page.keyboard.type("my_mode_e");
+  return { register, name };
+}
+
+test("ArrowDown on + Value keeps the enum draft in the open register", async ({ page }) => {
+  const { register, name } = await draftEnum(page);
+  for (let i = 0; i < 8; i++) await page.keyboard.press("Tab");
+  const add = page.getByRole("button", { name: "+ Value" });
+  await expect(add).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(register).toHaveAttribute("aria-expanded", "true");
+  await expect(add).toBeFocused();
+  await expect(name).toHaveValue("my_mode_e");
+  await page.keyboard.press("Enter");
+  await expect(box(page, "Value 2 name")).toBeFocused();
+});
+
+test("a draft stays open when tabbing back to Properties and Collapse register", async ({
+  page,
+}) => {
+  const { name } = await draftEnum(page);
+  for (let i = 0; i < 8; i++) await page.keyboard.press("Shift+Tab");
+  await expect(page.getByRole("button", { name: "+ Field" })).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  const properties = page.getByRole("button", { name: "Properties", exact: true });
+  await expect(properties).toBeFocused();
+  await page.keyboard.press("p");
+  await expect(properties).toBeFocused();
+  await expect(name).toHaveValue("my_mode_e");
+  for (let i = 0; i < 4; i++) await page.keyboard.press("Shift+Tab");
+  const fold = page.getByRole("button", { name: "Collapse register" });
+  await expect(fold).toBeFocused();
+  await page.keyboard.press("n");
+  await expect(box(page, "New register name")).toHaveCount(0);
+  await expect(fold).toBeFocused();
+  await expect(name).toHaveValue("my_mode_e");
+});
+
+test("editor buttons cannot start register deletion or move focus to the map", async ({ page }) => {
+  await open(page, chip(2));
+  const register = registerIn(page, "DMA0_CTRL");
+  await register.press("p");
+  await expect(box(page, "Description")).toBeFocused();
+  for (const name of [
+    "Hardware write enable",
+    "+ Field",
+    "Properties",
+    "dma0_ctrl_value reset enum",
+    "Collapse register",
+  ]) {
+    const button = page.getByRole("button", { name, exact: true });
+    await button.press("Delete");
+    await expect(strip(page)).not.toContainText("Delete 1 register");
+    if (name !== "Collapse register") await page.keyboard.press("n");
+    if (name !== "Properties") await page.keyboard.press("p");
+    await page.keyboard.press("r");
+    await expect(button).toBeFocused();
+  }
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("button", { name: "Collapse register" })).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(register).toHaveAttribute("aria-expanded", "false");
+});
+
+test("the bit range button accepts Commands and its dialog owns the keyboard", async ({ page }) => {
+  await open(page, chip(2));
+  await registerIn(page, "DMA0_CTRL").press("Enter");
+  const button = page.getByRole("button", { name: "mode bit range" });
+  await button.press("r");
+  await expect(button).toBeFocused();
+  await button.press("Control+k");
+  const commands = page.getByRole("combobox", { name: "Commands" });
+  await expect(commands).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(button).toBeFocused();
+  const key = { key: "ArrowDown", altKey: true };
+  expect(await keydown(button, { ...key, isComposing: true })).toBe(true);
+  expect(await keydown(button, { ...key, modifierAltGraph: true })).toBe(true);
+  await page.keyboard.press("Alt+ArrowDown");
+  const dialog = page.getByRole("dialog", { name: "mode bit range" });
+  const msb = dialog.getByRole("spinbutton", { name: "MSB" });
+  await expect(msb).toBeFocused();
+  await page.keyboard.press("Control+k");
+  await page.keyboard.press("Control+e");
+  await expect(msb).toBeFocused();
+  await expect(commands).toHaveCount(0);
+  await expect(editor(page)).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(box(page, "mode bits")).toBeFocused();
+});
+
+test("Commands offers edits for the first register but moves only a selection", async ({
+  page,
+}) => {
+  await open(page, chip(3));
+  const moves = page.getByRole("option", { name: /^(Group…|Move to address|Delete)$/u });
+  await page.keyboard.press("Control+k");
+  await expect(page.getByRole("option", { name: "Register identifier" })).toBeVisible();
+  await expect(moves).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("F2");
+  await expect(box(page, "Register name")).toHaveValue("DMA0_CTRL");
+  await page.keyboard.press("Control+k");
+  await expect(moves).toHaveCount(3);
+});
+
+for (const key of ["Shift+ArrowDown", "Shift+ArrowUp"]) {
+  test(`${key} after Collapse all cannot select a hidden register`, async ({ page }) => {
+    const source = chip(3);
+    await open(page, source);
+    const first = registerIn(page, "DMA0_CTRL");
+    await first.press("Enter");
+    await expect(first).toHaveAttribute("aria-expanded", "true");
+    await page.getByRole("button", { name: "Collapse all" }).press("Enter");
+    await expect(page.getByRole("button", { name: "Expand all" })).toBeFocused();
+    await expect(first).toBeHidden();
+    await page.keyboard.press(key);
+    const group = page.getByRole("button", { name: "chip, 3 registers" });
+    await expect(group).toBeFocused();
+    await expect(page.getByRole("button", { name: "Group registers" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    await page.keyboard.press("Delete");
+    await expect(page.getByRole("group", { name: "Command", exact: true })).toHaveCount(0);
+    await expect(group).toBeFocused();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("ArrowDown");
+    await expect(first).toBeFocused();
+    await page.keyboard.press("Shift+ArrowDown");
+    await expect(registerIn(page, "DMA0_STATUS")).toBeFocused();
+    await expect(strip(page)).toContainText("2 registers");
+    await page.keyboard.press("Escape");
+    expect(await textOf(page)).toBe(source);
+  });
+}
+
+test("a group heading cannot jump to a hidden or previously focused register", async ({ page }) => {
+  const source = chip(3).replace("0x20210008", "0x20220000");
+  await open(page, source);
+  await page.getByRole("button", { name: "Collapse all" }).press("Enter");
+  const first = page.getByRole("button", { name: "chip, 2 registers" });
+  const second = page.getByRole("button", { name: "chip, 1 register" });
+  await page.keyboard.press("Home");
+  await expect(first).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(second).toBeFocused();
+  await page.keyboard.press("F2");
+  await expect(second).toBeFocused();
+  await expect(first).toHaveAttribute("aria-expanded", "false");
+  await page.keyboard.press("Control+k");
+  await expect(page.getByRole("combobox", { name: "Commands" })).toBeFocused();
+  await expect(page.getByRole("option", { name: "Register identifier" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(second).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("ArrowDown");
+  const last = registerIn(page, "DMA0_MASK");
+  await expect(last).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(first).toBeFocused();
+  for (const key of ["F2", "r", "Shift+ArrowUp", "Delete"]) {
+    await page.keyboard.press(key);
+    await expect(first).toBeFocused();
+  }
+  await page.keyboard.press("ArrowDown");
+  await expect(last).toBeFocused();
+  await page.keyboard.press("F2");
+  await expect(box(page, "Register name")).toHaveValue("DMA0_MASK");
+  expect(await textOf(page)).toBe(source);
+});
+
+test("switching panes reveals the selected register and respects an invalid edit", async ({
+  page,
+}) => {
+  await open(page, chip(120));
+  const register = registerIn(page, "DMA0_STATUS");
+  await register.press("Control+e");
+  await expect(editor(page)).toBeFocused();
+  await page.locator("#registers").evaluate((map) => map.scrollTo(0, map.scrollHeight));
+  await expect(register).not.toBeInViewport();
+  await page.keyboard.press("Meta+\\");
+  await expect(register).toBeFocused();
+  await expect(register).toBeInViewport();
+  await page.keyboard.press("F2");
+  const name = box(page, "Register name");
+  await name.fill("9bad");
+  await page.keyboard.press("Control+\\");
+  await expect(name).toBeFocused();
+  await expect(name).toHaveValue("9bad");
+  await expect(name).toHaveAttribute("aria-invalid", "true");
+});
+
+test("Alt+R reverts a change only once and without extra modifiers", async ({ page }) => {
+  await open(page, chip(3));
+  const register = registerIn(page, "DMA0_CTRL");
+  await register.press("Enter");
+  await box(page, "Address").fill("0x20211000");
+  await page.keyboard.press("Enter");
+  await register.press("c");
+  const change = page.locator("[id^=change-]").filter({ hasText: "DMA0_CTRL" });
+  await change.press("Space");
+  for (const flags of [
+    { ctrlKey: true },
+    { metaKey: true },
+    { shiftKey: true },
+    { repeat: true },
+  ]) {
+    const chord = { key: "r", code: "KeyR", altKey: true, ...flags };
+    expect(await keydown(change, chord), JSON.stringify(flags)).toBe(true);
+  }
+  await page.keyboard.press("Alt+r");
+  await expect(change).toHaveCount(0);
+});

@@ -1,4 +1,10 @@
-import type { FieldInstance, Instance, RegisterMap, SourceProvenance } from "@lomzem/rdl";
+import type {
+  FieldInstance,
+  Instance,
+  ReferenceValue,
+  RegisterMap,
+  SourceProvenance,
+} from "@lomzem/rdl";
 import { codeOf, EFFECT_PROPERTIES, READ_EFFECTS, WRITE_EFFECTS, type Software } from "./access.ts";
 import { SEPARATOR } from "./columns.ts";
 
@@ -52,8 +58,17 @@ export function softwareCode(field: FieldInstance) {
 }
 
 /** The folder can also have the name of what is around the register, and then this has none. */
-export const NODE_SETTINGS = ["desc", "accesswidth", "shared", "doc_group"];
-export const FIELD_SETTINGS = ["desc", "encode", "onread", "onwrite", "we", "counter", "intr"];
+export const NODE_SETTINGS = ["name", "desc", "accesswidth", "shared", "doc_group"];
+export const FIELD_SETTINGS = [
+  "name",
+  "desc",
+  "encode",
+  "onread",
+  "onwrite",
+  "we",
+  "counter",
+  "intr",
+];
 
 /** What the form of the properties shows. Most declarations set none of them. */
 export function settingsOf(instance: Instance, names: readonly string[]) {
@@ -61,22 +76,27 @@ export function settingsOf(instance: Instance, names: readonly string[]) {
     const property = instance.properties[name];
     if (property?.state !== "known") return [];
     if (property.origin === "builtin" || property.origin === "derived") return [];
+    if (name === "doc_group") return [[name, property.origin]];
     const { value } = property;
     if (value.kind === "string") return [[name, value.value]];
     if (value.kind === "boolean") return value.value ? [[name, "true"]] : [];
     if (value.kind === "enum") return [[name, value.memberName]];
     if (value.kind === "enumType") return [[name, value.name]];
+    if (value.kind === "reference") return [[name, referenceName(value)]];
     return value.kind === "integer" ? [[name, value.value.toString()]] : [[name, "…"]];
   });
   return set.flat().join(SEPARATOR);
 }
 
+function referenceName({ path, property }: ReferenceValue) {
+  const name = path.at(-1)?.name ?? "";
+  return property === undefined ? name : `${name}->${property}`;
+}
+
 /** The name of the signal or the field that gives the reset. */
 export function resetSourceOf({ properties: { reset } }: FieldInstance) {
   if (reset?.state !== "known" || reset.value.kind !== "reference") return "";
-  const { path, property } = reset.value;
-  const name = path.at(-1)?.name ?? "";
-  return property === undefined ? name : `${name}->${property}`;
+  return referenceName(reset.value);
 }
 
 /** The ranges of a register win over its address map, and a field of one bit does not tell. */

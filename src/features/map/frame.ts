@@ -3,6 +3,7 @@ import type { RowHeights } from "./rows.ts";
 /** The sizes of the map that depend on the window. The style sheet has the widths. */
 export interface Frame {
   readonly phone: boolean;
+  readonly widePanel: boolean;
   /** The declaration stands below the field table. */
   readonly stacked: boolean;
   readonly heights: RowHeights;
@@ -33,6 +34,7 @@ export function frameOf(width: number, height: number, split: boolean, open: boo
   if (width < 720) {
     return {
       phone: true,
+      widePanel: false,
       stacked: true,
       heights: PHONE,
       strip: 130,
@@ -52,6 +54,7 @@ export function frameOf(width: number, height: number, split: boolean, open: boo
   const shortStrip = stacked && open ? 71 : 82;
   return {
     phone: false,
+    widePanel: !stacked && !split,
     stacked,
     heights: DESKTOP,
     strip: height <= SHORT_WINDOW ? shortStrip : 90,
@@ -81,6 +84,7 @@ export type PanelSpec =
   | { readonly kind: "enum"; readonly values: number; readonly hasMoves: boolean };
 
 export interface PanelMetrics {
+  readonly columns: boolean;
   /** Total height of the docked Inspector in pixels, including its vertical margins. */
   readonly height: number;
   /** Visible rows inside the enum values scroll container. */
@@ -89,20 +93,29 @@ export interface PanelMetrics {
 
 /** The panel adds 25px of margins, borders and padding around its heading and rows.
  * The enum well adds another 22px around its values and action row. */
-export function panelMetrics(frame: Frame, spec: PanelSpec | undefined): PanelMetrics {
-  if (!spec) return { height: 0, enumRows: 0 };
+export function panelMetrics(
+  frame: Frame,
+  spec: PanelSpec | undefined,
+  declaration = false,
+): PanelMetrics {
+  if (!spec) return { columns: false, height: 0, enumRows: 0 };
   const chrome = 25 + (frame.phone ? 40 : 32);
+  const columns = frame.widePanel && !declaration;
+  const identityRows = 3;
   if (spec.kind === "register") {
-    return { height: chrome + 2 * frame.fieldRow, enumRows: 0 };
+    const rows = identityRows + (columns ? 0 : 1);
+    return { columns, height: chrome + rows * frame.fieldRow, enumRows: 0 };
   }
-  const baseRows = 3 + Number(spec.hasMoves);
+  const behaviorRows = 3 + Number(!columns) + Number(frame.phone);
+  const baseRows = (columns ? 0 : identityRows) + behaviorRows + Number(spec.hasMoves);
   if (spec.kind === "field") {
-    return { height: chrome + baseRows * frame.fieldRow, enumRows: 0 };
+    return { columns, height: chrome + baseRows * frame.fieldRow, enumRows: 0 };
   }
   const enumRows = Math.min(MOST_ROWS, spec.values);
   const enumWellChrome = 22 + (frame.phone ? 37 : 29);
   const enumRowHeight = frame.phone ? frame.fieldRow : 30;
   return {
+    columns,
     height: chrome + baseRows * frame.fieldRow + enumWellChrome + enumRows * enumRowHeight,
     enumRows,
   };
@@ -113,7 +126,6 @@ interface Form {
   readonly words: number;
   /** The lines of the declaration. */
   readonly lines: number;
-  readonly controls: boolean;
   readonly panel: PanelSpec | undefined;
 }
 
@@ -129,16 +141,13 @@ const ACTIONS = 38;
 const STACKED_GAP = 8;
 
 /** The height of the open register below its bar. */
-export function formHeight(frame: Frame, { fields, words, lines, controls, panel }: Form) {
-  const { height: panelHeight } = panelMetrics(frame, panel);
+export function formHeight(frame: Frame, { fields, words, lines, panel }: Form) {
+  const { height: panelHeight } = panelMetrics(frame, panel, lines > 0);
   if (frame.phone) {
-    return (
-      FORM_CHROME + 30 + frame.fieldRow * fields + panelHeight + 2 * 44 + phoneDeclaration(lines)
-    );
+    return FORM_CHROME + 30 + frame.fieldRow * fields + panelHeight + 44 + phoneDeclaration(lines);
   }
   const shown = shownFields(fields, lines > 0 && !frame.stacked && !panel);
-  const actions = controls ? 2 * ACTIONS : ACTIONS;
-  const tableHeight = (shown + words) * frame.fieldRow + actions + panelHeight;
+  const tableHeight = (shown + words) * frame.fieldRow + ACTIONS + panelHeight;
   if (!frame.stacked || !lines) return FORM_CHROME + tableHeight;
   const declHeight = (shownFields(fields, true) + words + 1) * frame.fieldRow;
   return FORM_CHROME + tableHeight + STACKED_GAP + declHeight;

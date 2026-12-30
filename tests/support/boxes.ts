@@ -20,6 +20,8 @@ interface Hooks {
   readonly onEnd?: (edit: MapEdit | undefined, how: Ending["how"]) => void;
   /** What each deletion tells at once, so that it asks the Worker nothing. */
   readonly assignments?: number;
+  /** Creation follows the opened field. Edits abstracts away the neighbour after deletion. */
+  readonly followOpen?: boolean;
   /** The field whose enums the page asks for, when not deleting. */
   readonly enumsFor?: (selected: Declaration | undefined) => Declaration | undefined;
 }
@@ -36,10 +38,12 @@ function makeArranging(
   editing: Editing,
   {
     assignments,
+    followOpen,
     change,
     update,
   }: {
     readonly assignments: number | undefined;
+    readonly followOpen: boolean;
     readonly change: (edits: readonly MapEdit[], settle: Settle) => () => boolean;
     readonly update: () => void;
   },
@@ -62,7 +66,13 @@ function makeArranging(
       update();
     },
     show: () => Promise.resolve(),
-    open: () => Promise.resolve(),
+    open: (node, field) => {
+      if (followOpen) {
+        cursor.select({ node, field });
+        update();
+      }
+      return Promise.resolve();
+    },
     between: () => [],
     askFolder: () => undefined,
     editing,
@@ -72,7 +82,7 @@ function makeArranging(
 /** The real loop, selection, boxes and commands, joined as `session.svelte.ts` does it. */
 export const startBoxes = Effect.fnUntraced(function* (
   document: Editable,
-  { onEnd, assignments, enumsFor }: Hooks = {},
+  { onEnd, assignments, enumsFor, followOpen = false }: Hooks = {},
 ) {
   const shown = new Shown();
   const said: string[] = [];
@@ -141,6 +151,7 @@ export const startBoxes = Effect.fnUntraced(function* (
 
   const arranging = makeArranging(shown, cursor, compiler, editing, {
     assignments,
+    followOpen,
     change,
     update,
   });

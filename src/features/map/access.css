@@ -2,14 +2,17 @@
 [data-access] {
   position: relative;
   background: var(--bit);
-  box-shadow:
-    2px 0 light-dark(transparent, var(--bg)),
-    inset 0 0 0 1px light-dark(var(--block-edge, var(--bit-edge)), transparent);
 }
-[data-access="read"],
-[data-access="none"] {
-  --block-edge: var(--read-edge);
+[data-access="read"] {
   background: var(--read);
+}
+[data-access="write"],
+[data-access="clear"] {
+  background: var(--write);
+}
+[data-access="none"] {
+  background: var(--track);
+  --bit-ink: var(--quiet);
 }
 [data-access="read"]::after,
 [data-access="write"]::after,

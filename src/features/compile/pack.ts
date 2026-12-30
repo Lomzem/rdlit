@@ -93,9 +93,6 @@ type FieldColumn = (typeof FIELD_COLUMNS)[number];
 interface Around {
   readonly parent: number;
   readonly path: readonly string[];
-  /** The array sizes and the stride of the containers that have no row. */
-  readonly dimensions: string;
-  readonly stride: bigint | undefined;
   /** Whether the address map around it counts bits from the most significant one. */
   readonly msb0: boolean;
   /** The name of the top address map. */
@@ -222,8 +219,6 @@ class Packer {
     const flat = !isRegister && hasGroup(node);
     const { path } = around;
     const folder = groupOf(node) ?? (path.length > 0 ? path.join(" / ") : around.top);
-    const dimensions = around.dimensions + dimensionsOf(node);
-    const stride = node.stride ?? around.stride;
     const msb0 = isFromMsb(node, around.msb0);
     const first = msb0 ? 1 : -1;
     const fields = isRegister
@@ -243,8 +238,7 @@ class Packer {
       end: this.#nodes.length + 1,
       nameId: words.text(name),
       count: countOf(node),
-      // A container names its own elements, and a register all the elements around it.
-      dimensionsId: words.text(isRegister ? dimensions : dimensionsOf(node)),
+      dimensionsId: words.text(dimensionsOf(node)),
       width: widthOf(node),
       msb0: Number(msb0),
       folderId: words.text(folder),
@@ -262,7 +256,7 @@ class Packer {
     });
     this.#nodeInstances.push(node);
     this.#sizes.address.push(BigInt.asUintN(64, address));
-    this.#sizes.stride.push(BigInt.asUintN(64, stride ?? node.size));
+    this.#sizes.stride.push(BigInt.asUintN(64, node.stride ?? node.size));
     this.#sizes.bytes.push(BigInt.asUintN(64, node.size));
     const names = fields.map((field) => packed(field.name)).join(BREAK);
     this.#searches.push(isRegister ? `${found.join("")}${names}${BREAK}` : "");
@@ -276,8 +270,6 @@ class Packer {
     const inner = {
       parent: index,
       path: [...path, name],
-      dimensions: flat ? dimensions : "",
-      stride: flat ? stride : undefined,
       msb0,
       top: around.top,
       allocation,
@@ -336,7 +328,7 @@ interface Top {
 function topOf(root: Node): Top {
   const msb0 = isFromMsb(root, false);
   const allocation = allocationIn(root, undefined);
-  const place = { parent: -1, path: [], dimensions: "", stride: undefined };
+  const place = { parent: -1, path: [] };
   const around = { ...place, msb0, top: "", allocation };
   return root.kind === "addrmap"
     ? {
@@ -531,6 +523,7 @@ function columnsOf(packing: Packing, facts: Facts): Columns {
     unseenEnd: new Uint32Array(),
     alignment: new Uint32Array(nodes.get("alignment")),
     topAlignment: top?.around.allocation.alignment ?? 1,
+    searchRoot: packed(top?.around.top ?? ""),
     isBridge: top?.around.allocation.isBridge ?? false,
     newWidth: new Uint32Array(nodes.get("newWidth")),
     topNewWidth: top?.newWidth ?? 32,

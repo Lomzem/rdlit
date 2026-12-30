@@ -65,7 +65,8 @@
         <span>·</span><span>{loss}</span>
       {/each}
     {:else if prompt?.kind === "drag"}
-      <span>{prompt.from}</span><span>→</span><span>{prompt.to ?? ""}</span>
+      <span>{prompt.from}</span>
+      {#if prompt.to}<span>→</span><span>{prompt.to}</span>{/if}
     {:else if prompt?.kind === "said"}
       <span class={{ wrong: prompt.isWrong }}>{prompt.text}</span>
     {:else if prompt?.kind === "folder"}
@@ -93,14 +94,24 @@
     {:else if prompt?.kind === "delete"}
       <button onclick={() => arranging.delete()} {@attach takeFocus}>Delete</button>
       {@render cancel()}
+    {:else if prompt?.kind === "pick"}
+      <button onclick={() => arranging.pickAll()}>Select all</button>
+      {@render cancel()}
     {:else if prompt?.kind === "folder"}
+      {#if arranging.canUngroup}
+        <button onclick={() => arranging.moveTo("")}>Ungroup</button>
+      {/if}
       <button onclick={oncancel}>Cancel <kbd>Esc</kbd></button>
     {:else if prompt?.kind === "drag"}
       <span class={{ wrong: arranging.isBadTarget }}>
         {#if prompt.to !== undefined}
-          {arranging.isBadTarget
-            ? "Invalid destination"
-            : `${prompt.isFolder ? "Merge" : "Move"} ${chosen.length}`}
+          {#if arranging.isBadTarget}
+            Invalid destination
+          {:else if prompt.to === ""}
+            Ungroup {chosen.length}
+          {:else}
+            {prompt.isFolder ? "Merge" : "Move"} {chosen.length}
+          {/if}
         {/if}
       </span>
     {:else if prompt?.kind === "said"}
@@ -111,7 +122,9 @@
       {#if chosen.length === 1}
         <button onclick={() => arranging.askRegister(chosen[0])}>+ After</button>
       {/if}
-      <button onclick={() => arranging.askFolder()}>Folder…</button>
+      <button aria-keyshortcuts="M" title="Group (M)" onclick={() => arranging.askFolder()}>
+        Group…
+      </button>
       <button onclick={() => arranging.askAddress()}>Address…</button>
       <button onclick={() => arranging.askDelete()}>Delete</button>
       <button aria-label="Cancel selection" onclick={oncancel}>×</button>
@@ -215,10 +228,11 @@
     }
     .actions {
       flex-wrap: wrap;
-      gap: 8px;
+      justify-content: space-between;
+      gap: 0;
     }
     .actions > * {
-      padding: 0 5px;
+      padding: 0 3px;
     }
     button {
       height: 44px;

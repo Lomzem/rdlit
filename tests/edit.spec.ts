@@ -4,6 +4,7 @@ import {
   editor,
   fieldIn,
   hold,
+  holdReplies,
   open,
   registerIn,
   start,
@@ -56,15 +57,18 @@ test("a value shows at once, reaches the text with Enter, and is one step of und
   await open(page, TEXT);
   await registerIn(page, "Q0").click();
   await page.getByRole("button", { name: "Declaration" }).click();
+  const declaration = page.getByLabel("Declaration");
   await box(page, "LEVEL reset").fill("18");
   await expect(strip(page)).toContainText("0x00000012");
-  await expect(page.getByLabel("Declaration")).toContainText("LEVEL[7:0] = 0x12;");
+  await expect(declaration).toContainText("LEVEL[7:0] = 0x12;");
   await expect(page.getByRole("button", { name: "Undo" })).toBeDisabled();
   await page.keyboard.press("Enter");
   await expect(registerIn(page, "Q0")).toBeFocused();
   await box(page, "FLAG name").fill("DONE");
+  await expect(declaration).toContainText("DONE[12:12]");
   await page.keyboard.press("Escape");
   await expect(box(page, "FLAG name")).toHaveValue("FLAG");
+  await expect(declaration).toContainText("FLAG[12:12]");
   await box(page, "FLAG name").fill("DONE");
   await page.keyboard.press("Enter");
   await expect(box(page, "LEVEL name")).toBeFocused();
@@ -191,8 +195,11 @@ test("a field comes by key, takes the lowest free bit, and goes from its propert
   await fieldIn(page, "GATE").focus();
   await page.getByRole("button", { name: "Properties", exact: true }).click();
   const panel = page.getByRole("group", { name: "Field properties" });
-  await panel.getByRole("button", { name: "onread" }).click();
-  await expect(panel.getByRole("button", { name: "onread rclr" })).toBeFocused();
+  const read = panel.getByRole("combobox", { name: "On read" });
+  await read.focus();
+  await read.selectOption({ label: "Clear" });
+  await expect(read).toHaveValue("rclr");
+  await expect(read).toBeFocused();
   await page.getByRole("button", { name: "Declaration" }).click();
   await expect(page.getByLabel("Declaration")).toContainText("onread = rclr;");
   await panel.getByRole("button", { name: "Remove field" }).click();
@@ -234,7 +241,7 @@ test("several registers move to a folder, and go away, each with one step of und
   await page.keyboard.press("Shift+ArrowDown");
   await expect(strip(page)).toContainText("3 registers");
   await page.keyboard.press("m");
-  await expect(page.getByPlaceholder("Find folder")).toBeFocused();
+  await expect(page.getByPlaceholder("Group name")).toBeFocused();
   await page.keyboard.type("clo");
   await page.keyboard.press("Enter");
   await expect(strip(page)).toContainText("Move 3 → Clock");
@@ -319,6 +326,32 @@ test("a dragged register goes to the folder below the pointer", async ({ page })
   expect(await textOf(page)).toBe(TEXT);
 });
 
+test("dragging distinguishes a group from the map heading with the same name", async ({ page }) => {
+  const assignment = `  Q0->doc_group = '{"top"};\n`;
+  const text = TEXT.replace("  Q1.LEVEL", `${assignment}  Q1.LEVEL`);
+  await open(page, text);
+  const named = page.getByRole("button", { name: "top, 1 register", exact: true });
+  const ungrouped = page.getByRole("button", { name: "top, 2 registers", exact: true });
+
+  await registerIn(page, "Q1").dragTo(named);
+  await expect(strip(page)).toContainText("Move 1 → top");
+  expect(await textOf(page)).toContain(`Q1->doc_group = '{"top"};`);
+  await page.keyboard.press("Control+z");
+  expect(await textOf(page)).toBe(text);
+
+  await named.dragTo(registerIn(page, "DIV"));
+  await expect(strip(page)).toContainText("Merge top → Clock");
+  expect(await textOf(page)).toBe(text.replace('{"top"}', '{"Clock"}'));
+  await page.keyboard.press("Control+z");
+  await expect(named).toBeVisible();
+
+  await registerIn(page, "Q0").dragTo(ungrouped);
+  await expect(strip(page)).toContainText("Ungroup 1");
+  expect(await textOf(page)).toBe(TEXT);
+  await page.keyboard.press("Control+z");
+  expect(await textOf(page)).toBe(text);
+});
+
 test("Decode reads a value into the fields and leaves the text and the undo steps", async ({
   page,
 }) => {
@@ -381,19 +414,16 @@ test("an unusual field has a line in the source and a fact in the strip, but no 
   await expect(editor(page).locator(".hint-place")).toHaveText("WIDE[11:4] = 0x0");
 });
 
-test("a chosen theme and font outlast a reload", async ({ page }) => {
+test("a chosen theme outlasts a reload", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "light" });
   await open(page, TEXT);
   const menu = page.getByRole("button", { name: "chip.rdl" });
   await menu.click();
   await page.getByRole("menuitem", { name: "Dark" }).click();
-  await menu.click();
-  await page.getByRole("menuitem", { name: "Proportional source" }).click();
   await start(page);
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await open(page, TEXT);
   await menu.click();
-  await expect(page.getByRole("menuitem", { name: "Monospaced source" })).toBeVisible();
   await page.getByRole("menuitem", { name: "Light" }).click();
   await start(page);
   await expect(page.locator("html")).not.toHaveAttribute("data-theme");
@@ -421,15 +451,86 @@ test("the focus stays with a field that its new bits move to another row", async
   await expect(box(page, "LEVEL name")).toBeFocused();
 });
 
+async function editGroup(page: Page) {
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Edit group" }).click();
+  await expect(box(page, "Group")).toBeFocused();
+  return box(page, "Group");
+}
+
+test("Edit group can add and clear a group with the map's name", async ({ page }) => {
+  const text = `${FIELD_TYPE}
+addrmap top {
+  f_t FIRST @ 0x0;
+  f_t LAST @ 0x4;
+};`;
+  await open(page, text);
+  await registerIn(page, "FIRST").click();
+  const group = await editGroup(page);
+  await expect(group).toHaveValue("");
+  await group.press("Enter");
+  await expect(box(page, "Register name")).toBeFocused();
+  await expect(page.getByRole("button", { name: "Undo" })).toBeDisabled();
+  expect(await textOf(page)).toBe(text);
+
+  await editGroup(page);
+  await group.fill("top");
+  await group.press("Enter");
+  await expect(page.getByRole("button", { name: "top, 1 register" })).toHaveCount(2);
+  const grouped = await textOf(page);
+  expect(grouped).toContain(`FIRST->doc_group = '{"top"};`);
+  expect(grouped).toContain("f_t FIRST @ 0x0;\n  f_t LAST @ 0x4;");
+
+  await editGroup(page);
+  await expect(group).toHaveValue("top");
+  await group.fill("");
+  await group.press("Enter");
+  await expect(page.getByRole("button", { name: "top, 2 registers" })).toBeVisible();
+  expect(await textOf(page)).not.toContain("->doc_group");
+  await page.keyboard.press("Control+z");
+  expect(await textOf(page)).toBe(grouped);
+  await page.keyboard.press("Control+z");
+  expect(await textOf(page)).toBe(text);
+});
+
+test("Ungroup is unavailable for a group inherited from a named type", async ({ page }) => {
+  const text = TEXT.replace("reg queue_t {", `reg queue_t { doc_group = '{"Queue"};`).replace(
+    "Q1.LEVEL->reset",
+    `Q1->doc_group = '{"Override"};\n  Q1.LEVEL->reset`,
+  );
+  await open(page, text);
+  await registerIn(page, "Q0").press("m");
+  await expect(box(page, "Group name")).toBeFocused();
+  const ungroup = page.getByRole("button", { name: "Ungroup" });
+  await expect(ungroup).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await registerIn(page, "Q1").press("m");
+  await ungroup.click();
+  await expect(strip(page)).toContainText("Set elsewhere");
+  expect(await textOf(page)).toBe(text);
+});
+
+test("Ungroup is unavailable for an inline register with a default group", async ({ page }) => {
+  await open(
+    page,
+    `property doc_group { type = string[]; component = reg; };
+addrmap top {
+  default doc_group = '{"All"};
+  reg { field {} A; } R;
+};`,
+  );
+  await registerIn(page, "R").press("m");
+  await expect(box(page, "Group name")).toBeFocused();
+  await expect(page.getByRole("button", { name: "Ungroup" })).toHaveCount(0);
+});
+
 test("a folder gets another path in the heading, and the register goes there", async ({ page }) => {
   await open(page, TEXT);
   await registerIn(page, "DIV").click();
-  await page.getByRole("button", { name: "Move / Delete" }).click();
-  await page.getByRole("menuitem", { name: "Edit folder" }).click();
-  await expect(box(page, "Folder")).toBeFocused();
-  await box(page, "Folder").fill("Clock / PLL");
+  await editGroup(page);
+  await box(page, "Group").fill("Clock / PLL");
   await page.keyboard.press("Enter");
-  await expect(page.locator("h2").last()).toHaveText(/^Clock \/ PLL/u);
+  await expect(page.getByRole("heading", { name: "Clock / PLL", exact: true })).toBeVisible();
   await expect(box(page, "Register name")).toBeFocused();
   expect(await textOf(page)).toBe(TEXT.replace('{"Clock"}', '{"Clock", "PLL"}'));
 });
@@ -439,12 +540,11 @@ test("a folder that the text cannot have comes back into its box with the reason
 }) => {
   await open(page, TEXT.replace("addrmap top {", `addrmap top {\n  default doc_group = '{"All"};`));
   await registerIn(page, "DIV").click();
-  await page.getByRole("button", { name: "Move / Delete" }).click();
-  await page.getByRole("menuitem", { name: "Edit folder" }).click();
-  await box(page, "Folder").fill("");
+  await editGroup(page);
+  await box(page, "Group").fill("");
   await page.keyboard.press("Enter");
-  await expect(box(page, "Folder")).toBeFocused();
-  await expect(box(page, "Folder")).toHaveAttribute("aria-invalid", "true");
+  await expect(box(page, "Group")).toBeFocused();
+  await expect(box(page, "Group")).toHaveAttribute("aria-invalid", "true");
   await expect(page.getByRole("alert").filter({ hasText: "Set elsewhere" })).toBeVisible();
 });
 
@@ -508,36 +608,65 @@ test("a message goes with the next key, and Escape takes only the message", asyn
   await open(page, TEXT);
   await registerIn(page, "DIV").click();
   await page.getByRole("button", { name: "Properties", exact: true }).click();
-  await page.getByRole("button", { name: "Remove field" }).click();
+  const remove = page.getByRole("button", { name: "Remove field" });
+  await remove.click();
   await expect(strip(page)).toContainText("Last field · DIV");
   await page.keyboard.press("Escape");
   await expect(strip(page)).not.toContainText("Last field");
+  await expect(remove).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(remove).toBeHidden();
   await expect(box(page, "Address")).toBeVisible();
 });
 
-test("a value that the text does not have yet goes with undo", async ({ page }) => {
-  await open(page, TEXT);
+test("Declaration keeps earlier pending edits through Escape and Undo", async ({ page }) => {
+  const text = `addrmap top {
+  reg {
+    field { sw = rw; hw = r; } LEVEL[7:0] = 0x5;
+    field { sw = rw; hw = r; } FLAG[12:12] = 0x0;
+  } Q0 @ 0x0;
+};
+`;
+  await open(page, text);
   await registerIn(page, "Q0").click();
-  const [worker] = page.workers();
-  void worker?.evaluate(() => {
-    const end = Date.now() + 2000;
-    while (Date.now() < end);
-  });
+  const release = await holdReplies(page);
   await box(page, "FLAG bits").fill("15:12");
   await page.keyboard.press("Enter");
   await expect(box(page, "FLAG bits")).toHaveValue("15:12");
+  await page.getByRole("button", { name: "Declaration" }).click();
+  const declaration = page.getByLabel("Declaration");
+  await expect(declaration).toBeVisible();
+  await expect(declaration).toContainText("FLAG[15:12]");
+  const reset = box(page, "LEVEL reset");
+  await reset.fill("18");
+  await expect(declaration).toContainText("LEVEL[7:0] = 0x12;");
+  await page.keyboard.press("Escape");
+  await expect(reset).toHaveValue("0x5");
+  await expect(declaration).toContainText("LEVEL[7:0] = 0x5;");
+  await expect(declaration).toContainText("FLAG[15:12]");
+  const address = box(page, "Address");
+  await address.fill("0x20");
+  await page.keyboard.press("Enter");
+  await expect(address).toHaveValue("0x0000_0020");
+  await expect(declaration).toContainText("Q0 @ 0x20;");
+  await page.keyboard.press("Control+z");
+  await expect(address).toHaveValue("0x0000_0000");
+  await expect(declaration).toContainText("Q0 @ 0x0;");
+  await expect(declaration).toContainText("FLAG[15:12]");
   await page.keyboard.press("Control+z");
   await expect(box(page, "FLAG bits")).toHaveValue("12");
+  await expect(declaration).toContainText("FLAG[12:12]");
+  await release();
   await box(page, "LEVEL reset").fill("9");
   await page.keyboard.press("Enter");
-  await expect.poll(() => textOf(page)).toBe(TEXT.replace("= 0x5", "= 0x9"));
+  await expect.poll(() => textOf(page)).toBe(text.replace("= 0x5", "= 0x9"));
 });
 
 test("the commands also work with the source beside the map", async ({ page }) => {
   await open(page, TEXT);
   await page.keyboard.press("Control+e");
   await registerIn(page, "DIV").click();
-  await page.getByRole("button", { name: "Move / Delete" }).click();
+  await page.getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: /^Move to address/u }).click();
   await strip(page).getByRole("textbox").fill("24");
   await page.keyboard.press("Enter");
@@ -588,7 +717,10 @@ test("on a phone, a label of a value leaves the overview free, and its other not
   await expect(strip(page)).not.toContainText("dec");
   await registerIn(page, "Q0").focus();
   await page.keyboard.press("m");
-  await box(page, "Find").press("Tab");
+  const group = box(page, "Group name");
+  await expect(group).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(group).not.toBeFocused();
   await expect(page.locator(".find kbd")).toBeHidden();
 });
 

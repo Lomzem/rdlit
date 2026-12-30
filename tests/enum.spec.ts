@@ -31,7 +31,7 @@ async function openProperties(page: Page, register: string, field: string) {
 }
 
 function encode(page: Page) {
-  return page.getByRole("button", { name: /^encode/u });
+  return page.getByRole("button", { name: /^Enum encoding\b/u });
 }
 
 async function choose(page: Page, name: string) {
@@ -69,6 +69,7 @@ for (const width of [390, 1440]) {
       await page.keyboard.type("test");
       await page.keyboard.press("Enter");
 
+      await expect(encode(page)).toHaveAccessibleName("Enum encoding mode_e");
       await expect(encode(page)).toHaveText(/mode_e/u);
       await expect(encode(page)).toBeFocused();
       const definition = "enum mode_e {\n  off = 0x0;\n  on = 0x2;\n  test = 0x3;\n};\nreg port_t";
@@ -200,10 +201,12 @@ for (const width of [390, 1100, 1440]) {
       const before = await partsOf(page);
       expect(before.filter(({ isCut }) => isCut)).toEqual([]);
       const labels = before.map(({ name }) => name);
-      expect(labels).toEqual(expect.arrayContaining(["desc", "encode", "we", "counter", "intr"]));
+      expect(labels).toEqual(
+        expect.arrayContaining(["Description", "Enum", "Hardware", "Counter", "Interrupt"]),
+      );
       await expect(encode(page)).toHaveAttribute("title", LONG);
       const name = await lettersOf(encode(page).locator("span").first());
-      const close = await page.getByRole("button", { name: "Close" }).boundingBox();
+      const close = await page.getByRole("button", { name: "Close", exact: true }).boundingBox();
 
       await choose(page, `Edit ${LONG}`);
       expect(await lettersOf(box(page, "Enum name"))).toEqual(name);
@@ -211,10 +214,12 @@ for (const width of [390, 1100, 1440]) {
       expect(during.filter((one) => one.isCut)).toEqual([]);
       const placeOf = (parts: typeof before, label: string) =>
         parts.find((one) => one.name === label)?.at;
-      for (const label of ["desc", "encode"])
+      for (const label of ["Description", "Enum"])
         expect(placeOf(during, label)).toEqual(placeOf(before, label));
       await page.keyboard.press("Escape");
-      expect(await page.getByRole("button", { name: "Close" }).boundingBox()).toEqual(close);
+      expect(await page.getByRole("button", { name: "Close", exact: true }).boundingBox()).toEqual(
+        close,
+      );
     });
   });
 }
@@ -275,7 +280,7 @@ test("Escape in a menu gives the focus back to its button", async ({ page }) => 
   await open(page, LONG_TEXT);
   await openProperties(page, "A", "F");
   const member = page.locator("[data-field-row='0'] [aria-haspopup=menu]").first();
-  const menus = [encode(page), member, page.getByRole("button", { name: "Move / Delete" })];
+  const menus = [encode(page), member, page.getByRole("button", { name: "More", exact: true })];
   for (const button of menus) {
     await button.click();
     await expect(page.getByRole("menu")).toBeFocused();
@@ -496,10 +501,7 @@ test("fast Tab and key on encode while enums load never hits onread and opens th
   await expect(encode(page)).toBeFocused();
   await page.keyboard.press("Space");
   await expect(page.getByRole("menu")).toHaveCount(0);
-  await expect(page.locator("[data-panel] [data-key=onread]")).toHaveAttribute(
-    "aria-pressed",
-    "false",
-  );
+  await expect(page.getByRole("combobox", { name: "On read" })).toHaveValue("");
   await free;
   await expect(page.getByRole("menu")).toBeVisible();
   await expect(page.getByRole("menuitem")).toHaveText(["rate_e", "New enum"]);
@@ -518,7 +520,7 @@ test("leaving encode before enums arrive cancels the pending menu open", async (
   await encode(page).click();
   await expect(page.getByRole("menu")).toHaveCount(0);
   await page.keyboard.press("Tab");
-  await expect(page.locator("[data-panel] [data-key=onread]")).toBeFocused();
+  await expect(page.getByRole("combobox", { name: "On read" })).toBeFocused();
   await free;
   await page.waitForTimeout(200);
   await expect(page.getByRole("menu")).toHaveCount(0);

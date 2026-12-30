@@ -3,6 +3,7 @@ import {
   chip,
   dropFile,
   editor,
+  expectFieldRow,
   fileIn,
   open,
   registerIn,
@@ -252,7 +253,7 @@ test("the numbers above a field are the ones in its text, also with msb0", async
   expect(await numbersAt(page, "PLAIN", "LEVEL")).toEqual(["3", "0"]);
   expect(await numbersAt(page, "PPC", "MODE")).toEqual(["0", "3"]);
   await registerIn(page, "PPC").click();
-  await expect(page.getByRole("row", { name: /0:3 MODE rw/u })).toBeVisible();
+  await expectFieldRow(page, "MODE", { bits: "0:3", sw: "rw", hw: "rw", reset: "0x9" });
 });
 
 test("a register that another compiler puts elsewhere has a sign and its other address", async ({

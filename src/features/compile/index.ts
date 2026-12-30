@@ -4,7 +4,7 @@ export type { Reverting } from "./reverts.ts";
 export { oneLine, othersIn, textOf, type Part } from "./strings.ts";
 export { bitsAfter, fieldMovesIn, Layout, movesIn, type Moves } from "./layout.ts";
 export { moved } from "./drift.ts";
-export { accessOf, type Access } from "./access.ts";
+export { accessOf, codeOf, softwareOf, type Access } from "./access.ts";
 export { digitsOf, packed, BREAK, type Kind } from "./columns.ts";
 export { startCompiler, type Compiler } from "./compiler.ts";
 export { assignmentsTo, UNREAD, type Compiled, type Progress } from "./findings.ts";

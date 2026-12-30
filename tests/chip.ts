@@ -93,8 +93,7 @@ export async function expectStrip(page: Page, fact: string | RegExp, actions: re
 }
 
 export async function showRecent(page: Page) {
-  await fileIn(page).click();
-  await page.getByRole("menuitem", { name: "Recent" }).click();
+  await page.getByRole("button", { name: "Close file" }).click();
   await page.getByRole("heading", { name: "Recent files" }).waitFor();
 }
 
@@ -105,6 +104,24 @@ export function registerIn(page: Page, name: string) {
 /** The box with the name of a field in the open register. */
 export function fieldIn(page: Page, name: string) {
   return page.getByRole("textbox", { name: `${name} name`, exact: true });
+}
+
+export async function expectFieldRow(
+  page: Page,
+  name: string,
+  values: { bits: string; sw: string; hw: string; reset: string },
+) {
+  const field = fieldIn(page, name);
+  const row = page.getByRole("row").filter({ has: field });
+  await expect(row).toBeVisible();
+  await expect(field).toHaveValue(name);
+  const control = (role: "textbox" | "combobox", label: string) =>
+    row.getByRole(role, { name: `${name} ${label}`, exact: true });
+  await expect(control("textbox", "bits")).toHaveValue(values.bits);
+  await expect(control("combobox", "SW")).toHaveValue(values.sw);
+  await expect(control("combobox", "HW")).toHaveValue(values.hw);
+  await expect(control("textbox", "reset")).toHaveValue(values.reset);
+  return row;
 }
 
 export function editor(page: Page) {
@@ -119,6 +136,23 @@ export async function typeFirst(page: Page, text: string) {
   await page.keyboard.type(text);
 }
 
+export async function holdReplies(page: Page) {
+  const [worker] = page.workers();
+  if (!worker) throw new Error("Missing compiler");
+  const release = await worker.evaluateHandle(() => {
+    const post = postMessage;
+    const replies: unknown[][] = [];
+    globalThis.postMessage = (...args: unknown[]) => {
+      replies.push(args);
+    };
+    return () => {
+      globalThis.postMessage = post;
+      for (const args of replies) Reflect.apply(post, globalThis, args);
+    };
+  });
+  return () => release.evaluate((send) => send());
+}
+
 function canClose() {
   return dispatchEvent(new Event("beforeunload", { cancelable: true }));
 }
@@ -128,10 +162,21 @@ export function untilStored(page: Page) {
   return expect.poll(() => page.evaluate(canClose)).toBe(true);
 }
 
-/** Runs a command of the menu. */
-export async function choose(page: Page, command: string) {
+export async function openCommands(page: Page) {
   await fileIn(page).click();
-  await page.getByRole("menuitem", { name: command }).click();
+  await page.getByRole("menuitem", { name: "Commands" }).click();
+  await expect(page.getByRole("combobox", { name: "Commands" })).toBeFocused();
+}
+
+export async function choose(page: Page, command: string) {
+  if (command === "Keys") return page.getByRole("button", { name: "Shortcut keys" }).click();
+  if (command.startsWith("Export ")) {
+    await fileIn(page).click();
+    return page.getByRole("menuitem", { name: command }).click();
+  }
+  await openCommands(page);
+  const commands = page.getByRole("listbox", { name: "Commands" });
+  return commands.getByRole("option", { name: command, exact: true }).click();
 }
 
 /** The panel that shows a new layout. */

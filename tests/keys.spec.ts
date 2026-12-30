@@ -1,9 +1,8 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
   box,
   caretLine,
   chip,
-  choose,
   editor,
   expectAboveStrips,
   expectNoStrip,
@@ -58,14 +57,14 @@ function refuseFiles(page: Page) {
 
 /** The lines of the list of keys, such as `Map: Find` with its keys. */
 async function listedKeys(page: Page) {
-  const rows = await keysIn(page).locator("section:not(:has([data-mark])) li").all();
-  return Promise.all(
-    rows.map(async (row) => {
-      const group = await row.locator("xpath=../../h2").textContent();
-      const label = await row.locator("span").first().textContent();
-      return { label: `${group}: ${label}`, keys: await row.locator("kbd").allTextContents() };
-    }),
-  );
+  return keysIn(page)
+    .locator("section:not(:has([data-mark])) li")
+    .evaluateAll((rows) =>
+      rows.map((row) => ({
+        label: `${row.closest("section")?.querySelector("h2")?.textContent}: ${row.querySelector("span")?.textContent}`,
+        keys: Array.from(row.querySelectorAll("kbd"), (key) => key.textContent),
+      })),
+    );
 }
 
 /** How the page paints some bits. */
@@ -103,6 +102,25 @@ async function openChanges(page: Page) {
 type Press = (key: string) => Promise<void>;
 type Effect = (page: Page, keys: readonly string[], act: Press) => Promise<void>;
 
+function jumpTo(control: (page: Page) => Locator): Effect {
+  return async (page, [key = ""], act) => {
+    await registerIn(page, "DMA0_CTRL").focus();
+    await act(key);
+    await expect(control(page)).toBeFocused();
+  };
+}
+
+async function newEnum(page: Page, key = "E") {
+  await registerIn(page, "DMA0_CTRL").focus();
+  await press(page, key);
+  const item = page.getByRole("menuitem", { name: "New enum" });
+  await expect(item).toBeVisible();
+  await page.keyboard.press("End");
+  await expect(item).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(box(page, "Enum name")).toBeFocused();
+}
+
 /** What the page does after the key, from a map with an open register if it is about fields. */
 const effects: Readonly<Record<string, Effect>> = {
   "Map: Find": async (page, [key = ""], act) => {
@@ -128,6 +146,8 @@ const effects: Readonly<Record<string, Effect>> = {
     await expect(page.getByRole("table", { name: "Fields" })).toBeVisible();
     await expect(registerIn(page, "DMA0_MASK")).toHaveAttribute("aria-expanded", "true");
   },
+  "Map: Register identifier": jumpTo((page) => box(page, "Register name")),
+  "Map: Address": jumpTo((page) => box(page, "Address")),
   "Map: Full source": async (page, [key = ""], act) => {
     await act(key);
     await expect(editor(page)).toBeFocused();
@@ -184,10 +204,19 @@ const effects: Readonly<Record<string, Effect>> = {
     await act(key);
     await expect(box(page, "New register name")).toBeFocused();
   },
-  "Map: Move to folder": async (page, [key = ""], act) => {
+  "Map: Add another register": async (page, [key = ""], act) => {
+    await registerIn(page, "DMA0_LIMIT").press("n");
+    const name = box(page, "New register name");
+    await name.fill("DATA");
+    await act(key);
+    await expect(registerIn(page, "DATA")).toBeVisible();
+    await expect(name).toBeFocused();
+    await expect(name).not.toHaveValue("DATA");
+  },
+  "Map: Group…": async (page, [key = ""], act) => {
     await registerIn(page, "DMA0_MASK").focus();
     await act(key);
-    await expect(page.getByPlaceholder("Find folder")).toBeFocused();
+    await expect(page.getByPlaceholder("Group name")).toBeFocused();
   },
   "Map: Move to address": async (page, [key = ""], act) => {
     await registerIn(page, "DMA0_MASK").focus();
@@ -225,21 +254,44 @@ const effects: Readonly<Record<string, Effect>> = {
     await act(key);
     await expect(registerIn(page, "DMA0_CTRL")).toBeFocused();
   },
-  "Fields: + Field": async (page, [key = ""], act) => {
+  "Fields: Previous field": async (page, [key = ""], act) => {
     await registerIn(page, "DMA0_CTRL").press("Enter");
+    await fieldIn(page, "start").focus();
     await act(key);
-    await expect(fieldIn(page, "FIELD_4")).toBeFocused();
+    await expect(fieldIn(page, "mode")).toBeFocused();
   },
-  "Fields: Properties": async (page, [key = ""], act) => {
-    await registerIn(page, "DMA0_CTRL").press("Enter");
+  "Fields: Field identifier": jumpTo((page) => fieldIn(page, "dma0_ctrl_value")),
+  "Fields: Bits": jumpTo((page) => box(page, "dma0_ctrl_value bits")),
+  "Fields: Bit range": async (page, [key = ""], act) => {
+    await registerIn(page, "DMA0_CTRL").press("[");
+    await expect(box(page, "dma0_ctrl_value bits")).toBeFocused();
     await act(key);
-    await expect(page.getByRole("group", { name: /properties$/u })).toBeVisible();
+    const dialog = page.getByRole("dialog", { name: "dma0_ctrl_value bit range" });
+    await expect(dialog.getByRole("spinbutton", { name: "MSB" })).toBeFocused();
   },
-  "Fields: Decode": async (page, [key = ""], act) => {
-    await registerIn(page, "DMA0_CTRL").press("Enter");
+  "Fields: Software access": jumpTo((page) =>
+    page.getByRole("combobox", { name: "dma0_ctrl_value SW" }),
+  ),
+  "Fields: Hardware access": jumpTo((page) =>
+    page.getByRole("combobox", { name: "dma0_ctrl_value HW" }),
+  ),
+  "Fields: Reset": jumpTo((page) => box(page, "dma0_ctrl_value reset")),
+  "Fields: Enum": (page, [key = ""]) => newEnum(page, key),
+  "Fields: Enum row": async (page, [next = "", previous = ""], act) => {
+    await newEnum(page);
+    await act(next);
+    await expect(box(page, "Value 0 name")).toBeFocused();
+    await act(previous);
+    await expect(box(page, "Enum name")).toBeFocused();
+  },
+  "Fields: + Enum value": async (page, [key = ""], act) => {
+    await newEnum(page);
     await act(key);
-    await expect(box(page, "Hex value")).toBeFocused();
+    await expect(box(page, "Value 2 name")).toBeFocused();
   },
+  "Fields: + Field": jumpTo((page) => fieldIn(page, "FIELD_4")),
+  "Fields: Properties": jumpTo((page) => box(page, "Description")),
+  "Fields: Decode": jumpTo((page) => box(page, "Hex value")),
   "Fields: Push": async (page, [key = ""], act) => {
     await registerIn(page, "DMA0_CTRL").press("Enter");
     await box(page, "Address").fill("0x20210004");
@@ -252,6 +304,16 @@ const effects: Readonly<Record<string, Effect>> = {
     await expect(editor(page)).toBeFocused();
     await act(key);
     await expect(editor(page)).toHaveCount(0);
+  },
+  "Source: Switch pane": async (page, [key = ""], act) => {
+    const register = registerIn(page, "DMA0_STATUS");
+    await register.press("Control+e");
+    await expect(editor(page)).toBeFocused();
+    await act(key);
+    await expect(register).toBeFocused();
+    await expect(editor(page)).toBeVisible();
+    await act(key);
+    await expect(editor(page)).toBeFocused();
   },
   "Source: Next error": async (page, [key = ""], act) => {
     await breakText(page);
@@ -298,6 +360,10 @@ const effects: Readonly<Record<string, Effect>> = {
     await act(key);
     await expect(page.getByRole("table", { name: "Fields" })).toHaveCount(0);
   },
+  "File: Commands": async (page, [key = ""], act) => {
+    await act(key);
+    await expect(page.getByRole("combobox", { name: "Commands" })).toBeFocused();
+  },
   "File: Keys": async (page, [key = ""], act) => {
     await act(key);
     await expect(keysIn(page)).toBeVisible();
@@ -327,7 +393,7 @@ test("shows the group of the place first, and gives the focus back", async ({ pa
   await page.keyboard.type("?");
   await expect(editor(page)).toContainText("?");
   await page.keyboard.press("Control+z");
-  await choose(page, "Keys");
+  await page.getByRole("button", { name: "Shortcut keys" }).click();
   await expect(keysIn(page)).toBeFocused();
   await expect(keysIn(page).locator(".current")).toHaveText(/^Source/u);
   await page.getByRole("button", { name: "Close Esc" }).click();
@@ -399,7 +465,7 @@ test("a click in the header closes the list of keys too", async ({ page }) => {
   await open(page, chip(8));
   await breakText(page);
   const find = page.getByRole("textbox", { name: "Find" });
-  await choose(page, "Keys");
+  await page.getByRole("button", { name: "Shortcut keys" }).click();
   await find.click();
   await expect(keysIn(page)).toHaveCount(0);
   await press(page, "Esc");
@@ -461,7 +527,7 @@ test("shows each mark as the map draws it", async ({ page }) => {
 test("fits a phone in one column, and scrolls by key", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 700 });
   await open(page, chip(8));
-  await choose(page, "Keys");
+  await page.getByRole("button", { name: "Shortcut keys" }).click();
   await expect(keysIn(page)).toBeFocused();
   const { width, top } = await keysIn(page).evaluate((view) => {
     return { width: view.scrollWidth - view.clientWidth, top: view.getBoundingClientRect().top };

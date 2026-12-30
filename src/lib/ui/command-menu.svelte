@@ -83,7 +83,13 @@
 
   // A keyboard trigger normally asks the SDK to focus item one after mount.
   // That would replace a match typed while the worker was finding the choices.
+  export function openChoices(at: "first" | "last" = "first") {
+    void controller?.open({ focus: "none" });
+    edge = at;
+  }
+
   function openByKey(event: KeyboardEvent) {
+    if (event.isComposing) return;
     const { key, target } = event;
     if (!controller || !(target instanceof HTMLElement) || !target.matches("[aria-haspopup=menu]"))
       return;
@@ -92,8 +98,7 @@
     consume(event);
     if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
     if (arrow && onarrow?.(event)) return;
-    void controller.open({ focus: "none" });
-    edge = key === "ArrowUp" ? "last" : "first";
+    openChoices(key === "ArrowUp" ? "last" : "first");
   }
 
   /** The user went on without the menu. */
@@ -139,6 +144,7 @@
   }
 
   function keydown(event: KeyboardEvent) {
+    if (event.isComposing) return;
     const { target, key } = event;
     if (!(target instanceof HTMLElement)) return;
     const menu = target.closest<HTMLElement>("[role=menu]");

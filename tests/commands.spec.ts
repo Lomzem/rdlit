@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import { box, open, registerIn, strip, test, textOf } from "./chip.ts";
+import { box, holdReplies, open, registerIn, strip, test, textOf, untilStored } from "./chip.ts";
 
 const FIELD = "field { sw = rw; hw = r; }";
 const TEXT = `property doc_group { type = string[]; component = reg; };
@@ -16,8 +16,7 @@ addrmap top {
 `;
 const OLDER = TEXT.replace("run = 0x0", "run = 0x1");
 
-/** Makes a step of undo, and then keeps the Worker busy, so that the next edit has to wait. */
-async function openWithSlowWorker(page: Page) {
+async function holdAfterFirstEdit(page: Page) {
   await open(page, TEXT);
   await registerIn(page, "LOAD").click();
   await box(page, "run reset").fill("1");
@@ -25,15 +24,8 @@ async function openWithSlowWorker(page: Page) {
   await expect.poll(() => textOf(page)).toBe(OLDER);
   await registerIn(page, "LOAD").focus();
   await page.keyboard.press("Escape");
-  const [worker] = page.workers();
-  const isFree = worker?.evaluate(() => {
-    const end = Date.now() + 1200;
-    while (Date.now() < end);
-  });
-  return async () => {
-    await isFree;
-    await page.waitForTimeout(300);
-  };
+  await untilStored(page);
+  return holdReplies(page);
 }
 
 const WAYS: Readonly<Record<string, (page: Page) => Promise<void>>> = {
@@ -44,14 +36,14 @@ const WAYS: Readonly<Record<string, (page: Page) => Promise<void>>> = {
 
 for (const [name, takeBack] of Object.entries(WAYS)) {
   test(`${name} takes back a deletion that waits, and no older step`, async ({ page }) => {
-    const free = await openWithSlowWorker(page);
+    const release = await holdAfterFirstEdit(page);
     await registerIn(page, "Q0").focus();
     await page.keyboard.press("Delete");
     await page.keyboard.press("Enter");
     await takeBack(page);
     await expect(strip(page)).not.toContainText("Delete");
     await expect(registerIn(page, "Q0")).toBeFocused();
-    await free();
+    await release();
     expect(await textOf(page)).toBe(OLDER);
     await page.keyboard.press("Control+z");
     expect(await textOf(page)).toBe(TEXT);
@@ -59,9 +51,7 @@ for (const [name, takeBack] of Object.entries(WAYS)) {
 }
 
 test("the browser asks before a page with an edit that waits goes away", async ({ page }) => {
-  const free = await openWithSlowWorker(page);
-  await registerIn(page, "Q0").focus();
-  await page.keyboard.press("f");
+  const release = await holdAfterFirstEdit(page);
   await registerIn(page, "Q0").click();
   await box(page, "LEVEL reset").fill("7");
   await page.keyboard.press("Enter");
@@ -70,7 +60,7 @@ test("the browser asks before a page with an edit that waits goes away", async (
   const dialog = await asked;
   expect(dialog.type()).toBe("beforeunload");
   await dialog.dismiss();
-  await free();
+  await release();
   await expect.poll(() => textOf(page)).toBe(OLDER.replace("= 0x5", "= 0x7"));
 });
 
@@ -199,7 +189,7 @@ test("a typed name makes a new folder, and the list keeps the ones that match", 
   await page.keyboard.press("m");
   await page.keyboard.type("Tim");
   await expect(page.getByRole("button", { name: /^Timer/u })).toBeVisible();
-  await page.getByRole("button", { name: "New folder Tim" }).click();
+  await page.getByRole("button", { name: "New group Tim" }).click();
   await expect(strip(page)).toContainText("Move 1 → Tim");
   await page.keyboard.press("Control+z");
   expect(await textOf(page)).toBe(TEXT);
@@ -230,7 +220,7 @@ test("Enter in the search for a folder takes the one with the mark", async ({ pa
   await move("Tim");
   await expect(marked).toHaveText(/^Timer/u);
   await page.keyboard.press("ArrowUp");
-  await expect(page.getByRole("button", { name: "New folder Tim" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "New group Tim" })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(strip(page)).toContainText(/Move 1 → Tim\s/u);
 });
@@ -246,9 +236,9 @@ test("a slash means the same in both boxes for a folder", async ({ page }) => {
   expect(moved).toContain('\'{"Bus", "I/O"}');
   await page.keyboard.press("Control+z");
   await registerIn(page, "Q0").click();
-  await page.getByRole("button", { name: "Move / Delete" }).click();
-  await page.getByRole("menuitem", { name: "Edit folder" }).click();
-  await box(page, "Folder").fill("Bus / I/O");
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Edit group" }).click();
+  await box(page, "Group").fill("Bus / I/O");
   await page.keyboard.press("Enter");
   await expect(page.locator("h2").first()).toContainText("Bus");
   expect(await textOf(page)).toBe(moved);
@@ -284,31 +274,23 @@ test("the button to push says how far the registers really move", async ({ page 
   await expect(page.getByRole("button", { name: /^Push/u })).toHaveText("Push 1\u3000+0x8");
 });
 
-function stallWorker(page: Page, ms = 700) {
-  const [worker] = page.workers();
-  return worker?.evaluate((duration) => {
-    const end = Date.now() + duration;
-    while (Date.now() < end);
-  }, ms);
-}
-
 test("a deletion started before its answer deletes only when no assignments go with it", async ({
   page,
 }) => {
   await open(page, TEXT);
-  const firstStall = stallWorker(page);
+  const releaseFirst = await holdReplies(page);
   await registerIn(page, "Q0").focus();
   await page.keyboard.press("Delete");
   await page.keyboard.press("Enter");
   await expect(registerIn(page, "Q0")).toBeVisible();
-  await firstStall;
+  await releaseFirst();
   await expect(registerIn(page, "Q0")).toHaveCount(0);
 
-  const secondStall = stallWorker(page);
+  const releaseSecond = await holdReplies(page);
   await registerIn(page, "Q1").focus();
   await page.keyboard.press("Delete");
   await page.keyboard.press("Enter");
-  await secondStall;
+  await releaseSecond();
   await expect(strip(page)).toContainText(/Delete 1 register\s*·\s*Q1\s*·\s*2 assignments/u);
   await expect(registerIn(page, "Q1")).toBeVisible();
   await page.keyboard.press("Enter");

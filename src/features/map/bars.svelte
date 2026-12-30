@@ -37,18 +37,16 @@
         {const label = $derived(
           broken ? "" : fieldLabel(name, bits * pixelsPerBit, map.measureLabel),
         )}
+        {const isHit = $derived(map.searching && matchesField(name, map.parsed))}
         <span
-          class={[
-            "block",
-            { active: field === active, hit: map.searching && matchesField(name, map.parsed) },
-          ]}
+          class={["block", { active: field === active, hit: isHit }]}
           style:--column={column}
           style:--bits={bits}
           data-access={access}
           data-field={field}
           data-short={label === name ? undefined : ""}
         >
-          {#if label === name}
+          {#if label === name && isHit}
             <Marked parts={markText(label, map.parsed)} onBar />
           {:else}
             {label}
@@ -91,14 +89,18 @@
     grid-column: var(--column) / span var(--bits);
   }
   .track {
-    background: var(--track);
+    align-self: center;
+    height: 1px;
+    background: var(--line);
   }
   .block {
+    align-self: center;
     margin-right: 2px;
+    height: 22px;
     overflow: hidden;
     color: var(--bit-ink);
     font-size: var(--label-size);
-    line-height: 26px;
+    line-height: 22px;
     text-align: center;
     white-space: nowrap;
   }
@@ -116,21 +118,21 @@
     background: var(--bad);
   }
   [data-access="read"] {
-    line-height: 28px;
+    line-height: 24px;
   }
   [data-access="write"],
   [data-access="clear"] {
-    line-height: 24px;
+    line-height: 20px;
   }
   .block:hover,
   .active {
     outline: 2px solid var(--bit-ink);
-    outline-offset: -4px;
+    outline-offset: -2px;
   }
   .hit {
     --stroke-edge: 3px;
     outline: 2px solid var(--focus);
-    outline-offset: -2px;
+    outline-offset: 0;
   }
   .broken .block::before {
     position: absolute;

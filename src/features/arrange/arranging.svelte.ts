@@ -56,6 +56,7 @@ export interface ArrangeHost {
 
 /** What a command asks. Without one of these it shows the chosen registers, if there are any. */
 export type Prompt =
+  | { readonly kind: "pick" }
   | {
       readonly kind: "add";
       readonly after: number;
@@ -70,7 +71,7 @@ export type Prompt =
       readonly kind: "drag";
       readonly from: string;
       readonly isFolder: boolean;
-      readonly to?: string;
+      readonly to?: string | undefined;
     }
   /** A result or a refusal. The next key or click removes it. */
   | {
@@ -93,6 +94,12 @@ function isInside(folder: string, around: string) {
   return folder === around || folder.startsWith(`${around} / `);
 }
 
+interface FieldInput {
+  readonly node: number;
+  text?: string;
+  after: "edit" | "next" | "previous" | "leave";
+}
+
 /** The commands that add, move and delete registers and fields, and what they ask. */
 export class Arranging {
   readonly #host: ArrangeHost;
@@ -100,7 +107,7 @@ export class Arranging {
   /** What the library has against the last try, until the next one. */
   #refusal = $state<string>();
   /** Takes the last command back while the text does not have it. */
-  #drop = $state.raw<() => boolean>();
+  #pending = $state.raw<{ drop: () => boolean; field: FieldInput | undefined }>();
   /** Whether the user chose the registers, so that they stay chosen after Cancel. */
   #isPicked = false;
   /** Where a range starts. */
@@ -114,13 +121,18 @@ export class Arranging {
   /** The user said yes to a deletion before the strip could tell what goes with it. */
   readonly #isEager = $derived(this.#prompt?.kind === "delete" && this.#prompt.isEager);
   /** A command is on its way to the text, so a second Enter does nothing. */
-  readonly isBusy = $derived(this.#drop !== undefined || this.#isEager);
+  readonly isBusy = $derived(this.#pending !== undefined || this.#isEager);
+  readonly isPicking = $derived(this.#prompt?.kind === "pick");
   /** Whether a command has a question. It takes the keys of the map until it goes. */
   readonly hasQuestion = $derived.by(
-    () => this.push !== undefined || (this.#prompt !== undefined && this.#prompt.kind !== "said"),
+    () =>
+      this.push !== undefined ||
+      (this.#prompt !== undefined && !this.isPicking && this.#prompt.kind !== "said"),
   );
   /** Whether the strip waits for an answer, or for a command to the chosen registers. */
-  readonly isAsking = $derived.by(() => this.chosen.length > 0 || this.hasQuestion);
+  readonly isAsking = $derived.by(
+    () => this.isPicking || this.chosen.length > 0 || this.hasQuestion,
+  );
   readonly chosen = $derived.by(() => this.#host.chosen());
 
   /** The chosen register with the lowest address, which the others follow. */
@@ -292,7 +304,7 @@ export class Arranging {
     const sheet = this.#host.sheet();
     const all = [
       ...this.#folders.map((folder) => folder.path),
-      ...this.chosen.map((node) => sheet?.folder(node)),
+      ...this.chosen.map((node) => sheet?.group(node)),
     ];
     return path === "" || all.includes(path) || all.includes(query) ? undefined : path;
   });
@@ -316,6 +328,20 @@ export class Arranging {
   }
 
   // The chosen registers
+
+  beginPicking() {
+    this.#ask({ kind: "pick" });
+  }
+
+  pickAll() {
+    const sheet = this.#host.sheet();
+    if (!sheet) return;
+    const nodes = Array.from({ length: sheet.size }, (_, node) => node);
+    this.#isPicked = true;
+    this.#anchor = -1;
+    this.#ask(undefined);
+    this.#host.choose(nodes.filter((node) => sheet.isRegister(node)));
+  }
 
   pick(node: number) {
     this.#isPicked = true;
@@ -442,7 +468,7 @@ export class Arranging {
    * choice. Gives `false` if there is none of them.
    */
   cancel() {
-    if (this.#drop?.() || this.dropPending()) return true;
+    if (this.#pending?.drop() || this.dropPending()) return true;
     const { isActive } = this;
     this.#leave();
     return isActive;
@@ -472,7 +498,11 @@ export class Arranging {
   // The edits
 
   /** After the edits, `done` hears how many assignments went with them. */
-  #send(edits: readonly (MapEdit | undefined)[], done: (assignments: number) => Promise<void>) {
+  #send(
+    edits: readonly (MapEdit | undefined)[],
+    done: (assignments: number) => Promise<void>,
+    field?: FieldInput,
+  ) {
     const placed = edits.filter((edit) => edit !== undefined);
     if (this.isBusy || placed.length === 0) return;
     if (placed.length < edits.length) {
@@ -480,8 +510,8 @@ export class Arranging {
       return;
     }
     this.#refusal = undefined;
-    this.#drop = this.#host.change(placed, (ending) => {
-      this.#drop = undefined;
+    const drop = this.#host.change(placed, (ending) => {
+      this.#pending = undefined;
       if (ending.how === "refused") this.#refuse(ending.reason);
       else if (ending.how === "dropped") this.#return();
       else {
@@ -490,6 +520,7 @@ export class Arranging {
         void done(ending.assignments);
       }
     });
+    this.#pending = { drop, field };
   }
 
   /** A question with a value stays, so that the user can give another one. */
@@ -597,6 +628,13 @@ export class Arranging {
     this.#sendAndShow(edits, [`Delete ${plural(chosen.length)}`, ...this.losses].join(" · "));
   }
 
+  readonly canUngroup = $derived.by(() => {
+    const sheet = this.#host.sheet();
+    if (!sheet) return false;
+    const grouped = this.chosen.filter((node) => sheet.hasGroup(node));
+    return grouped.length > 0 && grouped.every((node) => sheet.mayClearGroup(node));
+  });
+
   moveTo(folder: string) {
     const { chosen, first } = this;
     const sheet = this.#host.sheet();
@@ -605,20 +643,23 @@ export class Arranging {
     const prompt = this.#prompt;
     const name =
       prompt?.kind === "drag" && prompt.isFolder ? `Merge ${prompt.from}` : `Move ${chosen.length}`;
+    const changed = chosen.filter((node) => sheet.group(node) !== (folder || undefined));
+    if (changed.length === 0) {
+      this.cancel();
+      return;
+    }
     this.#host.select(first);
-    const edits = chosen
-      .filter((node) => sheet.folder(node) !== folder)
-      .map((node): MapEdit | undefined => {
-        const at = this.#host.declared({ node, field: -1 });
-        return at && { kind: "folder", at, path };
-      });
-    this.#sendAndShow(edits, `${name} → ${folder}`);
+    const edits = changed.map((node): MapEdit | undefined => {
+      const at = this.#host.declared({ node, field: -1 });
+      return at && { kind: "folder", at, path };
+    });
+    this.#sendAndShow(edits, folder ? `${name} → ${folder}` : `Ungroup ${edits.length}`);
   }
 
-  async addRegister() {
+  async addRegister(again?: () => boolean) {
     const register = this.#newRegister ?? (await this.#known(() => this.#reading));
     const sheet = this.#host.sheet();
-    if (!sheet || this.#prompt?.kind !== "add" || !register) return;
+    if (!sheet || this.#prompt?.kind !== "add" || !register || !this.#host.editing.canEdit) return;
     this.#isTried = true;
     if ("wrong" in register) return;
     const { after } = this.#prompt;
@@ -632,13 +673,35 @@ export class Arranging {
     this.#send([after >= 0 && !at ? undefined : edit], async () => {
       // Its container can have moved, so the address does not find it.
       const added = this.#host.sheet()?.nodeAt(path) ?? -1;
-      if (added >= 0) await this.#host.open(added, -1);
+      if (added < 0) return;
+      if (!again) await this.#host.open(added, -1);
+      else if (this.#host.editing.canEdit && again()) {
+        this.#host.select(added);
+        this.askRegister(added);
+      }
     });
   }
 
   // The fields
 
-  addField() {
+  typeFieldName(node: number, key: string, shift: boolean) {
+    const input = this.#pending?.field;
+    if (!input || input.after === "leave" || input.node !== node) return false;
+    if (key !== "Enter" && key !== "Backspace" && !/^\w$/u.test(key)) return false;
+    if (input.after !== "edit") return true;
+    const name = input.text ?? "";
+    if (key === "Enter") input.after = shift ? "previous" : "next";
+    else if (key === "Backspace") input.text = name.slice(0, -1);
+    else input.text = name + key;
+    return true;
+  }
+
+  leaveFieldName() {
+    const input = this.#pending?.field;
+    if (input) input.after = "leave";
+  }
+
+  addField(fromKeyboard = false) {
     const { sheet, selected, declared, editing } = this.#host;
     const map = sheet();
     const node = selected()?.node;
@@ -650,17 +713,28 @@ export class Arranging {
     const names = new Set(map.fields(node).map(({ name }) => name));
     let name = `FIELD_${bit}`;
     while (names.has(name)) name += "_";
-    this.#send([{ kind: "addField", at, name, bit }], () => this.#openField(name));
+    const input: FieldInput | undefined = fromKeyboard ? { node, after: "edit" } : undefined;
+    this.#send(
+      [{ kind: "addField", at, name, bit }],
+      () => this.#openField(node, name, input),
+      input,
+    );
   }
 
-  #openField(name: string) {
-    const node = this.#host.selected()?.node ?? -1;
-    const field =
-      this.#host
-        .sheet()
-        ?.fields(node)
-        .findIndex((one) => one.name === name) ?? -1;
-    return this.#host.open(node, field);
+  async #openField(node: number, name: string, input?: FieldInput) {
+    const { selected, sheet, editing, open } = this.#host;
+    if (input?.after === "leave" || selected()?.node !== node) return;
+    const fields = sheet()?.fields(node);
+    const field = fields?.findIndex((one) => one.name === name) ?? -1;
+    if (field < 0) return;
+    await open(node, field);
+    const current = selected();
+    if (!input || current?.node !== node || current.field !== field) return;
+    if (sheet()?.fields(node)[field]?.name !== name) return;
+    if (input.text !== undefined) editing.type({ field, key: "field" }, input.text);
+    if (input.after === "edit" || !editing.commit()) return;
+    const next = field + (input.after === "next" ? 1 : -1);
+    await open(node, fields?.[next] ? next : -1);
   }
 
   /** What moves to the place of a field that goes away, or why that is not known. */
@@ -711,36 +785,42 @@ export class Arranging {
     this.#ask({ kind: "drag", from: sheet.name(node), isFolder: false });
   }
 
-  dragFolder(folder: string) {
+  dragFolder(first: number) {
     const sheet = this.#host.sheet();
     if (!sheet) return;
+    const group = sheet.group(first);
     const nodes = Array.from({ length: sheet.size }, (_, node) => node);
     this.#host.choose(
-      nodes.filter((node) => sheet.isRegister(node) && sheet.folder(node) === folder),
+      nodes.filter(
+        (node) =>
+          sheet.isRegister(node) &&
+          sheet.group(node) === group &&
+          (group !== undefined || sheet.parent(node) === sheet.parent(first)),
+      ),
     );
     this.#isPicked = false;
-    this.#ask({ kind: "drag", from: folder, isFolder: true });
+    this.#ask({ kind: "drag", from: sheet.folder(first), isFolder: group !== undefined });
   }
 
   /** Gives `false` if the folder cannot take what the user drags. */
-  dragOver(folder: string) {
+  dragOver(node: number) {
     if (this.#prompt?.kind !== "drag") return false;
-    this.#prompt = { ...this.#prompt, to: folder };
+    const sheet = this.#host.sheet();
+    const to = sheet?.isRegister(node) ? (sheet.group(node) ?? "") : undefined;
+    this.#prompt = { ...this.#prompt, to };
     return !this.isBadTarget;
   }
 
   readonly isBadTarget = $derived.by(() => {
     const prompt = this.#prompt;
     if (prompt?.kind !== "drag" || prompt.to === undefined) return true;
+    if (prompt.to === "") return !this.canUngroup;
     return prompt.isFolder && isInside(prompt.to, prompt.from);
   });
 
   drop() {
     if (this.#prompt?.kind !== "drag" || this.#prompt.to === undefined || this.isBadTarget) return;
-    const sheet = this.#host.sheet();
-    const { to } = this.#prompt;
-    if (this.chosen.every((node) => sheet?.folder(node) === to)) this.cancel();
-    else this.moveTo(to);
+    this.moveTo(this.#prompt.to);
   }
 
   endDrag() {

@@ -10,10 +10,10 @@
 
 <span class={["thumbnail", { large: isLarge }]} aria-hidden="true">
   {#each bars as { bits: label, blocks }, index (index)}
-    <span class={{ wide: label !== undefined }}>
-      {#if label}<span class="bits">{label}</span>{/if}
+    <span class={{ wide: isLarge && label !== undefined }}>
+      {#if isLarge && label}<span class="bits">{label}</span>{/if}
       <span class="track">
-        {#each blocks as [column, bits, isRead] (column)}
+        {#each blocks as [column, bits, isRead], block (block)}
           <span
             class={["block", { read: isRead }]}
             style:--column={column}
@@ -27,16 +27,13 @@
 
 <style>
   .thumbnail {
-    --bar: 5px;
+    --bar: 4px;
     display: grid;
     gap: 2px;
     align-content: start;
   }
   .large {
     --bar: 26px;
-  }
-  .thumbnail:not(.large) .wide {
-    --bar: 9px;
   }
   .wide {
     display: grid;
@@ -52,25 +49,30 @@
     display: grid;
     grid-template-columns: repeat(32, minmax(0, 1fr));
     height: var(--bar);
-    background: var(--track);
+    align-items: center;
+  }
+  .track::before {
+    grid-row: 1;
+    grid-column: 1 / -1;
+    height: 1px;
+    background: var(--line);
+    content: "";
   }
   .block {
     grid-row: 1;
     grid-column: var(--column) / span var(--bits);
     height: var(--bar);
-    margin-right: 2px;
-    background: var(--bit);
-    box-shadow:
-      2px 0 light-dark(transparent, var(--bg)),
-      inset 0 0 0 1px light-dark(var(--block-edge, var(--bit-edge)), transparent);
+    margin-right: 1px;
+    background: var(--bit-edge);
   }
   .read {
-    --block-edge: var(--read-edge);
-    background: var(--read);
+    background: var(--read-edge);
   }
-  @media (width < 720px) {
-    .thumbnail:not(.large) {
-      --bar: 4px;
-    }
+  .large .block {
+    margin-right: 2px;
+    background: var(--bit);
+  }
+  .large .read {
+    background: var(--read);
   }
 </style>

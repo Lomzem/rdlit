@@ -7,6 +7,7 @@ import {
   fieldMovesIn,
   Layout,
   movesIn,
+  softwareOf,
   type Bits,
   type ElementOf,
   type Field,
@@ -37,6 +38,7 @@ export type BoxKey =
   | "reset"
   | "software"
   | "hardware"
+  | "displayName"
   | "desc"
   /** The folder of a register, as a path. */
   | "folder"
@@ -178,8 +180,13 @@ export function* addressTrial(sheet: Sheet, register: Register, text: string): S
   return yield* placed(sheet, register, offset + distance);
 }
 
+function directionOf(field: Field) {
+  const { sw } = softwareOf(field.software);
+  return sw === "w1" ? "w" : sw;
+}
+
 function isShared(one: Field, other: Field) {
-  const [first, second] = [one.software, other.software];
+  const [first, second] = [directionOf(one), directionOf(other)];
   return (first === "r" && second === "w") || (first === "w" && second === "r");
 }
 
@@ -316,9 +323,8 @@ export function pathOf(text: string) {
 }
 
 function folderTrial(sheet: Sheet, register: Register, text: string): Trial {
-  const path = pathOf(text);
-  if (text.trim() === sheet.folder(register.node)) return { register };
-  return { register, assignment: { kind: "folder", path } };
+  if (text.trim() === (sheet.group(register.node) ?? "")) return { register };
+  return { register, assignment: { kind: "folder", path: pathOf(text) } };
 }
 
 export function bitsIn(word: bigint, { msb, lsb }: Bits) {
@@ -353,12 +359,12 @@ export function trialOf(sheet: Sheet, register: Register, box: Box, text: string
   if (box.key === "name") return nameTrial(sheet, register, text);
   if (box.key === "address") return finish(addressTrial(sheet, register, text));
   if (box.key === "folder") return folderTrial(sheet, register, text);
-  if (box.key === "desc") {
-    const { node } = register;
-    const before = sheet.settings({ node, field: box.field }).get("desc") ?? "";
+  if (box.key === "displayName" || box.key === "desc") {
+    const property = box.key === "displayName" ? "name" : "desc";
+    const before = sheet.settings({ node: register.node, field: box.field }).get(property) ?? "";
     if (text === before) return { register };
     const value = text === "" ? undefined : { text };
-    return { register, assignment: { kind: "property", property: "desc", value } };
+    return { register, assignment: { kind: "property", property, value } };
   }
   return fieldTrial(sheet, register, box, text);
 }

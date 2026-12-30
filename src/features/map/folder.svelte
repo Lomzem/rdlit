@@ -15,42 +15,93 @@
   let { map, sheet, rows, row }: Props = $props();
 
   const node = $derived(rows.node(row));
+  const group = $derived(rows.group(row));
+  const title = $derived(sheet.folder(node));
+  const address = $derived(addressParts(map.addressOf(node)).join(""));
+  const amount = $derived((group?.end ?? 0) - node);
+  const count = $derived(`${amount.toLocaleString("en-US")} register${amount === 1 ? "" : "s"}`);
   const { arranging } = $derived(map.host);
   const isTarget = $derived(
     arranging.prompt?.kind === "drag" &&
       !arranging.isBadTarget &&
-      arranging.prompt.to === sheet.folder(node),
+      arranging.prompt.to === (sheet.group(node) ?? ""),
   );
   /** Only if the register above has another one. */
   const prefix = $derived.by(() => {
     const isAfterRegister = row > 0 && !rows.elements(row - 1);
     if (isAfterRegister && sheet.page(rows.node(row - 1)) === sheet.page(node)) return undefined;
-    return markAddress(addressParts(sheet.address(node)), map.parsed)[0];
+    return markAddress(addressParts(map.addressOf(node)), map.parsed)[0];
   });
 </script>
 
-<h2 class={["folder", { target: isTarget }]} draggable={map.canArrange}>
-  <span class="path"><Marked parts={markText(sheet.folder(node), map.parsed)} /></span>
-  {#if prefix}
+{#snippet content()}
+  <span class="path"><Marked parts={markText(title, map.parsed)} /></span>
+  {#if !map.searching}<span class="amount">{amount.toLocaleString("en-US")}</span>{/if}
+  {#if !map.searching}
+    <span class="prefix" id="group-address-{node}">{address}</span>
+  {:else if prefix}
     <span class="prefix"><Marked parts={prefix} /></span>
+  {/if}
+{/snippet}
+
+<h2 class={["folder", { target: isTarget }]} draggable={map.canArrange} aria-label={title}>
+  {#if !map.searching && group}
+    <button
+      id="group-{node}"
+      style:--indent="{sheet.depth(node) * map.frame.indent}px"
+      aria-label="{title}, {count}"
+      aria-expanded={!rows.isCollapsed(row)}
+      aria-describedby="group-address-{node}"
+      title="{title}, {count}"
+      data-keeps-draft
+      onclick={() => map.toggleGroup(group)}
+      onfocus={() => (map.focusedGroup = node)}
+      onblur={() => (map.focusedGroup = -1)}
+    >
+      <i aria-hidden="true"></i>
+      {@render content()}
+    </button>
+  {:else}
+    {@render content()}
   {/if}
 </h2>
 
 <style>
-  .folder {
+  .folder,
+  button {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    width: var(--name);
+    gap: 10px;
+    width: 100%;
     height: 43px;
-    padding-right: var(--name-gap);
-    font-size: 17px;
+    font-size: 15px;
     font-weight: 600;
   }
+  .folder {
+    padding-top: 3px;
+    padding-right: calc(100% - var(--name) + var(--name-gap));
+    border-top: 1px solid var(--line-subtle);
+  }
+  button {
+    height: 100%;
+    padding-left: var(--indent);
+  }
+  button:is(:hover, :focus-visible) {
+    color: var(--focus);
+  }
+  i {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    margin: 0 3px 0 4px;
+    border: solid currentColor;
+    border-width: 0 2px 2px 0;
+    transform: rotate(-45deg);
+  }
+  [aria-expanded="true"] i {
+    transform: translateY(-2px) rotate(45deg);
+  }
   .target {
-    width: calc(var(--name) + 8px);
-    margin-left: -8px;
-    padding-left: 8px;
     outline: 2px dashed var(--focus);
     outline-offset: -2px;
   }
@@ -60,8 +111,13 @@
     white-space: nowrap;
   }
   .prefix {
+    margin-left: auto;
+    white-space: nowrap;
+  }
+  .prefix,
+  .amount {
     color: var(--quiet);
-    font: 13px var(--font-number);
+    font: 12px var(--font-number);
   }
   @media (width < 720px) {
     .folder {

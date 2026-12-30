@@ -22,7 +22,7 @@
 {#if rows.hasFolder(row)}<Folder {map} {sheet} {rows} {row} />{/if}
 {#if rows.elements(row)}
   <BranchRow {map} {sheet} {row} />
-{:else}
+{:else if !rows.isCollapsed(row)}
   <RegisterRow {map} {sheet} {row} />
   {#if hasTools}<RowTools {map} {sheet} {row} />{/if}
 {/if}

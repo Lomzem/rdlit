@@ -139,6 +139,7 @@
   </span>
   {#if decoded === undefined || members.length}
     <CommandMenu
+      bind:this={map.resetMenus[index]}
       searchChoices
       onarrow={(event) => !!moveInFields(event)}
       {commands}
@@ -186,6 +187,7 @@
   }
   .number {
     --box: 0 3px;
+    font-family: var(--font-source);
     flex: 1 0 min(calc(var(--digits) * 1ch + 7px), 60%);
     min-width: 0;
     height: 100%;
@@ -234,6 +236,11 @@
     button {
       font-size: 12px;
       padding-inline: 1px 3px;
+    }
+  }
+  @media (width < 720px) {
+    .number {
+      font-size: 12px;
     }
   }
 </style>

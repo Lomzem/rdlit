@@ -33,6 +33,7 @@ jobs:
           - test:app:10
           - test:app:11
           - test:app:12
+          - test:app:13
           - test:app:firefox:1
           - test:app:firefox:2
           - test:app:firefox:3
@@ -67,6 +68,7 @@ jobs:
           - verify:edits
           - verify:commits
           - verify:changes
+          - verify:details
     env:
       BROWSER: ${{ !startsWith(matrix.check, 'verify:') && !endsWith(matrix.check, ':compile') && matrix.check != 'replay:changes' && matrix.check != 'test:git' }}
     runs-on: ubuntu-24.04

@@ -7,6 +7,7 @@ import { textAt } from "./strings.ts";
 /** One value that differs, for example the reset of a field. The first one of a row leads it. */
 export interface Difference {
   readonly label: string;
+  readonly isRename: boolean;
   readonly severity: Severity;
   readonly old: string;
   readonly now: string;
@@ -117,9 +118,10 @@ export class Comparison {
   }
 
   #difference(at: number): Difference {
-    const { labelId, oldId, nowId, fieldBefore, fieldAfter } = this.#columns;
+    const { labelId, propertyId, oldId, nowId, fieldBefore, fieldAfter } = this.#columns;
     return {
       label: textAt(this.#columns, labelId[at]),
+      isRename: textAt(this.#columns, propertyId[at]) === "name",
       severity: this.#severityAt(at),
       old: textAt(this.#columns, oldId[at]),
       now: textAt(this.#columns, nowId[at]),

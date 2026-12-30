@@ -84,7 +84,7 @@
   }
   .view {
     overflow: hidden auto;
-    scrollbar-width: none;
+    scrollbar-width: thin;
   }
   .view:focus-visible {
     outline: none;

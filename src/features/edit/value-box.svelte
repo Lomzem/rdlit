@@ -68,8 +68,8 @@
     min-width: 0;
     height: 100%;
   }
-  /* The label with an error or a note stands at the only box with a draft. */
-  .draft {
+  .draft:not(:has(input:is([data-key="name"], [data-key="field"]))),
+  .draft:focus-within {
     anchor-name: --draft;
   }
   input {

@@ -1,4 +1,4 @@
-const CONTROLS = ":is(input, select, button):enabled";
+const CONTROLS = ":is(input, select, button):enabled:not([data-range])";
 
 function controlsOf(row: Element | null | undefined) {
   return [...(row?.querySelectorAll<HTMLElement>(CONTROLS) ?? [])].filter(
@@ -36,21 +36,24 @@ export function moveInFields(event: KeyboardEvent): boolean | "end" {
     event.target instanceof Element ? event.target.closest<HTMLElement>(CONTROLS) : null;
   const row = control?.closest("[data-row]");
   if (!control || !row || event.altKey || event.ctrlKey || event.metaKey) return false;
-  const place = controlsOf(row).indexOf(control);
-  if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-    const isForward = event.key === "ArrowRight";
-    if (!leavesText(control, isForward)) return false;
-    focusControl(controlsOf(row)[place + (isForward ? 1 : -1)]);
+  const { key, shiftKey } = event;
+  if (shiftKey && key.startsWith("Arrow")) return false;
+  if (key === "Tab" || key === "ArrowLeft" || key === "ArrowRight") {
+    const forward = key === "Tab" ? !shiftKey : key === "ArrowRight";
+    if (key !== "Tab" && !leavesText(control, forward)) return false;
+    const controls = controlsOf(row);
+    const next = controls[controls.indexOf(control) + (forward ? 1 : -1)];
+    if (!next && key === "Tab") return false;
+    focusControl(next);
     return true;
   }
-  const isDown = event.key === "ArrowDown" || event.key === "Enter";
-  if ((!isDown && event.key !== "ArrowUp") || event.shiftKey) return false;
-  const rows = [...(row.parentElement?.querySelectorAll("[data-row]") ?? [])];
-  const next = rows[rows.indexOf(row) + (isDown ? 1 : -1)];
-  if (!next) return event.key === "Enter" ? "end" : true;
-  const key = control.dataset.key;
-  const same = next.querySelector<HTMLElement>(`[data-key="${key}"]`);
-  const fallback = key === "value-menu" ? "[data-key=value]" : "input";
+  if (key !== "ArrowDown" && key !== "ArrowUp" && key !== "Enter") return false;
+  const down = key === "ArrowDown" || (key === "Enter" && !shiftKey);
+  const next = down ? row.nextElementSibling : row.previousElementSibling;
+  if (!next) return key === "Enter" ? "end" : true;
+  const column = control.dataset.key;
+  const same = next.querySelector<HTMLElement>(`[data-key="${column}"]`);
+  const fallback = column === "value-menu" ? "[data-key=value]" : "input";
   focusControl(same ?? next.querySelector<HTMLElement>(fallback));
   return true;
 }

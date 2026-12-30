@@ -23,9 +23,13 @@
   const address = $derived(addressParts(map.addressOf(node)));
   const [, offset] = $derived(markAddress(address, map.parsed));
   const fullName = $derived(`${sheet.name(node)} ${sheet.dimensions(node)}`.trim());
+  const displayName = $derived(sheet.settings({ node, field: -1 }).get("name"));
   const depth = $derived(map.searching ? 0 : sheet.depth(node));
   const nameRoom = $derived(map.nameWidth - map.frame.nameMargin - depth * map.frame.indent);
-  const name = $derived(shortName(fullName, nameRoom, map.measureName));
+  const displayRoom = $derived(
+    displayName ? Math.min(nameRoom / 3, map.measureOthers(displayName) + 10) : 0,
+  );
+  const name = $derived(shortName(fullName, nameRoom - displayRoom, map.measureName));
   /** What another compiler does with it. */
   const others = $derived.by(() => {
     const numbers = map.otherNumbersOf(node, { first: 0, last: sheet.count(node) - 1 });
@@ -38,6 +42,7 @@
     [
       fullName,
       address.join(""),
+      ...(displayName ? [displayName] : []),
       fields.map((field) => `${field.name} [${field.bits}]`).join(", "),
       ...(change ? [change.severity === "ordinary" ? "changed" : change.severity] : []),
       ...(change ? [change.text] : []),
@@ -47,7 +52,7 @@
   const hit = $derived.by(() => {
     if (!map.searching) return undefined;
     const names = fields.map((field) => field.name);
-    return fields[matchingField(names, map.parsed)];
+    return fields[matchingField(sheet.name(node), names, map.parsed)];
   });
   const activeField = $derived(isSelected ? (map.host.selected?.field ?? -1) : -1);
 
@@ -57,11 +62,31 @@
   }
 
   function keydown(event: KeyboardEvent) {
+    if (event.defaultPrevented || event.isComposing) return;
     const { target, key } = event;
     if (!(target instanceof HTMLInputElement) || (key !== "Enter" && key !== "Escape")) return;
     event.preventDefault();
     if (key === "Escape") void map.escapeRegister(target);
     else void map.enterHeading(target.dataset.key);
+  }
+
+  function navigate(event: KeyboardEvent) {
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || isBroken) return;
+    if (event.ctrlKey || event.altKey || event.metaKey || event.getModifierState("AltGraph"))
+      return;
+    if (map.host.arranging.typeFieldName(node, event.key, event.shiftKey)) {
+      event.preventDefault();
+      return;
+    }
+    if (event.shiftKey) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      map.host.arranging.leaveFieldName();
+      void map.stepField(event.key === "ArrowDown" ? 1 : -1);
+    } else if (event.key === "Enter" && fields.length) {
+      event.preventDefault();
+      void map.focusBox({ field: Math.max(0, activeField), key: "field" });
+    }
   }
 
   const isChosen = $derived(map.host.arranging.chosen.includes(node));
@@ -79,8 +104,13 @@
 
 {#if isOpen}
   <div class={["row open", { broken: isBroken }]} style:--height="{height}px">
-    <div class="heading" role="presentation" onkeydown={keydown}>
-      <button class="fold" aria-label="Collapse register" onclick={() => map.close()}>
+    <div class="heading" role="presentation" data-register-editor onkeydown={keydown}>
+      <button
+        class="fold"
+        aria-label="Collapse register"
+        data-map-shortcut="addRegister"
+        onclick={() => map.close()}
+      >
         {isBroken ? "!" : "⌄"}
       </button>
       <span class="name">
@@ -90,6 +120,7 @@
           value={register?.name ?? sheet.name(node)}
           short={map.openName(node)}
           label="Register name"
+          tabindex={map.properties === -1 ? -1 : 0}
           disabled={isBroken}
         />
       </span>
@@ -103,12 +134,18 @@
         />
       </span>
       {#if map.editsFolder}
-        <span class="path" onfocusout={() => (map.editsFolder = false)}>
+        <span
+          class="path"
+          onfocusout={({ relatedTarget }) => {
+            if (!(relatedTarget instanceof Element && relatedTarget.closest("[data-keeps-draft]")))
+              map.editsFolder = false;
+          }}
+        >
           <ValueBox
             {editing}
             box={{ field: -1, key: "folder" }}
-            value={sheet.folder(node)}
-            label="Folder"
+            value={sheet.group(node) ?? ""}
+            label="Group"
           />
         </span>
       {/if}
@@ -117,12 +154,18 @@
       class="target"
       id="register-{node}"
       aria-expanded="true"
+      aria-describedby={activeField >= 0 ? "current-field" : undefined}
+      onkeydown={navigate}
+      onblur={() => map.host.arranging.leaveFieldName()}
       aria-label={label}
       onclick={click}
     >
       <Bars {map} {sheet} {node} {fields} {changed} active={activeField} broken={isBroken} />
     </button>
   </div>
+  <span class="current-field" id="current-field" aria-live="polite">
+    {#if fields[activeField]}{fields[activeField]?.name} [{fields[activeField]?.bits}]{/if}
+  </span>
   <OpenRegister {map} {sheet} {node} {fields} {isBroken} />
 {:else}
   <button
@@ -153,8 +196,11 @@
           {others.length > 0 ? "≠" : ""}
         </span>
       {/if}
-      <span class="name">
-        {#if name === fullName}<Marked parts={markText(name, map.parsed)} />{:else}{name}{/if}
+      <span class="names" title={[fullName, displayName].filter(Boolean).join(" · ")}>
+        <span class="name">
+          {#if name === fullName}<Marked parts={markText(name, map.parsed)} />{:else}{name}{/if}
+        </span>
+        {#if displayName}<span class="display">{displayName}</span>{/if}
       </span>
       <span class="address"><Marked parts={offset} /></span>
       {#if hit}
@@ -169,6 +215,13 @@
 {/if}
 
 <style>
+  .current-field {
+    position: absolute;
+    clip-path: inset(50%);
+    height: 1px;
+    width: 1px;
+    overflow: hidden;
+  }
   .row {
     display: grid;
     grid-template-columns: var(--name) minmax(0, 1fr);
@@ -178,10 +231,8 @@
   }
   .row.open {
     anchor-name: --open-row;
-    grid-template-columns: calc(var(--name) - 2px) minmax(0, 1fr);
-    border: 1px solid var(--line-strong);
-    border-bottom: 1px solid var(--line-subtle);
-    border-left: 2px solid var(--line-strong);
+    border-top: 1px solid var(--line-strong);
+    border-bottom: 1px solid var(--line);
     background: var(--head);
   }
   .selected,
@@ -190,9 +241,6 @@
   .target.row:focus-visible,
   .target.row:hover {
     background: var(--hover);
-  }
-  .marked {
-    box-shadow: inset 2px 0 var(--focus);
   }
   .chosen {
     box-shadow: -8px 0 var(--hover);
@@ -216,16 +264,31 @@
     align-items: center;
     padding-right: var(--name-gap);
   }
-  .name {
+  .names {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    min-width: 0;
+    padding-right: 6px;
+  }
+  .display {
     overflow: hidden;
-    font-size: var(--name-size);
+    color: var(--quiet);
+    font-size: 13px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .name {
+    flex: none;
+    max-width: 100%;
+    overflow: hidden;
+    font: 500 var(--name-size) var(--font-source);
     white-space: nowrap;
   }
   .selected .name,
   .chosen .name,
   .target:focus-visible .name {
     color: var(--focus);
-    font-weight: 500;
   }
   .selected .name,
   .marked .name,
@@ -291,9 +354,7 @@
     font-size: var(--address-size, 13px);
   }
   .heading .name {
-    color: var(--focus);
     font-size: var(--open-size);
-    font-weight: 500;
     text-overflow: ellipsis;
   }
   .path {
@@ -306,7 +367,7 @@
   .fold {
     width: 22px;
     height: 36px;
-    color: var(--focus);
+    color: var(--fg);
     text-align: center;
   }
   .broken .heading .name,

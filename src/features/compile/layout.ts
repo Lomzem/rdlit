@@ -460,14 +460,9 @@ export function movesIn(
     .filter(({ first, count }) => count > 1 || !own.has(first))
     .toSorted((one, other) => one.first - other.first);
   const names = new Set<number>();
-  /** The registers of a container without a row stand for it. */
-  const show = (first: number, last: number) => {
-    for (let node = first; node <= last; node = sheet.end(node)) {
-      if (sheet.isFlat(node)) show(node + 1, sheet.end(node) - 1);
-      else names.add(sheet.nameId(node));
-    }
-  };
-  for (const { first, last } of runs) show(first, last);
+  for (const { first, last } of runs) {
+    for (let node = first; node <= last; node = sheet.end(node)) names.add(sheet.nameId(node));
+  }
   return {
     label: othersIn(
       [...names.values().take(2)].map((id) => sheet.nameWith(id)),

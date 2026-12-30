@@ -3,6 +3,7 @@ import {
   chip,
   dropFile,
   editor,
+  expectFieldRow,
   fieldIn,
   open,
   openRecent,
@@ -37,7 +38,7 @@ test("a file opens as a map, and nothing of it leaves the page", async ({ page, 
   const control = registerIn(page, "DMA0_CTRL");
   await expect(control).toHaveAccessibleName(/0x2021_0000, .*mode \[3:1\]/u);
   await control.press("Enter");
-  await expect(page.getByRole("row", { name: "3:1 mode rw r 0x2" })).toBeVisible();
+  await expectFieldRow(page, "mode", { bits: "3:1", sw: "rw", hw: "r", reset: "0x2" });
   await page.keyboard.press("Escape");
   await expect(page.getByRole("table")).toHaveCount(0);
   await expect(control).toBeFocused();
@@ -244,6 +245,7 @@ test.describe("the focus stays on a register that leaves the view at the top", (
 test("Find opens the best hit at its field, and Escape goes back to the place before", async ({
   page,
 }) => {
+  await page.clock.install({ time: 0 });
   await open(page, chip(400));
   const first = await goToEnable(page);
   const place = await first.boundingBox();
@@ -256,6 +258,15 @@ test("Find opens the best hit at its field, and Escape goes back to the place be
   expect(await first.boundingBox()).toEqual(place);
 
   await page.keyboard.press("/");
+  await page.clock.pauseAt(60_000);
+  await page.keyboard.type("DMA0_CTRL");
+  await page.keyboard.press("Escape");
+  await page.clock.resume();
+  await expect(page.getByRole("textbox", { name: "Find" })).toHaveValue("");
+  await expect(first).toBeFocused();
+  expect(await first.boundingBox()).toEqual(place);
+
+  await page.keyboard.press("/");
   await page.keyboard.type("timer_value");
   await page.keyboard.press("Enter");
   await expect(fieldIn(page, "dma0_timer_value")).toBeFocused();
@@ -264,6 +275,31 @@ test("Find opens the best hit at its field, and Escape goes back to the place be
     "true",
   );
 });
+
+for (const [query, register] of [
+  ["DMA1_TIMER.mode", "DMA1_TIMER"],
+  ["DMA0_MASK mode", "DMA0_MASK"],
+] as const) {
+  test(`Find opens and focuses the mode field for ${query}`, async ({ page }) => {
+    await page.clock.install({ time: 0 });
+    await open(page, chip(16));
+    await page.keyboard.press("/");
+    await expect(page.getByRole("textbox", { name: "Find" })).toBeFocused();
+    await page.clock.pauseAt(60_000);
+    await page.keyboard.type(query);
+    await page.keyboard.press("Enter");
+    await page.clock.resume();
+    await opened(page, register);
+    await expect(fieldIn(page, "mode")).toBeFocused();
+    const row = await expectFieldRow(page, "mode", {
+      bits: "3:1",
+      sw: "rw",
+      hw: "r",
+      reset: "0x2",
+    });
+    await expect(row).toHaveAttribute("aria-current", "true");
+  });
+}
 
 test("the source and the map show the same register, and closing the source gives the place back", async ({
   page,

@@ -32,17 +32,20 @@
   }
 
   function openTarget() {
+    map.flushSearch();
     const { sheet } = map.host;
     if (!sheet || map.target < 0) return;
     void map.open(map.target, fieldToOpen(sheet, map.target, map.parsed));
   }
 
   function keydown(event: KeyboardEvent) {
+    if (event.isComposing) return;
     if (folder) {
       folderKeydown(event);
       return;
     }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      map.flushSearch();
       if (map.searching) void map.step(event.key === "ArrowDown" ? "next" : "previous");
     } else if (event.key === "Enter") openTarget();
     else if (event.key === "Escape") onleave();
@@ -59,9 +62,9 @@
   </svg>
   <input
     bind:this={input}
-    aria-label="Find"
+    aria-label={folder ? "Group name" : "Find"}
     aria-controls="registers"
-    placeholder={folder ? "Find folder" : "Find"}
+    placeholder={folder ? "Group name" : "Find"}
     autocomplete="off"
     spellcheck="false"
     value={folder?.query ?? map.query}
@@ -99,7 +102,7 @@
     stroke-width: 1.7;
   }
   input {
-    width: 32px;
+    width: 35px;
     min-width: 0;
     height: 100%;
     color: var(--fg);
@@ -110,7 +113,7 @@
     opacity: 1;
   }
   kbd {
-    font: inherit;
+    font: 13px var(--font-source);
   }
   button {
     display: none;
@@ -145,6 +148,10 @@
       width: 100%;
       height: 44px;
     }
+    :global(header:has(+ main .count .group)) .find {
+      width: calc(100% - 190px);
+    }
+
     input {
       font-size: 16px;
     }

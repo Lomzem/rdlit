@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { nodeNamed, sheetOf } from "../../../tests/support/sheet.ts";
 import { textOf } from "#features/compile";
 import { edited, movedBetween } from "../../../tests/support/edited.ts";
-import { trialOf, type BoxKey } from "./register.ts";
+import { propertyOf, trialOf, type BoxKey } from "./register.ts";
 
 const FIELD = "field { sw = rw; hw = r; }";
 
@@ -38,15 +38,22 @@ async function typed(text: string, path: string, key: BoxKey, value: string) {
   const own: string[] = [];
   const result = await edited(text, (sheet, declared) => {
     const [name = "", ...around] = path.split(".").toReversed();
-    const isField = key !== "address";
-    const node = sheet.nodeAt(isField ? around.toReversed().join(".") : path);
+    const at = sheet.nodeAt(path);
+    const isField = at < 0;
+    const node = isField ? sheet.nodeAt(around.toReversed().join(".")) : at;
     const fields = sheet.fields(node);
     const field = isField ? fields.findIndex((one) => one.name === name) : -1;
-    const register = { node, name, address: sheet.address(node), elementOf: () => 0, fields };
+    const register = {
+      node,
+      name: sheet.name(node),
+      address: sheet.address(node),
+      elementOf: () => 0,
+      fields,
+    };
     const { assignment, also } = trialOf(sheet, register, { field, key }, value);
     if (!assignment) return [];
     announced = textOf(also ?? []);
-    for (const use of sheet.sharedBy({ node, field }, key).uses) {
+    for (const use of sheet.sharedBy({ node, field }, propertyOf(key) ?? "").uses) {
       own.push(isField ? `${sheet.path(use.node)}.${name}` : sheet.path(use.node));
     }
     return [{ ...assignment, at: declared({ node, field }) }];
@@ -56,6 +63,49 @@ async function typed(text: string, path: string, key: BoxKey, value: string) {
 
 const PORTS = [`regfile port_t { ${R} A; ${R} B; };`, "port_t P0;", "port_t P1;"];
 const BITS = `reg r_t { ${FIELD} F[4]; ${FIELD} G[4]; ${FIELD} H[31:24]; };`;
+
+test.each<[string, BoxKey, number, string]>([
+  ["R", "name", -1, "Register"],
+  ["R.F", "field", 0, "Field"],
+])(
+  "the identifier, display name and description of %s change independently",
+  async (path, key, field, desc) => {
+    const source = top('reg { desc = "Register"; field { desc = "Field"; } F; } R;');
+    const displayName = String.raw`  Δ "limit" \port  `;
+    const description = String.raw`Route "測試" \line`;
+    const at = { node: 0, field };
+    const named = await typed(source, path, "displayName", displayName);
+    expect(named.refusal).toBe("");
+    expect(named.after?.settings(at)).toEqual(
+      new Map([
+        ["name", displayName],
+        ["desc", desc],
+      ]),
+    );
+    expect(named.undone).toBe(source);
+
+    const described = await typed(named.text, path, "desc", description);
+    expect(described.undone).toBe(named.text);
+    const renamed = await typed(described.text, path, key, "NEW");
+    expect(renamed.undone).toBe(described.text);
+    expect(renamed.after?.nameOf(at)).toBe("NEW");
+    expect(renamed.after?.settings(at)).toEqual(
+      new Map([
+        ["name", displayName],
+        ["desc", description],
+      ]),
+    );
+
+    const next = field < 0 ? "NEW" : "R.NEW";
+    const cleared = await typed(renamed.text, next, "displayName", "");
+    expect(cleared.undone).toBe(renamed.text);
+    expect(cleared.after?.settings(at)).toEqual(new Map([["desc", description]]));
+    const last = await typed(cleared.text, next, "desc", "");
+    expect(last.undone).toBe(cleared.text);
+    expect(last.after?.settings(at).size).toBe(0);
+    expect(last.after?.nameOf(at)).toBe("NEW");
+  },
+);
 
 describe("a typed value writes only itself, and tells what moves with it", () => {
   test.each<[string, string, string, BoxKey, string, string, readonly string[]]>([

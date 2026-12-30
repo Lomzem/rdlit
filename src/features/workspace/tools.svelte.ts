@@ -35,6 +35,7 @@ interface Running {
 /** The commands of the menu that do not belong to the file or the map: Format, Export and Keys. */
 export class Tools {
   readonly #host: Host;
+  isShowingCommands = $state(false);
   isShowingKeys = $state(false);
   formatting = $state.raw<Formatting>();
   /** One at a time, because the strip tells about one. */
@@ -55,6 +56,10 @@ export class Tools {
 
   get isBusy() {
     return this.#running !== undefined;
+  }
+
+  toggleCommands() {
+    this.isShowingCommands = !this.isShowingCommands;
   }
 
   toggleKeys() {

@@ -94,12 +94,11 @@
     {/each}
     {#if chosen.length > MOST_CHOSEN}<div class="rest">…</div>{/if}
   </div>
-  {#if count === 0}<div class="nothing">∅</div>{/if}
   <div class="list" style:--height="{count * rowHeight}px">
     {#if newFolder !== undefined}
       <button
         class={["destination", { marked: destination === newFolder }]}
-        aria-label="New folder {newFolder}"
+        aria-label="New group {newFolder}"
         aria-current={destination === newFolder}
         data-destination={0}
         style:--top="0px"
@@ -164,13 +163,6 @@
   .rest {
     padding-left: var(--gutter);
     color: var(--quiet);
-  }
-  .nothing {
-    display: grid;
-    height: 45vh;
-    place-items: center;
-    font-size: 24px;
-    font-weight: 600;
   }
   .list {
     position: relative;

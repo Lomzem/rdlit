@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { chip, fileIn, start, test as base } from "../chip.ts";
+import { chip, choose, fileIn, start, test as base } from "../chip.ts";
 
 export const TEXT = chip(3);
 
@@ -47,10 +47,8 @@ export async function openMore(
   await page.mouse.click(700, 500);
   await page.evaluate(() => showSaveFilePicker({ suggestedName: "", types: [] }));
   await writeFile(path, text);
-  if ((await fileIn(page).count()) > 0) {
-    await fileIn(page).click();
-    await page.getByRole("menuitem", { name: "Open…" }).click();
-  } else await page.getByRole("button", { name: "Open…" }).click();
+  if ((await fileIn(page).count()) > 0) await choose(page, "Open…");
+  else await page.getByRole("button", { name: "Open…" }).click();
   await page.locator("[data-node]").first().waitFor();
 }
 

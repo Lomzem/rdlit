@@ -74,8 +74,8 @@ export function timesText(name: string, count: number) {
 
 /** They belong to an instance. The other values belong to its type. */
 const OF_INSTANCE = new Set(["name", "address", "bits"]);
-/** The property `name` is a title, and not the name of the instance. */
-export const TITLE = "title";
+/** The instance identifier uses "name", so the SystemRDL property needs a separate key. */
+export const DISPLAY_NAME = "displayName";
 
 const EFFECTS = ["onwrite", "onread"] as const;
 const SOFTWARE_PARTS = ["sw", ...EFFECTS] as const;
@@ -140,8 +140,8 @@ export class Sheet {
 
   /** The columns of the search, which `find` reads as a whole. */
   get index() {
-    const { search, searchNode, searchParts } = this.#columns;
-    return { search, searchNode, searchParts };
+    const { search, searchNode, searchParts, searchRoot } = this.#columns;
+    return { search, searchNode, searchParts, searchRoot };
   }
 
   kind(node: number): Kind {
@@ -202,9 +202,24 @@ export class Sheet {
   depth(node: number) {
     let depth = 0;
     for (let around = this.parent(node); around >= 0; around = this.parent(around)) {
-      if (!this.isFlat(around)) depth += 1;
+      depth += 1;
     }
     return depth;
+  }
+
+  hasGroup(node: number) {
+    return this.settings({ node, field: -1 }).has("doc_group");
+  }
+
+  group(node: number) {
+    return this.hasGroup(node) ? this.folder(node) : undefined;
+  }
+
+  mayClearGroup(node: number) {
+    const origin = this.settings({ node, field: -1 }).get("doc_group");
+    const { typeNameId, nodeFrom, typeFrom } = this.#columns;
+    const inline = this.#string(typeNameId[node]) === "" && nodeFrom[node] === typeFrom[node];
+    return origin === "dynamic" || (inline && origin === "assignment");
   }
 
   /** Equal numbers mean equal folders. */
@@ -592,7 +607,7 @@ export class Sheet {
   #ownPlace(owns: Uint32Array, place: number, property: string) {
     if (OF_INSTANCE.has(property)) return undefined;
     const names = this.#string(owns[place]).split(SEPARATOR);
-    const own = property === TITLE ? "name" : property;
+    const own = property === DISPLAY_NAME ? "name" : property;
     const forms = isEffect(own) ? EFFECT_PROPERTIES[own] : [own];
     return names.find((name) => forms.some((form) => form === name.split("@")[0]));
   }

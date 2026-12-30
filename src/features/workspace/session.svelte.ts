@@ -157,6 +157,7 @@ export class Session implements MapHost {
       change: (edits, settle) => this.#compiler.change(edits, settle),
       isChanging: () => this.#compiled.hasPending,
       changed: Effect.suspend(() => this.#compiler.changed),
+      showsPreview: () => this.map.showsDeclaration,
       preview: (edits, show) => this.#showPreview(edits, show),
       focus: (box) => void this.map.focusBox(box),
       refuse: (reason) => this.arranging.say(reason, { isWrong: true }),
@@ -612,6 +613,7 @@ export class Session implements MapHost {
       this.map.insertAfter !== undefined
     ) {
       this.#showsSource = false;
+      if (this.map.showsDeclaration) this.editing.refreshPreview();
     }
     return this.map.resize(width, height);
   }
@@ -631,6 +633,7 @@ export class Session implements MapHost {
     const changed = this.changes.isOpen ? this.changes.node : -1;
     this.#beforeSource = this.#hideChanges() ?? this.#before();
     this.#cursor.keep();
+    this.map.flushSearch();
     const target = changed >= 0 ? changed : this.map.target;
     const node = target >= 0 ? target : (this.selected?.node ?? this.map.firstVisibleNode);
     if (node !== undefined && node !== this.selected?.node) {
@@ -651,21 +654,47 @@ export class Session implements MapHost {
     }
     this.#showsSource = false;
     if (before) await this.#restore(before);
+    if (this.map.showsDeclaration) this.editing.refreshPreview();
   }
 
   toggleSource() {
     return this.source === "closed" ? this.showSource() : this.hideSource();
   }
 
+  get canSwitchPane() {
+    if (this.source !== "beside" || this.isCovered || this.arranging.hasQuestion) return false;
+    const focus = document.activeElement;
+    if (focus?.closest("[aria-label=Source]")) {
+      return this.selected !== undefined || this.map.firstVisibleNode !== undefined;
+    }
+    return Boolean(focus?.closest("#registers")) && !focus?.closest("[data-text]");
+  }
+
+  async switchPane() {
+    if (!document.activeElement?.closest("[aria-label=Source]")) {
+      if (this.editing.commit()) this.#editor?.focus();
+      return;
+    }
+    if (this.selected) {
+      await this.map.show(this.selected.node);
+      await this.map.focusSelected();
+    } else {
+      const node = this.map.firstVisibleNode;
+      if (node !== undefined) await this.map.focusRegister(node);
+    }
+  }
+
   beginSearch() {
-    if (!this.map.searching) this.#beforeSearch = this.#hideChanges() ?? this.#before();
+    if (!this.map.searching && this.map.query.trim() === "")
+      this.#beforeSearch = this.#hideChanges() ?? this.#before();
   }
 
   async endSearch() {
     const before = this.#beforeSearch;
     this.#beforeSearch = undefined;
     this.find?.blur();
-    if (before && this.map.searching) await this.#restore({ ...before, focus: "map" });
+    if (before && (this.map.searching || this.map.query.trim() !== ""))
+      await this.#restore({ ...before, focus: "map" });
     else await this.map.focusSelected();
   }
 

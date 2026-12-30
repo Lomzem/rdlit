@@ -2,7 +2,7 @@
   import { SourceEditor } from "#features/source";
   import type { Session } from "./session.svelte.ts";
 
-  let { session, proportional }: { session: Session; proportional: boolean } = $props();
+  let { session }: { session: Session } = $props();
 </script>
 
 <section class={session.source} aria-label="Source" style:--map-strips={session.map.stripCount}>
@@ -19,7 +19,6 @@
       <SourceEditor
         document={session.document}
         position={session.startPosition}
-        {proportional}
         onready={(editor) => session.attach(editor)}
         onrefuse={() => session.files.refuse()}
         oncaret={(caret, isUser) => session.moveCaret(caret, isUser)}

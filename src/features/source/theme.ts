@@ -5,7 +5,7 @@ export const theme = EditorView.theme({
   "&": { height: "100%", backgroundColor: "var(--editor-background)", color: "var(--fg)" },
   "&.cm-focused": { outline: "none" },
   ".cm-scroller": {
-    fontFamily: "var(--editor-font)",
+    fontFamily: "var(--font-source)",
     fontSize: "var(--editor-size)",
     lineHeight: "var(--editor-line)",
     overflowX: "hidden",

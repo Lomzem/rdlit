@@ -1,20 +1,24 @@
 <script lang="ts">
   import { Others, ValueBox } from "#features/edit";
-  import type { Sheet } from "#features/compile";
+  import { codeOf, softwareOf, type Sheet } from "#features/compile";
   import { grouped, PAGE_SIZE } from "#lib/ui/commands.ts";
   import CommandMenu from "#lib/ui/command-menu.svelte";
   import { enumCommands } from "./enum-commands.ts";
   import EnumForm from "./enum-form.svelte";
   import type { MapState } from "./map.svelte.ts";
 
-  type Choices = Readonly<Record<string, readonly string[]>>;
-  const ofRegister: Choices = { accesswidth: ["32", "16", "8"], shared: ["true"] };
-  const ofField: Choices = {
-    onread: ["rclr", "rset"],
-    onwrite: ["woclr", "woset"],
-    we: ["true"],
-    counter: ["true"],
-    intr: ["true"],
+  const reads = { "": "Unchanged", rclr: "Clear", rset: "Set", ruser: "User-defined" };
+  const writes = {
+    "": "Write value",
+    woclr: "Clear on 1",
+    woset: "Set on 1",
+    wot: "Toggle on 1",
+    wzc: "Clear on 0",
+    wzs: "Set on 0",
+    wzt: "Toggle on 0",
+    wclr: "Clear",
+    wset: "Set",
+    wuser: "User-defined",
   };
 
   /** `field` is -1 for the register. */
@@ -24,7 +28,10 @@
   const { editing } = $derived(map.host);
   const moves = $derived(map.panelMoves);
   const settings = $derived(sheet.settings({ node, field }));
-  const choices = $derived(field < 0 ? ofRegister : ofField);
+  const columns = $derived(map.panelMetrics.columns);
+  const currentField = $derived(field < 0 ? undefined : map.fieldsOf(node)[field]);
+  const software = $derived(currentField && softwareOf(currentField.software));
+  const canWrite = $derived(currentField?.hardware === "w" || currentField?.hardware === "rw");
   const fieldCount = $derived(sheet.fieldCount(node));
   const activeFieldIndex = $derived(
     field >= 0 ? field : Math.max(0, map.host.selected?.field ?? 0),
@@ -44,12 +51,65 @@
       : grouped(assign, actions);
   });
 
-  /** The first value, then the next ones, then none. */
-  function turn(name: string) {
-    const values = choices[name] ?? [];
-    editing.setProperty(field, name, values[values.indexOf(settings.get(name) ?? "") + 1]);
+  function changeEffect(key: "onread" | "onwrite", value: string) {
+    if (!software) return;
+    const code = codeOf({ ...software, [key]: value || undefined });
+    editing.set({ field, key: "software" }, code);
   }
 </script>
+
+{#snippet choice(
+  key: "onread" | "onwrite" | "accesswidth",
+  label: string,
+  options: Readonly<Record<string, string>>,
+  enabled = true,
+)}
+  {const current = $derived(
+    key === "accesswidth"
+      ? (settings.get(key) ?? "")
+      : (software?.[key] ?? settings.get(key) ?? ""),
+  )}
+  <label class="line">
+    <span>{label}</span>
+    <select
+      data-key={key}
+      disabled={!editing.canEdit || !enabled}
+      value={current}
+      onchange={({ currentTarget }) => {
+        const value = currentTarget.value;
+        currentTarget.value = current;
+        if (key === "accesswidth") editing.setProperty(field, key, value || undefined);
+        else changeEffect(key, value);
+      }}
+    >
+      {#each Object.entries(options) as [value, name] (value)}
+        <option {value}>{!enabled && !value ? "No access" : name}</option>
+      {/each}
+      {#if !(current in options)}
+        <option value={current}>{current}</option>
+      {/if}
+    </select>
+  </label>
+{/snippet}
+
+{#snippet toggle(key: string, label: string, disabled = false)}
+  {const value = $derived(settings.get(key))}
+  {const signal = $derived(value && value !== "true" ? value : undefined)}
+  <button
+    class="flag"
+    aria-label={label}
+    aria-describedby={signal ? `flag-${key}-signal` : undefined}
+    data-key={key}
+    aria-pressed={signal ? "mixed" : value === "true"}
+    disabled={!editing.canEdit || disabled}
+    onclick={() => editing.setProperty(field, key, value === undefined ? "true" : undefined)}
+  >
+    {label}
+    {#if signal}
+      <span id="flag-{key}-signal" class="identifier name" title={signal}>{signal}</span>
+    {/if}
+  </button>
+{/snippet}
 
 <div
   class="panel"
@@ -64,12 +124,12 @@
         <button
           class={["scope field-scope", { active: field >= 0 }]}
           aria-current={field >= 0 ? "true" : undefined}
+          aria-label="Field {activeFieldName}"
           title={activeFieldName}
           onclick={() => map.showProperties("field")}
         >
-          {activeFieldName}
+          Field <span class="identifier">{activeFieldName}</span>
         </button>
-        <span class="sep" aria-hidden="true"></span>
       {/if}
       <button
         class={["scope", { active: field < 0 }]}
@@ -77,86 +137,118 @@
         aria-label="Register properties"
         onclick={() => map.showProperties("register")}
       >
-        Register
+        Register <span class="identifier">{sheet.name(node)}</span>
       </button>
     </div>
     <div class="head-actions">
       {#if field >= 0 && map.host.canEdit}
-        <button class="remove" onclick={() => map.host.arranging.removeField(field)}>
-          Remove field
+        <button
+          class="remove"
+          aria-label="Remove field"
+          onclick={() => map.host.arranging.removeField(field)}
+        >
+          Remove <span class="suffix">field</span>
         </button>
       {/if}
-      <button class="close" onclick={() => map.hideProperties()}>Close</button>
+      <button class="close" aria-label="Close" title="Close" onclick={() => map.hideProperties()}>
+        ×
+      </button>
     </div>
   </div>
-  <div class="body">
-    <div class="line">
-      <span>desc</span>
-      <span class="value well">
-        <ValueBox
-          {editing}
-          box={{ field, key: "desc" }}
-          value={settings.get("desc") ?? ""}
-          label="Description"
-        />
-      </span>
-    </div>
-    {#if isEnum}
-      <EnumForm {map} {field} />
-    {:else if field >= 0}
-      <div class="line">
-        <span>encode</span>
-        <span class="value">
-          {#key field}
-            <CommandMenu
-              searchChoices
-              commands={enums}
-              after="none"
-              isReady={known !== undefined}
-              onopen={map.host.ask}
-            >
-              {#snippet trigger({ props })}
-                <button
-                  {...props}
-                  class="enum"
-                  data-key="encode"
-                  aria-label="encode {encode ?? ''}"
-                  title={encode}
-                  disabled={!editing.canEdit}
-                >
-                  <span class="name">{encode ?? "—"}</span>
-                  <span class="chev">⌄</span>
-                </button>
-              {/snippet}
-            </CommandMenu>
-          {/key}
+  <div class={["body", { columns }]}>
+    <div>
+      <label class="line">
+        <span>Identifier</span>
+        <span class="well identifier">
+          <ValueBox
+            {editing}
+            box={{ field, key: field < 0 ? "name" : "field" }}
+            value={sheet.nameOf({ node, field })}
+            label="Identifier"
+          />
         </span>
-      </div>
-    {/if}
-    <div class={["line chips", { muted: isEnum }]} inert={isEnum}>
-      <span>+</span>
-      <div class="actions">
-        {#each Object.keys(choices) as name (name)}
-          <button
-            class="chip"
-            data-key={name}
-            aria-pressed={settings.has(name)}
-            aria-label={`${name} ${settings.get(name) ?? ""}`.trim()}
-            disabled={!editing.canEdit}
-            onclick={() => turn(name)}
-          >
-            {name}{#if settings.has(name) && settings.get(name) !== "true"}
-              <span class="set">{settings.get(name)}</span>
-            {/if}
-          </button>
-        {/each}
-      </div>
+      </label>
+      <label class="line">
+        <span>Display name</span>
+        <span class="well">
+          <ValueBox
+            {editing}
+            box={{ field, key: "displayName" }}
+            value={settings.get("name") ?? ""}
+            label="Display name"
+          />
+        </span>
+      </label>
+      <label class="line">
+        <span>Description</span>
+        <span class="well">
+          <ValueBox
+            {editing}
+            box={{ field, key: "desc" }}
+            value={settings.get("desc") ?? ""}
+            label="Description"
+          />
+        </span>
+      </label>
     </div>
-    {#if field >= 0 && map.host.canEdit && moves.length > 0}
-      <div class="line">
-        <span></span>
-        <span class="others"><Others parts={moves} measure={map.measureOthers} /></span>
-      </div>
+    <div class="behavior">
+      {#if isEnum}
+        <EnumForm {map} {field} />
+      {:else if field >= 0}
+        <div class="line">
+          <span>Enum</span>
+          <span>
+            {#key field}
+              <CommandMenu
+                searchChoices
+                commands={enums}
+                after="none"
+                isReady={known !== undefined}
+                onopen={map.host.ask}
+              >
+                {#snippet trigger({ props })}
+                  <button
+                    {...props}
+                    class="enum"
+                    data-key="encode"
+                    aria-label="Enum encoding {encode ?? ''}"
+                    title={encode}
+                    disabled={!editing.canEdit}
+                  >
+                    <span class="name">{encode ?? "—"}</span>
+                    <span class="chev">⌄</span>
+                  </button>
+                {/snippet}
+              </CommandMenu>
+            {/key}
+          </span>
+        </div>
+      {/if}
+      {#if software}
+        <div class="effects" inert={isEnum}>
+          {@render choice("onread", "On read", reads, software.sw.startsWith("r"))}
+          {@render choice("onwrite", "On write", writes, software.sw.includes("w"))}
+        </div>
+        <div class="flags" inert={isEnum}>
+          {@render toggle("we", "Hardware write enable", !canWrite && !settings.has("we"))}
+          {@render toggle("counter", "Counter", settings.has("intr"))}
+          {@render toggle("intr", "Interrupt", settings.has("counter"))}
+        </div>
+      {:else}
+        <div class="access">
+          {@render choice("accesswidth", "Access width", {
+            "": "Default",
+            "8": "8 bits",
+            "16": "16 bits",
+            "32": "32 bits",
+            "64": "64 bits",
+          })}
+          {@render toggle("shared", "Shared")}
+        </div>
+      {/if}
+    </div>
+    {#if moves.length > 0}
+      <span class="others"><Others parts={moves} measure={map.measureOthers} /></span>
     {/if}
   </div>
 </div>
@@ -165,275 +257,226 @@
   .panel {
     container-type: inline-size;
     margin: 6px 0;
-    padding: 0 8px 6px;
-    border: 1px solid var(--line-strong);
-    border-top: 2px solid var(--focus);
-    background: var(--panel);
+    padding: 0 8px 7px;
+    border-top: 1px solid var(--line-subtle);
+    font-size: 13px;
+    --label: 98px;
+    --control: 26px;
+  }
+  .head,
+  .scopes,
+  .head-actions,
+  .flags,
+  .access {
+    display: flex;
+    align-items: center;
+    gap: 8px;
   }
   .head {
-    display: flex;
-    gap: 8px;
-    align-items: center;
-    justify-content: space-between;
     height: 32px;
-    border-bottom: 1px solid var(--line);
-    font-size: 14px;
+    justify-content: space-between;
   }
   .scopes {
-    display: flex;
-    flex: 1 1 auto;
-    gap: 2px;
-    align-items: stretch;
     min-width: 0;
     height: 100%;
   }
   .scope {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
+    min-width: 64px;
     height: 100%;
-    padding: 0 6px;
+    padding-inline: 6px;
+    overflow: hidden;
     color: var(--quiet);
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .scope:hover {
-    color: var(--fg);
-  }
   .field-scope {
-    flex: 0 1 auto;
-    min-width: 0;
     padding-left: 2px;
-    overflow: hidden;
-    display: block;
-    text-overflow: ellipsis;
+  }
+  .identifier {
+    font-family: var(--font-source);
   }
   .scope.active {
-    box-shadow: inset 0 -2px 0 var(--focus);
+    box-shadow: inset 0 -2px var(--focus);
     color: var(--focus);
     font-weight: 600;
   }
-  .sep {
-    flex: none;
-    align-self: center;
-    width: 1px;
-    height: 14px;
-    background: var(--line);
-  }
   .head-actions {
-    display: flex;
     flex: none;
-    gap: 16px;
-    align-items: center;
     height: 100%;
-    margin-left: auto;
-    font-size: 13px;
   }
   .head-actions button {
     height: 100%;
-    white-space: nowrap;
-  }
-  .head-actions button:hover {
-    text-decoration: underline;
-    text-underline-offset: 3px;
+    padding-inline: 6px;
   }
   .remove {
     color: var(--bad);
   }
   .close {
     min-width: 40px;
-    color: var(--fg);
+    font-size: 19px;
     text-align: center;
   }
+  button:hover:not(:disabled) {
+    background: var(--hover);
+  }
   .body {
-    padding-top: 4px;
+    padding-top: 5px;
+  }
+  .columns {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: 32px;
   }
   .line {
     display: grid;
-    grid-template-columns: 64px minmax(0, 1fr);
+    grid-template-columns: var(--label) minmax(0, 1fr);
     align-items: center;
     height: var(--row);
     color: var(--quiet);
-    font-size: 13px;
   }
   .line > span:first-child {
-    padding: 0 6px 0 2px;
+    padding-left: 2px;
     white-space: nowrap;
   }
-  .value {
-    display: flex;
-    align-items: center;
-    min-width: 0;
-    height: 100%;
-    color: var(--fg);
-  }
-  .well {
-    --box: 0 7px;
-    display: block;
-    height: 24px;
-    box-shadow: inset 0 0 0 1px var(--line);
-    background: var(--input-bg);
-  }
-  .well:hover {
-    box-shadow: inset 0 0 0 1px var(--line-strong);
-  }
+  .well,
+  select,
   .enum {
-    display: inline-flex;
-    gap: 8px;
-    align-items: center;
-    justify-content: space-between;
-    min-width: 132px;
-    max-width: 100%;
-    height: 24px;
-    padding: 0 7px;
+    --box: 0 7px;
+    width: 100%;
+    height: var(--control);
+    border-radius: 3px;
     box-shadow: inset 0 0 0 1px var(--line);
     background: var(--input-bg);
     color: var(--fg);
-    font-size: 13px;
-    white-space: nowrap;
   }
+  .well:hover,
+  select:hover:not(:disabled),
   .enum:hover:not(:disabled) {
     box-shadow: inset 0 0 0 1px var(--line-strong);
   }
-  .enum:focus-visible {
+  select {
+    padding-inline: 4px;
+    cursor: pointer;
+    font: inherit;
+  }
+  select:focus-visible,
+  button:focus-visible {
     outline: 2px solid var(--focus);
     outline-offset: -2px;
+  }
+  .enum {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-inline: 7px;
+    gap: 8px;
+    white-space: nowrap;
   }
   .name {
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .chev {
-    flex: none;
     color: var(--quiet);
-    font-size: 12px;
   }
-  .actions {
+  .columns .behavior:has(.effects) {
+    --label: 64px;
+  }
+  .columns .effects {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .flags {
+    height: var(--row);
+    gap: 16px;
+  }
+  .flag {
     display: flex;
-    gap: 5px;
     align-items: center;
-    min-width: 0;
-    height: 100%;
-    color: var(--fg);
-  }
-  .chip {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    height: 24px;
-    padding: 0 7px;
-    border: 1px solid var(--line);
-    background: var(--input-bg);
-    color: var(--fg);
-    font-size: 12.5px;
+    gap: 6px;
+    height: var(--control);
     white-space: nowrap;
   }
-  .chip:hover:not(:disabled) {
-    border-color: var(--line-strong);
+  .flag::before {
+    display: grid;
+    flex: none;
+    place-content: center;
+    width: 14px;
+    height: 14px;
+    border-radius: 3px;
+    box-shadow: inset 0 0 0 1px var(--line-strong);
+    content: "";
   }
-  .chip[aria-pressed="true"] {
-    border-color: var(--focus);
-    background: var(--row-active);
-    color: var(--focus);
-    font-weight: 500;
+  .flag[aria-pressed="mixed"] {
+    min-width: 0;
   }
-  .chip:focus-visible {
-    outline-offset: 1px;
+  .flag[aria-pressed="mixed"]::before {
+    content: "−";
   }
-  .set {
-    margin-left: 4px;
-    font-family: var(--font-source);
-    font-size: 11.5px;
+  .flag[aria-pressed="true"]::before {
+    background: var(--focus);
+    color: var(--focus-ink);
+    content: "✓";
   }
-  .muted {
-    opacity: 0.65;
-  }
-  .muted .chip {
-    background: var(--pad);
+  .access .line {
+    flex: 1;
+    max-width: 280px;
   }
   .others {
     display: flex;
-    flex: 1;
+    align-items: center;
+    grid-column: 1/-1;
     min-width: 0;
-    font-size: 13px;
+    height: var(--row);
+  }
+  [inert],
+  :disabled {
+    opacity: 0.6;
+    cursor: default;
   }
   @media (width <= 1100px) {
-    .line {
-      grid-template-columns: 56px minmax(0, 1fr);
+    .panel {
       font-size: 12.5px;
-    }
-    .actions {
-      gap: 4px;
-    }
-    .chip {
-      padding: 0 5px;
-      font-size: 12px;
-    }
-    .set {
-      margin-left: 3px;
-      font-size: 11px;
     }
   }
   @media (width < 720px) {
     .panel {
-      padding: 0 6px 6px;
+      padding-inline: 4px;
+      --control: 32px;
+      --label: 86px;
     }
     .head {
-      gap: 6px;
       height: 40px;
-      font-size: 13px;
-    }
-    .head-actions {
-      gap: 14px;
-      font-size: 12px;
-    }
-    .close {
-      min-width: 44px;
-    }
-    .line {
-      grid-template-columns: 50px minmax(0, 1fr);
-      font-size: 12px;
-    }
-    .well {
-      --box: 0 6px;
-      height: 30px;
     }
     .enum {
-      height: 30px;
-      padding: 0 6px;
-      font-size: 12px;
+      padding-inline: 6px;
     }
-    .actions {
-      gap: 3px;
+    .flags {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      height: calc(2 * var(--row));
+      gap: 0;
     }
-    .chip {
-      height: 32px;
-      padding: 0 4px;
-      font-size: 11.5px;
-    }
-    .set {
-      margin-left: 3px;
-      font-size: 10.5px;
+    .flag:first-child {
+      grid-column: 1/-1;
     }
   }
-  @container (width < 380px) {
-    .line.chips {
-      grid-template-columns: 18px minmax(0, 1fr);
-    }
-  }
-  @container (width < 300px) {
-    .chip {
-      flex-direction: column;
-      justify-content: center;
-      line-height: 13px;
-    }
-    .set {
-      margin-left: 0;
-    }
-    .head-actions {
-      gap: 10px;
+  @container (width < 450px) {
+    .scope .identifier,
+    .suffix {
+      display: none;
     }
     .scope {
+      min-width: 0;
       padding-inline: 3px;
+    }
+    .flags {
+      gap: 4px;
+      font-size: 12px;
+    }
+    .flag {
+      gap: 4px;
     }
   }
 </style>

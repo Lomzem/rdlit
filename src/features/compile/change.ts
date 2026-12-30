@@ -9,7 +9,7 @@ import {
 import type { Change } from "#features/documents";
 import { deletionOf } from "./deletions.ts";
 import { moved } from "./drift.ts";
-import { commandsOf, FOLDER, instancesFor, STALE, type MapEdit, type SimpleEdit } from "./edits.ts";
+import { commandsOf, instancesFor, STALE, type MapEdit, type SimpleEdit } from "./edits.ts";
 import { hasResetMember } from "./enum-facts.ts";
 import { enumStep } from "./enums.ts";
 import { enumStray } from "./enum-strays.ts";
@@ -140,8 +140,7 @@ function hasEffect(edit: MapEdit, sheet: Sheet, changes: readonly Change[], pack
   if (edit.kind === "software") return field?.software === edit.to;
   if (edit.kind === "folder") {
     const { path } = edit;
-    if (path.length > 0) return sheet.folder(node) === path.join(" / ");
-    return !sheet.settings(found).has(FOLDER);
+    return sheet.group(node) === (path.length > 0 ? path.join(" / ") : undefined);
   }
   return hasSetting(edit, field?.hardware, sheet.settings(found).get(edit.property));
 }

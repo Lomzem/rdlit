@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, type Page } from "@playwright/test";
 import {
   box,
+  choose,
   dropFile,
   expectNoStrip,
   expectStrip,
@@ -76,8 +77,8 @@ for (const [what, give] of Object.entries(VALUES)) {
       test(`stays in the file that ${way} closes`, async ({ page, disk }) => {
         await openOnDisk(page, join(disk, "chip.rdl"));
         const release = await give(page);
-        await fileIn(page).click();
-        await page.getByRole("menuitem", { name: way, exact: true }).click();
+        if (way === "Recent") await page.getByRole("button", { name: "Close file" }).click();
+        else await choose(page, way);
         await release();
         await expect(registerIn(page, "DMA0_CTRL")).toHaveCount(0);
         await reopen(page);

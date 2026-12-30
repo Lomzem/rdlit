@@ -4,7 +4,7 @@ import { box, open, registerIn, strip, test, textOf } from "./chip.ts";
 const TWO_FIELDS = `addrmap top {
   reg {
     field { sw = w; hw = r; reset = 0x0; } FIELD_0[0:0];
-    field { sw = rw; hw = r; reset = 0x0; } FIELD_1[1:1];
+    field { sw = rw; hw = rw; reset = 0x0; } FIELD_1[1:1];
   } foo @ 0x0;
   reg {
     field { sw = rw; hw = r; reset = 0x0; } NEXT_F[7:0];
@@ -84,10 +84,10 @@ async function assertFlushWithNext(page: Page, nextRegister: string) {
 test("changing fields commits complete enums and discards incomplete ones", async ({ page }) => {
   await inspectFirstField(page);
   const panel = page.getByRole("group", { name: "Field properties" });
-  await expect(panel.locator("button[aria-current=true]")).toHaveText("FIELD_1");
+  await expect(panel.locator("button[aria-current=true]")).toHaveText("Field FIELD_1");
   await expect(strip(page)).toContainText("Mask 0x00000002");
 
-  await page.getByRole("button", { name: /^encode/u }).click();
+  await page.getByRole("button", { name: /^Enum encoding\b/u }).click();
   await page.getByRole("menuitem", { name: "New enum", exact: true }).click();
   await box(page, "Enum name").fill("foo_e");
   await box(page, "Value 0 name").fill("f");
@@ -95,18 +95,18 @@ test("changing fields commits complete enums and discards incomplete ones", asyn
 
   await box(page, "FIELD_0 reset").click();
   await expect(page.getByRole("group", { name: "Enum" })).toHaveCount(0);
-  await expect(panel.locator("button[aria-current=true]")).toHaveText("FIELD_0");
+  await expect(panel.locator("button[aria-current=true]")).toHaveText("Field FIELD_0");
   await expect(page.locator("[data-row='1']")).toHaveAttribute("aria-current", "true");
   await expect(strip(page)).toContainText("Mask 0x00000001");
   await expect.poll(() => textOf(page)).toContain("enum foo_e");
-  await expect(panel.locator("button[aria-current=true]")).toHaveText("FIELD_0");
+  await expect(panel.locator("button[aria-current=true]")).toHaveText("Field FIELD_0");
 
-  await page.getByRole("button", { name: /^encode/u }).click();
+  await page.getByRole("button", { name: /^Enum encoding\b/u }).click();
   await page.getByRole("menuitem", { name: "New enum", exact: true }).click();
   await box(page, "Value 0 name").fill("only_one");
   await box(page, "FIELD_1 reset").click();
   await expect(page.getByRole("group", { name: "Enum" })).toHaveCount(0);
-  await expect(panel.locator("button[aria-current=true]")).toHaveText("FIELD_1");
+  await expect(panel.locator("button[aria-current=true]")).toHaveText("Field FIELD_1");
   await expect(page.locator("[data-row='0']")).toHaveAttribute("aria-current", "true");
   await expect(strip(page)).toContainText("Mask 0x00000002");
 });
@@ -125,8 +125,14 @@ test("Enter on the last field dismisses its inspector until explicitly reopened"
   await expect(registerIn(page, "foo")).toBeFocused();
   await expect(page.locator("[data-panel]")).toHaveCount(0);
 
+  await page.keyboard.press("Enter");
+  await expect(box(page, "FIELD_0 name")).toBeFocused();
+  await expect(page.locator("[data-panel]")).toHaveCount(0);
+
   await box(page, "FIELD_1 name").click();
   await expect(page.locator("[data-panel]")).toHaveCount(0);
+  await page.getByRole("button", { name: "Properties", exact: true }).click();
+  await expect(page.locator("[data-panel] button[aria-current=true]")).toHaveText("Field FIELD_1");
 });
 
 async function inspectFirstField(page: Page) {
@@ -137,7 +143,7 @@ async function inspectFirstField(page: Page) {
 }
 
 async function draftEnum(page: Page) {
-  await page.getByRole("button", { name: /^encode/u }).click();
+  await page.getByRole("button", { name: /^Enum encoding\b/u }).click();
   await page.getByRole("menuitem", { name: "New enum", exact: true }).click();
   await box(page, "Enum name").fill("flag_e");
   await box(page, "Value 0 name").fill("off");
@@ -156,7 +162,7 @@ for (const at of ["register name", "register button", "register button beside so
     else await registerIn(page, "foo").focus();
     await page.keyboard.press("Escape");
     await expect(page.getByRole("group", { name: "Enum" })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /^encode/u })).toBeFocused();
+    await expect(page.getByRole("button", { name: /^Enum encoding\b/u })).toBeFocused();
     if (at === "register button beside source") await page.keyboard.press("Control+e");
     await box(page, "FIELD_0 name").click();
     expect(await textOf(page)).not.toContain("flag_e");
@@ -186,17 +192,17 @@ test("side-by-side source caret navigation leaves EnumForm and closes field pane
   await page.setViewportSize({ width: 1440, height: 900 });
   await inspectFirstField(page);
   await page.keyboard.press("Control+e");
-  await page.getByRole("button", { name: /^encode/u }).click();
+  await page.getByRole("button", { name: /^Enum encoding\b/u }).click();
   await page.getByRole("menuitem", { name: "New enum", exact: true }).click();
   await box(page, "Enum name").fill("beside_e");
   await box(page, "Value 0 name").fill("a");
 
   await page.locator(".cm-line", { hasText: "FIELD_0" }).click();
-  await expect(page.locator("[data-panel] button[aria-current=true]")).toHaveText("FIELD_0");
+  await expect(page.locator("[data-panel] button[aria-current=true]")).toHaveText("Field FIELD_0");
   await expect(page.getByRole("group", { name: "Enum" })).toHaveCount(0);
 
   await page.locator(".cm-line", { hasText: "FIELD_1" }).click();
-  await expect(page.locator("[data-panel] button[aria-current=true]")).toHaveText("FIELD_1");
+  await expect(page.locator("[data-panel] button[aria-current=true]")).toHaveText("Field FIELD_1");
   await expect(page.getByRole("group", { name: "Enum" })).toHaveCount(0);
 
   await page.locator(".cm-line", { hasText: "reg {" }).first().click();
@@ -229,7 +235,9 @@ for (const visit of ["foo", "NEXT", "NEXT bits", "ArrowDown"]) {
     await expect(box(page, "Value 1 name")).toBeFocused();
     await expect(box(page, "Value 1 name")).toHaveValue(incomplete ? "" : "on");
     await expect(box(page, "Enum name")).toHaveValue("flag_e");
-    await expect(page.locator("[data-panel] button[aria-current=true]")).toHaveText("FIELD_1");
+    await expect(page.locator("[data-panel] button[aria-current=true]")).toHaveText(
+      "Field FIELD_1",
+    );
     await page.keyboard.press("Escape");
     expect(await textOf(page)).toBe(TWO_FIELDS);
   });
@@ -258,16 +266,16 @@ test("widening the source resumes inspection at the caret without a hidden draft
 }) => {
   await page.setViewportSize({ width: 960, height: 900 });
   await inspectFirstField(page);
-  await page.getByRole("button", { name: /^encode/u }).click();
+  await page.getByRole("button", { name: /^Enum encoding\b/u }).click();
   await page.getByRole("menuitem", { name: "New enum", exact: true }).click();
   await box(page, "Value 0 name").fill("incomplete");
   await page.keyboard.press("Control+e");
   await page.locator(".cm-line", { hasText: "FIELD_0" }).click();
   await page.setViewportSize({ width: 1440, height: 900 });
   const active = page.locator("[data-panel] button[aria-current=true]");
-  await expect(active).toHaveText("FIELD_0");
+  await expect(active).toHaveText("Field FIELD_0");
   await page.locator(".cm-line", { hasText: "FIELD_1" }).click();
-  await expect(active).toHaveText("FIELD_1");
+  await expect(active).toHaveText("Field FIELD_1");
   await expect(page.getByRole("group", { name: "Enum" })).toHaveCount(0);
 });
 
@@ -279,7 +287,9 @@ for (const narrow of [false, true]) {
     await inspectFirstField(page);
     await page.keyboard.press("Control+e");
     await page.locator(".cm-line", { hasText: "FIELD_0" }).click();
-    await expect(page.locator("[data-panel] button[aria-current=true]")).toHaveText("FIELD_0");
+    await expect(page.locator("[data-panel] button[aria-current=true]")).toHaveText(
+      "Field FIELD_0",
+    );
     await draftEnum(page);
     if (narrow) {
       await page.setViewportSize({ width: 960, height: 900 });
@@ -287,19 +297,21 @@ for (const narrow of [false, true]) {
       await page.locator(".cm-line", { hasText: "FIELD_1" }).click();
     }
     await page.keyboard.press("Control+e");
-    await expect(page.locator("[data-panel] button[aria-current=true]")).toHaveText("FIELD_1");
+    await expect(page.locator("[data-panel] button[aria-current=true]")).toHaveText(
+      "Field FIELD_1",
+    );
     await page.getByRole("button", { name: "Declaration" }).click();
     const declaration = page.getByLabel("Declaration");
     await expect(declaration).toContainText(/encode = flag_e;[^}]*\} FIELD_0/u);
     await expect(page.getByRole("group", { name: "Enum" })).toHaveCount(0);
-    const encode = page.getByRole("button", { name: /^encode/u });
+    const encode = page.getByRole("button", { name: /^Enum encoding\b/u });
     await expect(encode).not.toContainText("flag_e");
     await encode.click();
     await expect(page.getByRole("menuitem", { name: "flag_e", exact: true })).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(encode).toBeFocused();
     await box(page, "FIELD_0 name").click();
-    await expect(page.getByRole("button", { name: /^encode/u })).toContainText("flag_e");
+    await expect(page.getByRole("button", { name: /^Enum encoding\b/u })).toContainText("flag_e");
   });
 }
 
@@ -333,7 +345,7 @@ addrmap top { reg {
   await registerIn(page, "CFG").click();
   await box(page, "MODE name").click();
   await page.getByRole("button", { name: "Properties", exact: true }).click();
-  await page.getByRole("button", { name: /^encode/u }).click();
+  await page.getByRole("button", { name: /^Enum encoding\b/u }).click();
   await page.getByRole("menuitem", { name: "Edit mode_e" }).click();
   await box(page, "Enum name").fill("");
   await page.getByRole("button", { name: "Set", exact: true }).click();
@@ -422,7 +434,7 @@ for (const width of [1440, 1100, 960, 390, 320]) {
         await assertFlushWithNext(page, next);
 
         // Open Enum mode and verify exact height match.
-        await page.getByRole("button", { name: /^encode/u }).click();
+        await page.getByRole("button", { name: /^Enum encoding\b/u }).click();
         await page.getByRole("menuitem", { name: "New enum", exact: true }).click();
         await expect(page.getByRole("group", { name: "Enum" })).toBeVisible();
         await assertFlushWithNext(page, next);
@@ -473,3 +485,158 @@ for (const width of [1440, 1100, 960, 390, 320]) {
     });
   });
 }
+
+test("hardware write enable follows the selected field's hardware access", async ({ page }) => {
+  await inspectFirstField(page);
+  const enable = page.getByRole("button", { name: "Hardware write enable" });
+  await expect(enable).toBeEnabled();
+  await box(page, "FIELD_0 name").click();
+  await expect(enable).toBeDisabled();
+  await box(page, "FIELD_1 name").click();
+  const hardware = page.getByRole("combobox", { name: "FIELD_1 HW" });
+  await hardware.selectOption("na");
+  await expect(hardware).toHaveValue("na");
+  await expect(enable).toBeDisabled();
+  await page.getByRole("combobox", { name: "On write" }).press("Tab");
+  await expect(page.getByRole("button", { name: "Counter" })).toBeFocused();
+  await hardware.selectOption("w");
+  await expect(enable).toBeEnabled();
+  await enable.press("Space");
+  await expect(enable).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Control+z");
+  await expect(enable).toHaveAttribute("aria-pressed", "false");
+});
+
+test("a write-enable signal has a separate name and can be removed and restored", async ({
+  page,
+}) => {
+  const text = `addrmap top {
+  signal {} my_we;
+  reg { field { sw = rw1; hw = rw; we = my_we; } F[3:0]; } CTRL;
+};
+`;
+  await open(page, text);
+  await registerIn(page, "CTRL").click();
+  await box(page, "F name").click();
+  await page.getByRole("button", { name: "Properties", exact: true }).click();
+  const enable = page.getByRole("button", { name: "Hardware write enable", exact: true });
+  await expect(enable).toHaveAttribute("aria-pressed", "mixed");
+  await expect(enable).toHaveAccessibleDescription("my_we");
+  await expect(enable.getByText("my_we", { exact: true })).toBeVisible();
+  await enable.click();
+  await expect(enable).toHaveAttribute("aria-pressed", "false");
+  await expect.poll(() => textOf(page)).toBe(text.replace(" we = my_we;", ""));
+  await page.keyboard.press("Control+z");
+  await expect.poll(() => textOf(page)).toBe(text);
+});
+
+test("Tab keeps the field controls above the reset strip on a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 730 });
+  await inspectFirstField(page);
+  await page.getByRole("combobox", { name: "On write" }).focus();
+  const top = await strip(page).evaluate((el) => el.getBoundingClientRect().top);
+  for (const name of ["Hardware write enable", "Counter", "Interrupt"]) {
+    await page.keyboard.press("Tab");
+    const button = page.getByRole("button", { name, exact: true });
+    await expect(button).toBeFocused();
+    expect(await button.evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(
+      top,
+    );
+  }
+});
+
+test("the register and field have independent identifiers, display names and descriptions", async ({
+  page,
+}) => {
+  await inspectFirstField(page);
+  const identifier = box(page, "Identifier");
+  const display = box(page, "Display name");
+  const description = box(page, "Description");
+  await expect(identifier).toHaveValue("FIELD_1");
+  await expect(display).toHaveValue("");
+  await identifier.fill("EN");
+  await identifier.press("Tab");
+  await expect(display).toBeFocused();
+  await display.fill("Enable DMA");
+  await display.press("Tab");
+  await expect(description).toBeFocused();
+  await description.fill("Starts the engine");
+  await description.press("Tab");
+  await expect(page.getByRole("button", { name: /^Enum encoding\b/u })).toBeFocused();
+  await expect(box(page, "EN name")).toBeVisible();
+  await page.getByRole("button", { name: "Register properties" }).click();
+  await expect(identifier).toHaveValue("foo");
+  await expect(display).toHaveValue("");
+  await expect(description).toHaveValue("");
+  await identifier.fill("CTRL");
+  await identifier.press("Tab");
+  await display.fill("Control register");
+  await display.press("Tab");
+  await description.fill("Global control");
+  await description.press("Tab");
+  await expect(box(page, "Register name")).toHaveValue("CTRL");
+  await page.getByRole("button", { name: "Field EN", exact: true }).click();
+  await expect(identifier).toHaveValue("EN");
+  await expect(display).toHaveValue("Enable DMA");
+  await expect(description).toHaveValue("Starts the engine");
+  await page.getByRole("button", { name: "Declaration" }).click();
+  const source = page.getByLabel("Declaration");
+  await expect(source).toContainText('name = "Control register";');
+  await expect(source).toContainText('desc = "Global control";');
+  await expect(source).toContainText('name = "Enable DMA";');
+  await expect(source).toContainText('desc = "Starts the engine";');
+  await expect(source).toContainText("EN[1:1]");
+  await expect(source).toContainText("CTRL @ 0x0;");
+});
+
+test("changing a shorthand read effect preserves the write effect and implicit access", async ({
+  page,
+}) => {
+  await open(
+    page,
+    `addrmap top { reg {
+    field { hw = r; rclr; onwrite = wzt; } MODE[3:0];
+    field { sw = r; hw = w; counter; } COUNT[7:4];
+    field { sw = w; hw = r; } WRITE[8:8];
+    field { sw = na; hw = rw; } INTERNAL[9:9];
+  } CTRL; };`,
+  );
+  await registerIn(page, "CTRL").click();
+  await box(page, "MODE name").click();
+  await page.getByRole("button", { name: "Properties", exact: true }).click();
+  const read = page.getByRole("combobox", { name: "On read" });
+  const write = page.getByRole("combobox", { name: "On write" });
+  await expect(read).toHaveValue("rclr");
+  await expect(write).toHaveValue("wzt");
+  await read.selectOption({ label: "Set" });
+  await expect(read).toHaveValue("rset");
+  await page.getByRole("button", { name: "Declaration" }).click();
+  const source = page.getByLabel("Declaration");
+  await expect(source).toContainText("onread = rset;");
+  await expect(source).toContainText("onwrite = wzt;");
+  await expect(source).not.toContainText("rclr;");
+  await expect(source).not.toContainText("sw = rw;");
+  await write.selectOption({ label: "Clear on 1" });
+  await expect(source).toContainText("onwrite = woclr;");
+  await expect(source).toContainText("onread = rset;");
+  await read.selectOption({ label: "Unchanged" });
+  await expect(source).not.toContainText("onread");
+  await expect(write).toHaveValue("woclr");
+  await box(page, "COUNT name").click();
+  await expect(write).toBeDisabled();
+  const counter = page.getByRole("button", { name: "Counter", exact: true });
+  const interrupt = page.getByRole("button", { name: "Interrupt", exact: true });
+  await expect(counter).toHaveAttribute("aria-pressed", "true");
+  await expect(interrupt).toBeDisabled();
+  await counter.click();
+  await expect(interrupt).toBeEnabled();
+  await interrupt.click();
+  await expect(counter).toBeDisabled();
+  await expect(source).toContainText("intr");
+  await box(page, "WRITE name").click();
+  await expect(read).toBeDisabled();
+  await expect(write).toBeEnabled();
+  await box(page, "INTERNAL name").click();
+  await expect(read).toBeDisabled();
+  await expect(write).toBeDisabled();
+});

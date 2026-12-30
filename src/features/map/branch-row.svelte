@@ -37,19 +37,12 @@
   const change = $derived.by(() => {
     if (elements.first !== 0) return undefined;
     const own = map.marks?.of(node);
-    if (own || elements.open || count === 1) return own;
+    if (own || elements.open) return own;
     // A closed container hides the marks of its registers.
     const isHidden = map.openElement(node) < 0;
     const severity = isHidden ? map.marks?.inside(node) : undefined;
     return severity && { sign: SIGNS[severity], severity, text: "" };
   });
-  /** One register file has nothing to choose from, so it is only a heading. */
-  const isStatic = $derived(count === 1);
-  const sign = $derived.by(() => {
-    if (isStatic) return "";
-    return elements.open ? "⌄" : "›";
-  });
-
   /** It follows the row, whose elements change while it has the focus. */
   const container: Container = {
     get row() {
@@ -89,9 +82,18 @@
   }
 </script>
 
-{#snippet content()}
+<button
+  class="branch"
+  id="branch-{node}-{elements.first}"
+  style:--depth={depth}
+  aria-expanded={elements.open}
+  data-keeps-draft
+  onclick={toggle}
+  onfocus={focus}
+  onblur={leave}
+>
   <span class="title">
-    <i aria-hidden="true">{sign}</i>
+    <i aria-hidden="true"></i>
     <span class="name">{name}</span>
     <span class="address">
       {#if change}
@@ -112,29 +114,13 @@
     </span>
   </span>
   <span class="facts">
-    {#if isFirst && !isStatic}
+    {#if isFirst && count > 1}
       <span>{sheet.kind(node)}</span>
       <span>× {count.toLocaleString("en-US")}</span>
       <span class="stride">+= {hexOf(sheet.stride(node))}</span>
     {/if}
   </span>
-{/snippet}
-
-{#if isStatic}
-  <div class="branch" style:--depth={depth}>{@render content()}</div>
-{:else}
-  <button
-    class="branch"
-    id="branch-{node}-{elements.first}"
-    style:--depth={depth}
-    aria-expanded={elements.open}
-    onclick={toggle}
-    onfocus={focus}
-    onblur={leave}
-  >
-    {@render content()}
-  </button>
-{/if}
+</button>
 
 <style>
   .branch {
@@ -151,22 +137,25 @@
     padding: 0 var(--name-gap) 0 calc(var(--depth) * 23px);
   }
   i {
-    font-size: 17px;
-    font-style: normal;
-    font-weight: 600;
+    width: 8px;
+    height: 8px;
+    margin: 0 0 2px 4px;
+    border: solid currentColor;
+    border-width: 0 2px 2px 0;
+    transform: rotate(-45deg);
+  }
+  [aria-expanded="true"] i {
+    transform: translateY(-2px) rotate(45deg);
   }
   .name {
     overflow: hidden;
-    font-size: 17px;
-    font-weight: 600;
+    font: 600 14px var(--font-source);
     line-height: 22px;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   button:is(:hover, :focus-visible) .name {
     color: var(--focus);
-    text-decoration: underline;
-    text-underline-offset: 3px;
   }
   .address {
     color: var(--quiet);
