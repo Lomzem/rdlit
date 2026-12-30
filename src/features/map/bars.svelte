@@ -174,9 +174,6 @@
     margin: 3px 1px 0 0;
     align-self: start;
   }
-  .compact .block::after {
-    height: 1px;
-  }
   @media (width < 720px) {
     .compact .track,
     .compact .block {

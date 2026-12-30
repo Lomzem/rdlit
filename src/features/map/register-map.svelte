@@ -347,7 +347,8 @@
   }
   .catalog {
     --name: 60%;
-    --ruler: clamp(80px, 12vh, 112px);
+    --axis-center: clamp(40px, 6vh, 56px);
+    --ruler: calc(2 * var(--axis-center));
     --left: max(var(--inset), (100% - var(--editor-width)) / 2);
     --end: max(var(--edge), (100% - var(--editor-width)) / 2);
     padding-inline: var(--left) var(--end);
@@ -374,6 +375,17 @@
     height: 40px;
     padding: 0 15px;
     border: 1px solid var(--line);
+  }
+  @media (width >= 720px) {
+    /* Leave the button in place and bring the draft up to its lower edge. */
+    .catalog.anchored {
+      --ruler: calc(var(--axis-center) + 20px + 12px);
+    }
+    .catalog.anchored .axis {
+      height: 40px;
+      align-self: end;
+      margin-bottom: 12px;
+    }
   }
   .catalog .fold {
     font-size: 14px;

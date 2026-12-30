@@ -321,7 +321,9 @@ export class MapState {
   readonly localRulers = $derived.by(
     () => this.host.source === "closed" && this.host.arranging.prompt?.kind !== "folder",
   );
-  readonly catalog = $derived.by(() => !this.detail && this.localRulers);
+  readonly catalog = $derived.by(
+    () => !this.detail && this.localRulers && Boolean(this.host.sheet?.registers),
+  );
   readonly insertAfter = $derived(this.adding?.after);
   readonly atAxis = $derived(this.adding?.axisScroll !== undefined);
   insertHeight = $state(0);
