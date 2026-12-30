@@ -897,6 +897,7 @@ export class MapState {
     const height = this.usableHeight;
     const page = Math.max(1, Math.floor(height / 2), height - this.frame.heights.register);
     this.#viewport.scrollTop += down ? page : -page;
+    if (!this.detail) this.scrollTop = this.#viewport.scrollTop;
   };
 
   /** Scrolls only if the register is not fully visible. */

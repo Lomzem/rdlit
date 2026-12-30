@@ -87,6 +87,15 @@ async function afterPageDown(page: Page, key: string) {
   await page.keyboard.press(key);
 }
 
+function pageDownThenHome(row: Element) {
+  const press = (key: string) =>
+    row.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  press("PageDown");
+  const bottom = row.getBoundingClientRect().bottom;
+  press("Home");
+  return bottom;
+}
+
 async function waitForMapScroll(page: Page) {
   await page.locator("#registers").evaluate(async (view) => {
     let previous;
@@ -262,6 +271,19 @@ test.describe("the focus stays on a register that leaves the view at the top", (
       await expect(first).toBeFocused();
       await expect(first).toBeInViewport({ ratio: 1 });
       await expect(registerIn(page, "DMA0_STATUS")).toHaveCount(0);
+    });
+
+    test("Home reveals the first register before PageDown delivers its scroll event", async ({
+      page,
+    }) => {
+      await open(page, chip(40));
+      const first = registerIn(page, "DMA0_CTRL");
+      await first.focus();
+      const bottomAfterPageDown = await first.evaluate(pageDownThenHome);
+      expect(bottomAfterPageDown).toBeLessThan(0);
+      await waitForMapScroll(page);
+      await expect(first).toBeFocused();
+      await expect(first).toBeInViewport({ ratio: 1 });
     });
   });
 
