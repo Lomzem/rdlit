@@ -434,8 +434,7 @@
   }
   @container properties (width < 340px) {
     .head,
-    .scopes,
-    .head-actions {
+    .scopes {
       gap: 0;
     }
     .body {

@@ -170,7 +170,7 @@
         >
           {#if decoded === undefined && binding}
             <span class="choice">{type}::</span><span class="variant">{variant}</span>
-          {:else}
+          {:else if !unassigned}
             <span class="choice">{label}</span>
           {/if}
           <svg
@@ -214,6 +214,11 @@
   }
   svg {
     flex: none;
+  }
+  .secondary-action {
+    flex: 0 0 44px;
+  }
+  .assigned svg {
     margin-left: 4px;
   }
   .choice,
@@ -238,12 +243,6 @@
     .secondary-action {
       flex: 0 0 32px;
       min-width: 32px;
-    }
-    .secondary-action .choice {
-      display: none;
-    }
-    .secondary-action svg {
-      margin-left: 0;
     }
     .assigned {
       flex-direction: column;

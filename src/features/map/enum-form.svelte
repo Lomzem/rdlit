@@ -117,13 +117,13 @@
           {/if}
         {/if}
         <button class="cancel" onclick={cancel}>Cancel</button>
-        <span class="wrong" role="alert">{form.error ?? ""}</span>
-        <span class="others" role="status">
-          {#if form.error === undefined && form.also.length > 0}
-            <Others parts={form.also} measure={map.measureOthers} />
-          {/if}
-        </span>
       </div>
+      <span class="wrong" role="alert">{form.error ?? ""}</span>
+      <span class="others" role="status">
+        {#if form.error === undefined && form.also.length > 0}
+          <Others parts={form.also} measure={map.measureOthers} />
+        {/if}
+      </span>
     </div>
   </div>
 </div>
@@ -248,9 +248,9 @@
     width: 100%;
     font-size: 13px;
   }
-  .others:empty,
-  .wrong:empty {
-    display: none;
+  .others:not(:empty),
+  .wrong:not(:empty) {
+    margin-top: 8px;
   }
   .wrong {
     color: var(--bad);
