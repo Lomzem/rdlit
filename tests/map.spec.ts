@@ -391,6 +391,24 @@ test("the source and the map show the same register, and closing the source give
   expect(await first.boundingBox()).toEqual(place);
 });
 
+test("on a short phone the error strip covers the full width of field properties", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await open(
+    page,
+    "addrmap top { reg { field { sw = rw; hw = r; } value; } GOOD; reg {} EMPTY_REG; };",
+  );
+  await registerIn(page, "GOOD").press("Enter");
+  await page.getByRole("button", { name: "Properties", exact: true }).click();
+  const notice = page.locator(".strip", { has: page.getByRole("status") });
+  await expect(notice).toContainText("EMPTY_REG");
+  const write = page.getByRole("combobox", { name: "On write" });
+  const right = await write.evaluate((control) => control.getBoundingClientRect().right);
+  const end = await notice.evaluate((bar) => bar.getBoundingClientRect().right);
+  expect(end).toBeGreaterThanOrEqual(right);
+});
+
 test("an error keeps the last good map, and its repair, undo and redo work by key", async ({
   page,
 }) => {

@@ -229,6 +229,9 @@
     position: relative;
     height: calc(100dvh - var(--header));
   }
+  .contents:has(> :global(.map.detail.closed)) {
+    --strip-end: var(--inset);
+  }
   .keys {
     display: flex;
     gap: 6px;
