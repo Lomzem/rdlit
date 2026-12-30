@@ -106,7 +106,6 @@
       <ToolbarButton
         class="declaration"
         data-keeps-draft
-        aria-label="Declaration"
         title="Declaration"
         aria-expanded={map.showsDeclaration}
         aria-controls={map.showsDeclaration ? "declaration" : undefined}

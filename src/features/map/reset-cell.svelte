@@ -45,7 +45,7 @@
   );
   // The numeric box always reserves three digits, even beside a long name.
   const short = $derived(
-    value.length <= 3 ? value : balancedName(value, width - 6, map.measureField),
+    value.length <= 3 ? value : balancedName(value, width - 9, map.measureField),
   );
 
   function measure(element: HTMLElement) {
@@ -197,15 +197,15 @@
   }
   .number {
     --box: 0 4px;
-    flex: 1 0 min(calc(var(--digits) * 1ch + 9px), 60%);
-    min-width: 0;
+    flex: 1 1 calc(var(--digits) * 1ch + 9px);
+    min-width: calc(3ch + 9px);
     height: 44px;
   }
   button {
     display: flex;
     align-items: center;
     justify-content: center;
-    min-width: 0;
+    min-width: 36px;
     height: 44px;
     padding-inline: 4px;
     color: var(--quiet);
@@ -236,7 +236,8 @@
   }
   @container fields (width < 780px) {
     .secondary-action {
-      flex: 0 0 36px;
+      flex: 0 0 32px;
+      min-width: 32px;
     }
     .secondary-action .choice {
       display: none;

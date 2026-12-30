@@ -48,7 +48,12 @@
   onkeydown={keydown}
 >
   <div class="table-col">
-    <div role="table" aria-label="Fields" style:--sw="{swLength}ch">
+    <div
+      role="table"
+      aria-label="Fields"
+      style:--sw="{swLength}ch"
+      style:--field-size="{map.frame.fieldSize}px"
+    >
       <div class="cells labels" role="row">
         <span role="columnheader">Bits</span>
         <span role="columnheader">Field</span>
@@ -98,7 +103,7 @@
     flex-wrap: wrap;
     align-items: start;
     gap: 22px 32px;
-    margin-top: clamp(20px, 3vw, 36px);
+    margin-top: clamp(12px, 2vw, 20px);
   }
   .table-col {
     container: fields / inline-size;
@@ -117,7 +122,7 @@
     grid-template-columns: 114px minmax(0, 1fr) 14% 14% 22%;
     align-items: center;
     padding-inline: 10px;
-    font: 15px var(--font-source);
+    font: var(--field-size) var(--font-source);
   }
   .labels {
     min-height: 36px;
@@ -171,7 +176,6 @@
     .cells {
       grid-template-columns: 98px minmax(0, 1fr) max(72px, 13%) 11% 26%;
       padding-inline: 4px;
-      font-size: 14px;
     }
     .labels span:first-child {
       padding-left: 12px;
@@ -179,9 +183,11 @@
   }
   @container fields (width < 520px) {
     .cells {
-      grid-template-columns: 76px minmax(0, 1fr) max(44px, var(--sw) + 8px) 40px max(76px, 22%);
-      padding: 0;
-      font-size: 12px;
+      grid-template-columns: calc(5ch + 38px) minmax(0, 1fr) max(12%, var(--sw) + 8px) 12% max(
+          68px,
+          22%
+        );
+      padding-inline: 0;
     }
     .labels span {
       font-size: 12px;

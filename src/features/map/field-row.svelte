@@ -240,7 +240,7 @@
       width: 3px;
     }
     .secondary-action {
-      width: 31px;
+      width: 29px;
     }
   }
 </style>
