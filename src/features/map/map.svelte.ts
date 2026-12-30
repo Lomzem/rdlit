@@ -12,13 +12,13 @@ import { propertyOf, type Box, type Editing } from "#features/edit";
 import { ChangeMarks } from "./change-marks.ts";
 import { find, queryOf, type Hits } from "./find.ts";
 import { focusControl, isListOpen } from "./cells.ts";
-import { formHeight, frameOf, panelMetrics, type PanelSpec } from "./frame.ts";
-import { loadFonts, measureIn, wrapLines, type Family } from "#lib/ui/measure.ts";
+import { frameOf } from "./frame.ts";
+import { loadFonts, measureIn, type Family } from "#lib/ui/measure.ts";
 import { hexOf } from "#lib/hex.ts";
 import { resetValue, valueText } from "./numbers.ts";
 import { Sections, type Section } from "./groups.ts";
 import { elementsOf, RowList, Rows } from "./rows.ts";
-import { balancedName, wordsOf } from "./strip.ts";
+import { balancedName } from "./strip.ts";
 
 const ROWS_ABOVE = 4;
 const ROWS_BELOW = 6;
@@ -202,20 +202,6 @@ export class MapState {
       this.properties >= 0 &&
       this.host.editing.enumeration.isFor(this.openNode, this.properties),
   );
-  readonly panelSpec = $derived.by((): PanelSpec | undefined => {
-    const field = this.properties;
-    if (field === undefined) return undefined;
-    if (field < 0) return { kind: "register" };
-    const hasMoves = this.panelMoves.length > 0;
-    if (this.editsEnum) {
-      return { kind: "enum", values: this.host.editing.enumeration.rows.length, hasMoves };
-    }
-    return { kind: "field", hasMoves };
-  });
-  readonly panelMetrics = $derived.by(() =>
-    panelMetrics(this.frame, this.panelSpec, this.showsDeclaration),
-  );
-
   /** What else the value with the focus changes. */
   readonly shared = $derived.by(() => {
     if (!this.#focusedValue || this.openNode < 0) return undefined;
@@ -274,22 +260,9 @@ export class MapState {
     target.scrollIntoView({ block: "nearest" });
   }
 
-  /** The declaration of the open register. A phone breaks its lines here, so that the height is known. */
-  readonly declaration = $derived.by(() => {
-    if (!this.showsDeclaration) return [];
-    const text = this.host.declaration(this.openNode);
-    if (!this.frame.phone) return text.split("\n");
-    const character = this.#measure("source", 12)("0") || 7.2;
-    return wrapLines(text, Math.max(8, Math.floor((this.barWidth - 18) / character)));
-  });
-  readonly formHeight = $derived.by(() => {
-    const { sheet } = this.host;
-    if (!sheet || this.openNode < 0) return 0;
-    const words = wordsOf(sheet.width(this.openNode), sheet.isMsb0(this.openNode)).length;
-    const fields = sheet.fieldCount(this.openNode);
-    const lines = this.declaration.length;
-    return formHeight(this.frame, { fields, words, lines, panel: this.panelSpec });
-  });
+  readonly declaration = $derived.by(() =>
+    this.showsDeclaration ? this.host.declaration(this.openNode).split("\n") : [],
+  );
 
   readonly marks = $derived.by(() => {
     const { sheet, comparison } = this.host;
@@ -596,7 +569,8 @@ export class MapState {
     }
     const selected = this.host.selected?.field ?? -1;
     this.#showPanel(of === "register" ? -1 : Math.max(0, selected));
-    if (this.frame.phone && !fromKeyboard) return this.#revealPanel();
+    void this.#revealPanel();
+    if (this.frame.phone && !fromKeyboard) return this.settled();
     return this.focusBox({ field: this.properties ?? -1, key: "desc" });
   }
 
@@ -1123,18 +1097,18 @@ export class MapState {
 
   async open(node: number, field = -1) {
     const wasDetail = this.detail;
+    const switched = wasDetail && this.openNode !== node;
     if (!wasDetail && this.#viewport) this.scrollTop = this.#viewport.scrollTop;
     this.query = "";
     this.#uncover(node);
     this.host.select({ node, field }, true);
     await tick();
-    if (wasDetail && this.detail && this.#viewport) this.#viewport.scrollTop = 0;
+    if (switched && this.#viewport) this.#viewport.scrollTop = 0;
     await this.#focus(node, field);
   }
 
   adjacent(direction: 1 | -1) {
-    if (!this.detail || this.host.arranging.isAsking || this.host.arranging.isBusy)
-      return undefined;
+    if (!this.detail || this.host.arranging.isAsking) return undefined;
     return this.rows?.adjacent(this.selectedRow, direction);
   }
 
